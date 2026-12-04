@@ -74,6 +74,22 @@ HWND local_candidate_window(const cxxime::UiPresentationSnapshot& snapshot) {
 }
 
 bool transform_caret_to_physical(std::uint64_t source_window, RECT* caret) {
+    if (!source_window) {
+        // Some views have no window (the chat box of classic QQ 9.7, #50). The TSF side then
+        // places the caret against the foreground window, so convert by the same window. If
+        // that fails too, show the caret as it came (screen coordinates; exact at 100% scale)
+        // rather than no candidate window at all.
+        if (!caret) {
+            return false;
+        }
+        RECT transformed = {};
+        const HWND foreground = GetForegroundWindow();
+        if (foreground &&
+            cxxime::logical_screen_rect_to_physical(foreground, *caret, &transformed)) {
+            *caret = transformed;
+        }
+        return true;
+    }
     const HWND hwnd = reinterpret_cast<HWND>(source_window);
     RECT transformed = {};
     if (caret && cxxime::logical_screen_rect_to_physical(hwnd, *caret, &transformed)) {

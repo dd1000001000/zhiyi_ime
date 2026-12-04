@@ -5,7 +5,7 @@ models/ngram/.
   python scripts/fetch_model.py --pack     # maintainers: zip models/laya/ and models/ngram/ for release uploads
 
 The model (laya.feather.onnx, ~40 MB) and the n-gram (zh.ngram ~79 MB) are too large for git. The model comes from
-its Hugging Face repository (huggingface.co/zhiyi-ime/zhiyi-zhen-feather, at a fixed commit), the n-gram from a
+its Hugging Face repository (huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E28M, at a fixed commit), the n-gram from a
 release asset of github.com/dd1000001000/zhiyi_models. The training code and data are not published.
 """
 import argparse
@@ -25,7 +25,7 @@ DEST = os.path.join(ROOT, "models", "laya")
 # BpeTokenizer::encode_no_prepend): not downloaded. No rl_agent_config.json (only the old Laya prompt format read it).
 GRAPH = "laya.feather.onnx"
 HF_COMMIT = "bdc47101727eb486fec256b5d9b95a1be4134c32"
-HF_URL = f"https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather/resolve/{HF_COMMIT}/onnx/"
+HF_URL = f"https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E28M/resolve/{HF_COMMIT}/onnx/"
 # Each file and its SHA-256.
 FILES = {
     GRAPH: "f11b51692ecf9133920f79ec6a76cc4ec78c6ee406425ac5d95456c038c40232",

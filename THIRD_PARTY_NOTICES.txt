@@ -314,7 +314,7 @@ FineWeb, FineWeb-2 (ODC-By 1.0), the Cantonese Wikipedia), with new rare-charact
 FineWeb-2 cmn_Hani; readings as ML-pumpkin-1026's. These only produced training rows; none of
 them is in the model.
 
-Zhiyi zhen-feather-1127 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather, the model in the
+Zhiyi zhen-feather-1127 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E28M, the model in the
 installer now, its ONNX file) is zhen-feather-preview-1121 retrained in full: its token table cut
 to a 32k subset of mmBERT-small's vocabulary (MIT) with that subset as its tokenizer, and one
 hashed n-gram table read by its word choice, composition and next words. Its word-choice and

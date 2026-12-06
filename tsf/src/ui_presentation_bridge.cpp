@@ -189,6 +189,7 @@ void TextService::_publish_ui_presentation() {
     if (cxxime_tsf::is_valid_caret_rect(_caretRect)) {
         snapshot.caret = _caretRect;
         snapshot.flags |= cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kHasCaret);
+        if (_caret_is_guess()) snapshot.caret_flags |= cxxime::kUiCaretGuessed;
     }
 
     const std::string& preedit = _candidatePresentation.popup_preedit();

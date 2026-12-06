@@ -202,6 +202,10 @@ public:
         _caretRectTargetGeneration = _uiTargetGeneration;
         ++_caretSampleSerial;
     }
+    // Remembers a caret rectangle that is only a guess (a viewport or window fallback), and
+    // forgets it when the application reports that place itself: the server is told, to keep a
+    // skin's decorations off a line it does not know.
+    void note_caret_guess(const RECT& rc, bool guessed);
     void remember_viewport_caret(const RECT& view_rect, const RECT& caret_rect) {
         _caretViewportTracker.remember(_uiTargetGeneration, view_rect, caret_rect);
     }
@@ -398,6 +402,7 @@ private:
                                             bool from_layout_change = false);
     void _follow_native_caret();
     bool _resolve_native_caret_rect(RECT* out) const;
+    bool _caret_is_guess() const;  // _caretRect is one of note_caret_guess's
     bool _resolve_context_native_caret_rect(ITfContext* context,
                                             RECT* out,
                                             HWND* context_window = nullptr) const;
@@ -593,6 +598,7 @@ private:
 
     RECT _caretRect = {};
     std::uint64_t _caretRectTargetGeneration = 0;
+    RECT _guessedCaretRect = {};  // normalized; empty: none
     std::uint64_t _caretSampleSerial = 0;
     cxxime_tsf::CaretViewportTracker _caretViewportTracker;
 

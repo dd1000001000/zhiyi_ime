@@ -100,6 +100,7 @@ bool TextService::_ensure_ipc_session() {
     }
 
     _sessionId = session_id;
+    _contextReadTarget = 0;  // the new session knows no input box: the next read says which
     ++_uiSessionGeneration;
     if (_uiSessionGeneration == 0) {
         ++_uiSessionGeneration;

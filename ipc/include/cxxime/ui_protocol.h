@@ -79,6 +79,10 @@ struct UiCandidateGloss {
     char text[kCandidateGlossCapacity] = {};
 };
 
+// UiPresentationSnapshot::caret_flags: `caret` is a guess (a viewport or window fallback), not
+// where the application says it is. Windows placed around the box are not to rely on it.
+constexpr std::uint32_t kUiCaretGuessed = 1u << 0;
+
 struct UiCandidatePage {
     std::uint32_t count = 0;
     std::uint32_t offset = 0;
@@ -125,6 +129,8 @@ struct UiPresentationSnapshot {
     // Bit i: candidate_page.candidates[i] was learned from the user's selections.
     std::uint32_t candidate_learned_mask = 0;
     UiCandidateGloss candidate_glosses[kCandidateCapacity] = {};
+    // kUiCaret*. Appended after the complete earlier payload, including its tail padding.
+    alignas(8) std::uint32_t caret_flags = 0;
 };
 
 enum class UiCommandType : std::uint32_t {
@@ -210,6 +216,8 @@ static_assert(sizeof(UiPresentationSnapshot) >= UI_SNAPSHOT_BASELINE_SIZE,
               "UiPresentationSnapshot cannot shrink below the 0.4.0 baseline");
 static_assert(offsetof(UiPresentationSnapshot, local_candidate_window) == 3096,
               "Local candidate window must follow the complete 0.6.0 payload");
+static_assert(offsetof(UiPresentationSnapshot, caret_flags) % 8 == 0,
+              "UiPresentationSnapshot::caret_flags must follow the earlier payload's padding");
 static_assert(alignof(UiCommand) == 8, "UiCommand alignment changed");
 static_assert(offsetof(UiCommand, type) == 40, "UiCommand::type offset changed");
 static_assert(offsetof(UiCommand, value) == 48, "UiCommand::value offset changed");

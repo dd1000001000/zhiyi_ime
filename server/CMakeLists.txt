@@ -1,5 +1,24 @@
 project(cxxime-server CXX)
 
+# User model plugins (plugin_host.h): used by the server, and by Settings for the manifests and
+# the consent (plugin_manifest.h).
+add_library(cxxime-plugin-host STATIC
+    src/plugin_host.cc
+    src/plugin_manifest.cc
+    src/plugin_process.cc
+    src/plugin_ranking.cc
+)
+target_include_directories(cxxime-plugin-host PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_include_directories(cxxime-plugin-host PRIVATE ${CXXIME_GENERATED_INCLUDE_DIR})
+target_link_libraries(cxxime-plugin-host PUBLIC
+    cxxime-engine
+    cxxime-shared
+    nlohmann_json
+    bcrypt
+)
+
 add_executable(cxxime-server WIN32
     src/config_store.cc
     src/config_write_coordinator.cc
@@ -12,6 +31,7 @@ add_executable(cxxime-server WIN32
     src/main.cc
     src/server_app.cc
     src/session_manager.cc
+    src/skin_loader.cc
     src/system_lifecycle_monitor.cc
     src/lexicon_control_handler.cc
     src/machine_translator.cc
@@ -35,6 +55,8 @@ target_link_libraries(cxxime-server PRIVATE
     cxxime-engine
     cxxime-ipc
     cxxime-ui
+    cxxime-ui-skin
+    cxxime-plugin-host
     shell32
     advapi32
     ole32

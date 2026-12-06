@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -22,6 +23,7 @@
 #include <cxxime/engine_runtime.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/output_options.h>
+#include <cxxime/plugin_rank.h>
 #include <cxxime/processor.h>
 #include <cxxime/query_budget.h>
 #include <cxxime/query_scratch.h>
@@ -42,6 +44,7 @@ struct CandidatePick {
     int index = 0;                     // 0-based position in the candidate list
     bool recommended = false;          // the Laya recommendation was picked
     bool had_recommendation = false;   // the list had a recommendation
+    bool plugin = false;               // the list's recommendation was a rank plugin's
 };
 
 class Engine {
@@ -72,6 +75,22 @@ public:
     // Text typed outside a composition (a next word picked from the page after a commit, or its
     // translation): it becomes context like a commit.
     void note_committed_text(const std::string& text) { remember_commit(text); }
+    // A password or other private input box (kContextPrivate): nothing typed there is kept as
+    // the model's context or given to a rank plugin.
+    void set_private_input(bool on);
+    bool private_input() const { return private_input_; }
+    // Word choice by a model plugin (plugin_rank.h), for the first pages of pinyin and Wubi;
+    // nullptr (the default) = none. Not owned.
+    void set_plugin_ranker(PluginRanker* ranker) { plugin_ranker_ = ranker; }
+    // What the last first page still needs from the plugin, once, and the composition it is for
+    // (continuation_key()); nullptr when nothing.
+    std::shared_ptr<const PluginRankQuery> take_plugin_rank_work(std::string* key) {
+        auto work = std::move(plugin_work_);
+        plugin_work_.reset();
+        if (key) *key = std::move(plugin_work_key_);
+        plugin_work_key_.clear();
+        return work;
+    }
     // The last candidate pick, once (empty when nothing was picked since the last call).
     std::optional<CandidatePick> take_candidate_pick() {
         auto pick = last_pick_;
@@ -229,6 +248,21 @@ private:
     // Laya reranking: committed text of this session (context for the model) and the text
     // already confirmed inside the current composition.
     void remember_commit(const std::string& text);
+    // A rank plugin's say in `result` (after the built-in ranking, plugin_rank.h): on the first
+    // page of a composition its cached answer, or the work to get it; on the longer queries of
+    // the following pages, the choice the first page showed. `builtin`: the built-in model's
+    // scores by text.
+    void rank_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
+                          const std::function<bool(const Candidate&)>& spells_exactly,
+                          const std::vector<std::pair<std::string, double>>& builtin);
+    PluginRanker* plugin_ranker_ = nullptr;
+    bool private_input_ = false;
+    std::shared_ptr<const PluginRankQuery> plugin_work_;
+    std::string plugin_work_key_;
+    // The plugin's choice on the first page shown, for the following pages (continuation key
+    // and text).
+    std::string plugin_shown_key_;
+    std::string plugin_shown_text_;
     // The date and time custom phrases are filled with: taken once for an input, so paging
     // through its candidates finds the same texts.
     std::tm phrase_time(const std::string& input);

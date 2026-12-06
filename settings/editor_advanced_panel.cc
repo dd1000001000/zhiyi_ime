@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // The Advanced page: U mode and V mode (docs/uv-mode.md, issue #41), as in Microsoft Pinyin's
-// advanced settings, and the custom punctuation (editor_punctuation.cc). Saved with Apply.
+// advanced settings, the custom punctuation (editor_punctuation.cc) and the experimental model
+// plugins (editor_plugins.cc). Saved with Apply.
 
 #include "editor_app.h"
 
@@ -36,7 +37,8 @@ void EditorApp::create_advanced_panel(HWND panel) {
     hVMode_ = make_check(kVModeId, tr("advanced.v_mode"), x0, y, width, panel);
     y += kRowH;
     y = hint("advanced.v_mode_hint", y);
-    create_punctuation_card(panel, card_end(panel, y));
+    const int plugins_top = create_punctuation_card(panel, card_end(panel, y));
+    create_plugins_card(panel, plugins_top);
     populate_advanced();
 }
 
@@ -45,12 +47,14 @@ void EditorApp::populate_advanced() {
     set_check(hUMode_, config_.advanced.u_mode);
     set_check(hVMode_, config_.advanced.v_mode);
     populate_punctuation();
+    populate_plugins();
 }
 
 void EditorApp::read_advanced() {
     if (!hUMode_) return;
     config_.advanced.u_mode = get_check(hUMode_);
     config_.advanced.v_mode = get_check(hVMode_);
+    read_plugins();
 }
 
 }  // namespace settings

@@ -74,6 +74,18 @@ private:
     void run_punctuation_table();
     static LRESULT CALLBACK punctuation_table_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
     bool handle_punctuation_command(int control_id, int notification);
+    // Model plugins (editor_plugins.cc, experimental): the Advanced page's third card.
+    int create_plugins_card(HWND panel, int top);
+    void populate_plugins();
+    void fill_plugin_combos();
+    void read_plugins();
+    void update_plugin_controls();
+    void show_plugin_status();
+    bool confirm_plugin(const std::string& id, bool* granted);
+    bool confirm_chosen_plugins();
+    void restart_plugins();
+    void apply_plugin_choice(int control_id);
+    bool handle_plugin_command(int control_id, int notification);
     void rebuild_phrase_panel();
     void populate_phrase_switches();
     void read_phrase_switches();
@@ -97,6 +109,14 @@ private:
     void create_about_panel(HWND panel, int panel_width);
     void show_panel(int idx);
     void release_fonts();
+
+    // Skin (editor_skin.cc): the row under Appearance on the General page.
+    int create_skin_row(HWND panel, int x, int y);
+    void fill_skin_combo(const std::string& selected);
+    std::string chosen_skin() const;
+    void show_skin_status();
+    void open_skin_folder();
+    bool handle_skin_command(int control_id, int notification);
 
     // Config <-> controls
     bool load_config();
@@ -226,6 +246,8 @@ private:
     HWND hLight_ = nullptr, hDark_ = nullptr;
     HWND hFontSmall_ = nullptr, hFontMedium_ = nullptr, hFontLarge_ = nullptr;
     HWND hVertical_ = nullptr, hHorizontal_ = nullptr;  // candidate layout
+    HWND hSkin_ = nullptr, hSkinStatus_ = nullptr;      // skin
+    std::vector<std::string> skin_ids_;                 // the skin list's items; "" = none
     HWND hPageSize_ = nullptr;
     HWND hLanguage_ = nullptr;
     HWND hEnglishWords_ = nullptr;    // english.word_mode
@@ -273,6 +295,14 @@ private:
     // data/punctuation.json, and how many keys the custom punctuation (punctuation in config_) sets.
     std::shared_ptr<PunctMapping> punctuation_defaults_;
     HWND hPunctChanged_ = nullptr;
+
+    // Model plugins
+    HWND hPlugins_ = nullptr;  // plugins.enable
+    HWND hPluginNext_ = nullptr, hPluginRank_ = nullptr, hPluginContext_ = nullptr;
+    HWND hPluginStatus_ = nullptr;
+    std::vector<std::string> plugin_next_ids_, plugin_rank_ids_;  // the lists' items; "" = built-in
+    std::string plugin_next_choice_, plugin_rank_choice_;         // accepted in the lists
+    std::vector<int> plugin_context_values_;
 
     // Learning
     struct PackState {

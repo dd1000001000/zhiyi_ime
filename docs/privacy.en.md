@@ -56,6 +56,7 @@ cancel:
 | `picked` | the position picked (from 0; -1 when not picked from the candidates) |
 | `committed` | the committed text (empty when cancelled) |
 | `laya_context` | the context given to the recommendation model: the text before the caret when this input started (up to 128 Chinese / 192 English characters). It is read from the input box, so it may contain text not typed with Zhiyi IME, such as pasted text or what the box already held; where the program does not allow reading it, the text committed with Zhiyi IME before |
+| `plugin_ranked` | only present when a model plugin ranked that page (see "Model plugins" below) |
 | `duration_ms` | how long the input took, in milliseconds |
 
 ### `stats`: usage statistics every 30 minutes
@@ -65,7 +66,9 @@ distribution (counts under 5, 10, 20, 50, 100, 200 ms and 200 ms or more); `max_
 time; `picks_by_position` picks of candidates 1 to 10; `picks_with_recommendation` picks while a
 recommendation was shown; `recommendation_picked` of those, picks of the recommendation;
 `laya_calls`, `laya_reordered`, `laya_last_ms` recommendation model calls, reorderings and the
-latest inference time.
+latest inference time. Pages a model plugin ranked are counted apart, in
+`plugin_picks_with_recommendation` and `plugin_recommendation_picked` (present only when not 0), not
+as the recommendation model's.
 
 ### Never recorded, even in tier 2
 
@@ -73,7 +76,10 @@ latest inference time.
   shortcuts (such as Ctrl+C), and other keys pressed outside an input.
   (If such text is before the caret, it appears in `laya_context` as context.)
 - **Password fields**: Windows turns the IME off in password fields, so those keys never reach it;
-  the IME also never reads the text of password fields or other fields marked private.
+  the IME also never reads the text of password fields or other fields marked private. Some programs
+  let the IME be used in such a field: when the program marks it as password or private, what is typed
+  there is not recorded either and not sent to plugins; next words come from the built-in model only,
+  from the word just committed, which is not kept.
 - Identity information such as user name, computer name, IP address or hardware serial numbers,
   and full file paths.
 
@@ -83,12 +89,49 @@ To recommend candidates by context, the IME reads up to 256 characters before th
 start typing and gives them to the recommendation model running on your computer. The text is only
 used in memory: **nothing is sent over the network or written to a file**; only tier 2 writes it to
 `laya_context` as listed above. Password fields and fields marked private are never read. Turning
-the recommendation model off (`laya.enable`) stops the reading too.
+the recommendation model off (`laya.enable`) stops the reading too (unless a model plugin is in use,
+see below).
 When a graphics card is chosen as the device on the General page, the model runs on it through
 Microsoft's DirectML component; the text is still only processed in this computer's memory and
 video memory. The IME turns off ONNX Runtime's own usage events; under its license terms DirectML
 may collect usage information through Windows diagnostic data, which the Windows "Diagnostics &
 feedback" settings control. It does not go through the IME and does not contain what you type.
+
+## Model plugins (experimental, off by default; not part of this program)
+
+"Settings > Advanced > Experimental: your own models" lets a program you installed (a plugin, see
+[model-plugins.en.md](model-plugins.en.md)) suggest next words or choose among candidates. A plugin
+runs only when the switch is on, the plugin is chosen and you confirmed it in the dialog.
+
+A plugin receives:
+
+- **For word choice**: **every code, pinyin and candidate list** typed with it (the candidates include
+  words you added and words of imported word lists), and the text before the caret.
+- **For next words**: after each commit, the text before the caret and the language (Chinese or
+  English).
+- The text before the caret is at most as long as set (32 characters by default, 256 at most, or
+  "None"); for word choice also no more than `laya.context_chars` (128 by default), and one reading of
+  the box carries about 510 bytes at most (some 170 Chinese characters). It is read from
+  the input box, so it may contain text not typed with Zhiyi, and it **includes what you have just
+  committed** (picked candidates, the text of custom phrases); **it is read even when the
+  recommendation model is off**.
+
+A plugin does **not** receive program names, window titles, your settings, lexicon files or records,
+and it is not told which candidate you picked (though committed text is part of the text before the
+caret it gets later). Nothing is sent from a field the program marks as password or private.
+Programs opened before Zhiyi was updated still use the old input method component: **they mark
+password fields only once reopened**.
+
+**A plugin is a program running with your account's rights**: it may use the network, read and write
+your files and keep what it receives. Zhiyi does not review third-party plugins and cannot promise
+anything for them. Only run plugins you trust.
+
+The files Zhiyi itself writes for plugins stay on this computer and hold nothing you typed:
+`%LOCALAPPDATA%\zhiyi\plugin_consent.json` (the plugins, commands and times you confirmed; a
+confirmation holds on this computer only: its hash includes Windows' machine identifier) and
+`plugin_status.json` (state, request counts and timings). `plugin.log` in a plugin's folder is what the
+plugin itself wrote to its error output (about 1 MB at most); what is in it is up to the plugin. With a
+chosen data folder these files are in the matching places under `<data folder>\zhiyi`.
 
 ## Offline translation (not part of this program)
 

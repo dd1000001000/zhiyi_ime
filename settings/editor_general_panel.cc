@@ -167,7 +167,7 @@ void EditorApp::create_general_panel(HWND panel) {
     const int x0 = kPanelPadLeft;
     const int labels = label_width({"general.chinese_input", "general.english_input",
                                     "general.shuangpin_scheme",
-                                    "general.theme", "general.font_size", "general.layout",
+                                    "general.theme", "general.skin", "general.font_size", "general.layout",
                                     "general.page_size", "general.language", "general.english",
                                     "general.emoji",
                                     "general.laya", "general.startup"});
@@ -260,6 +260,8 @@ void EditorApp::create_general_panel(HWND panel) {
     y = card_begin(panel, y, tr("general.card_appearance"));
     radios("general.theme", {{kLightId, "general.light"}, {kDarkId, "general.dark"}},
            {&hLight_, &hDark_});
+    const int skin_x = make_aligned_label(tr("general.skin"), x0, labels, y, panel);
+    y = create_skin_row(panel, skin_x, y);
     radios("general.font_size",
            {{kFontSmallId, "general.small"}, {kFontMediumId, "general.medium"},
             {kFontLargeId, "general.large"}},
@@ -485,6 +487,8 @@ void EditorApp::populate_controls() {
     set_check(hFontLarge_, font >= kFontLarge);
     set_check(hVertical_, config_.layout != "horizontal");
     set_check(hHorizontal_, config_.layout == "horizontal");
+    fill_skin_combo(config_.skin);
+    show_skin_status();
 
     combo_set_index(hPageSize_,
                     std::clamp(config_.page_size, kMinPageSize, kMaxPageSize) - kMinPageSize);
@@ -543,6 +547,7 @@ bool EditorApp::read_controls(bool report_errors) {
                   : get_check(hFontLarge_) ? kFontLarge
                                            : kFontMedium;
     c.layout = get_check(hHorizontal_) ? "horizontal" : "vertical";
+    c.skin = chosen_skin();
     c.page_size = std::clamp(combo_index(hPageSize_) + kMinPageSize, kMinPageSize, kMaxPageSize);
     const int language_index = combo_index(hLanguage_);
     c.ui_language = language_index > 0 && language_index <= static_cast<int>(languages_.size())
@@ -668,7 +673,9 @@ void EditorApp::update_enabled_controls() {
 bool EditorApp::handle_command(int control_id, int notification) {
     if (handle_word_list_command(control_id, notification) ||
         handle_phrase_command(control_id, notification) ||
-        handle_punctuation_command(control_id, notification)) {
+        handle_punctuation_command(control_id, notification) ||
+        handle_plugin_command(control_id, notification) ||
+        handle_skin_command(control_id, notification)) {
         return true;
     }
     switch (control_id) {

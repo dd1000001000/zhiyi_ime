@@ -46,6 +46,8 @@ struct Candidate {
     std::string input_code;
     // Picked by the Laya model as the best continuation (shown with a sparkle mark).
     bool recommended = false;
+    // The recommendation is a rank plugin's (plugin_rank.h), not the built-in model's.
+    bool plugin_ranked = false;
     bool learned = false;  // from the user's own selections (self-learning)
     // Put in its place by the user's manual order (Settings): nothing goes above it, not the
     // context model's pick, not a longer word, and no filter removes it.

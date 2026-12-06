@@ -477,6 +477,16 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
     }
 
     load_string(j, "theme", config.theme);
+    load_string(j, "skin", config.skin);
+    if (j.contains("plugins") && j["plugins"].is_object()) {
+        auto& p = j["plugins"];
+        load_bool(p, "enable", config.plugins.enable);
+        load_string(p, "next", config.plugins.next);
+        load_string(p, "rank", config.plugins.rank);
+        load_int(p, "context_chars", config.plugins.context_chars);
+        config.plugins.context_chars = (std::max)(0, (std::min)(config.plugins.context_chars, 256));
+        load_int(p, "generation", config.plugins.generation);
+    }
     if (j.contains("ui") && j["ui"].is_object()) {
         load_string(j["ui"], "language", config.ui_language);
     }
@@ -714,6 +724,8 @@ bool Config::load_runtime_json(const std::string& json_text) {
             return false;
         }
         apply_config_json(*this, j);
+        skin_applied = j.contains("skin_applied") && j["skin_applied"].is_boolean() &&
+                       j["skin_applied"].get<bool>();
         if (!j.contains("resolved_color_schemes") ||
             !apply_color_schemes(*this, j["resolved_color_schemes"]) ||
             preset_color_schemes.find(theme) == preset_color_schemes.end()) {
@@ -873,6 +885,12 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
         config.layout_config.preedit_highlight_border_width;
 
     j["theme"] = config.theme;
+    j["skin"] = config.skin;
+    j["plugins"]["enable"] = config.plugins.enable;
+    j["plugins"]["next"] = config.plugins.next;
+    j["plugins"]["rank"] = config.plugins.rank;
+    j["plugins"]["context_chars"] = config.plugins.context_chars;
+    j["plugins"]["generation"] = config.plugins.generation;
     j["ui"]["language"] = config.ui_language;
 
 
@@ -941,6 +959,7 @@ std::string Config::to_user_json() const {
 
 std::string Config::to_runtime_json() const {
     nlohmann::json j = build_config_json(*this, true);
+    if (skin_applied) j["skin_applied"] = true;
     j["resolved_color_schemes"] = nlohmann::json::object();
     for (const auto& [name, colors] : preset_color_schemes) {
         auto& scheme = j["resolved_color_schemes"][name];

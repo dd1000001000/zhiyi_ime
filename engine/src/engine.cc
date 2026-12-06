@@ -332,7 +332,20 @@ std::string Engine::laya_context(std::size_t max_chars) const {
     return tail_chars(live_laya_history(), max_chars);
 }
 
+void Engine::set_private_input(bool on) {
+    private_input_ = on;
+    if (on) {
+        clear_laya_context();
+        plugin_work_.reset();
+        plugin_work_key_.clear();
+    }
+}
+
 void Engine::set_text_before_caret(const std::string& text) {
+    if (private_input_) {  // nothing of a private box is kept
+        clear_laya_context();
+        return;
+    }
     laya_history_.clear();
     append_bounded(laya_history_, text);
     laya_history_read_ = true;
@@ -345,8 +358,8 @@ void Engine::clear_laya_context() {
 }
 
 void Engine::remember_commit(const std::string& text) {
-    if (phrase_committed_) {  // a phone number or an address is nobody's context
-        phrase_committed_ = false;
+    if (phrase_committed_ || private_input_) {  // a phone number, an address, a private box:
+        phrase_committed_ = false;              // nobody's context
         return;
     }
     if (text.empty()) return;
@@ -1366,6 +1379,10 @@ void Engine::clear_composition() {
 }
 
 void Engine::reset_composition_state() {
+    plugin_work_.reset();
+    plugin_work_key_.clear();
+    plugin_shown_key_.clear();
+    plugin_shown_text_.clear();
     context_.reset();
     ascii_composer_.finish_temporary_ascii();
 }
@@ -1420,9 +1437,21 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // Both fetch 2 * page_size candidates for the model to compare, as the next page's query
     // (translate_after_visible_anchor) does. Wubi's auto-commit is unchanged: a unique
     // four-key code is one candidate however many are fetched.
-    const bool laya_first_page = laya_page && candidate_limit <= 0 && runtime_->config().laya.enable;
-    if (laya_first_page) {
+    const bool first_page = laya_page && candidate_limit <= 0;
+    const bool laya_first_page = first_page && runtime_->config().laya.enable;
+    // A rank plugin (plugin_rank.h) compares as many, with or without the model.
+    const bool plugin_on = laya_page && plugin_ranker_ && !private_input_ && plugin_ranker_->active();
+    const bool wide_page = laya_first_page || (plugin_on && first_page);
+    if (wide_page) {
         request.page_size = (std::max)(page_size, runtime_->config().laya_candidate_count());
+    }
+    if (first_page) {
+        if (!plugin_on) {  // with a plugin, rank_with_plugin decides what stays
+            plugin_shown_key_.clear();
+            plugin_shown_text_.clear();
+        }
+        plugin_work_.reset();
+        plugin_work_key_.clear();
     }
     request.policy = translation_policy_;
     request.trace = trace_enabled_ ? &trace_ : nullptr;
@@ -1471,6 +1500,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                         spells_exactly(entry.candidate));
             }
         }
+        std::vector<std::pair<std::string, double>> builtin_scores;  // for a rank plugin
+        if (plugin_on) options.scores = &builtin_scores;
         LayaRerank::instance().apply(
             runtime_->config(), laya_context(state), request.input, result,
             shuangpin_model_pinyin(request.input, result, shuangpin_input()), options);
@@ -1481,7 +1512,11 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                                           *span_scorer, spells_exactly);
         }
         move_extra_sentences_back(request.input, result);
-        if (laya_first_page && static_cast<int>(result.entries.size()) > page_size) {
+        // A rank plugin's say comes last, before the candidates at fixed places.
+        if (first_page ? plugin_on : !plugin_shown_key_.empty()) {
+            rank_with_plugin(state, first_page, result, spells_exactly, builtin_scores);
+        }
+        if (wide_page && static_cast<int>(result.entries.size()) > page_size) {
             result.entries.resize(page_size);
             result.page_size = page_size;
             result.extent = make_candidate_extent(result.extent.known_count, page_size,
@@ -1528,6 +1563,76 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         }
     }
     return result;
+}
+
+void Engine::rank_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
+                              const std::function<bool(const Candidate&)>& spells_exactly,
+                              const std::vector<std::pair<std::string, double>>& builtin) {
+    const Config& config = runtime_->config();
+    const std::string& input = state.active().input;
+    const std::vector<std::size_t> compared = plugin_rank_entries(
+        result, input, static_cast<std::size_t>((std::max)(2, config.laya_candidate_count())));
+    const std::string key = continuation_key(state);
+    if (!first_page) {
+        // The following pages continue after the first page as it was shown.
+        if (key != plugin_shown_key_) return;
+        for (const std::size_t i : compared) {
+            if (result.entries[i].candidate.text == plugin_shown_text_) {
+                put_plugin_pick_first(result, compared, i);
+                return;
+            }
+        }
+        return;
+    }
+    // What the plugin put first for this very input and context, kept below while a changed
+    // page (a continuation refresh) waits for its new answer.
+    const std::string previous = plugin_shown_key_ == key ? plugin_shown_text_ : std::string();
+    plugin_shown_key_.clear();
+    plugin_shown_text_.clear();
+    if (compared.size() < 2) return;
+
+    auto query = std::make_shared<PluginRankQuery>();
+    const bool wubi = state.active().scheme == CompositionScheme::kWubi;
+    query->scheme = wubi ? "wubi" : "pinyin";
+    query->input = input;
+    if (!wubi) query->pinyin = shuangpin_model_pinyin(input, result, true);
+    // Never more than the built-in model reads.
+    const int chars = (std::max)(0, (std::min)(config.plugins.context_chars, config.laya.context_chars));
+    query->context = tail_chars(laya_context(state), static_cast<std::size_t>(chars));
+    for (const std::size_t i : compared) {
+        const Candidate& candidate = result.entries[i].candidate;
+        query->candidates.push_back({candidate.text, candidate.origin == CandidateOrigin::kComposed});
+    }
+
+    const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
+    if (!answer) {
+        plugin_work_ = std::move(query);
+        plugin_work_key_ = key;
+        for (const std::size_t i : compared) {
+            if (!previous.empty() && result.entries[i].candidate.text == previous) {
+                plugin_shown_key_ = key;
+                plugin_shown_text_ = previous;
+                put_plugin_pick_first(result, compared, i);
+                break;
+            }
+        }
+        return;
+    }
+    if (answer->scores.size() != compared.size()) return;
+    std::vector<std::optional<double>> scores(compared.size());
+    std::vector<bool> exact(compared.size(), false);
+    for (std::size_t k = 0; k < compared.size(); ++k) {
+        const Candidate& candidate = result.entries[compared[k]].candidate;
+        const auto found = std::find_if(builtin.begin(), builtin.end(),
+                                        [&](const auto& scored) { return scored.first == candidate.text; });
+        if (found != builtin.end()) scores[k] = found->second;
+        exact[k] = spells_exactly && spells_exactly(candidate);
+    }
+    const std::optional<std::size_t> pick = pick_plugin_candidate(*answer, scores, exact);
+    if (!pick) return;
+    plugin_shown_key_ = key;
+    plugin_shown_text_ = result.entries[compared[*pick]].candidate.text;
+    put_plugin_pick_first(result, compared, compared[*pick]);
 }
 
 bool Engine::english_candidate(const std::string& input, const TranslationResult& result,
@@ -2228,6 +2333,7 @@ bool Engine::dispatch_candidate_selection(int index, const QueryDeadline& deadli
     for (int i = 0; i < context_.candidate_count() && !pick.had_recommendation; ++i) {
         const CandidateEntry* entry = context_.candidate_entry(i);
         pick.had_recommendation = entry && entry->candidate.recommended;
+        pick.plugin = entry && entry->candidate.plugin_ranked;
     }
     last_pick_ = pick;
     CandidateEntry entry = *current;

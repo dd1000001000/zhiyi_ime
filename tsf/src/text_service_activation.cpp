@@ -440,7 +440,10 @@ void TextService::_send_text_before_caret(ITfContext* context) {
     constexpr size_t kMaxChars = 256;  // more than the model gets (laya.*context_chars)
     if (!_sessionId || !context) return;
     std::wstring text;
-    const TextBeforeCaret read = read_text_before_caret(context, _clientId, kMaxChars, &text);
+    const bool plugins_on =
+        _config.plugins.enable && (!_config.plugins.rank.empty() || !_config.plugins.next.empty());
+    const TextBeforeCaret read =
+        read_text_before_caret(context, _clientId, kMaxChars, &text, plugins_on);
     uint32_t flags = 0;
     // The context alone does not tell input boxes apart where the IMM layer serves several
     // edit windows of a thread with one context: the focused window does.
@@ -452,6 +455,7 @@ void TextService::_send_text_before_caret(ITfContext* context) {
     }
     if (read == TextBeforeCaret::kPrivate) text.clear();  // a password: no context at all
     if (read != TextBeforeCaret::kUnavailable) flags |= cxxime::kContextTextRead;
+    if (read == TextBeforeCaret::kPrivate) flags |= cxxime::kContextPrivate;
     char line[128];
     snprintf(line, sizeof(line), "[ZhiyiIME] context: %s, %u chars%s\n",
              read == TextBeforeCaret::kRead ? "read" : read == TextBeforeCaret::kPrivate ? "private" : "unavailable",

@@ -62,6 +62,8 @@ struct State {
     bool loading = false;
     bool failed = false;
     std::unordered_map<std::string, std::vector<size_t>> cache;  // context|pinyin|cands -> order
+    // The scores behind those orders (pinyin and Wubi pages; LayaApplyOptions::scores).
+    std::unordered_map<std::string, std::vector<double>> cache_scores;
     // Continuation scores: context and the typed units -> ln P per slot and character, at most
     // 2 x kContinuationCacheBytes.
     laya::ContinuationCache continuation{kContinuationCacheBytes};
@@ -156,6 +158,7 @@ std::shared_ptr<laya::Reranker> get_model(const Config& config) {
         s.stats.ngram_ready = false;
         s.failed = false;
         s.cache.clear();
+        s.cache_scores.clear();
         s.continuation.clear();
     }
     if (s.model || s.loading || s.failed) return s.model;
@@ -910,12 +913,16 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     auto model = get_model(config);
     if (!model) return false;
     std::vector<size_t> order;
+    std::vector<double> order_scores;  // by position in `texts`
     {
         std::lock_guard<std::mutex> lk(s.mu);
         ++s.stats.calls;
         auto it = s.cache.find(key);
         if (it != s.cache.end()) order = it->second;
+        auto scored = s.cache_scores.find(key);
+        if (scored != s.cache_scores.end()) order_scores = scored->second;
     }
+    if (options.scores && order_scores.size() != texts.size()) order.clear();  // ranked without them
     if (order.empty()) {
         try {
             auto t0 = std::chrono::steady_clock::now();
@@ -944,12 +951,23 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                 std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lk(s.mu);
             s.stats.last_ms = ms;
-            if (s.cache.size() > 4096) s.cache.clear();
+            if (s.cache.size() > 4096) {
+                s.cache.clear();
+                s.cache_scores.clear();
+            }
             s.cache[key] = order;
+            if (options.scores) {
+                s.cache_scores[key] = mixed;
+                order_scores = std::move(mixed);
+            }
         } catch (const std::exception& e) {
             laya_log(L"inference failed: " + laya::utf8_to_wide(e.what()));
             return false;
         }
+    }
+    if (options.scores && order_scores.size() == texts.size()) {
+        options.scores->clear();
+        for (size_t k = 0; k < texts.size(); ++k) options.scores->emplace_back(texts[k], order_scores[k]);
     }
 
     // 3. The model's pick moves to the group's first slot (marked as recommended); every other
@@ -1122,7 +1140,10 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
                 std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lk(s.mu);
             s.stats.last_ms = ms;
-            if (s.cache.size() > 4096) s.cache.clear();
+            if (s.cache.size() > 4096) {
+                s.cache.clear();
+                s.cache_scores.clear();
+            }
             s.cache[key] = order;
         } catch (const std::exception& e) {
             laya_log(L"inference failed: " + laya::utf8_to_wide(e.what()));

@@ -459,9 +459,11 @@ bool send_control_request(ControlMessageType request_type, const std::string& re
     return ok;
 }
 
-bool replace_user_config(const std::string& config_json, ConfigGeneration* generation,
-                         unsigned long* error_code, int timeout_ms, const std::wstring& pipe_name,
-                         int response_timeout_ms) {
+namespace {
+
+bool mutate_user_config(ControlMessageType type, const std::string& config_json,
+                        ConfigGeneration* generation, unsigned long* error_code, int timeout_ms,
+                        const std::wstring& pipe_name, int response_timeout_ms) {
     if (config_json.empty()) {
         if (error_code) {
             *error_code = ERROR_INVALID_DATA;
@@ -471,9 +473,8 @@ bool replace_user_config(const std::string& config_json, ConfigGeneration* gener
 
     ControlMessage message;
     bool transaction_ok = send_control_request(
-        ControlMessageType::kReplaceUserConfig, config_json,
-        ControlMessageType::kMutationResult, &message, error_code, timeout_ms, pipe_name,
-        response_timeout_ms);
+        type, config_json, ControlMessageType::kMutationResult, &message, error_code, timeout_ms,
+        pipe_name, response_timeout_ms);
     ControlMutationResult result = {};
     bool ok = transaction_ok && decode_control_mutation_result(message.payload, &result);
     if (transaction_ok && !ok && error_code) {
@@ -489,6 +490,22 @@ bool replace_user_config(const std::string& config_json, ConfigGeneration* gener
         ok = result.succeeded != 0;
     }
     return ok;
+}
+
+} // namespace
+
+bool replace_user_config(const std::string& config_json, ConfigGeneration* generation,
+                         unsigned long* error_code, int timeout_ms, const std::wstring& pipe_name,
+                         int response_timeout_ms) {
+    return mutate_user_config(ControlMessageType::kReplaceUserConfig, config_json, generation,
+                              error_code, timeout_ms, pipe_name, response_timeout_ms);
+}
+
+bool patch_user_config(const std::string& merge_patch_json, ConfigGeneration* generation,
+                       unsigned long* error_code, int timeout_ms, const std::wstring& pipe_name,
+                       int response_timeout_ms) {
+    return mutate_user_config(ControlMessageType::kPatchUserConfig, merge_patch_json, generation,
+                              error_code, timeout_ms, pipe_name, response_timeout_ms);
 }
 
 } // namespace cxxime

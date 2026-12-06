@@ -227,6 +227,9 @@ constexpr std::size_t kVoiceTextCapacity = 2048;
 
 constexpr uint32_t kContextTextRead = 1u << 0;
 constexpr uint32_t kContextNewInputBox = 1u << 1;
+// A password or other private input box: no text before the caret, nothing kept or given to
+// model plugins.
+constexpr uint32_t kContextPrivate = 1u << 2;
 
 enum class IPCStatus : uint32_t {
     OK = 0,

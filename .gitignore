@@ -81,6 +81,7 @@ __pycache__/
 /test/
 /tools/*
 !/tools/topn_index/
+!/tools/zhiyi_skin/
 /tools/topn_index/benchmark.cc
 /tools/topn_index/topn_index_test.cc
 /diagnostics/host_takeover/probe/

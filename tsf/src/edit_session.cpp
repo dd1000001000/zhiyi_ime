@@ -3,6 +3,7 @@
 #include "edit_session.h"
 
 #include <climits>
+#include <cstring>
 
 #include <cxxime/diagnostics_config.h>
 
@@ -79,6 +80,9 @@ struct RangeCaretResult {
     RECT rect = {};
     RECT view_rect = {};
     bool viewport_fallback = false;
+    // Not the application's caret: a viewport fallback, or where it asked IMM for the
+    // candidate window.
+    bool guessed = false;
     bool remember_visible = false;
 };
 
@@ -167,6 +171,7 @@ bool get_range_caret_rect(TextService* service,
         if (branch) {
             rc = alternative;
             resolved = true;
+            out->guessed = std::strcmp(branch, "imm_candidate_form") == 0;
             if (trace_enabled) {
                 trace.branch = branch;
             }
@@ -201,6 +206,7 @@ bool get_range_caret_rect(TextService* service,
         out->rect = rc;
         out->view_rect = view_rect;
         out->viewport_fallback = viewport_fallback != cxxime_tsf::CaretViewportFallback::None;
+        out->guessed = out->guessed || out->viewport_fallback;
         out->remember_visible = !out->viewport_fallback && has_view_rect && clipped == FALSE;
     }
 
@@ -230,6 +236,7 @@ bool resolve_caret_rect_from_range(TextService* service,
     if (service && result.remember_visible) {
         service->remember_viewport_caret(result.view_rect, result.rect);
     }
+    if (service) service->note_caret_guess(result.rect, result.guessed);
     if (out)
         *out = result.rect;
     if (viewport_fallback_out)

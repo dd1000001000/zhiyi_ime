@@ -39,9 +39,11 @@ add_library(cxxime-engine STATIC
     src/wubi_processor.cc
     src/wubi_input_policy.cc
     src/config.cc
+    src/config_skin.cc
     src/glossary.cc
     src/candidate_placement.cc
     src/custom_phrases.cc
+    src/plugin_rank.cc
     src/u_mode.cc
     src/uv_mode_processor.cc
     src/v_mode.cc

@@ -329,6 +329,7 @@ bool ConfigStore::build_effective_config(const std::string& user_config_json,
         }
         return false;
     }
+    skin_loader_.apply(candidate.get());  // never fails a save
     set_failure(failure, ConfigStoreFailure::kNone);
     *config = std::move(candidate);
     return true;

@@ -15,6 +15,8 @@ add_executable(cxxime-settings WIN32
     editor_my_words.cc
     editor_phrase_panel.cc
     editor_advanced_panel.cc
+    editor_plugins.cc
+    editor_skin.cc
     editor_punctuation.cc
     editor_gpu.cc
     data_move.cc
@@ -57,6 +59,7 @@ target_include_directories(cxxime-settings PRIVATE
 target_link_libraries(cxxime-settings PRIVATE
     cxxime-engine
     cxxime-ipc
+    cxxime-plugin-host
     cxxime-shared
     cxxime-ui
     cxxime-update

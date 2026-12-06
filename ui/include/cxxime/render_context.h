@@ -87,6 +87,8 @@ struct Config;
 Theme build_theme_from_config(const Config& cfg);
 
 struct LayoutConfig;
+struct SkinStyle;    // skin_painter.h
+class SkinPainter;
 enum class CandidateHoverTarget { None, Candidate, PreviousPage, NextPage };
 enum class PreeditRunKind { Converted, Active, Separator };
 
@@ -123,6 +125,15 @@ struct RenderContext {
     RECT prev_button_rect{};
     RECT next_button_rect{};
     int preedit_text_height = 0;
+    // A user skin: its extra colors (null without a skin or in high contrast), the painter of
+    // its images (null when they are not drawn), the DPI scale and the preedit icon's place.
+    const SkinStyle* skin = nullptr;
+    SkinPainter* painter = nullptr;
+    float scale = 1.0f;
+    RECT preedit_icon_rect{};
+    // A skin's corner_radius is the radius of the box's shape; without a skin the window region
+    // keeps taking it as the size of the corner ellipse.
+    bool true_corner = false;
 };
 
 } // namespace cxxime

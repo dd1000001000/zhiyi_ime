@@ -15,6 +15,7 @@
 #include <cmath>
 
 #include <cxxime/render_context.h>
+#include <cxxime/skin_painter.h>
 
 namespace cxxime {
 
@@ -27,6 +28,15 @@ constexpr Color kRecommendPurple{156, 104, 255, 255};
 // The highlight of a recommended candidate: a little deeper, for white text.
 constexpr Color kRecommendHighlightBlue{52, 112, 240, 255};
 constexpr Color kRecommendHighlightPurple{128, 82, 236, 255};
+
+// The start (blue) or end (purple) of the gradient; a skin's colors replace both shades.
+inline Color recommend_color(const SkinStyle* skin, bool end, bool highlighted) {
+    if (skin && (end ? skin->recommend_end : skin->recommend_start)) {
+        return end ? *skin->recommend_end : *skin->recommend_start;
+    }
+    if (highlighted) return end ? kRecommendHighlightPurple : kRecommendHighlightBlue;
+    return end ? kRecommendPurple : kRecommendBlue;
+}
 
 // The wash over a recommended candidate that is not highlighted (0..1 opacity).
 inline float recommend_wash_opacity(const Color& background) {

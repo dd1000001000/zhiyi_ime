@@ -152,7 +152,9 @@ void VoiceOverlay::stop() {
 void VoiceOverlay::update_config(const std::shared_ptr<const cxxime::Config>& config) {
     if (!config) return;
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->theme = cxxime::build_theme_from_config(*config);
+    // A skin styles the candidate window only.
+    impl_->theme = cxxime::build_theme_from_config(
+        config->unskinned_config ? *config->unskinned_config : *config);
     impl_->english = english_ui(config->ui_language);
 }
 

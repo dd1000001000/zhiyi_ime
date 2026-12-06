@@ -8,6 +8,9 @@
 
 namespace cxxime {
 
+// Between the caret and the candidate box.
+constexpr int kCandidateCaretGapPx = 4;
+
 enum class CandidatePlacementSide {
     Unset,
     Below,

@@ -10,6 +10,8 @@
 #include <cxxime/config.h>
 #include <cxxime/control_protocol.h>
 
+#include "skin_loader.h"
+
 enum class ConfigStoreFailure {
     kNone,
     kBaseConfig,
@@ -29,6 +31,11 @@ struct PreparedConfigUpdate {
 
 class ConfigStore {
 public:
+    // How the skin's images are checked (skin_loader.h); set before initialize.
+    void set_skin_image_check(SkinLoader::ImageCheck check) {
+        skin_loader_.set_image_check(std::move(check));
+    }
+
     bool initialize(const std::string& base_config_path, const std::string& user_config_path,
                     const std::string& themes_path, std::shared_ptr<const cxxime::Config>* config,
                     unsigned long* error_code = nullptr,
@@ -49,6 +56,9 @@ private:
     std::string user_config_path_;
     std::string themes_path_;
     std::string user_config_json_;
+    // Applies the configured skin to each effective configuration (display only: the user's
+    // settings are written from the user's JSON, never from an effective configuration).
+    mutable SkinLoader skin_loader_;
 };
 
 #endif // CXXIME_SERVER_CONFIG_STORE_H_

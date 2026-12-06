@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,7 @@
 namespace cxxime {
 
 struct Config;
+class SkinPainter;  // skin_painter.h
 enum class RenderBackend { GDI, D2D };
 enum class CandidatePageDirection { Previous, Next };
 
@@ -29,6 +32,7 @@ public:
     using LayoutChangedCallback = std::function<void()>;
     using PageCallback = std::function<void(CandidatePageDirection)>;
 
+    CandidateWindow();
     ~CandidateWindow();
 
     bool create(HWND owner, const Config& config);
@@ -68,6 +72,26 @@ public:
     UINT dpi() const;
     bool get_window_rect(RECT* rect) const;
     HWND native_handle() const { return hwnd_; }
+
+    // A skin (config.skin_package) is drawn by the painter of the registered factory
+    // (skin_painter.h); without one, as in the TSF modules, only its colors, geometry and font
+    // show. This sets a painter of the caller's own instead (before create).
+    void set_skin_painter(std::unique_ptr<SkinPainter> painter);
+    // False hides the skin's decorations: the caret rectangle cannot be trusted.
+    void set_caret_reliable(bool reliable) { caret_reliable_ = reliable; }
+    // Offscreen rendering (skin preview and tests), set before create: the window is never to be
+    // shown, with a fixed DPI and monitor width and, optionally, a forced high contrast state.
+    void set_offscreen(UINT dpi, int display_width, std::optional<bool> high_contrast = {});
+    // Paints the current content as the window would, into a memory DC of layout_size().
+    void paint_offscreen(HDC hdc, const RECT& rect) { paint(hdc, rect); }
+    // The box is a per-pixel-alpha layered window (else opaque, shaped by a window region).
+    bool uses_per_pixel_alpha() const { return layered_; }
+    // The radius of the box's visible rounded corners, in pixels.
+    int box_corner_radius() const;
+    // The Direct2D renderer is the one drawing (else GDI).
+    bool draws_with_d2d() const;
+    void set_hovered_candidate(int index);
+    RECT preedit_icon_rect_for_test() const { return render_ctx_.preedit_icon_rect; }
     HWND hwnd_for_test() const { return hwnd_; }
     RECT page_button_rect_for_test(CandidatePageDirection direction) const {
         return direction == CandidatePageDirection::Previous ? render_ctx_.prev_button_rect
@@ -104,8 +128,32 @@ private:
     bool calculate_target_position(const RECT& caret_rect, int width, int height, POINT& target);
     void update_window_region(int width, int height, int corner);
     int monitor_display_width() const;
+    void update_content(const CandidatePage& page);
+    UINT effective_dpi() const;
+    bool high_contrast_enabled() const;
+    void select_skin();
+    bool wants_layered() const;
+    // Destroys and creates the window again when it needs the other kind (layered or not).
+    bool refresh_window_mode();
+    bool skin_images_active() const;
+    bool skin_corners() const;
+    void present_layered(const POINT* position);
+    void request_redraw(const RECT* rect);
+    void apply_pending_move();
+    void sync_overlays();
 
     HWND hwnd_ = nullptr;
+    std::unique_ptr<SkinPainter> painter_;
+    bool has_skin_ = false;        // the painter has a skin for the layout in use
+    bool layered_ = false;         // the window has WS_EX_LAYERED
+    bool layered_failed_ = false;  // per-pixel alpha did not work: opaque until a new config
+    bool pending_move_ = false;    // layered: moved together with the next content
+    bool redraw_pending_ = false;  // layered: a redraw message is queued
+    bool caret_reliable_ = true;
+    bool offscreen_ = false;
+    UINT dpi_override_ = 0;
+    int display_width_override_ = 0;
+    std::optional<bool> high_contrast_override_;
     // update() redraws synchronously. When the window was already visible,
     // the immediately following show() only needs to restore z-order.
     bool skip_next_show_redraw_ = false;

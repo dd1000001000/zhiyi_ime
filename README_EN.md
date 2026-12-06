@@ -64,6 +64,8 @@
   switch to Zhiyi IME).
 - **Candidate window**: vertical (default) or horizontal, light and dark themes, three font sizes;
   Chinese and English interface.
+- **Skins**: change the candidate window's colors, spacing and background, or put small pictures beside it; a
+  command line tool checks and previews them ([skins](docs/skins.en.md)).
 - **Self-learning**: words you use move up; Backspace right after a commit undoes what it learned.
 - **Backup and transfer**: export all settings, the lexicon and the learning records to one file and
   import it on another computer or after reinstalling; nothing is imported from an incomplete or

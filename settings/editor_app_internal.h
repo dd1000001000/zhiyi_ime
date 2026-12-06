@@ -42,6 +42,9 @@ inline constexpr UINT kRebuildPhrasesMessage = WM_APP + 92;
 // inside its CBN_SELCHANGE destroys the box while it is still handling the click (a crash in
 // COMCTL32).
 inline constexpr UINT kRebuildUiMessage = WM_APP + 91;
+// A model plugin was picked in a drop-down list (wparam: the list's id); posted so that the consent
+// dialog does not open inside the list's notification.
+inline constexpr UINT kPluginChosenMessage = WM_APP + 93;
 // One number each: a phrase page rebuild taken for the whole window's lost the phrase being edited.
 static_assert(kRebuildWordListsMessage != kRebuildPhrasesMessage &&
                   kRebuildWordListsMessage != kRebuildUiMessage &&
@@ -137,6 +140,7 @@ HWND make_check(int id, const wchar_t* text, int x, int y, int width, HWND paren
 constexpr int kPrivacyDocLinkId = 5004;  // docs/privacy*.md on GitHub (ui string privacy.doc_url)
 constexpr int kReleaseLinkId = 5005;     // the latest release on GitHub (update::kReleasesPage)
 constexpr int kOfflinePackagesLinkId = 5007;  // the offline packages' page (update::kOfflinePackagesUrl, issue #52)
+constexpr int kPluginDocLinkId = 5008;  // docs/model-plugins*.md on GitHub (ui string plugins.doc_url)
 // The data location row on the General page (editor_data_folder.cc).
 constexpr int kDataChangeId = 5010;
 constexpr int kDataDefaultId = 5011;

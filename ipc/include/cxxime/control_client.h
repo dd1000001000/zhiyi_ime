@@ -38,6 +38,12 @@ bool replace_user_config(const std::string& config_json, ConfigGeneration* gener
                          unsigned long* error_code = nullptr, int timeout_ms = 1500,
                          const std::wstring& pipe_name = L"", int response_timeout_ms = 0);
 
+// The same with a merge patch (RFC 7386) over the user's settings, waiting for the server to have
+// applied it. "{}" changes nothing and applies the settings again (a skin is read again).
+bool patch_user_config(const std::string& merge_patch_json, ConfigGeneration* generation = nullptr,
+                       unsigned long* error_code = nullptr, int timeout_ms = 1500,
+                       const std::wstring& pipe_name = L"", int response_timeout_ms = 0);
+
 bool send_control_request(ControlMessageType request_type, const std::string& request_payload,
                           ControlMessageType response_type, ControlMessage* response,
                           unsigned long* error_code = nullptr, int timeout_ms = 1500,

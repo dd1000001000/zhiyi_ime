@@ -351,7 +351,14 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     if (starts_new_composition) {
         _report_input_target();  // the window title may have changed (another document)
     }
-    if (!_composing && !status_key && _config.laya.enable && can_start_text_input(wParam, modifiers)) {
+    // For the model, and for a model plugin, which also must know of a private input box.
+    const bool wants_context =
+        _config.laya.enable ||
+        (_config.plugins.enable && (!_config.plugins.rank.empty() || !_config.plugins.next.empty()));
+    const bool send_context =
+        !_composing && !status_key && wants_context && can_start_text_input(wParam, modifiers);
+    auto send_text_before_caret = [&]() {
+        if (!send_context) return;
         bool english_words = false;
         {
             std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
@@ -362,7 +369,8 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         if ((_chinese_mode || english_words) && !_voicePolling && _ensure_ipc_session()) {
             _send_text_before_caret(pic);
         }
-    }
+    };
+    send_text_before_caret();
 
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;
@@ -377,6 +385,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     if (ok && response.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
         ok = false;
         if (_recreate_ipc_session_preserving_status()) {
+            send_text_before_caret();  // the new session has not heard of the input box
             response = {};
             ok = process_key();
         }
@@ -390,6 +399,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         _ipcHealthy = false;
         if (_recreate_ipc_session_preserving_status()) {
             CXXIME_LOG(L"Reconnected, new sessionId=%u", _sessionId);
+            send_text_before_caret();
             ipc_start = std::chrono::steady_clock::now();
             response = {};
             ok = process_key();

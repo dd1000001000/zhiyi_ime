@@ -3,6 +3,7 @@
 #ifndef CXXIME_SERVER_APP_H_
 #define CXXIME_SERVER_APP_H_
 
+#include <memory>
 #include <string>
 
 #include <windows.h>
@@ -18,6 +19,7 @@
 #include "candidate_preference_save_worker.h"
 #include "diagnostic_log_maintenance_worker.h"
 #include "input_method_hotkey.h"
+#include "plugin_host.h"
 #include "session_manager.h"
 #include "system_lifecycle_monitor.h"
 #include "ui_presentation_controller.h"
@@ -35,6 +37,8 @@ private:
     void prepare_user_data_shutdown();
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
+    // User model plugins; before session_mgr_, whose workers may be waiting on it.
+    std::unique_ptr<cxxime::plugin::Host> plugin_host_;
     SessionManager session_mgr_;
     ConfigStore config_store_;
     ConfigWriteCoordinator config_writer_;

@@ -34,6 +34,8 @@ const wchar_t* about_link_url(UINT_PTR control_id) {
         return kGlossaryUrl;
     case kPrivacyDocLinkId:
         return tr("privacy.doc_url");  // the document in the UI language
+    case kPluginDocLinkId:
+        return tr("plugins.doc_url");
     case kReleaseLinkId:
         return update::kReleasesPage;
     case kOfflinePackagesLinkId:

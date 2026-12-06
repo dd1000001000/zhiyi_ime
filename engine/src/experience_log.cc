@@ -213,8 +213,8 @@ void ExperienceLog::record_pick(const CandidatePick& pick) {
         (std::clamp)(pick.index, 0, static_cast<int>(picks_by_position_.size()) - 1));
     ++picks_by_position_[position];
     if (pick.had_recommendation) {
-        ++picks_with_recommendation_;
-        if (pick.recommended) ++recommendation_picked_;
+        ++(pick.plugin ? plugin_picks_with_recommendation_ : picks_with_recommendation_);
+        if (pick.recommended) ++(pick.plugin ? plugin_recommendation_picked_ : recommendation_picked_);
     }
 }
 
@@ -238,6 +238,7 @@ void ExperienceLog::record_input(const InputRecord& input) {
     record["picked"] = input.picked;
     record["committed"] = input.committed;
     record["laya_context"] = input.laya_context;
+    if (input.plugin_ranked) record["plugin_ranked"] = true;
     record["duration_ms"] = input.duration_ms;
     // Invalid UTF-8 (a truncated title) is replaced rather than failing the record.
     write_input_line_locked(record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
@@ -256,6 +257,7 @@ void ExperienceLog::reset_window_locked() {
     latency_buckets_.fill(0);
     picks_by_position_.fill(0);
     picks_with_recommendation_ = recommendation_picked_ = 0;
+    plugin_picks_with_recommendation_ = plugin_recommendation_picked_ = 0;
     const LayaRerankStats laya = LayaRerank::instance().stats();
     laya_calls_at_window_start_ = laya.calls;
     laya_reordered_at_window_start_ = laya.reordered;
@@ -291,6 +293,10 @@ void ExperienceLog::write_window_locked() {
         stats["picks_by_position"] = picks_by_position_;
         stats["picks_with_recommendation"] = picks_with_recommendation_;
         stats["recommendation_picked"] = recommendation_picked_;
+        if (plugin_picks_with_recommendation_ > 0) {
+            stats["plugin_picks_with_recommendation"] = plugin_picks_with_recommendation_;
+            stats["plugin_recommendation_picked"] = plugin_recommendation_picked_;
+        }
         stats["laya_calls"] = laya.calls - laya_calls_at_window_start_;
         stats["laya_reordered"] = laya.reordered - laya_reordered_at_window_start_;
         stats["laya_last_ms"] = laya.last_ms;

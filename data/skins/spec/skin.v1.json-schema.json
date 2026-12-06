@@ -1,0 +1,950 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dd1000001000/zhiyi_ime/main/data/skins/spec/skin.v1.json-schema.json",
+  "title": "Zhiyi IME skin (skin.json, version 1)",
+  "description": "Styles the candidate window only. The folder name is the skin id (^[a-z0-9][a-z0-9._-]{0,63}$). skin.json is UTF-8, at most 64 KB; at most 16 images, 32 MB decoded. Unknown keys are ignored with a warning. Merge order: candidate, then variants.dark.candidate (dark theme), then candidate.layouts.<horizontal|vertical>; objects merge, other values replace, null removes. Colors and geometry not given come from 'base' and the user's settings.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "name"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "name_en": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 32
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 400
+    },
+    "license": {
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "base": {
+      "enum": [
+        "moon_light",
+        "moon_dark"
+      ],
+      "default": "moon_light"
+    },
+    "candidate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/candidate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "variants": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/variants"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^(transparent|#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8}))$",
+      "description": "#RGB, #RRGGBB, #RRGGBBAA or transparent."
+    },
+    "variants": {
+      "type": "object",
+      "properties": {
+        "dark": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/variant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Used when the user's theme is dark."
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "enum": [
+            "moon_light",
+            "moon_dark",
+            null
+          ]
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/candidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "properties": {
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/colors"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "geometry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/geometry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background_image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/background_image"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "highlight_image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/highlight_image"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preedit_icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/preedit_icon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shadow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/shadow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decorations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/decoration"
+          },
+          "description": "Pictures around the box. An array replaces the whole list. Those of one layout take at most 1000x1000 DIP together."
+        },
+        "layouts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/layouts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Overrides for one candidate layout."
+        }
+      }
+    },
+    "layouts": {
+      "type": "object",
+      "properties": {
+        "horizontal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/candidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vertical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/candidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "font": {
+      "type": "object",
+      "properties": {
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Installed font family; the font size stays the user's setting."
+        },
+        "fallback": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "description": "Tried in order when family is not installed."
+        }
+      }
+    },
+    "colors": {
+      "type": "object",
+      "properties": {
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Box background. Give an opaque color close to the picture when background_image is used. Alpha < FF turns the box into a per-pixel-alpha window (grayscale text)."
+        },
+        "border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Box border."
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Candidate text."
+        },
+        "label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Candidate numbers."
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Candidate comments and translations."
+        },
+        "preedit_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The typed text above the candidates."
+        },
+        "preedit_separator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Syllable marks in the preedit line (default: the comment color)."
+        },
+        "preedit_caret": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Caret in the preedit line."
+        },
+        "preedit_active_background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Background of the part being edited in the preedit line."
+        },
+        "preedit_active_border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Border of that part."
+        },
+        "highlight_background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Selected candidate background."
+        },
+        "highlight_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Selected candidate text."
+        },
+        "highlight_label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Selected candidate number (default: highlight_text)."
+        },
+        "highlight_comment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Selected candidate comment (default: highlight_text)."
+        },
+        "hover_background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Candidate under the mouse (default: between background and highlight_background)."
+        },
+        "divider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Line between the preedit line and the candidates."
+        },
+        "page_arrow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Page arrows."
+        },
+        "placeholder_text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Text shown when there are no candidates."
+        },
+        "recommend_start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Recommended candidate: gradient start."
+        },
+        "recommend_end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Recommended candidate: gradient end."
+        }
+      }
+    },
+    "geometry": {
+      "type": "object",
+      "properties": {
+        "corner_radius": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 32,
+          "description": "Box corner radius (DIP)."
+        },
+        "border_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Box border width (DIP)."
+        },
+        "preedit_gap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 40,
+          "description": "Between the preedit line and the candidates (DIP)."
+        },
+        "candidate_gap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Between candidates in a row (DIP)."
+        },
+        "row_gap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Between candidate rows (DIP)."
+        },
+        "label_gap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Between a candidate's number and its text (DIP)."
+        },
+        "highlight_corner_radius": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 16,
+          "description": "Selected candidate corner radius (DIP)."
+        },
+        "min_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2000,
+          "description": "Smallest box width (DIP)."
+        },
+        "max_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 4000,
+          "description": "Largest box width (DIP); 0: automatic."
+        },
+        "padding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/padding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "highlight_padding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/highlight_padding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "padding": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 300,
+          "description": "Box padding left and right (DIP)."
+        },
+        "y": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 300,
+          "description": "Box padding top and bottom (DIP)."
+        }
+      }
+    },
+    "highlight_padding": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 24,
+          "description": "Selected candidate padding left and right (DIP)."
+        },
+        "y": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 24,
+          "description": "Selected candidate padding top and bottom (DIP)."
+        }
+      }
+    },
+    "background_image": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image file inside the skin folder: PNG or RGB JPEG, <= 4 MB, <= 2048x2048, relative path with '/'.",
+          "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._@-]+(/[A-Za-z0-9._@-]+)*\\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg])$"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Source pixels per DIP (2 for artwork drawn at twice the size)."
+        },
+        "slice": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Nine-slice [top, right, bottom, left] in image pixels."
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "highlight_image": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image file inside the skin folder: PNG or RGB JPEG, <= 4 MB, <= 2048x2048, relative path with '/'.",
+          "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._@-]+(/[A-Za-z0-9._@-]+)*\\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg])$"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Source pixels per DIP (2 for artwork drawn at twice the size)."
+        },
+        "slice": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Nine-slice [top, right, bottom, left] in image pixels."
+        }
+      }
+    },
+    "preedit_icon": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image file inside the skin folder: PNG or RGB JPEG, <= 4 MB, <= 2048x2048, relative path with '/'.",
+          "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._@-]+(/[A-Za-z0-9._@-]+)*\\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg])$"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Source pixels per DIP (2 for artwork drawn at twice the size)."
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 64,
+          "description": "DIP; one of width and height keeps the ratio, both contain."
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 64,
+          "description": "DIP."
+        },
+        "gap": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Space between the icon and the preedit text (DIP)."
+        }
+      }
+    },
+    "shadow": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blur": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 32,
+          "description": "DIP."
+        },
+        "offset": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "minimum": -16,
+            "maximum": 16
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in DIP."
+        }
+      }
+    },
+    "decoration": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "src": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image file inside the skin folder: PNG or RGB JPEG, <= 4 MB, <= 2048x2048, relative path with '/'.",
+          "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._@-]+(/[A-Za-z0-9._@-]+)*\\.([Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg])$"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4,
+          "description": "Source pixels per DIP (2 for artwork drawn at twice the size)."
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4000,
+          "description": "DIP; one of width and height keeps the ratio, both contain."
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 4000,
+          "description": "DIP."
+        },
+        "anchor": {
+          "enum": [
+            "top-left",
+            "top",
+            "top-right",
+            "left",
+            "center",
+            "right",
+            "bottom-left",
+            "bottom",
+            "bottom-right",
+            null
+          ],
+          "description": "Point of the box (default top-right)."
+        },
+        "pivot": {
+          "enum": [
+            "top-left",
+            "top",
+            "top-right",
+            "left",
+            "center",
+            "right",
+            "bottom-left",
+            "bottom",
+            "bottom-right",
+            null
+          ],
+          "description": "Point of the picture put on the anchor (default: the outer opposite)."
+        },
+        "offset": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[x, y] in DIP."
+        },
+        "layer": {
+          "enum": [
+            "back",
+            "top",
+            null
+          ],
+          "description": "Behind or above the box (default top)."
+        },
+        "opacity": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "layouts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "horizontal",
+              "vertical"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "Candidate layouts it is shown with."
+        },
+        "placements": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "below_caret",
+              "above_caret"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "Shown when the window is below or above the typed line."
+        },
+        "caret_overlap": {
+          "enum": [
+            "hide",
+            "keep",
+            null
+          ],
+          "description": "When it would cover the line being typed (default hide)."
+        }
+      },
+      "required": [
+        "id",
+        "src"
+      ]
+    }
+  }
+}

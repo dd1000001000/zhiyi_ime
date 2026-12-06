@@ -231,7 +231,9 @@ void EditorApp::create_controls(HWND window) {
     make_panel_scrollable(hPanels_[kLearningPanel]);
     create_learning_panel(hPanels_[kLearningPanel]);
     update_panel_scroll(hPanels_[kLearningPanel]);
+    make_panel_scrollable(hPanels_[kAdvancedPanel]);
     create_advanced_panel(hPanels_[kAdvancedPanel]);
+    update_panel_scroll(hPanels_[kAdvancedPanel]);
     create_privacy_panel(hPanels_[kPrivacyPanel]);
     create_update_panel(hPanels_[kUpdatePanel]);
     create_about_panel(hPanels_[kAboutPanel], panel_width);
@@ -266,6 +268,8 @@ void EditorApp::destroy_controls() {
     hPackRemoves_.clear();
     hVoiceEnable_ = hVoiceKeyText_ = hVoiceStatus_ = hVoiceAction_ = hVoiceRemove_ = nullptr;
     hVoiceDevice_ = hVoiceLanguage_ = hVoiceItn_ = hVoiceKey_ = hVoiceDeviceHint_ = nullptr;
+    hPlugins_ = hPluginNext_ = hPluginRank_ = hPluginContext_ = hPluginStatus_ = nullptr;
+    hSkin_ = hSkinStatus_ = nullptr;
     hints_.clear();
     clear_cards();
     for (HWND& panel : hPanels_) {
@@ -324,6 +328,9 @@ void EditorApp::show_panel(int idx) {
     if (idx == kPhrasePanel) {
         load_phrases();  // each time: the file may have been edited by hand
     }
+    if (idx == kAdvancedPanel) {
+        show_plugin_status();  // as the server last wrote it
+    }
 }
 
 void EditorApp::release_fonts() {
@@ -362,6 +369,7 @@ void EditorApp::refresh_config() {
     KEEP_PAGE_EDIT(pinyin_style);
     KEEP_PAGE_EDIT(shuangpin_scheme);
     KEEP_PAGE_EDIT(theme);
+    KEEP_PAGE_EDIT(skin);
     KEEP_PAGE_EDIT(font_size);
     KEEP_PAGE_EDIT(layout);
     KEEP_PAGE_EDIT(chinese_gloss_target);
@@ -400,6 +408,10 @@ void EditorApp::refresh_config() {
     KEEP_PAGE_EDIT(advanced.u_mode);
     KEEP_PAGE_EDIT(advanced.v_mode);
     KEEP_PAGE_EDIT(punctuation);
+    KEEP_PAGE_EDIT(plugins.enable);
+    KEEP_PAGE_EDIT(plugins.next);
+    KEEP_PAGE_EDIT(plugins.rank);
+    KEEP_PAGE_EDIT(plugins.context_chars);
 #undef KEEP_PAGE_EDIT
     // The switch keys move together, so a merge never repeats a key.
     if (!(ui.ascii_switch_key == before.ascii_switch_key) ||
@@ -487,6 +499,7 @@ bool EditorApp::save_config() {
         return false;
     }
     loaded_config_ = config_;
+    show_skin_status();  // the server has loaded the saved skin
     return true;
 }
 
@@ -510,6 +523,10 @@ LRESULT CALLBACK EditorApp::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == kRebuildPhrasesMessage) {
         a->rebuild_phrase_panel();
+        return 0;
+    }
+    if (msg == kPluginChosenMessage) {
+        a->apply_plugin_choice(static_cast<int>(wp));
         return 0;
     }
     if (navigate_message != 0 && msg == navigate_message) {  // opened again from the IME

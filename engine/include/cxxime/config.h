@@ -3,6 +3,7 @@
 #ifndef CXXIME_CONFIG_H_
 #define CXXIME_CONFIG_H_
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -45,6 +46,8 @@ inline const char* input_style_name(int input_mode, PinyinStyle style) {
            : style == PinyinStyle::kShuangpin ? "shuangpin"
                                               : "full";
 }
+
+struct SkinPackage;  // cxxime/skin_package.h
 
 struct Config {
     bool load(const std::string& path);
@@ -162,6 +165,30 @@ struct Config {
 
     // theme
     std::string theme = "moon_light";  // "moon_light" (light) or "moon_dark" (dark)
+    // A user skin (docs/skins.md): the folder name under <user data>\skins or <install>\data\skins;
+    // empty = none. `theme` still chooses the light or dark look.
+    std::string skin;
+    // The loaded skin, set by the server from `skin` (never serialized; empty in the TSF
+    // modules, which get the skin's colors and geometry through the runtime config).
+    std::shared_ptr<const SkinPackage> skin_package;
+    // A skin was applied to this configuration. Carried by the runtime configuration only, so
+    // that the TSF modules shape the box's corners as the server does.
+    bool skin_applied = false;
+    // With a skin applied: this configuration without it, for what the skin does not style
+    // (the voice input overlay). Empty otherwise.
+    std::shared_ptr<const Config> unskinned_config;
+
+    // User model plugins (docs/model-plugins.md, experimental): programs under
+    // <user data>\plugins that the server runs. Each needs the user's consent, kept on this
+    // machine only (not here, so a backup never carries it).
+    struct PluginsConfig {
+        bool enable = false;
+        std::string next;  // plugin id for next words (联想); empty = the built-in model
+        std::string rank;  // plugin id for word choice; empty = the built-in model only
+        int context_chars = 32;  // most characters before the caret a plugin gets
+        int generation = 0;      // raised by "reload plugins": the server restarts them
+    };
+    PluginsConfig plugins;
     // Settings UI language: "auto" (follow Windows) or a data/ui.<code>.json code.
     std::string ui_language = "auto";
 

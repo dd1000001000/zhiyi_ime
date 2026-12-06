@@ -91,6 +91,9 @@ endif()
 # remain conditional inside this subdirectory.
 add_subdirectory(tools/topn_index)
 
+# zhiyi-skin, the skin authors' tool, installed with the input method.
+add_subdirectory(tools/zhiyi_skin)
+
 if(CXXIME_BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/test/CMakeLists.txt")
     add_subdirectory(test)
 endif()

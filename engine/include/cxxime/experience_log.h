@@ -42,6 +42,7 @@ struct InputRecord {
     std::string committed;     // empty when cancelled
     std::string laya_context;  // the preceding text given to the Laya model
     std::uint32_t duration_ms = 0;
+    bool plugin_ranked = false;  // a rank plugin chose a recommended candidate of this input
 };
 
 class ExperienceLog {
@@ -94,6 +95,9 @@ private:
     std::array<std::uint64_t, 10> picks_by_position_{};  // the 10th also counts later ones
     std::uint64_t picks_with_recommendation_ = 0;
     std::uint64_t recommendation_picked_ = 0;
+    // The same for pages whose recommendation was a rank plugin's: not the built-in model's.
+    std::uint64_t plugin_picks_with_recommendation_ = 0;
+    std::uint64_t plugin_recommendation_picked_ = 0;
     long long laya_calls_at_window_start_ = 0;
     long long laya_reordered_at_window_start_ = 0;
 };

@@ -28,6 +28,7 @@ add_library(cxxime-shared STATIC
     src/server_launcher.cc
     src/settings_launcher.cc
     src/settings_launcher_util.cc
+    src/skin_package.cc
     src/tsf_factory.cc
     src/ui_presentation_trace.cc
     src/user_backup.cc
@@ -43,7 +44,7 @@ target_include_directories(cxxime-shared PRIVATE
     ${CXXIME_GENERATED_INCLUDE_DIR}
 )
 
-target_link_libraries(cxxime-shared PUBLIC shell32 bcrypt advapi32 user32)
+target_link_libraries(cxxime-shared PUBLIC shell32 bcrypt advapi32 user32 gdi32)
 if(CXXIME_ENABLE_HOST_DIAGNOSTICS)
     target_compile_definitions(cxxime-shared PRIVATE CXXIME_ENABLE_HOST_DIAGNOSTICS=1)
     target_link_libraries(cxxime-shared PUBLIC dwmapi)

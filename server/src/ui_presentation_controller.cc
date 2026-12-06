@@ -448,6 +448,10 @@ private:
         } else {
             candidate_window_.set_preedit({});
         }
+        // A guessed caret (or, from older modules, no view window): no skin decorations next to
+        // it, which keep clear of the line typed on.
+        candidate_window_.set_caret_reliable(current.target_window != 0 &&
+                                             (current.caret_flags & cxxime::kUiCaretGuessed) == 0);
         candidate_window_.move_to_caret(applied.caret);
         candidate_window_.set_letter_labels(
             (current.preedit_presentation_flags &

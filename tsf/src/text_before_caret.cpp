@@ -62,6 +62,7 @@ bool is_chromium_document(ITfContext* context) {
            wcsncmp(name, L"Chrome_", 7) == 0;  // Chrome_RenderWidgetHostHWND, Chrome_WidgetWin_1
 }
 
+// max_chars 0: only the input scope is asked (the result stays kUnavailable unless private).
 class ReadSession : public ITfEditSession {
 public:
     ReadSession(ITfContext* context, size_t max_chars) : _context(context), _max(max_chars) {}
@@ -96,6 +97,7 @@ public:
             result = TextBeforeCaret::kPrivate;
             return S_OK;
         }
+        if (_max == 0) return S_OK;
         com_ptr<ITfRange> range;
         if (FAILED(caret->Clone(&range))) return E_FAIL;
         range->Collapse(ec, TF_ANCHOR_START);  // typing replaces a selection: read before it
@@ -134,11 +136,13 @@ bool context_is_imm_document(ITfContext* context) {
 }
 
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text) {
+                                       std::wstring* text, bool check_private_imm) {
     if (!context || client_id == TF_CLIENTID_NULL || max_chars == 0) return TextBeforeCaret::kUnavailable;
-    // Classic Win32 edit boxes: a read "succeeds" with no text.
-    if (context_is_imm_document(context)) return TextBeforeCaret::kUnavailable;
-    ReadSession* session = new (std::nothrow) ReadSession(context, max_chars);
+    // Classic Win32 edit boxes: a read "succeeds" with no text, so none is read. Only with a model
+    // plugin on are they asked whether the box is private (a plugin must get nothing from one).
+    const bool imm = context_is_imm_document(context);
+    if (imm && !check_private_imm) return TextBeforeCaret::kUnavailable;
+    ReadSession* session = new (std::nothrow) ReadSession(context, imm ? 0 : max_chars);
     if (!session) return TextBeforeCaret::kUnavailable;
     HRESULT session_hr = E_FAIL;
     const HRESULT hr = context->RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READ, &session_hr);

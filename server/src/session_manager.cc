@@ -4,6 +4,7 @@
 
 #include "continuation_worker.h"
 #include "next_words_worker.h"
+#include "plugin_ranking.h"
 #include <windows.h>
 #include "machine_translator.h"
 #include "word_list_service.h"
@@ -937,6 +938,19 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
     return id;
 }
 
+void SessionManager::set_plugin_host(cxxime::plugin::Host* host) {
+    plugin_host_ = host;
+    plugin_ranking_ = host ? std::make_unique<cxxime::plugin::Ranking>(*host) : nullptr;
+}
+
+void SessionManager::update_plugin_access(SessionEntry& entry) {
+    // Only a client that can fetch a page without a key (else it would show one thing and commit
+    // another), once it has said its input box is not private.
+    const bool allowed = plugin_ranking_ && entry.context_reported && !entry.private_input &&
+                         (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
+    entry.engine->set_plugin_ranker(allowed ? plugin_ranking_.get() : nullptr);
+}
+
 void SessionManager::destroy_session(uint32_t id) {
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
     std::shared_ptr<SessionEntry> entry;
@@ -952,6 +966,10 @@ void SessionManager::destroy_session(uint32_t id) {
         std::lock_guard<std::mutex> lock(entry->mutex);
         entry->engine->clear_composition();
         entry->closing = true;
+    }
+    {
+        std::lock_guard<std::mutex> lock(continuation_mutex_);
+        if (plugin_worker_) plugin_worker_->cancel(id);
     }
     std::lock_guard<std::mutex> lock(mutex_);
     sessions_.erase(id);
@@ -1815,7 +1833,8 @@ void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_compos
                  bool handled, const ProcessKeyResult& ret,
                  const std::optional<cxxime::CandidatePick>& pick) {
     cxxime::ExperienceLog& log = cxxime::ExperienceLog::instance();
-    if (!log.collecting_input()) {
+    if (!log.collecting_input() || s.private_input) {  // a private box is not collected
+        s.input = {};
         s.input_open = false;
         return;
     }
@@ -1841,6 +1860,9 @@ void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_compos
         s.input.candidates.clear();
         for (const auto& item : ret.presentation.items) {
             s.input.candidates.emplace_back(item.text, item.recommended);
+        }
+        for (const auto& entry : engine.context().translation().entries) {
+            if (entry.candidate.plugin_ranked) s.input.plugin_ranked = true;
         }
         // The context of this input, as the recommendation model gets it: the text before the
         // caret read from the input box (or the earlier commits where it cannot be read).
@@ -1885,10 +1907,24 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
     if (!entry) return false;
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (!entry->engine) return false;
+    // A private box stays private until the client reports another one.
+    if (flags & cxxime::kContextPrivate) {
+        entry->private_input = true;
+    } else if (flags & (cxxime::kContextTextRead | cxxime::kContextNewInputBox)) {
+        entry->private_input = false;
+    }
+    if (flags != 0) entry->context_reported = true;
+    entry->engine->set_private_input(entry->private_input);
     if (flags & cxxime::kContextTextRead) {
         entry->engine->set_text_before_caret(text);
     } else if (flags & cxxime::kContextNewInputBox) {
         entry->engine->clear_laya_context();
+    }
+    update_plugin_access(*entry);
+    if (entry->private_input) {  // what waits was for another box: not asked for any more
+        ++entry->next_generation;
+        std::lock_guard<std::mutex> worker_lock(continuation_mutex_);
+        if (plugin_worker_) plugin_worker_->cancel(id);
     }
     return true;
 }
@@ -2110,7 +2146,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     }
 
     schedule_continuation(id, s);
-    if (!next_lang.empty()) schedule_next_words(id, s, next_lang);
+    s.plugin_refreshes = 0;
+    schedule_plugin_rank(id, s);
+    if (!next_lang.empty()) schedule_next_words(id, s, next_lang, ret.commit_text);
     return ret;
 }
 
@@ -2272,6 +2310,8 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     // A mouse pick: part of the current input, without a key.
     track_input(s, nullptr, was_composing, pick.has_value(), ret, pick);
     schedule_continuation(id, s);
+    s.plugin_refreshes = 0;
+    schedule_plugin_rank(id, s);
     return ret;
 }
 
@@ -2289,8 +2329,22 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
         },
         [this](uint32_t id, const std::string& key) { continuation_done(id, key); });
     cxxime::LayaRerank::instance().set_continuation_in_background(true);
+    if (plugin_ranking_) {
+        plugin_worker_ = std::make_unique<cxxime::plugin::RankWorker>(
+            [ranking = plugin_ranking_.get()](const cxxime::PluginRankQuery& query) {
+                return ranking->ask(query);
+            },
+            [this](uint32_t id, const std::string& key) { continuation_done(id, key); });
+    }
     next_words_worker_ = std::make_unique<NextWordsWorker>(
-        [source = next_words_source_](const NextWordsWorker::Request& request) {
+        [source = next_words_source_, host = plugin_host_](const NextWordsWorker::Request& request) {
+            if (request.plugin && host) {
+                auto words = cxxime::plugin::next_words_from_plugin(
+                    *host, request.context, request.lang, request.count,
+                    request.runtime->config().laya.next_min_probability);
+                if (words) return std::move(*words);
+            }
+            if (!request.builtin) return std::vector<std::string>();
             if (source) return source(request.context, request.lang, request.count);
             return cxxime::LayaRerank::instance().next_words(request.runtime->config(), request.context,
                                                              request.lang, request.count);
@@ -2308,11 +2362,14 @@ void SessionManager::set_next_words_source(NextWordsSource source) {
 void SessionManager::stop_background_continuation() {
     std::unique_ptr<ContinuationWorker> worker;
     std::unique_ptr<NextWordsWorker> next_worker;
+    std::unique_ptr<cxxime::plugin::RankWorker> plugin_worker;
     {
         std::lock_guard<std::mutex> lock(continuation_mutex_);
         worker = std::move(continuation_worker_);
         next_worker = std::move(next_words_worker_);
+        plugin_worker = std::move(plugin_worker_);
     }
+    if (plugin_worker) plugin_worker->stop();
     if (next_worker) next_worker->stop();
     if (!worker) return;
     cxxime::LayaRerank::instance().set_continuation_in_background(false);
@@ -2334,6 +2391,24 @@ void SessionManager::schedule_continuation(uint32_t id, SessionEntry& entry) {
     continuation_worker_->submit(id, std::move(key), std::move(work), std::move(runtime), delay);
 }
 
+bool SessionManager::schedule_plugin_rank(uint32_t id, SessionEntry& entry) {
+    std::string key;
+    std::shared_ptr<const cxxime::PluginRankQuery> work = entry.engine->take_plugin_rank_work(&key);
+    std::chrono::milliseconds delay(0);
+    if (work) {
+        const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+        if (runtime) delay = std::chrono::milliseconds(runtime->config().laya.continuation_delay_ms);
+    }
+    std::lock_guard<std::mutex> lock(continuation_mutex_);
+    if (!plugin_worker_) return false;
+    if (!work) {  // typed on: a question not yet asked is not asked
+        plugin_worker_->cancel(id, entry.engine->continuation_key());
+        return false;
+    }
+    plugin_worker_->submit(id, std::move(key), std::move(work), delay);
+    return true;
+}
+
 void SessionManager::continuation_done(uint32_t id, const std::string& key) {
     auto entry = lookup_session(id);
     if (!entry) return;
@@ -2353,7 +2428,8 @@ void SessionManager::continuation_done(uint32_t id, const std::string& key) {
     notify();
 }
 
-void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang) {
+void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang,
+                                          const std::string& committed) {
     entry.next_words.clear();
     ++entry.next_generation;
     // Debug output only (no log file): why a commit brought no next words.
@@ -2364,18 +2440,26 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     std::shared_ptr<const cxxime::EngineRuntimeState> runtime = entry.resources.runtime;
     if (!runtime) return note("no runtime");
     const cxxime::Config& config = runtime->config();
-    if (!config.laya.enable || !config.laya.next_words) return note("off in the settings");
+    // A next-words plugin, whether or not the built-in model is there (laya.next_words is the
+    // switch for both).
+    const bool plugin = plugin_host_ && entry.context_reported && !entry.private_input &&
+                        (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0 &&
+                        plugin_host_->selected(cxxime::plugin::Capability::kNext);
+    if (!config.laya.next_words || (!config.laya.enable && !plugin)) return note("off in the settings");
     bool has_source = false;
     {
         std::lock_guard<std::mutex> lock(continuation_mutex_);
         has_source = static_cast<bool>(next_words_source_);
     }
-    if (!has_source && !cxxime::LayaRerank::instance().has_next_words()) return note("the model has no decoder");
+    if (!plugin && !has_source && !cxxime::LayaRerank::instance().has_next_words()) {
+        return note("the model has no decoder");
+    }
     entry.next_lang = lang;
     NextWordsWorker::Request request;
     request.generation = entry.next_generation;
     // Line breaks as the model learned them: Notepad and others give "\r" or "\r\n".
-    const std::string context = entry.engine->laya_context(kNextWordsContextChars);
+    const std::string context =
+        entry.private_input ? committed : entry.engine->laya_context(kNextWordsContextChars);
     for (std::size_t i = 0; i < context.size(); ++i) {
         if (context[i] != '\r') {
             request.context += context[i];
@@ -2384,6 +2468,8 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
         }
     }
     request.lang = lang;
+    request.plugin = plugin;
+    request.builtin = config.laya.enable;
     request.count = static_cast<size_t>((std::max)(1, (std::min)(config.page_size, 10)));
     request.runtime = std::move(runtime);
     std::lock_guard<std::mutex> lock(continuation_mutex_);
@@ -2456,7 +2542,7 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     ret.key_handled = true;
     s.engine->note_committed_text(text);
     ++s.candidate_revision;
-    schedule_next_words(id, s, s.next_lang);  // the next page follows, after the word or its translation
+    schedule_next_words(id, s, s.next_lang, text);  // the next page follows, after the word or its translation
     fill_next_words_presentation(s, ret);
     return ret;
 }
@@ -2486,7 +2572,12 @@ ProcessKeyResult SessionManager::refresh_candidates(uint32_t id) {
         const std::string key = std::move(s.continuation_ready);
         s.continuation_ready.clear();
         const CandidateStateToken candidate_state_before = candidate_state_token(*s.engine);
-        if (s.engine->refresh_continuation(key)) advance_candidate_revision(s, candidate_state_before);
+        if (s.engine->refresh_continuation(key)) {
+            advance_candidate_revision(s, candidate_state_before);
+            // The page composed again may hold candidates the plugin has not seen (the model's
+            // sentences): asked once more, a few times at most.
+            if (s.plugin_refreshes < 3 && schedule_plugin_rank(id, s)) ++s.plugin_refreshes;
+        }
     }
     ret.status = cxxime::IPCStatus::OK;
     ret.result = cxxime::ProcessResult::ACCEPTED;

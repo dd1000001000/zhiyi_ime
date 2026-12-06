@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include <cxxime/config.h>
+#include <cxxime/skin_painter.h>
 
 #include "sparkle.h"
 
@@ -31,11 +32,30 @@ static Color separator_color(const Theme* theme) {
     };
 }
 
+// GDI has no alpha: a skin color with alpha, mixed with what is under it.
+static Color over(const Color& color, const Color& under) {
+    const auto channel = [&](uint8_t top, uint8_t bottom) {
+        return (uint8_t)((top * color.a + bottom * (255 - color.a) + 127) / 255);
+    };
+    return {channel(color.r, under.r), channel(color.g, under.g), channel(color.b, under.b), 255};
+}
+
+// The skin's color if it has one, mixed with the background; else `fallback`.
+static COLORREF skin_color(const RenderContext& ctx, std::optional<Color> SkinStyle::*member,
+                           COLORREF fallback) {
+    return ctx.skin && ctx.theme && ctx.skin->*member
+               ? clr(over(*(ctx.skin->*member), ctx.theme->background))
+               : fallback;
+}
+
 static void draw_preedit_separator(HDC dc, const RECT& clip, const RenderContext& ctx,
                                    int margin) {
     auto* cfg = ctx.layout_cfg;
     int sep_y = ctx.preedit_rect.bottom + (cfg ? cfg->spacing / 3 : 5);
-    const Color color = ctx.high_contrast ? ctx.theme->border : separator_color(ctx.theme);
+    const Color color = ctx.high_contrast ? ctx.theme->border
+                        : ctx.skin && ctx.skin->divider
+                            ? over(*ctx.skin->divider, ctx.theme->background)
+                            : separator_color(ctx.theme);
     HPEN sep = CreatePen(PS_SOLID, 1, clr(color));
     HPEN old_p = (HPEN)SelectObject(dc, sep);
     MoveToEx(dc, margin + 2, sep_y, nullptr);
@@ -53,8 +73,10 @@ static void draw_border(HDC dc, const RECT& clip, const RenderContext& ctx) {
     HPEN border_pen = CreatePen(PS_SOLID, bw, clr(ctx.theme->border));
     HPEN old_pen = (HPEN)SelectObject(dc, border_pen);
     HBRUSH old_brush = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
-    RoundRect(dc, inset, inset, clip.right - inset, clip.bottom - inset,
-              cfg->round_corner_ex, cfg->round_corner_ex);
+    // RoundRect takes the size of the corner ellipse, as the window region does.
+    const int ellipse = ctx.true_corner ? (std::max)(0, cfg->round_corner_ex * 2 - bw)
+                                        : cfg->round_corner_ex;
+    RoundRect(dc, inset, inset, clip.right - inset, clip.bottom - inset, ellipse, ellipse);
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);
     DeleteObject(border_pen);
@@ -97,7 +119,8 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
         } else if (!ctx.high_contrast && run.kind == PreeditRunKind::Converted) {
             color = clr(ctx.theme->text);
         } else if (!ctx.high_contrast && run.kind == PreeditRunKind::Separator) {
-            color = clr(ctx.theme->preedit_separator);
+            color = skin_color(ctx, &SkinStyle::preedit_separator,
+                               clr(ctx.theme->preedit_separator));
         }
         SetTextColor(dc, color);
         const std::wstring text = to_wstr(run.text);
@@ -197,7 +220,8 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
                          preedit_cursor_color_);
         } else {
             SetBkMode(target_dc, TRANSPARENT);
-            SetTextColor(target_dc, preedit_color_);
+            SetTextColor(target_dc,
+                         skin_color(ctx, &SkinStyle::placeholder_text, preedit_color_));
             DrawTextW(target_dc, L"知意输入法", -1, const_cast<RECT*>(&clip), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left)
@@ -234,17 +258,19 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
                                  ctx.theme;
         if (hl && recommended) {
             // The gradient highlight of a recommended candidate.
+            const Color start = over(recommend_color(ctx.skin, false, true), ctx.theme->background);
+            const Color end = over(recommend_color(ctx.skin, true, true), ctx.theme->background);
             TRIVERTEX v[2] = {};
             v[0].x = cr.highlight_rect.left;
             v[0].y = cr.highlight_rect.top;
-            v[0].Red = kRecommendHighlightBlue.r << 8;
-            v[0].Green = kRecommendHighlightBlue.g << 8;
-            v[0].Blue = kRecommendHighlightBlue.b << 8;
+            v[0].Red = start.r << 8;
+            v[0].Green = start.g << 8;
+            v[0].Blue = start.b << 8;
             v[1].x = cr.highlight_rect.right;
             v[1].y = cr.highlight_rect.bottom;
-            v[1].Red = kRecommendHighlightPurple.r << 8;
-            v[1].Green = kRecommendHighlightPurple.g << 8;
-            v[1].Blue = kRecommendHighlightPurple.b << 8;
+            v[1].Red = end.r << 8;
+            v[1].Green = end.g << 8;
+            v[1].Blue = end.b << 8;
             GRADIENT_RECT gr = {0, 1};
             HRGN round = CreateRoundRectRgn(cr.highlight_rect.left, cr.highlight_rect.top,
                                             cr.highlight_rect.right + 1,
@@ -256,16 +282,25 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
             DeleteObject(round);
         } else if (hl || hv) {
             HBRUSH use = hl ? hl_brush_ : hover_brush_;
+            HBRUSH skin_hover = nullptr;
+            if (!hl && ctx.skin && ctx.skin->hover_background && ctx.theme) {
+                skin_hover = CreateSolidBrush(
+                    clr(over(*ctx.skin->hover_background, ctx.theme->background)));
+                if (skin_hover) use = skin_hover;
+            }
             HBRUSH ob = (HBRUSH)SelectObject(target_dc, use);
             HPEN op = (HPEN)SelectObject(target_dc, GetStockObject(NULL_PEN));
             RoundRect(target_dc, cr.highlight_rect.left, cr.highlight_rect.top,
                 cr.highlight_rect.right, cr.highlight_rect.bottom, corner, corner);
             SelectObject(target_dc, op);
             SelectObject(target_dc, ob);
+            if (skin_hover) DeleteObject(skin_hover);
         }
 
         // Label "N. "
-        SetTextColor(target_dc, hl ? hl_text_color_ : label_color_);
+        SetTextColor(target_dc,
+                     hl ? skin_color(ctx, &SkinStyle::highlight_label, hl_text_color_)
+                        : label_color_);
         const std::wstring label = cr.label.empty() ? candidate_label(i) : cr.label;
         DrawTextW(target_dc, label.c_str(), -1, const_cast<RECT*>(&cr.label_rect),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -278,7 +313,9 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
             // GDI fallback: a solid star (white on the gradient highlight, purple elsewhere).
             const SparkleStar star = sparkle_star(cr.mark_rect, ctx.sparkle_t);
             if (star.r >= 0.5f) {
-                const Color c = hl ? Color{255, 255, 255, 255} : kRecommendPurple;
+                const Color c = hl ? Color{255, 255, 255, 255}
+                                   : over(recommend_color(ctx.skin, true, false),
+                                          ctx.theme->background);
                 HBRUSH brush = CreateSolidBrush(RGB(c.r, c.g, c.b));
                 HBRUSH ob = (HBRUSH)SelectObject(target_dc, brush);
                 HPEN op = (HPEN)SelectObject(target_dc, GetStockObject(NULL_PEN));
@@ -289,15 +326,16 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
                 DeleteObject(brush);
             }
         }
+        const COLORREF hl_comment = skin_color(ctx, &SkinStyle::highlight_comment, hl_text_color_);
         if (!cr.comment.empty()) {
-            SetTextColor(target_dc, hl ? hl_text_color_ : (hv ? text_color_ : comment_color_));
+            SetTextColor(target_dc, hl ? hl_comment : (hv ? text_color_ : comment_color_));
             DrawTextW(target_dc, to_wstr(cr.comment).c_str(), -1,
                     const_cast<RECT*>(&cr.comment_rect),
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
         if (!cr.gloss.empty() && gloss_font_) {
             HFONT row_font = (HFONT)SelectObject(target_dc, gloss_font_);
-            SetTextColor(target_dc, hl ? hl_text_color_ : comment_color_);
+            SetTextColor(target_dc, hl ? hl_comment : comment_color_);
             DrawTextW(target_dc, to_wstr(cr.gloss).c_str(), -1,
                       const_cast<RECT*>(&cr.gloss_rect),
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);

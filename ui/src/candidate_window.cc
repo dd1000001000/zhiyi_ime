@@ -12,6 +12,7 @@
 
 #include <cxxime/config.h>
 #include <cxxime/renderer.h>
+#include <cxxime/skin_painter.h>
 #include <cxxime/window_position.h>
 
 #include "dpi_awareness.h"
@@ -34,7 +35,11 @@ constexpr int kPreeditCursorIdleAccentPercent = 65;
 constexpr UINT_PTR kPreeditCursorEmphasisTimerId = 1;
 constexpr UINT_PTR kSparkleTimerId = 2;
 constexpr UINT kPreeditCursorEmphasisDurationMs = 160;
-constexpr int kCandidateCaretGapPx = 4;
+// Layered windows only: they are not painted through WM_PAINT.
+constexpr UINT kRedrawMessage = WM_APP + 1;
+constexpr UINT kApplyMoveMessage = WM_APP + 2;
+// A taller caret rectangle is a whole view or window, not a caret (DIP).
+constexpr int kMaximumCaretHeightDips = 256;
 
 bool system_high_contrast_enabled() {
     HIGHCONTRASTW high_contrast = {sizeof(high_contrast)};
@@ -208,13 +213,90 @@ void insert_preedit_cursor_slot(RenderContext& context, HDC hdc, HFONT font, std
 
 } // namespace
 
+CandidateWindow::CandidateWindow() = default;
+
 CandidateWindow::~CandidateWindow() {
     destroy();
+}
+
+void CandidateWindow::set_skin_painter(std::unique_ptr<SkinPainter> painter) {
+    if (hwnd_) return;
+    painter_ = std::move(painter);
+    has_skin_ = false;
+}
+
+void CandidateWindow::set_offscreen(UINT dpi, int display_width,
+                                    std::optional<bool> high_contrast) {
+    offscreen_ = true;
+    dpi_override_ = dpi;
+    display_width_override_ = display_width;
+    high_contrast_override_ = high_contrast;
+}
+
+UINT CandidateWindow::effective_dpi() const {
+    if (dpi_override_) return dpi_override_;
+    return hwnd_ ? GetDpiForWindow(hwnd_) : USER_DEFAULT_SCREEN_DPI;
+}
+
+bool CandidateWindow::high_contrast_enabled() const {
+    return high_contrast_override_ ? *high_contrast_override_ : system_high_contrast_enabled();
+}
+
+void CandidateWindow::select_skin() {
+    if (!config_) return;
+    if (config_->skin_package && !painter_) painter_ = create_skin_painter();
+    has_skin_ = painter_ && painter_->select(*config_, layout_orientation_);
+}
+
+bool CandidateWindow::wants_layered() const {
+    return has_skin_ && config_ && painter_->style().layered && config_->render_backend != "gdi" &&
+           !layered_failed_ && !high_contrast_enabled();
+}
+
+bool CandidateWindow::skin_images_active() const {
+    return has_skin_ && !render_ctx_.high_contrast && backend_ == RenderBackend::D2D &&
+           d2d_renderer_ != nullptr;
+}
+
+bool CandidateWindow::draws_with_d2d() const {
+    return backend_ == RenderBackend::D2D && d2d_renderer_ != nullptr;
+}
+
+// Also where there is no painter (the TSF modules): the geometry comes with the configuration.
+bool CandidateWindow::skin_corners() const {
+    return config_ && config_->skin_applied;
+}
+
+int CandidateWindow::box_corner_radius() const {
+    const int corner = (std::max)(0, window_corner_);
+    // The window region takes the corner ellipse's size, half of it is the radius.
+    return layered_ ? corner : corner / 2;
+}
+
+bool CandidateWindow::refresh_window_mode() {
+    if (!hwnd_ || !config_ || wants_layered() == layered_) return false;
+    const HWND owner = GetWindow(hwnd_, GW_OWNER);
+    const Config* config = config_;
+    const bool had_caret = has_last_caret_rect_;
+    const RECT caret = last_caret_rect_;
+    const CandidatePlacementSide side = placement_side_;
+    const HMONITOR monitor = placement_monitor_;
+    destroy();
+    sparkle_text_.clear();  // its timer went with the window
+    sparkle_animating_ = false;
+    render_ctx_.sparkle_t = -1.0f;
+    if (!create(owner, *config) && !(owner && create(nullptr, *config))) return false;
+    has_last_caret_rect_ = had_caret;
+    last_caret_rect_ = caret;
+    placement_side_ = side;
+    placement_monitor_ = monitor;
+    return true;
 }
 
 bool CandidateWindow::create(HWND owner, const Config& config) {
     if (hwnd_ && IsWindow(hwnd_)) {
         config_ = &config;
+        select_skin();
         return true;
     }
     if (hwnd_) {
@@ -222,6 +304,8 @@ bool CandidateWindow::create(HWND owner, const Config& config) {
     }
 
     config_ = &config;
+    select_skin();
+    layered_ = wants_layered();
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = WndProc;
@@ -230,16 +314,17 @@ bool CandidateWindow::create(HWND owner, const Config& config) {
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassExW(&wc);
     ScopedDpiAwarenessContext dpi_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                                (layered_ ? WS_EX_LAYERED : 0),
                             L"ZhiyiIMECandidateWindow", L"", WS_POPUP, 0, 0, 300, 30,
                             owner, nullptr, GetModuleHandle(nullptr), this);
     if (hwnd_) {
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         theme_ = build_theme_from_config(config);
-        render_ctx_.high_contrast = system_high_contrast_enabled();
+        render_ctx_.high_contrast = high_contrast_enabled();
         render_theme_ = theme_for_rendering(theme_, render_ctx_.high_contrast);
         if (config.render_backend != "gdi") set_render_backend(RenderBackend::D2D);
-        dpi_scale_ = dpi_to_scale(GetDpiForWindow(hwnd_));
+        dpi_scale_ = dpi_to_scale(effective_dpi());
         if (dpi_scale_ <= 0.0f) {
             dpi_scale_ = 1.0f;
         }
@@ -307,23 +392,40 @@ bool CandidateWindow::ensure_created_with_ownerless_fallback(HWND preferred_owne
 void CandidateWindow::init_gdi_renderer() {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     gdi_renderer_ = new GdiRenderer();
-    gdi_renderer_->initialize(hwnd_, render_theme_, GetDpiForWindow(hwnd_));
+    gdi_renderer_->initialize(hwnd_, render_theme_, effective_dpi());
 }
 void CandidateWindow::init_d2d_renderer() {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     d2d_renderer_ = new D2DRenderer();
-    if (!d2d_renderer_->initialize(render_theme_, GetDpiForWindow(hwnd_))) {
+    if (!d2d_renderer_->initialize(render_theme_, effective_dpi(), layered_)) {
         delete d2d_renderer_;
         d2d_renderer_ = nullptr;
         backend_ = RenderBackend::GDI;
+        if (layered_) layered_failed_ = true;
     }
 }
 
 void CandidateWindow::paint(HDC hdc, const RECT& rect) {
+    render_ctx_.skin =
+        has_skin_ && !render_ctx_.high_contrast ? &painter_->style() : nullptr;
+    render_ctx_.painter = skin_images_active() ? painter_.get() : nullptr;
+    render_ctx_.scale = dpi_scale_;
+    render_ctx_.true_corner = skin_corners();
+    // The skin's crash guard around drawing its images on screen.
+    struct BoxGuard {
+        SkinPainter* painter;
+        bool drawn = false;
+        ~BoxGuard() {
+            if (painter) painter->end_box(drawn);
+        }
+    } guard{offscreen_ ? nullptr : render_ctx_.painter};
+    if (guard.painter) guard.painter->begin_box(dpi_scale_);
     if (backend_ == RenderBackend::D2D && d2d_renderer_) {
         HRESULT hr = d2d_renderer_->render(hdc, rect, render_ctx_);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr)) {
+            guard.drawn = true;
             return;
+        }
         // A lost device (driver reset, adapter change) needs a new target. Any other failure
         // leaves this window on GDI until the configuration selects D2D again, so a broken
         // renderer never shows as an empty window.
@@ -334,24 +436,92 @@ void CandidateWindow::paint(HDC hdc, const RECT& rect) {
             init_d2d_renderer();
             if (d2d_renderer_) {
                 hr = d2d_renderer_->render(hdc, rect, render_ctx_);
-                if (SUCCEEDED(hr))
+                if (SUCCEEDED(hr)) {
+                    guard.drawn = true;
                     return;
+                }
                 d2d_renderer_->finalize();
                 delete d2d_renderer_;
                 d2d_renderer_ = nullptr;
             }
         }
         backend_ = RenderBackend::GDI;
+        if (layered_) layered_failed_ = true;
     }
+    render_ctx_.painter = nullptr;
     if (gdi_renderer_)
         gdi_renderer_->render(hdc, rect, render_ctx_);
+}
+
+void CandidateWindow::present_layered(const POINT* position) {
+    if (!layered_ || offscreen_ || !hwnd_ || !painter_ || !render_ctx_.theme) return;
+    if (window_width_ <= 0 || window_height_ <= 0) return;
+    ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
+    const SIZE size = {window_width_, window_height_};
+    HDC dc = painter_->begin_frame(size);
+    if (!dc) {
+        layered_failed_ = true;
+        return;
+    }
+    const RECT rect = {0, 0, size.cx, size.cy};
+    paint(dc, rect);
+    GdiFlush();
+    if (!draws_with_d2d()) painter_->make_frame_opaque(box_corner_radius());
+    if (!painter_->present_frame(hwnd_, position)) layered_failed_ = true;
+}
+
+void CandidateWindow::request_redraw(const RECT* rect) {
+    if (!hwnd_) return;
+    if (!layered_) {
+        InvalidateRect(hwnd_, rect, FALSE);
+    } else if (!redraw_pending_ && !offscreen_) {
+        redraw_pending_ = PostMessageW(hwnd_, kRedrawMessage, 0, 0) != FALSE;
+    }
+}
+
+void CandidateWindow::apply_pending_move() {
+    if (!pending_move_ || !hwnd_ || !has_last_caret_rect_) return;
+    pending_move_ = false;
+    ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
+    RECT window_rect = {};
+    GetWindowRect(hwnd_, &window_rect);
+    POINT target = {};
+    if (calculate_target_position(last_caret_rect_, window_rect.right - window_rect.left,
+                                  window_rect.bottom - window_rect.top, target)) {
+        move_window_now(target.x, target.y);
+    }
+    sync_overlays();
+}
+
+void CandidateWindow::sync_overlays() {
+    if (!painter_) return;
+    if (offscreen_ || !hwnd_ || !skin_images_active() || window_width_ <= 0 ||
+        !IsWindowVisible(hwnd_) || IsIconic(hwnd_)) {
+        painter_->hide_overlays();
+        return;
+    }
+    ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
+    SkinOverlayState state;
+    state.box = hwnd_;
+    if (!GetWindowRect(hwnd_, &state.box_rect)) {
+        painter_->hide_overlays();
+        return;
+    }
+    state.scale = dpi_scale_;
+    state.corner_radius = box_corner_radius();
+    state.above_caret = placement_side_ == CandidatePlacementSide::Above;
+    const int caret_height = last_caret_rect_.bottom - last_caret_rect_.top;
+    state.has_caret = has_last_caret_rect_ && caret_reliable_ && caret_height > 0 &&
+                      caret_height <= static_cast<int>(kMaximumCaretHeightDips * dpi_scale_);
+    state.caret = last_caret_rect_;
+    painter_->update_overlays(state);
 }
 
 bool CandidateWindow::refresh_dpi_scale() {
     if (!hwnd_)
         return false;
 
-    float next_scale = dpi_to_scale(GetDpiForWindow(hwnd_));
+    float next_scale = dpi_to_scale(effective_dpi());
     if (next_scale <= 0.0f)
         next_scale = 1.0f;
     if (std::fabs(next_scale - dpi_scale_) < 0.01f)
@@ -362,7 +532,7 @@ bool CandidateWindow::refresh_dpi_scale() {
 }
 
 bool CandidateWindow::refresh_preedit_cursor_width() {
-    const UINT window_dpi = hwnd_ ? GetDpiForWindow(hwnd_) : USER_DEFAULT_SCREEN_DPI;
+    const UINT window_dpi = effective_dpi();
     const int minimum_width =
         (std::max)(1, MulDiv(kPreeditCursorMinimumWidthDips, static_cast<int>(window_dpi),
                              USER_DEFAULT_SCREEN_DPI));
@@ -400,7 +570,7 @@ void CandidateWindow::recreate_renderers_for_dpi() {
     refresh_preedit_cursor_width();
     if (gdi_renderer_) {
         gdi_renderer_->finalize();
-        gdi_renderer_->initialize(hwnd_, render_theme_, GetDpiForWindow(hwnd_));
+        gdi_renderer_->initialize(hwnd_, render_theme_, effective_dpi());
     }
     if (d2d_renderer_) {
         d2d_renderer_->finalize();
@@ -413,7 +583,10 @@ void CandidateWindow::recreate_renderers_for_dpi() {
 
 void CandidateWindow::destroy() {
     skip_next_show_redraw_ = false;
+    pending_move_ = false;
+    redraw_pending_ = false;
     clear_preedit_cursor_emphasis();
+    if (painter_) painter_->destroy_overlays();
     if (gdi_renderer_) { gdi_renderer_->finalize(); delete gdi_renderer_; gdi_renderer_ = nullptr; }
     if (d2d_renderer_) { d2d_renderer_->finalize(); delete d2d_renderer_; d2d_renderer_ = nullptr; }
     if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
@@ -449,20 +622,27 @@ void CandidateWindow::show() {
                                       target)) {
             move_window_now(target.x, target.y);
         }
+        pending_move_ = false;
     }
+    apply_pending_move();
 
+    // A layered window is shown with its content already there.
+    if (layered_ && !skip_redraw) present_layered(nullptr);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     visible_candidate_count_ = static_cast<int>(candidate_rects_.size());
-    const bool redraw = !skip_redraw;
+    const bool redraw = !skip_redraw && !layered_;
     skip_next_show_redraw_ = false;
     if (redraw) {
         RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
     }
+    sync_overlays();
 }
 void CandidateWindow::hide() {
     skip_next_show_redraw_ = false;
+    pending_move_ = false;
     clear_preedit_cursor_emphasis();
+    if (painter_) painter_->hide_overlays();
     if (hwnd_ && IsWindowVisible(hwnd_))
         ShowWindow(hwnd_, SW_HIDE);
     set_owner(nullptr);
@@ -546,7 +726,7 @@ SIZE CandidateWindow::layout_size() const {
 }
 UINT CandidateWindow::dpi() const {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
-    return hwnd_ ? GetDpiForWindow(hwnd_) : 0;
+    return hwnd_ ? effective_dpi() : 0;
 }
 bool CandidateWindow::get_window_rect(RECT* rect) const {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
@@ -554,6 +734,9 @@ bool CandidateWindow::get_window_rect(RECT* rect) const {
 }
 void CandidateWindow::set_config(const Config& config) {
     config_ = &config;
+    layered_failed_ = false;
+    select_skin();
+    if (painter_ && !has_skin_) painter_->hide_overlays();
     refresh_preedit_cursor_width();
     set_theme(build_theme_from_config(config));
     RenderBackend next_backend = config.render_backend != "gdi" ? RenderBackend::D2D : RenderBackend::GDI;
@@ -568,16 +751,18 @@ void CandidateWindow::set_theme(const Theme& t) {
     skip_next_show_redraw_ = false;
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     theme_ = t;
-    render_ctx_.high_contrast = system_high_contrast_enabled();
+    render_ctx_.high_contrast = high_contrast_enabled();
     render_theme_ = theme_for_rendering(theme_, render_ctx_.high_contrast);
     render_ctx_.preedit_cursor_idle = blend_color(
         render_theme_.preedit_text, render_theme_.preedit_cursor,
         kPreeditCursorIdleAccentPercent);
     if (gdi_renderer_) {
         gdi_renderer_->finalize();
-        gdi_renderer_->initialize(hwnd_, render_theme_, GetDpiForWindow(hwnd_));
+        gdi_renderer_->initialize(hwnd_, render_theme_, effective_dpi());
     }
-    if (hwnd_)
+    if (hwnd_ && layered_)
+        request_redraw(nullptr);
+    else if (hwnd_)
         RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
 }
 void CandidateWindow::set_render_backend(RenderBackend b) {
@@ -631,6 +816,13 @@ void CandidateWindow::set_preedit(const std::string& preedit, size_t cursor,
 void CandidateWindow::set_layout(const std::string& l) {
     skip_next_show_redraw_ = false;
     layout_orientation_ = l;
+    select_skin();
+}
+void CandidateWindow::set_hovered_candidate(int index) {
+    render_ctx_.hovered_target =
+        index < 0 ? CandidateHoverTarget::None : CandidateHoverTarget::Candidate;
+    render_ctx_.hovered_candidate_index = index;
+    request_redraw(nullptr);
 }
 void CandidateWindow::set_candidate_selection_callback(CandidateSelectionCallback cb) {
     candidate_selection_cb_ = std::move(cb);
@@ -667,6 +859,7 @@ bool CandidateWindow::calculate_target_position(const RECT& caret_rect, int widt
 }
 
 int CandidateWindow::monitor_display_width() const {
+    if (display_width_override_ > 0) return display_width_override_;
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     HMONITOR monitor = nullptr;
     if (has_last_caret_rect_) {
@@ -704,11 +897,26 @@ void CandidateWindow::update_window_region(int width, int height, int corner) {
 void CandidateWindow::move_to_caret(const RECT& caretRect) {
     if (!hwnd_) return;
     skip_next_show_redraw_ = false;
+    refresh_window_mode();
+    if (!hwnd_) return;
 
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
 
     has_last_caret_rect_ = true;
     last_caret_rect_ = caretRect;
+
+    // A layered window keeps its old picture while it moves: on the same monitor it moves
+    // together with the new content (the message covers a caller that does not update).
+    if (layered_ && IsWindowVisible(hwnd_) &&
+        MonitorFromRect(&caretRect, MONITOR_DEFAULTTONEAREST) ==
+            MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
+        if (!pending_move_) {
+            pending_move_ = true;
+            PostMessageW(hwnd_, kApplyMoveMessage, 0, 0);
+        }
+        return;
+    }
+    pending_move_ = false;
 
     RECT wr = {};
     GetWindowRect(hwnd_, &wr);
@@ -722,7 +930,7 @@ void CandidateWindow::move_to_caret(const RECT& caretRect) {
     move_window_now(target.x, target.y);
     if (refresh_dpi_scale()) {
         recreate_renderers_for_dpi();
-        update(page_);
+        update_content(page_);
     }
 }
 
@@ -731,12 +939,14 @@ void CandidateWindow::move_to_screen_position(int x, int y) {
         return;
     }
     skip_next_show_redraw_ = false;
+    pending_move_ = false;
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     move_window_now(x, y);
     if (refresh_dpi_scale()) {
         recreate_renderers_for_dpi();
-        update(page_);
+        update_content(page_);
     }
+    sync_overlays();
 }
 
 void CandidateWindow::rebuild_render_context(const LayoutConfig& cfg, int window_width) {
@@ -813,7 +1023,7 @@ void CandidateWindow::update_sparkle(const CandidatePage& page) {
     }
     if (text == sparkle_text_) return;
     sparkle_text_ = text;
-    if (text.empty() || !hwnd_) {
+    if (text.empty() || !hwnd_ || offscreen_) {
         if (hwnd_) KillTimer(hwnd_, kSparkleTimerId);
         sparkle_animating_ = false;
         render_ctx_.sparkle_t = -1.0f;
@@ -834,11 +1044,18 @@ void CandidateWindow::tick_sparkle() {
         render_ctx_.sparkle_t = static_cast<float>(elapsed) / 1000.0f;
     }
     for (const auto& cr : candidate_rects_) {
-        if (cr.recommended) InvalidateRect(hwnd_, &cr.highlight_rect, FALSE);
+        if (cr.recommended) request_redraw(&cr.highlight_rect);
     }
 }
 
 void CandidateWindow::update(const CandidatePage& page) {
+    const bool was_visible = hwnd_ && IsWindowVisible(hwnd_) != FALSE;
+    const bool recreated = refresh_window_mode();
+    update_content(page);
+    if (recreated && was_visible) show();
+}
+
+void CandidateWindow::update_content(const CandidatePage& page) {
     if (!hwnd_) {
         skip_next_show_redraw_ = false;
         return;
@@ -895,7 +1112,7 @@ void CandidateWindow::update(const CandidatePage& page) {
     }
     auto& cfg = scaled_cfg_;
     HDC hdc = GetDC(hwnd_);
-    const UINT window_dpi = GetDpiForWindow(hwnd_);
+    const UINT window_dpi = effective_dpi();
     auto calculate_layout = [&]() {
         if (layout_orientation_ == "horizontal") {
             return calculate_horizontal_layout(
@@ -924,7 +1141,8 @@ void CandidateWindow::update(const CandidatePage& page) {
     render_ctx_.preedit_active_rect = {};
     render_ctx_.preedit_cursor_rect = {};
     render_ctx_.preedit_cursor_in_focus = false;
-    const bool high_contrast = system_high_contrast_enabled();
+    render_ctx_.preedit_icon_rect = {};
+    const bool high_contrast = high_contrast_enabled();
     if (render_ctx_.high_contrast != high_contrast) {
         render_ctx_.high_contrast = high_contrast;
         render_theme_ = theme_for_rendering(theme_, high_contrast);
@@ -976,9 +1194,27 @@ void CandidateWindow::update(const CandidatePage& page) {
             SelectObject(hdc, old);
         }
         const int row_h = lr.row_height > 0 ? lr.row_height : text_height;
-        const int content_height = (std::max)(text_height + preedit_padding_y * 2, row_h);
+        // A skin's icon at the left of the line moves the text right.
+        int icon_width = 0, icon_height = 0, icon_space = 0;
+        if (skin_images_active() && painter_->style().preedit_icon_width > 0) {
+            const SkinStyle& style = painter_->style();
+            icon_width = (std::max)(1, static_cast<int>(std::lround(
+                                           style.preedit_icon_width * dpi_scale_)));
+            icon_height = (std::max)(1, static_cast<int>(std::lround(
+                                            style.preedit_icon_height * dpi_scale_)));
+            icon_space = icon_width + static_cast<int>(std::lround(
+                                          style.preedit_icon_gap * dpi_scale_));
+        }
+        const int text_left = cfg.margin_x + icon_space;
+        const int content_height =
+            (std::max)((std::max)(text_height + preedit_padding_y * 2, row_h), icon_height);
         const int text_top = cfg.margin_y + (content_height - text_height) / 2;
-        int x = cfg.margin_x;
+        int x = text_left;
+        if (icon_space > 0) {
+            const int icon_top = cfg.margin_y + (content_height - icon_height) / 2;
+            render_ctx_.preedit_icon_rect = {cfg.margin_x, icon_top, cfg.margin_x + icon_width,
+                                             icon_top + icon_height};
+        }
 
         const std::size_t converted = (std::min)(converted_prefix_, preedit_text_.size());
         const std::size_t focused_start =
@@ -1021,7 +1257,7 @@ void CandidateWindow::update(const CandidatePage& page) {
 
         auto cursor_x = [&](std::size_t cursor) {
             cursor = (std::min)(cursor, preedit_text_.size());
-            int position = cfg.margin_x;
+            int position = text_left;
             if (cursor < converted) {
                 return position + measure_text_width(hdc, hf, preedit_text_.substr(0, cursor));
             }
@@ -1104,7 +1340,7 @@ void CandidateWindow::update(const CandidatePage& page) {
         if (preedit_w > lr.width) {
             lr.width = preedit_w;
         }
-        const LONG preedit_clip_left = static_cast<LONG>(cfg.margin_x);
+        const LONG preedit_clip_left = static_cast<LONG>(text_left);
         const LONG preedit_clip_right = (std::max)(
             preedit_clip_left, static_cast<LONG>(lr.width - cfg.margin_x));
         auto clip_preedit_rect = [&](RECT& rect) {
@@ -1177,6 +1413,22 @@ void CandidateWindow::update(const CandidatePage& page) {
         lr.width += border * 2;
         lr.height += border * 2;
     }
+    if (layered_ && !offscreen_) {
+        // Position, size and picture change in one call; no window region.
+        POINT target = {};
+        const POINT* position = nullptr;
+        if ((IsWindowVisible(hwnd_) || pending_move_) && has_last_caret_rect_ &&
+            calculate_target_position(last_caret_rect_, lr.width, lr.height, target)) {
+            position = &target;
+        }
+        pending_move_ = false;
+        window_width_ = lr.width;
+        window_height_ = lr.height;
+        window_corner_ = cfg.round_corner_ex;
+        present_layered(position);
+        sync_overlays();
+        return;
+    }
     if (lr.width != window_width_ || lr.height != window_height_) {
         POINT target = {};
         bool moved_with_resize = false;
@@ -1191,8 +1443,16 @@ void CandidateWindow::update(const CandidatePage& page) {
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
         }
     }
-    update_window_region(lr.width, lr.height, cfg.round_corner_ex);
+    if (layered_) {  // offscreen: the size only
+        window_width_ = lr.width;
+        window_height_ = lr.height;
+        window_corner_ = cfg.round_corner_ex;
+        return;
+    }
+    update_window_region(lr.width, lr.height,
+                         skin_corners() ? cfg.round_corner_ex * 2 : cfg.round_corner_ex);
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+    sync_overlays();
 }
 
 // --- WndProc ---
@@ -1204,9 +1464,31 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     switch (msg) {
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC hdc = BeginPaint(hwnd, &ps); RECT rc; GetClientRect(hwnd, &rc);
-        if (self) self->paint(hdc, rc);
-        EndPaint(hwnd, &ps); return 0;
+        if (self && !self->layered_) self->paint(hdc, rc);
+        EndPaint(hwnd, &ps);
+        if (self && self->layered_) self->present_layered(nullptr);
+        return 0;
     }
+    case kRedrawMessage:
+        if (self) {
+            self->redraw_pending_ = false;
+            self->present_layered(nullptr);
+        }
+        return 0;
+    case kApplyMoveMessage:
+        if (self) self->apply_pending_move();
+        return 0;
+    case WM_WINDOWPOSCHANGED: {
+        // Hidden or minimized by someone else too: the windows around the box go with it.
+        const auto* position = reinterpret_cast<const WINDOWPOS*>(lp);
+        if (self && self->painter_ && ((position->flags & SWP_HIDEWINDOW) || IsIconic(hwnd))) {
+            self->painter_->hide_overlays();
+        }
+        break;
+    }
+    case WM_EXITSIZEMOVE:
+        if (self) self->sync_overlays();
+        break;
     case WM_LBUTTONDOWN: {
         if (!self || self->page_.candidates.empty()) return 0;
         if (self->draggable_) {
@@ -1283,8 +1565,8 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         if (hovered_target != old_target || hovered_candidate_index != old_candidate_index) {
             self->render_ctx_.hovered_target = hovered_target;
             self->render_ctx_.hovered_candidate_index = hovered_candidate_index;
-            if (old_r.right > old_r.left) InvalidateRect(hwnd, &old_r, FALSE);
-            if (new_r.right > new_r.left) InvalidateRect(hwnd, &new_r, FALSE);
+            if (old_r.right > old_r.left) self->request_redraw(&old_r);
+            if (new_r.right > new_r.left) self->request_redraw(&new_r);
         }
         TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, hwnd, 0}; TrackMouseEvent(&tme);
         return 0;
@@ -1293,7 +1575,7 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         if (self) {
             self->render_ctx_.hovered_target = CandidateHoverTarget::None;
             self->render_ctx_.hovered_candidate_index = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
+            self->request_redraw(nullptr);
         }
         return 0;
     case WM_SYSCOMMAND:
@@ -1311,7 +1593,7 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             const RECT cursor_rect = self->render_ctx_.preedit_cursor_rect;
             self->clear_preedit_cursor_emphasis();
             if (cursor_rect.right > cursor_rect.left) {
-                InvalidateRect(hwnd, &cursor_rect, FALSE);
+                self->request_redraw(&cursor_rect);
             }
         }
         return 0;
@@ -1326,7 +1608,7 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                              suggested->bottom - suggested->top,
                              SWP_NOZORDER | SWP_NOACTIVATE);
                 self->recreate_renderers_for_dpi();
-                self->update(self->page_);
+                self->update_content(self->page_);
                 if (self->has_last_caret_rect_) {
                     RECT window_rect = {};
                     if (GetWindowRect(hwnd, &window_rect)) {
@@ -1338,6 +1620,7 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                         }
                     }
                 }
+                self->sync_overlays();
                 if (self->layout_changed_cb_) {
                     self->layout_changed_cb_();
                 }
@@ -1347,7 +1630,8 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     case WM_SETTINGCHANGE:
         if (self) {
             self->refresh_preedit_cursor_width();
-            self->update(self->page_);
+            self->update_content(self->page_);
+            self->sync_overlays();
             if (self->layout_changed_cb_) {
                 self->layout_changed_cb_();
             }

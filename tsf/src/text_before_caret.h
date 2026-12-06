@@ -22,8 +22,9 @@ enum class TextBeforeCaret {
 // document holds only the composition (Chromium's transitory documents are real ones).
 bool context_is_imm_document(ITfContext* context);
 
-// A synchronous read-only edit session; call it while handling a key.
+// A synchronous read-only edit session; call it while handling a key. check_private_imm: also
+// ask an IMM document whether it is private (its text is never read).
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text);
+                                       std::wstring* text, bool check_private_imm = false);
 
 #endif  // ZHIYI_TSF_TEXT_BEFORE_CARET_H_

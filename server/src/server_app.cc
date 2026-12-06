@@ -14,7 +14,9 @@
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/logging.h>
+#include <cxxime/problem_log.h>
 #include <cxxime/settings_launcher.h>
+#include <cxxime/skin_draw.h>
 #include <cxxime/ui_protocol.h>
 
 #include "ipc_response_builder.h"
@@ -68,6 +70,20 @@ const wchar_t* config_failure_message(ConfigStoreFailure failure) {
     }
 }
 
+// Decodes the skin's images while the configuration is built, before a window shows them, so
+// no key waits for that. The marker stays behind when decoding takes the process down
+// (skin_loader.h reads it at the next start).
+bool prepare_skin(const cxxime::SkinPackage& package, std::string* failed) {
+    try {
+        return cxxime::prepare_skin_images(
+            package, cxxime::local_data_path(cxxime::kSkinLoadingMarkerName), failed);
+    } catch (const std::exception& e) {
+        cxxime::log_problem("skin", std::string("cannot prepare the skin images: ") + e.what());
+        if (failed) *failed = e.what();
+        return false;
+    }
+}
+
 bool response_copy_field(char* dst, size_t dst_size, const std::string& src) {
     if (!dst || dst_size == 0 || src.size() >= dst_size) {
         return false;
@@ -91,6 +107,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     std::shared_ptr<const cxxime::Config> initial_config;
     unsigned long config_error = ERROR_SUCCESS;
     ConfigStoreFailure config_failure = ConfigStoreFailure::kNone;
+    config_store_.set_skin_image_check(&prepare_skin);
     if (!config_store_.initialize(config_path_, user_config, themes, &initial_config, &config_error,
                                   &config_failure)) {
         CXXIME_LOG(L"ServerApp: configuration initialization failed source=%d error=%lu",
@@ -123,6 +140,10 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         MessageBoxW(nullptr, msg.c_str(), L"Zhiyi IME Server", MB_OK | MB_ICONERROR);
         return false;
     }
+    // User model plugins (experimental): nothing runs unless one is enabled and chosen.
+    plugin_host_ = std::make_unique<cxxime::plugin::Host>(cxxime::plugin::HostOptions::for_user());
+    plugin_host_->configure(initial_config->plugins);
+    session_mgr_.set_plugin_host(plugin_host_.get());
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -153,8 +174,10 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                     return;
                 }
                 SendMessageW(config_window, kCommitConfigMessage, 0, 0);
+                if (!config->skin_package) cxxime::release_skin_images();
                 ui_presentation_controller_.update_config(config);
                 voice_.update_config(config);
+                plugin_host_->configure(config->plugins);
                 control_server_.publish_snapshot(config->to_runtime_json());
             },
             [this, config_window](const std::shared_ptr<const cxxime::Config>& config,
@@ -256,6 +279,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         return false;
     }
 
+    // Skin images and the windows around the candidate box (cxxime-ui-skin).
+    cxxime::install_skin_painter();
     const bool ui_controller_started = ui_presentation_controller_.start(
         initial_config,
         [this](cxxime::UiEndpointId endpoint, const cxxime::UiCommand& command) {
@@ -365,6 +390,8 @@ void ServerApp::finalize() {
     // The model server first: it holds the graphics card and the model file.
     MachineTranslator::instance().set_callback({});
     MachineTranslator::instance().stop();
+    // Before the workers are joined: one of them may be waiting for a plugin's answer.
+    if (plugin_host_) plugin_host_->stop();
     // Before the presentation it reports to.
     session_mgr_.stop_background_continuation();
     diagnostic_log_maintenance_.stop();

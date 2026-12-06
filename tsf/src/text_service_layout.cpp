@@ -332,6 +332,22 @@ bool TextService::_resolve_context_native_caret_rect(ITfContext* context,
     return true;
 }
 
+void TextService::note_caret_guess(const RECT& rc, bool guessed) {
+    RECT normalized = rc;
+    normalize_caret_rect_size(&normalized);
+    if (guessed) {
+        _guessedCaretRect = normalized;
+    } else if (EqualRect(&normalized, &_guessedCaretRect)) {
+        _guessedCaretRect = {};
+    }
+}
+
+bool TextService::_caret_is_guess() const {
+    RECT normalized = _caretRect;
+    normalize_caret_rect_size(&normalized);
+    return !IsRectEmpty(&_guessedCaretRect) && EqualRect(&normalized, &_guessedCaretRect);
+}
+
 RECT TextService::_resolve_caret_rect(ITfContext* pic) {
     RECT rc = {};
 
@@ -345,10 +361,12 @@ RECT TextService::_resolve_caret_rect(ITfContext* pic) {
 
     if (resolve_viewport_caret(nullptr, nullptr, false, &rc) !=
         cxxime_tsf::CaretViewportFallback::None) {
+        note_caret_guess(rc, true);
         return rc;
     }
 
     if (context_view_fallback_rect(pic, &rc)) {
+        note_caret_guess(rc, true);
         return rc;
     }
 
@@ -357,6 +375,7 @@ RECT TextService::_resolve_caret_rect(ITfContext* pic) {
         LONG x = rc.left + 24;
         LONG y = rc.top + 24;
         SetRect(&rc, x, y, x + 1, y + kUnknownCaretHeightPx);
+        note_caret_guess(rc, true);
         return rc;
     }
 

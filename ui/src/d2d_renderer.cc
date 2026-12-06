@@ -6,6 +6,7 @@
 #include <string>
 
 #include <cxxime/config.h>
+#include <cxxime/skin_painter.h>
 
 #include "sparkle.h"
 
@@ -46,7 +47,8 @@ static IDWriteTextFormat* mkfmt(IDWriteFactory* f, const wchar_t* name, float sz
     return fmt;
 }
 
-bool D2DRenderer::initialize(const Theme& theme, UINT dpi) {
+bool D2DRenderer::initialize(const Theme& theme, UINT dpi, bool per_pixel_alpha) {
+    per_pixel_alpha_ = per_pixel_alpha;
     HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d_factory_);
     if (FAILED(hr)) {
         finalize();
@@ -56,9 +58,12 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi) {
     // adapter, and on a monitor driven by another GPU its presents can show nothing at all.
     // CandidateWindow computes layout and HWND size in physical pixels. Keep D2D coordinates
     // in the same pixel space; otherwise high-DPI targets read our rectangles as DIP.
+    // A layered window is drawn into memory, so there it is rendered in software.
     const D2D1_RENDER_TARGET_PROPERTIES properties = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+        per_pixel_alpha ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, per_pixel_alpha
+                                                          ? D2D1_ALPHA_MODE_PREMULTIPLIED
+                                                          : D2D1_ALPHA_MODE_IGNORE),
         static_cast<float>(USER_DEFAULT_SCREEN_DPI), static_cast<float>(USER_DEFAULT_SCREEN_DPI));
     hr = d2d_factory_->CreateDCRenderTarget(&properties, &render_target_);
     if (FAILED(hr)) {
@@ -83,7 +88,12 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi) {
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray), &label_brush_);
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray), &nav_brush_);
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray), &border_brush_);
-    if (!text_brush_ || !comment_brush_ || !bg_brush_ || !highlight_brush_ ||
+    render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White),
+                                          &highlight_label_brush_);
+    render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White),
+                                          &highlight_comment_brush_);
+    if (!highlight_label_brush_ || !highlight_comment_brush_ ||
+        !text_brush_ || !comment_brush_ || !bg_brush_ || !highlight_brush_ ||
         !highlight_text_brush_ || !hover_brush_ || !preedit_brush_ ||
         !preedit_separator_brush_ || !preedit_active_back_brush_ ||
         !preedit_active_border_brush_ || !preedit_cursor_brush_ || !label_brush_ ||
@@ -125,7 +135,8 @@ void D2DRenderer::finalize() {
     if (gloss_ellipsis_) { gloss_ellipsis_->Release(); gloss_ellipsis_ = nullptr; }
     for (auto* p : {&fmt_gloss_, &fmt_small_, &fmt_preedit_, &fmt_right_, &fmt_left_}) { if (*p) { (*p)->Release(); *p = nullptr; } }
     if (dwrite_factory_) { dwrite_factory_->Release(); dwrite_factory_ = nullptr; }
-    for (auto* p : {&border_brush_, &nav_brush_, &label_brush_, &preedit_cursor_brush_,
+    for (auto* p : {&highlight_comment_brush_, &highlight_label_brush_,
+                    &border_brush_, &nav_brush_, &label_brush_, &preedit_cursor_brush_,
                     &preedit_active_border_brush_, &preedit_active_back_brush_,
                     &preedit_separator_brush_, &preedit_brush_, &hover_brush_,
                     &highlight_text_brush_, &highlight_brush_, &bg_brush_, &comment_brush_,
@@ -194,6 +205,11 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
     HRESULT hr = render_target_->BindDC(hdc, &rect);
     if (FAILED(hr)) return hr;
     render_target_->BeginDraw();
+    if (per_pixel_alpha_) {
+        render_target_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    }
+    const SkinStyle* skin = ctx.skin;
+    SkinPainter* painter = ctx.painter;
     auto* cfg = ctx.layout_cfg;
     float corner = cfg ? (float)cfg->round_corner : 4.0f;
     float margin = cfg ? (float)cfg->margin_x : 12.0f;
@@ -224,10 +240,42 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
                                 (ctx.theme->background.g + ctx.theme->hilited_back.g) / 2.0f / 255.0f,
                                 (ctx.theme->background.b + ctx.theme->hilited_back.b) / 2.0f / 255.0f, 1.0f);
         hover_brush_->SetColor(hover_col);
+        highlight_label_brush_->SetColor(c2d(ctx.theme->hilited_text));
+        highlight_comment_brush_->SetColor(c2d(ctx.theme->hilited_text));
+    }
+    if (skin) {
+        const auto set = [](ID2D1SolidColorBrush* brush, const std::optional<Color>& color) {
+            if (color) brush->SetColor(c2d(*color));
+        };
+        set(preedit_separator_brush_, skin->preedit_separator);
+        set(highlight_label_brush_, skin->highlight_label);
+        set(highlight_comment_brush_, skin->highlight_comment);
+        set(hover_brush_, skin->hover_background);
+        if (per_pixel_alpha_) {  // the fills keep the skin's alpha
+            set(bg_brush_, skin->background);
+            set(border_brush_, skin->border);
+            set(highlight_brush_, skin->highlight_background);
+            set(preedit_active_back_brush_, skin->preedit_active_background);
+            set(preedit_active_border_brush_, skin->preedit_active_border);
+        }
     }
 
-    D2D1_SIZE_F sz = render_target_->GetSize();
-    render_target_->FillRectangle(D2D1::RectF(0,0,sz.width,sz.height), bg_brush_);
+    // The box, which is the bound rectangle (never the render target's size).
+    const D2D1_SIZE_F sz = D2D1::SizeF(static_cast<float>(rect.right - rect.left),
+                                       static_cast<float>(rect.bottom - rect.top));
+    const float box_radius = cfg ? (float)cfg->round_corner_ex : 0.0f;
+    if (per_pixel_alpha_) {
+        render_target_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        const SIZE box = {rect.right - rect.left, rect.bottom - rect.top};
+        if (!painter || !painter->draw_background(render_target_, box,
+                                                  cfg ? cfg->round_corner_ex : 0, ctx.scale)) {
+            const D2D1_ROUNDED_RECT shape = {D2D1::RectF(0, 0, sz.width, sz.height),
+                                             box_radius, box_radius};
+            render_target_->FillRoundedRectangle(shape, bg_brush_);
+        }
+    } else {
+        render_target_->FillRectangle(D2D1::RectF(0,0,sz.width,sz.height), bg_brush_);
+    }
 
     auto draw_preedit_separator = [&]() {
         if (ctx.preedit.empty() || ctx.preedit_rect.right <= ctx.preedit_rect.left ||
@@ -235,7 +283,8 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
             return;
         float sep_y = (float)ctx.preedit_rect.bottom + (cfg ? (float)cfg->spacing/3 : 5.0f);
         preedit_brush_->SetColor(ctx.high_contrast ? c2d(ctx.theme->border)
-                                                   : separator_color(ctx.theme));
+                                 : skin && skin->divider ? c2d(*skin->divider)
+                                                         : separator_color(ctx.theme));
         render_target_->DrawLine({margin + 2.0f, sep_y}, {sz.width - margin - 2.0f, sep_y},
                                  preedit_brush_, 1.0f);
         if (ctx.theme) {
@@ -247,12 +296,22 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         if (ctx.theme && cfg && cfg->border_width > 0 && border_brush_) {
             float bw = (float)cfg->border_width;
             float inset = bw / 2.0f;
+            // With a skin the outer edge of the border is the box's rounded shape.
+            const float radius = per_pixel_alpha_ || ctx.true_corner
+                                     ? (std::max)(0.0f, box_radius - inset)
+                                     : box_radius;
             D2D1_ROUNDED_RECT rr = {
                 D2D1::RectF(inset, inset, sz.width - inset, sz.height - inset),
-                (float)cfg->round_corner_ex,
-                (float)cfg->round_corner_ex,
+                radius,
+                radius,
             };
             render_target_->DrawRoundedRectangle(rr, border_brush_, bw);
+        }
+    };
+
+    auto draw_preedit_icon = [&]() {
+        if (painter && ctx.preedit_icon_rect.right > ctx.preedit_icon_rect.left) {
+            painter->draw_preedit_icon(render_target_, ctx.preedit_icon_rect);
         }
     };
 
@@ -260,8 +319,13 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         // No candidates — show preedit if available, otherwise placeholder
         if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left) {
             draw_preedit(ctx);
+            draw_preedit_icon();
         } else {
+            if (skin && skin->placeholder_text) {
+                preedit_brush_->SetColor(c2d(*skin->placeholder_text));
+            }
             render_target_->DrawText(L"知意输入法", 5, fmt_left_, D2D1::RectF(0,0,sz.width,sz.height), preedit_brush_);
+            if (ctx.theme) preedit_brush_->SetColor(c2d(ctx.theme->preedit_text));
         }
         draw_preedit_separator();
         draw_border();
@@ -271,6 +335,7 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
     // Preedit
     if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left) {
         draw_preedit(ctx);
+        draw_preedit_icon();
         draw_preedit_separator();
     }
 
@@ -284,20 +349,26 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
                           (float)cr.highlight_rect.right, (float)cr.highlight_rect.bottom};
         const bool recommended = cr.recommended && cr.mark_rect.right > cr.mark_rect.left;
         const D2D1_ROUNDED_RECT rr = {hr, corner, corner};
-        if ((hl && !recommended) || (hv && !hl)) {
-            render_target_->FillRoundedRectangle(rr, hl ? highlight_brush_ : hover_brush_);
+        if (hl && !recommended) {
+            if (!painter || !painter->draw_highlight(render_target_, cr.highlight_rect,
+                                                     ctx.scale)) {
+                render_target_->FillRoundedRectangle(rr, highlight_brush_);
+            }
+        } else if (hv && !hl) {
+            render_target_->FillRoundedRectangle(rr, hover_brush_);
         }
         if (recommended) {
             draw_recommend_wash(rr, cr.mark_rect, ctx.sparkle_t, hl,
                                 ctx.theme ? recommend_wash_opacity(ctx.theme->background)
-                                          : 0.13f);
+                                          : 0.13f,
+                                skin);
         }
         // Label
         const std::wstring label = cr.label.empty() ? candidate_label(i) : cr.label;
         D2D1_RECT_F lr = {(float)cr.label_rect.left, (float)cr.label_rect.top,
                           (float)cr.label_rect.right, (float)cr.label_rect.bottom};
         render_target_->DrawText(label.c_str(), (UINT32)label.length(), fmt_right_, lr,
-                                 hl ? highlight_text_brush_ : label_brush_);
+                                 hl ? highlight_label_brush_ : label_brush_);
         // Text
         auto wt = dec(cr.text);
         D2D1_RECT_F tr = {(float)cr.text_rect.left, (float)cr.text_rect.top,
@@ -312,7 +383,7 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
                 (float)cr.comment_rect.left, (float)cr.comment_rect.top,
                 (float)cr.comment_rect.right, (float)cr.comment_rect.bottom,
             };
-            auto* brush = hl ? highlight_text_brush_ : (hv ? text_brush_ : comment_brush_);
+            auto* brush = hl ? highlight_comment_brush_ : (hv ? text_brush_ : comment_brush_);
             render_target_->DrawText(wc.c_str(), (UINT32)wc.length(), fmt_left_,
                                     comment_rect, brush);
         }
@@ -323,10 +394,10 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
                 (float)cr.gloss_rect.right, (float)cr.gloss_rect.bottom,
             };
             render_target_->DrawText(wg.c_str(), (UINT32)wg.length(), fmt_gloss_, gloss_rect,
-                                     hl ? highlight_text_brush_ : comment_brush_);
+                                     hl ? highlight_comment_brush_ : comment_brush_);
         }
         if (recommended) {
-            draw_sparkle(cr.mark_rect, ctx.sparkle_t, hl);
+            draw_sparkle(cr.mark_rect, ctx.sparkle_t, hl, skin);
         }
     }
 
@@ -377,18 +448,20 @@ ID2D1LinearGradientBrush* D2DRenderer::make_recommend_gradient(const D2D1_RECT_F
 }
 
 void D2DRenderer::draw_recommend_wash(const D2D1_ROUNDED_RECT& box, const RECT& mark, float t,
-                                      bool highlighted, float wash_opacity) {
+                                      bool highlighted, float wash_opacity,
+                                      const SkinStyle* skin) {
+    const Color start = recommend_color(skin, false, highlighted);
+    const Color end = recommend_color(skin, true, highlighted);
     // Highlighted: the highlight itself turns blue-to-purple. Otherwise a light wash.
     if (ID2D1LinearGradientBrush* wash = make_recommend_gradient(
-            box.rect, highlighted ? kRecommendHighlightBlue : kRecommendBlue,
-            highlighted ? kRecommendHighlightPurple : kRecommendPurple,
-            highlighted ? 1.0f : wash_opacity)) {
+            box.rect, start, end, highlighted ? 1.0f : wash_opacity)) {
         render_target_->FillRoundedRectangle(box, wash);
         wash->Release();
     }
     // A soft glow behind the star, inside the candidate box.
     const SparkleStar star = sparkle_star(mark, t);
-    const Color glow = highlighted ? Color{255, 255, 255, 255} : kRecommendPurple;
+    const Color glow = highlighted ? Color{255, 255, 255, 255}
+                                   : recommend_color(skin, true, false);
     const D2D1_GRADIENT_STOP stops[] = {
         {0.0f, D2D1::ColorF(glow.r / 255.0f, glow.g / 255.0f, glow.b / 255.0f,
                             highlighted ? 0.30f : 0.32f)},
@@ -409,7 +482,8 @@ void D2DRenderer::draw_recommend_wash(const D2D1_ROUNDED_RECT& box, const RECT& 
     }
 }
 
-void D2DRenderer::draw_sparkle(const RECT& mark, float t, bool highlighted) {
+void D2DRenderer::draw_sparkle(const RECT& mark, float t, bool highlighted,
+                               const SkinStyle* skin) {
     const SparkleStar star = sparkle_star(mark, t);
     if (star.r < 0.5f) return;
     ID2D1PathGeometry* path = nullptr;
@@ -433,7 +507,8 @@ void D2DRenderer::draw_sparkle(const RECT& mark, float t, bool highlighted) {
             render_target_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f), &white);
             brush = white;
         } else {
-            brush = make_recommend_gradient(area, kRecommendBlue, kRecommendPurple, 1.0f);
+            brush = make_recommend_gradient(area, recommend_color(skin, false, false),
+                                            recommend_color(skin, true, false), 1.0f);
         }
         if (brush) {
             render_target_->FillGeometry(path, brush);

@@ -140,6 +140,11 @@ struct SessionEntry {
     std::vector<std::string> next_words;
     std::string next_lang;
     uint64_t next_generation = 0;
+    // Model plugins (docs/model-plugins.md): the client has reported its input box (SET_CONTEXT)
+    // and it is not a private one; a new session gets nothing before that.
+    bool context_reported = false;
+    bool private_input = false;  // kContextPrivate: kept until the next box that is not
+    int plugin_refreshes = 0;    // plugin questions asked again after a refresh, since the key
 };
 
 void apply_resource_snapshot(SessionEntry& entry, const SharedResourceSnapshot& resources);
@@ -169,6 +174,11 @@ struct ProcessKeyResult {
 
 class ContinuationWorker;
 class NextWordsWorker;
+namespace cxxime::plugin {
+class Host;
+class Ranking;
+class RankWorker;
+}  // namespace cxxime::plugin
 
 class SessionManager {
 public:
@@ -223,7 +233,8 @@ public:
     ProcessKeyResult focus_in(uint32_t id);
     // The program and window title the client's input goes to (input collection only).
     bool set_input_target(uint32_t id, const std::string& app, const std::string& window_title);
-    // SET_CONTEXT: the text before the caret (flags: cxxime::kContextTextRead / kContextNewInputBox).
+    // SET_CONTEXT: the text before the caret (flags: cxxime::kContextTextRead / kContextNewInputBox /
+    // kContextPrivate).
     bool set_context(uint32_t id, const std::string& text, uint32_t flags);
     ProcessKeyResult focus_out(uint32_t id);
     // Voice input: while capturing, the session's keys do not reach the input box
@@ -248,6 +259,12 @@ public:
     using NextWordsSource = std::function<std::vector<std::string>(const std::string& context,
                                                                    const std::string& lang, size_t count)>;
     void set_next_words_source(NextWordsSource source);
+    // The user's model plugins (plugin_host.h); none by default. A rank plugin's choice arrives
+    // like the continuation model's sentences (start_background_continuation); a next-words
+    // plugin takes the place of the source above while it answers. Neither gets anything from a
+    // private input box. Set before create_session and start_background_continuation; `host`
+    // must outlive this object and be stopped before stop_background_continuation.
+    void set_plugin_host(cxxime::plugin::Host* host);
     // REFRESH_CANDIDATES: the session's composition and candidates, no key; the first page
     // composed again with the model's sentence first when its scores are in for this very
     // composition. Only here does the page change: a key the client sent before (a space for
@@ -351,14 +368,24 @@ private:
     // After a key or a pick: the composition's continuation work to the worker, if any.
     void schedule_continuation(uint32_t id, SessionEntry& entry);
     void continuation_done(uint32_t id, const std::string& key);
+    // After a translation: the rank plugin's question to its worker, if any (true then); one
+    // waiting for an earlier composition is dropped.
+    bool schedule_plugin_rank(uint32_t id, SessionEntry& entry);
+    // The session's engine gets the rank plugin only when it may be given what is typed.
+    void update_plugin_access(SessionEntry& entry);
     // Next words: after a word was committed in `lang`, asks for the words that may follow
     // (clients with kClientCapabilityNextWords, a model with the decoder, laya.next_words on).
-    void schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang);
+    // In a private box only `committed`, the word just committed, is the context: nothing of
+    // the box is kept, and no plugin is asked.
+    void schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang,
+                             const std::string& committed);
     void next_words_done(uint32_t id, uint64_t generation, std::vector<std::string> words);
     // Types next word `index` (or its translation) from the page shown; the next page follows.
     ProcessKeyResult commit_next_word(uint32_t id, SessionEntry& entry, size_t index, bool translation,
                                       const cxxime::OutputOptions& opts);
 
+    cxxime::plugin::Host* plugin_host_ = nullptr;
+    std::unique_ptr<cxxime::plugin::Ranking> plugin_ranking_;  // before sessions_: engines use it
     SharedResources shared_;
     std::unordered_map<uint32_t, std::shared_ptr<SessionEntry>> sessions_;
     GlobalVisibleState global_state_;
@@ -371,6 +398,7 @@ private:
     std::mutex continuation_mutex_;
     std::unique_ptr<ContinuationWorker> continuation_worker_;
     std::unique_ptr<NextWordsWorker> next_words_worker_;  // under continuation_mutex_
+    std::unique_ptr<cxxime::plugin::RankWorker> plugin_worker_;  // under continuation_mutex_
     RefreshNotifier refresh_notifier_;
     NextWordsSource next_words_source_;  // under continuation_mutex_
 };

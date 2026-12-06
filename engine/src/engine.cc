@@ -2112,10 +2112,13 @@ bool Engine::finalize_selection(const CandidateEntry& entry) {
     if (!action || action->consumed_input_bytes != context_.active_input().size()) {
         return false;
     }
+    // `entry` may be an element of the context's candidate list, which committing frees:
+    // read what is needed from it first.
+    const bool is_phrase = entry.candidate.source == CandidateSource::kPhrase;
     if (!context_.commit_entry(entry)) {
         return false;
     }
-    phrase_committed_ = entry.candidate.source == CandidateSource::kPhrase;
+    phrase_committed_ = is_phrase;
     return true;
 }
 

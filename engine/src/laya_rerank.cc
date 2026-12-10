@@ -981,7 +981,10 @@ public:
     // The candidates covering the whole input, in page order: their readings as typed (slot_units; every
     // syllable in full when the code does not spell them: shuangpin keys, a fuzzy reading), distinct, at most
     // laya.continuation_paths; the first also with its last syllable as a prefix (as the head's
-    // add_prefix_reading), not counted.
+    // add_prefix_reading), not counted. Not in shuangpin (`model_pinyin` set): there a syllable takes its two keys,
+    // so one typed in full is finished (hx is hua; huan is hr) and that prefix would only lengthen it (浇花
+    // ...jnhx read as 交换). There the candidates' codes are their own pinyin: a path keeps a prefix only for a
+    // syllable whose keys are not all typed (d for dang), never a longer one.
     // The candidates promote_model_sentence may find first (the word choice picks among the first
     // laya_candidate_count() covering the input; pinned ones never move) are scored on the paths too, on the rows'
     // scale, when the decoder did not write them.
@@ -1024,9 +1027,12 @@ public:
             ps.input_code = c.input_code;
             const bool first = paths++ == 0;
             add_path(key, units, erhua, ps);
-            // The first path's last syllable typed in full may be unfinished ("...zu" for 座 zuo).
+            // The first path's last syllable typed in full may be unfinished ("...zu" for 座 zuo); in full pinyin
+            // only (above).
             const laya::UnifiedVocab& vocab = *model_->vocab();
-            if (!first || units.back().kind != 'f' || (erhua & (1u << ((units.size() - 1) & 31)))) continue;
+            if (!first || !model_pinyin.empty() || units.back().kind != 'f' ||
+                (erhua & (1u << ((units.size() - 1) & 31))))
+                continue;
             const int64_t full = vocab.unit_id(units.back());
             const int64_t prefix = vocab.unit_id({'p', units.back().text});
             if (!full || !prefix || vocab.allowed(prefix) == vocab.allowed(full)) continue;

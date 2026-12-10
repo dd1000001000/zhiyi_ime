@@ -103,7 +103,14 @@ nlohmann::json target_options(const Config& config, const std::string& source, c
     for (const std::string& target : glossary_targets(source)) {
         const bool installed = offers.installed && offers.installed(source, target);
         const bool usable = models::target_offered(installed, plugin, plugin_targets, target);
-        out.push_back({{"v", target}, {"installed", installed}, {"offered", usable}, {"byPlugin", usable && !installed}});
+        // 2026-12-10: a paused translation plugin still offers its languages (the choice stays), marked
+        // "(translation off)" while the switch on the Learning page is off.
+        const bool by_plugin = usable && !installed;
+        out.push_back({{"v", target},
+                       {"installed", installed},
+                       {"offered", usable},
+                       {"byPlugin", by_plugin},
+                       {"translateOff", by_plugin && !models::feature_on(config, models::Feature::kTranslate)}});
     }
     return out;
 }

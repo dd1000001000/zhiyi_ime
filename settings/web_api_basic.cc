@@ -18,7 +18,9 @@
 //   keys.press {slot, code, ctrl, alt, shift} / keys.tap {slot, key}   the page's keys (not hooked)
 //       -> capture {outcome: "set"|"reject"|"cancel"|"taken"|"ignore", message?, other?, view?}
 //   keys.set {slot, choice}                -> capture (the side menu, clearing)
-//   keys.restore -> {view}                 the four default keys (only the draft)
+//   keys.restore {slots?} -> {view, cleared}  default keys (only the draft): slots 0-3 without `slots`
+//                                          (the Keys page), [4] from the Voice page; cleared: [{slot, label,
+//                                          page}] boxes of the other page that had a restored key
 //   keys.notes -> [note|null x 5]          hotkeys of other programs / Windows (checked each time)
 //   punct.table {keys?} -> {keys, table}   the drawer's copy (default: the draft's)
 //   punct.edit {keys, key, column, text} / punct.toggleJoin {keys, key} / punct.reset {keys, key,
@@ -35,6 +37,7 @@
 #include "web_api.h"
 #include "web_api_pages.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -188,6 +191,7 @@ struct Basic : std::enable_shared_from_this<Basic> {
             out["outcome"] = "taken";
             out["other"] = capture.other;
             out["otherLabel"] = keys::slot_label_key(capture.other);
+            out["otherPage"] = keys::slot_page(capture.other);  // the voice key is on the Voice page
             break;
         case keys::Outcome::kSet:
             keys::set_choice(draft(), slot, capture.choice);
@@ -529,10 +533,30 @@ void register_basic_handlers(WebApi& api) {
         if (self->api->saving()) return reply.fail("busy");
         reply.ok(self->capture_json(slot, keys::choose(self->draft(), slot, choice)));
     });
-    api.on("keys.restore", [self](const nlohmann::json&, const WebBridge::Reply& reply) {
+    // 2026-12-10: each page restores its own boxes (the Keys page its four, the Voice page the voice key and its
+    // mode); a box of the other page left with the same key is cleared and named in the answer.
+    api.on("keys.restore", [self](const nlohmann::json& args, const WebBridge::Reply& reply) {
         if (self->api->saving()) return reply.fail("busy");
-        keys::restore_defaults(self->draft());
-        reply.ok({{"view", self->api->view()}});
+        std::vector<int> slots = {0, 1, 2, 3};
+        if (args.contains("slots")) {
+            if (!args["slots"].is_array()) return reply.fail("bad_request");
+            slots.clear();
+            for (const nlohmann::json& slot : args["slots"]) {
+                if (!slot.is_number_integer() || slot.get<int>() < 0 || slot.get<int>() >= keys::kSlotCount) {
+                    return reply.fail("bad_request");
+                }
+                slots.push_back(slot.get<int>());
+            }
+        }
+        const std::vector<int> cleared = keys::restore_defaults(self->draft(), slots);
+        if (std::find(slots.begin(), slots.end(), keys::kVoiceSlot) != slots.end()) {
+            self->draft().voice_key_mode = Config().voice_key_mode;
+        }
+        nlohmann::json gone = nlohmann::json::array();
+        for (const int slot : cleared) {
+            gone.push_back({{"slot", slot}, {"label", keys::slot_label_key(slot)}, {"page", keys::slot_page(slot)}});
+        }
+        reply.ok({{"view", self->api->view()}, {"cleared", gone}});
     });
     api.on("keys.notes", [self](const nlohmann::json&, const WebBridge::Reply& reply) {
         keys::HotkeyProbe probe;

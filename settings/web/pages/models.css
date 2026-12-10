@@ -10,7 +10,15 @@
 .models-status { display: grid; gap: 2px; padding-top: 10px; overflow-wrap: anywhere; }
 .models-note { padding-top: 0; overflow-wrap: anywhere; }
 
-/* The panels under the translation and voice rows */
+/* A row with one model (or none) reads as text; the notes under the translation and voice rows. */
+.row-ctl .select[hidden], .mrow-text[hidden] { display: none; }
+.mrow-text { font-size: 13px; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.mrow-note { padding: 0 16px 10px; display: grid; gap: 4px; }
+.mrow-note[hidden] { display: none; }
+.mrow-note .btn { margin-left: 6px; }
+.row .num input:disabled { opacity: 0.5; }
+
+/* The model lines on the Learning and Voice pages (model_cards.js) */
 .sub-panel .model-head .row-ctl { display: flex; gap: 8px; flex: none; }
 .sub-panel .model-meta .progress { margin-top: 6px; max-width: 320px; }
 .sub-panel .model-state span:last-child { overflow-wrap: anywhere; }

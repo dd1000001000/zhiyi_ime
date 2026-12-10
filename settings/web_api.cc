@@ -70,10 +70,11 @@ bool allowed_url(const std::string& url) {
 }
 
 const std::vector<std::string>& ported_pages() {
-    // All 13 (settings_pages.h order); the Win32 window stays for --legacy until the user switches.
+    // All 14 (settings_pages.h kWebPageIds order: the Voice page is the WebView2 window's own); the Win32
+    // window stays for --legacy until the user switches.
     static const std::vector<std::string> pages = {"general",  "skin",     "fuzzy",   "keys",    "dictionary",
-                                                   "wordlists", "phrases", "learning", "models",  "advanced",
-                                                   "privacy",  "update",   "about"};
+                                                   "wordlists", "phrases", "voice",   "learning", "models",
+                                                   "advanced", "privacy",  "update",  "about"};
     return pages;
 }
 
@@ -186,7 +187,7 @@ void WebApi::refresh_from_disk() {
 }
 
 void WebApi::navigate(const std::string& page) {
-    bridge_.emit("app.navigate", {{"page", page_index(page) >= 0 ? page : std::string(page_id(0))}});
+    bridge_.emit("app.navigate", {{"page", web_page_index(page) >= 0 ? page : std::string(web_page_id(0))}});
 }
 
 std::string WebApi::save_error_text(const SaveResult& result) {
@@ -275,8 +276,9 @@ void WebApi::register_handlers() {
         reply.ok();
     });
     bridge_.on("app.openLegacy", [this](const nlohmann::json& args, const WebBridge::Reply& reply) {
-        const std::string page = args.value("page", std::string());
-        if (page_index(page) < 0) return reply.fail("bad_request");
+        // A WebView2 page id; the Win32 window has no Voice page: its Models page has the voice row.
+        const std::string page = legacy_page_for(args.value("page", std::string()));
+        if (page.empty()) return reply.fail("bad_request");
         if (saving_) return reply.fail("busy");
         if (!host_.open_legacy(page)) return reply.fail("failed", host_.text("web.legacy_failed"));
         reply.ok();

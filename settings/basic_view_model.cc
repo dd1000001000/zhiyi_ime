@@ -288,6 +288,29 @@ void restore_defaults(Config& config) {
     apply_switch_key_choices(config, choices);
 }
 
+std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots) {
+    Config defaults = config;
+    reset_switch_keys(defaults);
+    const auto restored = [&](int slot) { return std::find(slots.begin(), slots.end(), slot) != slots.end(); };
+    KeyChoice choices[kSwitchKeyCount];
+    for (int i = 0; i < kSwitchKeyCount; ++i) choices[i] = switch_key_choice(restored(i) ? defaults : config, i);
+    std::vector<int> cleared;
+    for (int other = 0; other < kSwitchKeyCount; ++other) {
+        if (restored(other) || choices[other].kind == KeyChoice::Kind::kNone) continue;
+        for (int slot = 0; slot < kSwitchKeyCount; ++slot) {
+            if (restored(slot) && same_choice(choices[other], choices[slot])) {
+                choices[other] = KeyChoice::none();
+                cleared.push_back(other);
+                break;
+            }
+        }
+    }
+    apply_switch_key_choices(config, choices);
+    return cleared;
+}
+
+const char* slot_page(int slot) { return slot == kVoiceSlot ? "voice" : "keys"; }
+
 Capture press(const Config& config, int slot, std::uint32_t vk, std::uint32_t modifiers) {
     if (is_modifier_vk(vk)) return {};
     if (vk == 0 || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL) {

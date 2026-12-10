@@ -105,6 +105,8 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(plugins.compose);
     KEEP_PAGE_EDIT(plugins.translate);  // the Models page's translation and voice rows (F3)
     KEEP_PAGE_EDIT(plugins.voice);
+    KEEP_PAGE_EDIT(plugins.translate_paused);  // the choice kept while translation / voice is off (2026-12-10)
+    KEEP_PAGE_EDIT(plugins.voice_paused);
     // F4: the four context numbers (the file's old plugins.context_chars is only their downgrade mirror).
     KEEP_PAGE_EDIT(context.rank);
     KEEP_PAGE_EDIT(context.compose);

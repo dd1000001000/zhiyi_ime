@@ -34,7 +34,8 @@ int models_voice_builtin_qwen(const Config& config);
 std::wstring models_provides_text(const Config& config, int row);
 
 // The chosen translation plugin's targets (translate.targets) for source language `source` ("zh", "en");
-// false (and nothing) without one, or when its translate.sources lack `source`.
+// false (and nothing) without one, or when its translate.sources lack `source`. While translation is switched
+// off, the plugin kept in plugins.translate_paused counts (2026-12-10).
 bool models_translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets);
 
 // The chosen voice plugin's manifest: whether it reads "itn", its longest recording (seconds). False

@@ -7,15 +7,17 @@ with a voice plugin chosen, the recording is handed to the plugin and leaves Zhi
 
 ## How to use it
 
-1. In "Settings > Models", choose a voice model in the "Voice" row (since 2026-12-08 this is the only switch for voice input; "Not used" turns it off;
-   there is no separate "Voice input" page any more). A model not downloaded yet asks whether to download it now, and is used once downloaded (`voice.enable`, `voice.model`):
-   - **SenseVoice-Small** (about 240 MB, the default): recognizes the whole recording after you stop; about 0.1 s a sentence on the CPU;
+1. Download a model under "Built-in voice models" on the "Settings > Voice input" page (a download neither chooses the model nor turns voice input on):
+   - **SenseVoice-Small** (about 240 MB, recommended, the default choice): recognizes the whole recording after you stop; about 0.1 s a sentence on the CPU;
    - **Qwen3-ASR-0.6B** (about 680 MB): more accurate, and the text appears on the voice bar while you speak; runs on the CPU only, the text usually comes 0.5 to 1 s after you stop.
-2. In "Settings > Keys", give "Voice input" a shortcut (none by default). Like the other four switch keys, it can be Shift or Ctrl tapped alone,
-   a Ctrl / Alt combination, Shift + Space or F1–F11. The arrow on the right of the key box picks a one-sided key such as right Ctrl.
-3. In an input box, press the shortcut and start speaking. The voice bar appears at the bottom of the screen (the screen the input box is on): a microphone on the left, a waveform in the middle that moves while someone speaks
+   Which model is used is chosen in the "Voice" row on the Models page (`voice.model`), or with "Use this" on a downloaded model on the Voice input page.
+2. Turn on "Turn on voice input" (`voice.enable`).
+3. On the same page, give voice input a shortcut (none by default). Like the four switch keys on the Keys page, it can be Shift or Ctrl tapped alone,
+   a Ctrl / Alt combination, Shift + Space or F1–F11, and it cannot repeat one of them. The arrow on the right of the key box picks a one-sided key such as right Ctrl.
+   (In the old settings window on 32-bit Windows, the model is chosen and downloaded in the "Voice" row on the Models page, "Not used" turns it off, and the shortcut is on the Keys page.)
+4. In an input box, press the shortcut and start speaking. The voice bar appears at the bottom of the screen (the screen the input box is on): a microphone on the left, a waveform in the middle that moves while someone speaks
    and is a flat line otherwise, and a stop button on the right.
-4. Press the shortcut again, or click the stop button on the voice bar, to finish. The voice bar shows "Recognizing", usually for less than a second.
+5. Press the shortcut again, or click the stop button on the voice bar, to finish. The voice bar shows "Recognizing", usually for less than a second.
 
    With Qwen3-ASR, the whole recording so far is recognized again and again while you speak (each time the last pass is done and another 0.5 s has been recorded; for about 10 s
    of speech that is an update about every 0.3 s), and the text is shown on the voice bar between the waveform and the stop button (only its end when it is too long); when you finish, the whole recording is recognized once more,
@@ -24,7 +26,7 @@ with a voice plugin chosen, the recording is handed to the plugin and leaves Zhi
    After you stop speaking, 2 s without speech also ends the recording, and the text is committed directly (setting `voice.auto_stop_ms`,
    0 = never end by itself); before you start speaking it waits at least 5 s.
 
-   With "Hold" chosen to the right of the voice input shortcut in "Settings > Keys" (`voice.key_mode`), you **speak while holding the shortcut** and releasing it finishes and recognizes. A key combination
+   With "Hold" chosen to the right of the voice input shortcut in "Settings > Voice input" (`voice.key_mode`), you **speak while holding the shortcut** and releasing it finishes and recognizes. A key combination
    starts recording as soon as it is pressed; released within 0.4 s (`shortcuts.hold_ms`) it counts as a mistake and is quietly dropped; Shift / Ctrl alone starts only after being held for 0.4 s. If another key is pressed while Ctrl
    is held (such as Ctrl+C), this recording is quietly dropped and the combination works as usual; if another switch key is pressed while holding, the voice key is first treated as released (finish and recognize),
    then the switch happens. See [Tap and hold for shortcuts](key-gestures.md).
@@ -50,13 +52,13 @@ In these cases a message is shown where the voice bar is, disappears after a few
 | No microphone found / The microphone cannot be used | There is no microphone, or the microphone failed |
 | Microphone access is off (Windows privacy settings) | "Let desktop apps access your microphone" is off in Windows "Settings > Privacy & security > Microphone" |
 | Download the voice model in Settings first | The model has not been downloaded yet |
-| Voice input is off | The "Voice" row on the Models page is set to "Not used" |
+| Voice input is off | The switch on the Voice input page is off (old settings window: the "Voice" row on the Models page is set to "Not used") |
 | The plugin does not support this language | A voice plugin is chosen, and the recognition language is not in the plugin's `languages`, nor does the plugin list `auto` |
 | Restart this program to use voice input | This program is still using the input method components from before an update; restarting the program fixes it |
 
 ## Voice plugins
 
-The "Voice" row can also choose a voice plugin (see [Model plugins](model-plugins.en.md), SDK protocol section 7). A plugin runs in the `voice.mode` its manifest gives; Zhiyi does not decide that itself:
+The "Voice" row on the Models page can also choose a voice plugin (see [Model plugins](model-plugins.en.md), SDK protocol section 7). A plugin runs in the `voice.mode` its manifest gives; Zhiyi does not decide that itself:
 
 - **`final`**: nothing is sent while recording; when you finish, the whole recording is handed to the plugin, and the voice bar shows the plugin's name, "Recognizing" and the seconds waited so far.
 - **`stream`**: the recording is handed to the plugin from the moment the shortcut is pressed (a chunk about every 0.1 s), and the text the plugin recognizes is shown on the voice bar as with Qwen3-ASR; when you finish, that text stays on the bar (greyed), followed by "Recognizing", until the plugin gives the final text. Esc, no speech or switching away from the program cancels this recording (the plugin receives `voice.cancel`); audio already sent cannot be taken back.
@@ -81,7 +83,7 @@ In both modes the text comes out as with the built-in models: committed directly
   The official BF16 version scores 2.67 / 6.46 / 1.97 / 5.58. Median time per sentence (Ryzen 5 9600X, 4 threads) is about 0.66 s, SenseVoice about 0.07 s.
   Text while you speak follows the official streaming method: each time the whole recording so far is recognized again; once 4 s have been recorded (the official default of 2 chunks × 2 s), the previous result minus
   its last 5 tokens is given as the start of the answer, so text already shown hardly ever changes.
-- **Numbers**: by default numbers and dates are written as digits ("下午3点", "10月15号"); this can be turned off under the "Voice" row on the Models page ("Numbers and dates as digits", `voice.itn`).
+- **Numbers**: by default numbers and dates are written as digits ("下午3点", "10月15号"); this can be turned off under "Recognition" on the Voice input page ("Numbers and dates as digits", `voice.itn`).
 - **Punctuation**: follows the Chinese / English punctuation state. With English punctuation, full-width punctuation in the result is replaced by half-width (`，` → `, `).
 - **Whether someone is speaking**: Silero VAD (v4) decides every 32 ms whether someone is speaking; this is used only to move the waveform and to tell whether the recording has speech at all;
   if it does, the whole recording is given to the model at once, not cut into segments (cutting loses the first characters).
@@ -97,7 +99,7 @@ In both modes the text comes out as with the built-in models: committed directly
 
 ## Model files
 
-The models are not in the installer. They are downloaded from this repository's release tagged `voice` (or its ModelScope mirror, by version under `releases/voice/v<version>/`) when chosen in the "Voice" row on the Models page or when "Download" is clicked: the signed manifest `voice.json` (`voice.json.sig`),
+The models are not in the installer. They are downloaded from this repository's release tagged `voice` (or its ModelScope mirror, by version under `releases/voice/v<version>/`) when "Download" is clicked on the Voice input page: the signed manifest `voice.json` (`voice.json.sig`),
 `model.int8.onnx`, `tokens.txt`, `silero_vad.onnx` and the model's license, each checked for size and SHA-256.
 The files go to `voice\v<version>\` in the local data folder; `voice\voice.json` records the installed version
 (`engine/include/cxxime/voice_files.h`). An update is installed next to the old version, and the old version is deleted once it is no longer in use.

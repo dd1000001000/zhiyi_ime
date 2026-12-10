@@ -78,6 +78,7 @@
     dictionary: '<path d="M5.5 18.5V5.2c0-.9.7-1.7 1.7-1.7H18.5v13.2H7.2c-.9 0-1.7.8-1.7 1.8s.8 1.9 1.7 1.9h11.3"/><path d="M9.5 8h5"/>',
     wordlists: '<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M5 6.5h0M5 12h0M5 17.5h0" stroke-width="2.6"/>',
     phrases: '<path d="M13.2 3.5 5.5 13.2h5.8l-1 7.3 7.7-9.7h-5.8z"/>',
+    voice: '<rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.8 11.2a6.2 6.2 0 0 0 12.4 0M12 17.5v3"/>',
     learning: '<path d="M2.5 9.2 12 4.5l9.5 4.7L12 14z"/><path d="M6.5 11.2v4.6c0 1.4 2.5 2.9 5.5 2.9s5.5-1.5 5.5-2.9v-4.6M21.5 9.2v5"/>',
     models: '<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
     advanced: '<path d="M14.6 6.2a3.9 3.9 0 0 0-5.2 4.9l-5 5a1.6 1.6 0 0 0 2.3 2.3l5-5a3.9 3.9 0 0 0 4.9-5.2l-2.4 2.4-2.1-.5-.5-2.1z"/>',
@@ -93,7 +94,8 @@
   };
   function svg(paths, vb) { return '<svg viewBox="' + (vb || "0 0 24 24") + '" aria-hidden="true">' + paths + "</svg>"; }
 
-  // The 13 pages in the Win32 window's order (settings_pages.h); `sep` draws a line after one.
+  // The 14 pages (settings_pages.h kWebPageIds: the Win32 window's 13 plus Voice, 2026-12-10); `sep` draws a
+  // line after one.
   var PAGES = [
     { id: "general", key: "nav.general" },
     { id: "skin", key: "nav.skin" },
@@ -102,6 +104,7 @@
     { id: "dictionary", key: "nav.dictionary" },
     { id: "wordlists", key: "nav.wordlists" },
     { id: "phrases", key: "nav.phrases" },
+    { id: "voice", key: "nav.voice" },
     { id: "learning", key: "nav.learning", sep: true },
     { id: "models", key: "nav.models" },
     { id: "advanced", key: "nav.advanced", sep: true },

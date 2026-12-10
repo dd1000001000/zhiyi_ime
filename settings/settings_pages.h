@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The thirteen settings pages by name, shared by the Win32 window (enum Panel in editor_app.h, the
-// same order) and the WebView2 one (settings/web/ui.js PAGES, the same ids), and where the IME's
-// "open settings at ..." requests (SettingsPanel, settings_route.h) land.
+// The settings pages by name: the Win32 window's thirteen (enum Panel in editor_app.h, the same order), the
+// WebView2 window's fourteen (settings/web/ui.js PAGES: the same ids and the Voice page), and where the IME's
+// "open settings at ..." requests (SettingsPanel, settings_route.h) land in each.
 
 #ifndef CXXIME_SETTINGS_SETTINGS_PAGES_H_
 #define CXXIME_SETTINGS_SETTINGS_PAGES_H_
@@ -45,7 +45,7 @@ inline int page_for_route(SettingsPanel panel) {
         return 4;
     case SettingsPanel::kWordLists:
         return 5;
-    case SettingsPanel::kVoice:  // voice input is the Models page's voice row (2026-12-08)
+    case SettingsPanel::kVoice:  // the Win32 window has no Voice page: its Models page has the voice row
         return 8;
     case SettingsPanel::kDiagnostics:
         return 10;  // privacy
@@ -56,6 +56,38 @@ inline int page_for_route(SettingsPanel panel) {
     default:
         return 0;
     }
+}
+
+// ---- The WebView2 window's pages (2026-12-10, dev/settings_models_pages/DESIGN.md 5.2): the Win32 window's
+// thirteen and the Voice page between Phrases and Learning (settings/web/ui.js PAGES, the same order). The
+// Win32 table above stays as it is (enum Panel, the --page of the old window).
+inline constexpr int kWebPageCount = 14;
+inline constexpr const char* kWebPageIds[kWebPageCount] = {
+    "general", "skin",   "fuzzy",    "keys",    "dictionary", "wordlists", "phrases",
+    "voice",   "learning", "models", "advanced", "privacy",   "update",    "about"};
+
+inline int web_page_index(const std::string& id) {
+    for (int i = 0; i < kWebPageCount; ++i) {
+        if (id == kWebPageIds[i]) return i;
+    }
+    return -1;
+}
+
+inline const char* web_page_id(int index) {
+    return index >= 0 && index < kWebPageCount ? kWebPageIds[index] : kWebPageIds[0];
+}
+
+// The WebView2 page a request from the IME opens: the Win32 window's, voice input on the Voice page.
+inline int web_page_for_route(SettingsPanel panel) {
+    if (panel == SettingsPanel::kVoice) return web_page_index("voice");
+    return web_page_index(page_id(page_for_route(panel)));
+}
+
+// The Win32 page "open in the old settings" opens for WebView2 page `id`: the same page, the Voice page's
+// settings on the Models page; "" for a name that is no page.
+inline std::string legacy_page_for(const std::string& id) {
+    if (id == "voice") return "models";
+    return page_index(id) >= 0 ? id : std::string();
 }
 
 }  // namespace settings

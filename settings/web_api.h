@@ -172,6 +172,10 @@ public:
     void job_done(const std::string& job, nlohmann::json result);    // event job.done {job, ok: true, result}
     void job_failed(const std::string& job, const std::string& code, const std::string& text);  // {ok: false, error}
     bool job_running(const std::string& job) const { return jobs_.count(job) != 0; }
+    // 2026-12-10: the language packs' import of a file already picked (web_api_data_pages.cc sets it); the
+    // Learning page's one "import from file" (web_api_models.cc) hands a language pack package to it. Empty
+    // without that group.
+    std::function<void(const std::wstring& path, const WebBridge::Reply& reply)> import_packs_from;
 
 private:
     void register_handlers();

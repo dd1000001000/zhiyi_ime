@@ -75,6 +75,14 @@ KeyChoice choice_of(const Config& config, int slot);
 void set_choice(Config& config, int slot, const KeyChoice& choice);
 // "Restore defaults" (reset_switch_keys), as the Win32 page: only the five boxes.
 void restore_defaults(Config& config);
+// 2026-12-10 (dev/settings_models_pages/DESIGN.md 2.4): the Keys page restores its four boxes, the Voice page the
+// voice key, each alone. A box of the other page left with a key a restored box now has is cleared (two boxes
+// never share a key); the boxes cleared so, in slot order.
+std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots);
+// The voice key's box: on the Voice page since 2026-12-10; the other four on the Keys page.
+constexpr int kVoiceSlot = 4;
+// The page a box is on ("keys" or "voice"), for "taken by ... on page ...".
+const char* slot_page(int slot);
 
 // What a key does to a box while it captures (key_capture.cc on_key_down / on_key_up).
 enum class Outcome {

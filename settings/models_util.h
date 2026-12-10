@@ -139,11 +139,19 @@ inline bool uses_plugin(const Config::PluginsConfig& plugins, const std::string&
                            plugins.translate == id || plugins.voice == id);
 }
 
-// "Not used" in every scenario that named `id`; true when something changed.
+// `id` is chosen for a scenario, or kept for translation / voice while that is off (plugins.*_paused,
+// 2026-12-10): a delete or an update must take it out of both.
+inline bool names_plugin(const Config::PluginsConfig& plugins, const std::string& id) {
+    return uses_plugin(plugins, id) ||
+           (!id.empty() && (plugins.translate_paused == id || plugins.voice_paused == id));
+}
+
+// "Not used" in every scenario that named `id` (the paused translation / voice choices too); true when
+// something changed.
 inline bool clear_plugin(Config::PluginsConfig* plugins, const std::string& id) {
     bool changed = false;
-    for (std::string* choice :
-         {&plugins->next, &plugins->rank, &plugins->compose, &plugins->translate, &plugins->voice}) {
+    for (std::string* choice : {&plugins->next, &plugins->rank, &plugins->compose, &plugins->translate,
+                                &plugins->voice, &plugins->translate_paused, &plugins->voice_paused}) {
         if (!id.empty() && *choice == id) {
             choice->clear();
             changed = true;
@@ -170,6 +178,8 @@ inline std::string clear_patch(const Config::PluginsConfig& disk, const std::str
     field("compose", disk.compose);
     field("translate", disk.translate);
     field("voice", disk.voice);
+    field("translate_paused", disk.translate_paused);  // 2026-12-10: a paused choice goes too
+    field("voice_paused", disk.voice_paused);
     patch += "\"generation\":" + std::to_string(next_generation(disk.generation)) + "}}";
     return patch;
 }
@@ -193,7 +203,10 @@ inline std::string restore_patch(const Config::PluginsConfig& before, const std:
     field("compose", before.compose);
     field("translate", before.translate);
     field("voice", before.voice);
-    if (any && before.enable) patch += "\"enable\":true,";
+    const bool active = any;  // a paused choice alone never switches the plugins on
+    field("translate_paused", before.translate_paused);
+    field("voice_paused", before.voice_paused);
+    if (active && before.enable) patch += "\"enable\":true,";
     patch += "\"generation\":" + std::to_string(generation) + "}}";
     return patch;
 }
@@ -607,19 +620,193 @@ inline std::string voice_row_value(const Config& config) {
     return voice::parse_voice_model(config.voice_model) == voice::VoiceModel::kQwen ? kRowQwen : kRowSenseVoice;
 }
 
-// Writes the translation row into `config`: "not used" turns the translation off and chooses no plugin; the
-// offline translator turns it on only when it is downloaded (`installed`, as before: a missing model is
-// never switched on); a plugin is chosen and learning.translator goes off (the plugin translates, the
-// switch is no second source). plugins.enable is left to the caller (derived_enable).
+// Writes the translation row into `config` (the Win32 window: its row still has "not used"). "Not used" turns the
+// translation off and keeps a chosen plugin as the paused choice (set_feature_enabled, 2026-12-10: the WebView2
+// window's switch does the same, so the two windows agree); the offline translator turns it on only when it is
+// downloaded (`installed`, as before: a missing model is never switched on); a plugin is chosen and
+// learning.translator goes off (the plugin translates, the switch is no second source). Choosing anything but
+// "not used" drops the paused choice. plugins.enable is left to the caller (derived_enable).
+inline void write_translate_row(Config* config, const std::string& value, bool installed);
+
+// Writes the voice row: "not used" = voice input off, a chosen plugin kept as the paused choice; a built-in model
+// = on (only when that model is downloaded) with voice.model set; a plugin = on, chosen. voice.model keeps the
+// model last chosen otherwise. Anything but "not used" drops the paused choice.
+inline void write_voice_row(Config* config, const std::string& value, bool installed);
+
+// ---- 2026-12-10 (dev/settings_models_pages/DESIGN.md 4.1, user decisions section 8): the WebView2 window ----
+//
+// Translation and voice each have a switch on their own page (Learning, Voice) and a choice on the Models page
+// (which model serves it). Switching off keeps a chosen plugin in plugins.translate_paused / voice_paused, which
+// the engine never reads, so it gets nothing; switching on puts it back. Choosing never touches the switch.
+
+enum class Feature { kTranslate, kVoice };
+
+inline std::string& active_plugin(Config::PluginsConfig& plugins, Feature feature) {
+    return feature == Feature::kTranslate ? plugins.translate : plugins.voice;
+}
+inline const std::string& active_plugin(const Config::PluginsConfig& plugins, Feature feature) {
+    return feature == Feature::kTranslate ? plugins.translate : plugins.voice;
+}
+inline std::string& paused_plugin(Config::PluginsConfig& plugins, Feature feature) {
+    return feature == Feature::kTranslate ? plugins.translate_paused : plugins.voice_paused;
+}
+inline const std::string& paused_plugin(const Config::PluginsConfig& plugins, Feature feature) {
+    return feature == Feature::kTranslate ? plugins.translate_paused : plugins.voice_paused;
+}
+
+// The switch as the engine acts on `config`: translation = a chosen plugin (plugin_chosen_for) or
+// learning.translator with a device (session_manager's translator_enabled); voice = voice.enable.
+inline bool feature_on(const Config& config, Feature feature) {
+    if (feature == Feature::kVoice) return config.voice_enable;
+    return plugin_chosen_for(config.plugins, config.plugins.translate) || (config.mt_enable && !config.mt_device.empty());
+}
+
+// The built-in model's value for the feature: the translator, or the voice model voice.model names.
+inline std::string builtin_choice(const Config& config, Feature feature) {
+    if (feature == Feature::kTranslate) return kRowTranslator;
+    return voice::parse_voice_model(config.voice_model) == voice::VoiceModel::kQwen ? kRowQwen : kRowSenseVoice;
+}
+
+// The current choice (3.1): on, the plugin of plugins.X; off, the paused one (or an id left in plugins.X); no
+// plugin = the built-in model. Never "not used": the switch is not part of the choice.
+inline std::string choice_value(const Config& config, Feature feature) {
+    const Config::PluginsConfig shown = shown_plugins(config.plugins);
+    const std::string& active = active_plugin(shown, feature);
+    if (!feature_on(config, feature)) {
+        const std::string& paused = paused_plugin(config.plugins, feature);
+        if (!paused.empty()) return paused;
+    }
+    return active.empty() ? builtin_choice(config, feature) : active;
+}
+inline std::string translate_choice_value(const Config& config) { return choice_value(config, Feature::kTranslate); }
+inline std::string voice_choice_value(const Config& config) { return choice_value(config, Feature::kVoice); }
+
+// The switch (4.1): off moves a chosen plugin to plugins.X_paused (and learning.translator / voice.enable off); on
+// moves it back, or turns the built-in model on. Translation's built-in model needs a device: an empty
+// learning.translator_device gets `default_device` (written to the config, R4). True when the built-in translator
+// was turned on (the caller times it on that device). Ids kept under a switched-off plugins.enable (an old file)
+// are dropped first (shown_plugins), so a switch never wakes a plugin the page did not show; plugins.enable
+// follows the choices (derived_enable).
+inline bool set_feature_enabled(Config* config, Feature feature, bool on, const std::string& default_device = {}) {
+    config->plugins = shown_plugins(config->plugins);
+    std::string& active = active_plugin(config->plugins, feature);
+    std::string& paused = paused_plugin(config->plugins, feature);
+    bool builtin_translator = false;
+    if (!on) {
+        if (!active.empty()) paused = active;
+        active.clear();
+        if (feature == Feature::kTranslate) config->mt_enable = false;
+        else config->voice_enable = false;
+    } else {
+        if (!paused.empty()) {
+            active = paused;
+            paused.clear();
+        }
+        if (feature == Feature::kVoice) {
+            config->voice_enable = true;
+        } else if (active.empty()) {
+            config->mt_enable = true;
+            if (config->mt_device.empty()) config->mt_device = default_device;
+            builtin_translator = true;
+        } else {
+            config->mt_enable = false;  // the plugin translates
+        }
+    }
+    config->plugins.enable = derived_enable(config->plugins);
+    return builtin_translator;
+}
+
+// Only the choice (4.1, R7): a plugin goes to plugins.X while the feature is on, else to plugins.X_paused; a
+// built-in model clears both (voice: voice.model names it). The switch stays as it is: choosing the built-in
+// translator while translation is on turns learning.translator on (with `default_device` when none is set) and
+// returns true (the caller times it); choosing a plugin then turns learning.translator off.
+inline bool write_choice(Config* config, Feature feature, const std::string& value,
+                         const std::string& default_device = {}) {
+    const bool on = feature_on(*config, feature);
+    config->plugins = shown_plugins(config->plugins);
+    std::string& active = active_plugin(config->plugins, feature);
+    std::string& paused = paused_plugin(config->plugins, feature);
+    const std::string plugin = row_plugin(value);
+    bool builtin_translator = false;
+    if (!plugin.empty()) {
+        (on ? active : paused) = plugin;
+        (on ? paused : active).clear();
+        if (feature == Feature::kTranslate && on) config->mt_enable = false;
+    } else {
+        active.clear();
+        paused.clear();
+        if (feature == Feature::kVoice) {
+            config->voice_model = voice::voice_model_name(value == kRowQwen ? voice::VoiceModel::kQwen
+                                                                            : voice::VoiceModel::kSenseVoice);
+        } else if (on) {
+            config->mt_enable = true;
+            if (config->mt_device.empty()) config->mt_device = default_device;
+            builtin_translator = true;
+        }
+    }
+    config->plugins.enable = derived_enable(config->plugins);
+    return builtin_translator;
+}
+
+// R6 (a model in use deleted, or "fix" on a plugin that is gone): another downloaded built-in model takes over
+// (voice only: the one voice.model names first, then the other), the switch as it was; without one the feature
+// goes off and the choice back to the built-in model. Never a plugin (its consent, and the data leaving Zhiyi).
+// `installed(value)` says whether a built-in model (kRowTranslator, kRowSenseVoice, kRowQwen) is downloaded now.
+// The value switched to, or "" when the feature went off.
+template <typename Installed>
+std::string fallback_choice(Config* config, Feature feature, Installed installed) {
+    std::vector<std::string> candidates;
+    if (feature == Feature::kTranslate) {
+        candidates.push_back(kRowTranslator);
+    } else {
+        const std::string first = builtin_choice(*config, feature);
+        candidates.push_back(first);
+        candidates.push_back(first == kRowQwen ? kRowSenseVoice : kRowQwen);
+    }
+    for (const std::string& value : candidates) {
+        if (!installed(value)) continue;
+        const bool on = feature_on(*config, feature);
+        config->plugins = shown_plugins(config->plugins);
+        active_plugin(config->plugins, feature).clear();
+        paused_plugin(config->plugins, feature).clear();
+        if (feature == Feature::kVoice) {
+            config->voice_model = voice::voice_model_name(value == kRowQwen ? voice::VoiceModel::kQwen
+                                                                            : voice::VoiceModel::kSenseVoice);
+        } else {
+            config->mt_enable = on;
+        }
+        config->plugins.enable = derived_enable(config->plugins);
+        return value;
+    }
+    set_feature_enabled(config, feature, false);
+    paused_plugin(config->plugins, feature).clear();
+    config->plugins.enable = derived_enable(config->plugins);
+    return std::string();
+}
+
+// The Win32 rows' "not used": the feature off, the plugin the row showed kept as the paused choice (as
+// set_feature_enabled). Only this feature's keys change: the Win32 caller has already written the other rows into
+// `config` with the old plugins.enable and derives it afterwards, so set_feature_enabled's shown_plugins (which
+// clears every row while plugins.enable is off) would drop a plugin just chosen on the word rows.
+inline void pause_row(Config* config, Feature feature) {
+    std::string& active = active_plugin(config->plugins, feature);
+    std::string& paused = paused_plugin(config->plugins, feature);
+    if (config->plugins.enable && !active.empty()) paused = active;  // an id under a switched-off enable was hidden
+    active.clear();
+    if (feature == Feature::kTranslate) config->mt_enable = false;
+    else config->voice_enable = false;
+}
+
 inline void write_translate_row(Config* config, const std::string& value, bool installed) {
+    if (value == kRowOff) return pause_row(config, Feature::kTranslate);
+    config->plugins.translate_paused.clear();
     config->plugins.translate = row_plugin(value);
     config->mt_enable = value == kRowTranslator && installed;
 }
 
-// Writes the voice row: "not used" = voice input off and no plugin; a built-in model = on (only when that
-// model is downloaded) with voice.model set; a plugin = on, chosen. voice.model keeps the model last chosen
-// otherwise.
 inline void write_voice_row(Config* config, const std::string& value, bool installed) {
+    if (value == kRowOff) return pause_row(config, Feature::kVoice);
+    config->plugins.voice_paused.clear();
     config->plugins.voice = row_plugin(value);
     if (value == kRowSenseVoice || value == kRowQwen) {
         config->voice_model = voice::voice_model_name(value == kRowQwen ? voice::VoiceModel::kQwen

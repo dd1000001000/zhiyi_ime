@@ -12,8 +12,13 @@
 //   - plugins.enable follows the choices; the choices and the numbers are saved with Apply, while a consent,
 //     Reload, an import, a delete and the built-in models' downloads act at once (on files, and through a
 //     config patch with a new plugins.generation where the running server must know);
-//   - choosing a built-in model that is not downloaded asks to download it (in the page); the download's end
-//     switches the row to it and times it on the chosen device; a failed test or an uninstall turns the row off.
+//   - 2026-12-10 (dev/settings_models_pages/DESIGN.md, user decisions section 8): the translation and voice rows
+//     only choose WHICH model serves them; the switches are learning.translator (Learning page) and voice.enable
+//     (Voice page). Switched off, a chosen plugin is kept in plugins.translate_paused / voice_paused (the engine
+//     never reads them). The rows list only what can be used (downloaded built-in models, plugins); a download
+//     never chooses a model or turns a switch on (the user does both); deleting the model in use (or "fix" on a
+//     plugin that is gone) falls back to another downloaded built-in model or turns the feature off, at once on
+//     disk too (R6, R8); never to a plugin.
 // Slow work (package digests, downloads, device tests, unpacking) runs through models_services.h's
 // run_worker; results come back with post_to_window, then the page is told (config.changed with the view,
 // job.progress / job.done for downloads and imports).
@@ -27,14 +32,18 @@
 //   plugins.delete {id}              (the page asked first) -> {view, note?, error?}
 //   plugins.reload / plugins.voiceAck   -> {view, error?}
 //   plugins.openFolder / plugins.openDataFolder {id}
-//   translator.check / voice.check    -> {view} at once; the result comes with config.changed
-//   translator.download {choose} / voice.download {qwen, choose}  -> {job}
-//   translator.delete / voice.delete {qwen}  (the page asked first) -> {view}
+//   models.fix {row}                 a translation / voice choice that is gone: R6 at once -> {view, note?}
+//   translator.check / voice.check {qwen}  -> {view} at once; the result comes with config.changed
+//   translator.download / voice.download {qwen}  -> {job}
+//   translator.delete / voice.delete {qwen}  (the page asked first) -> {view, note?}
 //   translator.importOffline / voice.importOffline {confirmed}  file dialog, then -> {job} | {confirm: text}
 //       | {error: text}
+//   learning.importOffline           the Learning page's one import: a language pack file goes to the packs
+//       (packs.importOffline's answer, kind "glossary"), a translator package here (kind "translator")
 // Settings (config.set): plugins.rank, plugins.compose, plugins.next (built-in "" only; plugins go through
-// models.choose), models.translate, models.voice (built-in values only), context.rank / compose / next /
-// translate, learning.translator_device, voice.device, voice.language, voice.itn.
+// models.choose), models.translate, models.voice (downloaded built-in values only), learning.translator and
+// voice.enable (the switches), context.rank / compose / next / translate, learning.translator_device,
+// voice.device, voice.language, voice.itn.
 
 #include <algorithm>
 #include <atomic>
@@ -97,9 +106,9 @@ const RowDef kRows[models::kScenarioRows] = {
      &Config::PluginsConfig::compose, &PluginInfo::compose},
     {"next", kPluginsPrefix "next", "models.next", "models.next_hint", "models.fallback_next", &Config::PluginsConfig::next,
      &PluginInfo::next},
-    {"translate", "models.translate", "models.translate", "models.translate_hint", "models.fallback_translate",
+    {"translate", "models.translate", "models.translate", "models.translate_choice_hint", "models.fallback_translate",
      &Config::PluginsConfig::translate, &PluginInfo::translate},
-    {"voice", "models.voice", "models.voice", "models.voice_hint", "models.fallback_voice",
+    {"voice", "models.voice", "models.voice", "models.voice_choice_hint", "models.fallback_voice",
      &Config::PluginsConfig::voice, &PluginInfo::voice},
 };
 #undef kPluginsPrefix
@@ -267,17 +276,35 @@ private:
     }
 
     // ------------------------------------------------------------ rows
+    static models::Feature feature_of(int row) {
+        return row == models::kTranslateRow ? models::Feature::kTranslate : models::Feature::kVoice;
+    }
+    // The choice (the translation and voice rows: the plugin or the built-in model, the switch aside).
     std::string row_value(const Config& config, int row) const {
-        if (row == models::kTranslateRow) {
-            return !pending_[0].empty() ? pending_[0] : models::translate_row_value(config);
-        }
-        if (row == models::kVoiceRow) return !pending_[1].empty() ? pending_[1] : models::voice_row_value(config);
+        if (two_part(row)) return models::choice_value(config, feature_of(row));
         return models::shown_plugins(config.plugins).*(kRows[row].member);
     }
     std::string row_plugin(const Config& config, int row) const {
         const std::string value = row_value(config, row);
         return two_part(row) ? models::row_plugin(value) : value;
     }
+    // The plugin that serves the row now: none while translation / voice is switched off.
+    std::string serving_plugin(const Config& config, int row) const {
+        if (two_part(row) && !models::feature_on(config, feature_of(row))) return std::string();
+        return row_plugin(config, row);
+    }
+    // A plugin the row can use: valid, offering the row's capability, a voice mode this host runs.
+    bool plugin_offers(int row, const std::string& id) const {
+        const PluginInfo* plugin = find_plugin(id);
+        return plugin && plugin->valid && plugin->*(kRows[row].capability) && (row != models::kVoiceRow || plugin->voice_runs);
+    }
+    // 3.1: a usable choice: a downloaded built-in model, or a plugin the row can use.
+    bool value_usable(int row, const std::string& value) const {
+        if (!two_part(row)) return value.empty() || plugin_offers(row, value);
+        if (models::is_builtin_row_value(value)) return builtin_installed(value);
+        return plugin_offers(row, value);
+    }
+    bool choice_usable(const Config& config, int row) const { return value_usable(row, row_value(config, row)); }
     Config::PluginsConfig chosen_plugins(const Config& config) const {
         Config::PluginsConfig plugins;
         for (int i = 0; i < models::kScenarioRows; ++i) plugins.*(kRows[i].member) = row_plugin(config, i);
@@ -356,24 +383,37 @@ private:
         return std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.first == key; });
     }
 
+    // R4: the built-in translator runs on a listed device; an empty or vanished one becomes the first offered
+    // (written to the config, not only used for the test).
+    void ensure_translator_device(Config& config) {
+        const auto devices = translator_devices();
+        if (!listed(devices, config.mt_device)) config.mt_device = devices.front().first;
+    }
+
     // Writes row `row`'s choice into `config` (what Apply saves). The rows that show "built-in" while
     // plugins.enable is off (an old file that kept the ids) are written as shown, so a choice never wakes
-    // up a plugin the page did not show.
-    void write_row(Config& config, int row, const std::string& value) {
+    // up a plugin the page did not show. The translation and voice rows change only the choice (R7); true when
+    // the built-in translator now runs (translation on): the caller times it on its device.
+    bool write_row(Config& config, int row, const std::string& value) {
+        if (two_part(row)) {
+            const bool test = models::write_choice(&config, feature_of(row), value, translator_devices().front().first);
+            if (test) ensure_translator_device(config);
+            return test;
+        }
         const Config::PluginsConfig shown = models::shown_plugins(config.plugins);
         for (int i = 0; i < models::kScenarioRows; ++i) config.plugins.*(kRows[i].member) = shown.*(kRows[i].member);
-        if (row == models::kTranslateRow) {
-            models::write_translate_row(&config, value, builtin_installed(value));
-            if (value == models::kRowTranslator) {
-                const auto devices = translator_devices();
-                if (!listed(devices, config.mt_device)) config.mt_device = devices.front().first;
-            }
-        } else if (row == models::kVoiceRow) {
-            models::write_voice_row(&config, value, builtin_installed(value));
-        } else {
-            config.plugins.*(kRows[row].member) = value;
-        }
+        config.plugins.*(kRows[row].member) = value;
         config.plugins.enable = models::derived_enable(config.plugins);
+        return false;
+    }
+
+    // What the row says it uses: the built-in model's short name or the plugin's label.
+    std::string choice_label(int row, const std::string& value) {
+        if (!two_part(row)) return value.empty() ? tr("models.builtin") : plugin_label(value);
+        if (value == models::kRowTranslator) return short_name(tr("models.row_translator"));
+        if (value == models::kRowSenseVoice) return short_name(tr("models.row_sensevoice"));
+        if (value == models::kRowQwen) return short_name(tr("models.row_qwen"));
+        return plugin_label(value);
     }
 
     // What `row` lists: [{v, text, sub?, missing?, disabled?}].
@@ -398,15 +438,12 @@ private:
             items.push_back({{"v", value}, {"text", tr(name_key)}, {"sub", state}, {"missing", !installed.present}});
             values.push_back(value);
         };
+        // R1 (2026-12-10): only what can be used: the downloaded built-in models; no "not used".
         if (row == models::kTranslateRow) {
-            items.push_back({{"v", models::kRowOff}, {"text", tr("models.row_off")}});
-            values.push_back(models::kRowOff);
-            builtin(models::kRowTranslator, "models.row_translator");
+            if (mt_installed_.present) builtin(models::kRowTranslator, "models.row_translator");
         } else if (row == models::kVoiceRow) {
-            items.push_back({{"v", models::kRowOff}, {"text", tr("models.row_off")}});
-            values.push_back(models::kRowOff);
-            builtin(models::kRowSenseVoice, "models.row_sensevoice");
-            builtin(models::kRowQwen, "models.row_qwen");
+            if (voice_installed_[0].present) builtin(models::kRowSenseVoice, "models.row_sensevoice");
+            if (voice_installed_[1].present) builtin(models::kRowQwen, "models.row_qwen");
         } else {
             items.push_back({{"v", ""}, {"text", tr("models.builtin")}});
             values.push_back("");
@@ -414,7 +451,7 @@ private:
         bool separated = false;
         for (const PluginInfo& plugin : plugins_) {
             if (!plugin.valid || !(plugin.*(kRows[row].capability))) continue;
-            if (!separated) items.push_back({{"sep", true}});
+            if (!separated && !items.empty()) items.push_back({{"sep", true}});
             separated = true;
             // Section 3: a voice plugin of a mode this host does not run is listed, not choosable.
             const bool runs = row != models::kVoiceRow || plugin.voice_runs;
@@ -424,11 +461,17 @@ private:
             items.push_back(item);
             values.push_back(plugin.id);
         }
-        // A chosen one that is gone, broken or no longer offers it stays listed: opening the page never
-        // changes the settings.
+        // R2: a chosen plugin that is gone, broken or no longer offers it stays listed ("missing", with "fix"):
+        // opening the page never changes the settings. A built-in model chosen but not downloaded is no
+        // missing one: the list shows "not chosen" for it.
         const std::string current = row_value(config, row);
-        if (std::find(values.begin(), values.end(), current) == values.end()) {
-            items.push_back({{"v", current}, {"text", fill(tr("plugins.missing"), {one_line(current, 64)})}});
+        if (std::find(values.begin(), values.end(), current) == values.end() ||
+            (!current.empty() && !models::is_builtin_row_value(current) && !value_usable(row, current))) {
+            if (two_part(row) && models::is_builtin_row_value(current)) {
+                items.push_back({{"v", current}, {"text", tr("models.not_chosen")}, {"placeholder", true}, {"disabled", true}});
+            } else if (std::find(values.begin(), values.end(), current) == values.end()) {
+                items.push_back({{"v", current}, {"text", fill(tr("plugins.missing"), {one_line(current, 64)})}, {"gone", true}});
+            }
         }
         return items;
     }
@@ -469,7 +512,7 @@ private:
     std::string fallback_text(const Config& config) {
         std::string parts;
         for (int i = 0; i < models::kScenarioRows; ++i) {
-            if (row_plugin(config, i).empty()) continue;
+            if (serving_plugin(config, i).empty()) continue;
             if (!parts.empty()) parts += tr("models.fallback_sep");
             parts += tr(kRows[i].fallback);
         }
@@ -477,7 +520,8 @@ private:
         return tr("models.fallback_head") + parts + tr("models.fallback_end");
     }
 
-    // The scenarios `id` is used for ("" = the built-in models).
+    // The scenarios `id` is used for ("" = the built-in models); translation and voice chosen while switched
+    // off say so ("Translation (off)").
     json used_for(const Config& config, const std::string& id) {
         json keys = json::array();
         const bool running = config.laya.enable;
@@ -486,12 +530,14 @@ private:
             const std::string value = row_value(config, i);
             bool uses = false;
             if (two_part(i)) {
-                uses = id.empty() ? (models::is_builtin_row_value(value) && value != models::kRowOff)
+                uses = id.empty() ? (models::is_builtin_row_value(value) && builtin_installed(value))
                                   : models::row_plugin(value) == id;
             } else {
                 uses = value == id;
             }
-            if (uses) keys.push_back(tr(kRows[i].label));
+            if (!uses) continue;
+            const bool off = two_part(i) && !models::feature_on(config, feature_of(i));
+            keys.push_back(off ? fill(tr("models.used_off"), {tr(kRows[i].label)}) : tr(kRows[i].label));
         }
         return keys;
     }
@@ -621,39 +667,45 @@ private:
             if (!mt_.note.empty()) state += " \xC2\xB7 " + mt_.note;
             break;
         }
-        // F3 11.3: a translation plugin replaces the offline model: its controls are grayed, the hint says who.
+        // 2026-12-10: the card manages the download whatever serves translation; a chosen plugin only grays the
+        // device (the Learning page says the built-in model does not run then).
         const std::string plugin = row_plugin(config, models::kTranslateRow);
-        const std::string provided =
-            plugin.empty() ? std::string() : fill(tr("models.plugin_provides_translate"), {plugin_label(plugin)});
         view["state"] = state;
         view["dot"] = dot;
         view["action"] = action;
-        view["actionEnabled"] = provided.empty() && mt_.busy != Busy::kTesting && mt_.busy != Busy::kChecking;
+        view["actionEnabled"] = mt_.busy != Busy::kTesting && mt_.busy != Busy::kChecking;
         view["remove"] = have && mt_.busy == Busy::kNone;
-        view["removeEnabled"] = provided.empty();
-        view["importEnabled"] = provided.empty() && mt_.busy == Busy::kNone;
-        view["provided"] = provided;
-        view["hint"] = !provided.empty() ? provided : !mt_hint_.empty() ? mt_hint_ : tr("learning.translator_hint");
-        view["hintWarn"] = provided.empty() && mt_hint_warn_;
+        view["removeEnabled"] = true;
+        view["importEnabled"] = mt_.busy == Busy::kNone;
+        view["provided"] = plugin.empty() ? std::string() : fill(tr("models.plugin_provides_translate"), {plugin_label(plugin)});
+        view["hint"] = !mt_hint_.empty() ? mt_hint_ : tr("learning.translator_hint");
+        view["hintWarn"] = mt_hint_warn_;
+        view["note"] = mt_.note;
         return view;
     }
 
-    json voice_view(const Config& config) {
-        const bool qwen = voice_qwen(config);
+    // One built-in voice model's line on the Voice page (2.3): state, download / update / cancel / remove,
+    // "use this" while it is downloaded and not the choice. One download at a time: the other line waits.
+    json voice_model_view(const Config& config, bool qwen) {
         const Installed& installed = voice_installed_[qwen ? 1 : 0];
         const bool have = installed.present;
         const int remote = qwen ? 2 : 1;
+        const bool mine = vo_.busy != Busy::kNone && vo_.qwen == qwen;
+        const bool other = vo_.busy != Busy::kNone && vo_.qwen != qwen;
+        const std::string value = qwen ? models::kRowQwen : models::kRowSenseVoice;
         json view = {{"qwen", qwen},
+                     {"value", value},
                      {"name", short_name(tr(qwen ? "models.row_qwen" : "models.row_sensevoice"))},
-                     {"busy", busy_name(vo_.busy)},
-                     {"job", vo_.job}};
+                     {"recommended", !qwen},
+                     {"busy", busy_name(mine ? vo_.busy : Busy::kNone)},
+                     {"job", mine ? vo_.job : std::string()}};
         std::string state;
         std::string dot;
         json action = nullptr;
         const bool update = have && remote_known_[remote] && remote_version_[remote] > installed.version;
-        switch (vo_.busy) {
+        switch (mine ? vo_.busy : Busy::kNone) {
         case Busy::kChecking: state = tr("learning.checking"); break;
-        case Busy::kTesting: state = fill(tr("voice.installed"), {std::to_string(installed.version)}); break;
+        case Busy::kTesting: state = fill(tr("voice.model_installed"), {std::to_string(installed.version)}); break;
         case Busy::kDownloading:
             state = fill(tr(vo_.importing ? "learning.importing" : "learning.downloading"),
                          {std::to_string(vo_.done_mb), std::to_string(vo_.total_mb)});
@@ -667,7 +719,7 @@ private:
                 action = {{"act", "voice-download"}, {"text", tr("learning.download")}, {"primary", true}};
             } else {
                 dot = "ok";
-                state = fill(tr("voice.installed"), {std::to_string(installed.version)});
+                state = fill(tr("voice.model_installed"), {std::to_string(installed.version)});
                 if (update) {
                     state += " \xC2\xB7 " + fill(tr("learning.has_update"), {std::to_string(remote_version_[remote])});
                     action = {{"act", "voice-download"},
@@ -678,11 +730,28 @@ private:
                     action = {{"act", "voice-check"}, {"text", tr("learning.check")}};
                 }
             }
-            if (!vo_.note.empty()) state += " \xC2\xB7 " + vo_.note;
+            if (!vo_.note.empty() && vo_.qwen == qwen) state += " \xC2\xB7 " + vo_.note;
             break;
         }
-        // F3 11.2: a voice plugin replaces the built-in model: the model, the device and the downloads are
-        // grayed and the panel says who recognizes; a plugin that takes less than the longest recording says so.
+        const bool in_use = row_value(config, models::kVoiceRow) == value;
+        view["state"] = state;
+        view["dot"] = dot;
+        view["action"] = action;
+        view["actionEnabled"] = !other && (!mine || vo_.busy == Busy::kDownloading);
+        view["remove"] = have && !mine;
+        view["removeEnabled"] = !other;
+        view["otherBusy"] = other;
+        view["inUse"] = in_use && have;  // the choice, once it is downloaded
+        view["canUse"] = have && !in_use && vo_.busy == Busy::kNone && !choosing_;
+        view["hint"] = tr(qwen ? "voice.model_hint_qwen" : "voice.model_hint");
+        return view;
+    }
+
+    // The Voice page's shared part: what recognizes, the device hint, the key.
+    json voice_view(const Config& config) {
+        const bool qwen = voice_qwen(config);
+        json view = {{"qwen", qwen}, {"busy", busy_name(vo_.busy)}, {"job", vo_.job}, {"jobQwen", vo_.qwen}};
+        // F3 11.2: a voice plugin recognizes instead: the device is grayed and the page says who (and its limit).
         const std::string plugin = row_plugin(config, models::kVoiceRow);
         std::string provided;
         if (!plugin.empty()) {
@@ -694,19 +763,15 @@ private:
                 provided += " " + fill(tr("models.voice_plugin_max"), {std::to_string(info->voice_max_seconds)});
             }
         }
-        view["state"] = state;
-        view["dot"] = dot;
-        view["action"] = action;
-        view["actionEnabled"] = provided.empty() && vo_.busy != Busy::kTesting && vo_.busy != Busy::kChecking;
-        view["remove"] = have && vo_.busy == Busy::kNone;
-        view["removeEnabled"] = provided.empty();
-        view["importEnabled"] = provided.empty() && vo_.busy == Busy::kNone;
         view["provided"] = provided;
-        view["modelHint"] = !provided.empty() ? provided : tr(qwen ? "voice.model_hint_qwen" : "voice.model_hint");
+        view["plugin"] = !plugin.empty();
+        view["importEnabled"] = vo_.busy == Busy::kNone;
         // The device hint: a card's recorded times, the CPU's, a test running, or what choosing one does.
         std::string hint;
         bool warn = false;
-        if (qwen) {
+        if (!plugin.empty()) {
+            hint = tr("voice.device_plugin");
+        } else if (qwen) {
             hint = tr("voice.device_hint_qwen");
         } else if (vo_.busy == Busy::kTesting) {
             hint = tr("voice.device_testing");
@@ -731,8 +796,10 @@ private:
         }
         view["deviceHint"] = hint;
         view["deviceWarn"] = warn;
-        view["key"] = sv().voice_key_text(config);
+        const std::string key = sv().voice_key_text(config);
+        view["key"] = key;
         view["keyNone"] = tr("voice.key_none");
+        view["keyEmpty"] = key.empty();
         return view;
     }
 
@@ -740,11 +807,29 @@ private:
     void view_part(json& view) {
         const Config& config = draft();
         json rows = json::object();
+        json using_now = json::object();
         for (int i = 0; i < models::kScenarioRows; ++i) {
-            rows[kRows[i].name] = {{"value", row_value(config, i)},
-                                   {"items", row_items(config, i)},
-                                   {"desc", row_desc(config, i)},
-                                   {"plugin", !row_plugin(config, i).empty()}};
+            const std::string value = row_value(config, i);
+            json items = row_items(config, i);
+            int usable = 0;
+            for (const json& item : items) {
+                if (!item.contains("sep") && !item.value("disabled", false) && !item.value("gone", false)) ++usable;
+            }
+            json row = {{"value", value},
+                        {"items", items},
+                        {"desc", row_desc(config, i)},
+                        {"plugin", !row_plugin(config, i).empty()},
+                        {"text", choice_label(i, value)},
+                        {"usable", value_usable(i, value)},
+                        {"usableCount", usable}};
+            if (two_part(i)) {
+                const bool builtin = models::is_builtin_row_value(value);
+                row["on"] = models::feature_on(config, feature_of(i));
+                row["gone"] = !builtin && !value_usable(i, value);         // R2: "missing" + "fix"
+                row["notChosen"] = builtin && !builtin_installed(value);  // the built-in model is not downloaded
+            }
+            rows[kRows[i].name] = std::move(row);
+            using_now[kRows[i].name] = choice_label(i, value);
         }
         json installed = json::array();
         installed.push_back({{"id", kBuiltinId},
@@ -783,6 +868,8 @@ private:
             {"fallback", fallback_text(config)},
             {"translator", translator_view(config)},
             {"voice", voice_view(config)},
+            {"voiceModels", json::array({voice_model_view(config, false), voice_model_view(config, true)})},
+            {"using", using_now},
             {"installed", installed},
             {"selected", selected_},
             {"canDelete", plugin_selected && import_job_.empty() && !working_},
@@ -978,7 +1065,7 @@ private:
             return reply.fail("bad_value", tr("web.invalid_value"));
         }
         const std::string plugin = two_part(row) ? models::row_plugin(value) : value;
-        if (plugin.empty()) {  // "not used" and the built-in models need no consent
+        if (plugin.empty()) {  // the built-in models need no consent
             const general::SetError error = set_row(config, row, value);
             if (error != general::SetError::kNone) return reply.fail(general::error_code(error), tr("web.invalid_value"));
             return reply.ok({{"view", api_.view()}});
@@ -995,10 +1082,7 @@ private:
                 if (voice == models::VoiceAck::kGranted) confirmed.granted = true;
             }
             const bool declined = models::restore_after_consent(confirmed.ok, voice, row == models::kVoiceRow);
-            if (!declined) {
-                if (two_part(row)) pending_[row == models::kTranslateRow ? 0 : 1].clear();
-                write_row(draft(), row, value);
-            }
+            if (!declined) write_row(draft(), row, value);  // a plugin: the translator never starts for it
             const auto finish = [this, reply, declined, error](bool reloaded) {
                 choosing_ = false;
                 check_consents();
@@ -1026,23 +1110,90 @@ private:
         return -1;
     }
 
-    // A built-in choice of a row (config.set and models.choose): "" for the word rows, "not used" or a
-    // downloaded built-in model for the translation and voice rows. Plugins go through models.choose.
+    // A built-in choice of a row (config.set and models.choose): "" for the word rows, a downloaded built-in
+    // model for the translation and voice rows (no "not used": the switches are on the Learning and Voice pages).
+    // Plugins go through models.choose.
     general::SetError set_row(Config& config, int row, const std::string& value) {
         if (choosing_) return general::SetError::kDisabled;
-        const bool allowed = two_part(row) ? (value == models::kRowOff || (models::is_builtin_row_value(value) &&
-                                                                          builtin_installed(value) &&
-                                                                          choosable(config, row, value)))
+        const bool allowed = two_part(row) ? (models::is_builtin_row_value(value) && value != models::kRowOff &&
+                                              builtin_installed(value) && choosable(config, row, value))
                                            : value.empty();
         if (!allowed) return general::SetError::kBadValue;
-        if (two_part(row)) pending_[row == models::kTranslateRow ? 0 : 1].clear();
-        write_row(config, row, value);
-        // Chosen to be used: the translator must run on the chosen device (as the old box did).
-        if (row == models::kTranslateRow && value == models::kRowTranslator) {
+        // Chosen while translation is on: the translator must run on its device (as the old box did).
+        if (write_row(config, row, value)) {
             auto self = shared_from_this();
             post([self] { self->start_translator_test(); });
         }
         return general::SetError::kNone;
+    }
+
+    // ------------------------------------------------------------ R6 / R8: a choice that cannot serve any more
+    // The keys of `feature` a merge patch writes (and nothing else: the user's other unsaved edits stay).
+    static json feature_patch(const Config& config, models::Feature feature) {
+        if (feature == models::Feature::kTranslate) {
+            return {{"learning", {{"translator", config.mt_enable}, {"translator_device", config.mt_device}}},
+                    {"plugins", {{"translate", config.plugins.translate},
+                                 {"translate_paused", config.plugins.translate_paused},
+                                 {"enable", config.plugins.enable}}}};
+        }
+        return {{"voice", {{"enable", config.voice_enable}, {"model", config.voice_model}}},
+                {"plugins", {{"voice", config.plugins.voice},
+                             {"voice_paused", config.plugins.voice_paused},
+                             {"enable", config.plugins.enable}}}};
+    }
+
+    // R6 for the row whose choice `gone` cannot serve (a deleted built-in model, a plugin that is gone): every
+    // copy that chose it (the draft, the loaded copy, the file) falls back to another downloaded built-in model
+    // or turns the feature off (models::fallback_choice), the file at once through a patch of the feature's own
+    // keys (R8: the draft and the loaded copy both, so a later Apply does not write the old choice back). The
+    // note for the page ("" when nothing changed: e.g. the translator deleted while translation was off).
+    std::string fall_back(int row, const std::string& gone) {
+        const models::Feature feature = feature_of(row);
+        const auto installed = [this, &gone](const std::string& value) { return value != gone && builtin_installed(value); };
+        std::string switched;
+        bool changed = false;
+        const auto apply = [&](Config* copy) {
+            if (row_value(*copy, row) != gone) return false;
+            const json before = feature_patch(*copy, feature);
+            switched = models::fallback_choice(copy, feature, installed);
+            // A translation plugin that was on hands over to the built-in translator: it needs a device (R4).
+            if (switched == models::kRowTranslator && copy->mt_enable) ensure_translator_device(*copy);
+            const bool differs = feature_patch(*copy, feature) != before;
+            changed = changed || differs;
+            return differs;
+        };
+        apply(&draft());
+        apply(&loaded());
+        Config disk;
+        if (api_.host().read_config(disk) && apply(&disk)) {
+            const std::string patch = feature_patch(disk, feature).dump();
+            off_thread([this, patch] { return sv().patch_server(patch); }, [](bool) {});
+        }
+        if (!changed) return std::string();
+        if (switched == models::kRowTranslator && models::feature_on(draft(), feature)) {
+            auto self = shared_from_this();
+            post([self] { self->start_translator_test(); });
+        }
+        if (!switched.empty()) {
+            std::string note = fill(tr("models.switched_to"), {choice_label(row, switched)});
+            if (switched == models::kRowSenseVoice) note += tr("models.switched_no_live");
+            return note;
+        }
+        return tr(feature == models::Feature::kTranslate ? "models.fallback_off_translate" : "models.fallback_off_voice");
+    }
+
+    // "Fix" next to a chosen plugin that is gone (R2, R6).
+    void fix(const json& args, const Reply& reply) {
+        if (api_.saving() || choosing_ || working_) return reply.fail("busy");
+        const int row = row_index(args);
+        if (row < 0 || !two_part(row)) return reply.fail("bad_request");
+        const std::string value = row_value(draft(), row);
+        if (models::is_builtin_row_value(value) || value_usable(row, value)) return reply.ok({{"view", api_.view()}});
+        const std::string note = fall_back(row, value);
+        json result = {{"view", api_.view()}};
+        if (!note.empty()) result["note"] = note;
+        reply.ok(result);
+        emit_change();
     }
 
     void select(const json& args, const Reply& reply) {
@@ -1129,7 +1280,8 @@ private:
         if (id.empty() || id == kBuiltinId || !find_plugin(id)) return reply.fail("bad_value");
         Config disk;
         const bool disk_ok = api_.host().read_config(disk);
-        const bool in_use = (disk_ok && models::uses_plugin(disk.plugins, id)) || models::uses_plugin(loaded().plugins, id);
+        // A paused translation / voice choice is not running, yet it goes from the file at once too (names_plugin).
+        const bool in_use = (disk_ok && models::names_plugin(disk.plugins, id)) || models::names_plugin(loaded().plugins, id);
         const Config::PluginsConfig base = disk_ok ? disk.plugins : loaded().plugins;
         const Config::PluginsConfig config_before = draft().plugins;
         const Config::PluginsConfig loaded_before = loaded().plugins;
@@ -1469,7 +1621,7 @@ private:
     void translator_download(const json& args, const Reply& reply) {
         if (api_.saving()) return reply.fail("busy");
         if (mt_.busy != Busy::kNone) return reply.fail("busy");
-        if (args.value("choose", false)) pending_[0] = models::kRowTranslator;
+        (void)args;  // 2026-12-10: a download never chooses the model (section 8)
         start_model_job(false, false, std::wstring(), reply);
     }
 
@@ -1525,7 +1677,6 @@ private:
                 work.job.clear();
                 work.importing = false;
                 work.cancel.reset();
-                pending_[voice ? 1 : 0].clear();
                 const int remote = voice ? (qwen ? 2 : 1) : 0;
                 remote_known_[remote] = false;
                 remote_[remote].clear();
@@ -1538,25 +1689,23 @@ private:
                     return;
                 }
                 refresh();
-                Config& config = draft();
+                // Section 8 (user, 2026-12-10): a download only updates the lists and states; the user chooses the
+                // model and turns the switch on (the page says where). The choice and the switch stay.
+                const Config& config = draft();
                 if (voice) {
-                    // Downloaded to be used: the row uses it unless it uses a plugin.
                     const std::string value = qwen ? models::kRowQwen : models::kRowSenseVoice;
-                    const std::string row = row_value(config, models::kVoiceRow);
-                    if (row == models::kRowOff || row == models::kRowQwen || row == models::kRowSenseVoice) {
-                        write_row(config, models::kVoiceRow, value);
+                    if (!qwen) {
+                        vo_cpu_ms_ = 0;
+                        vo_hint_.clear();
                     }
-                    vo_cpu_ms_ = 0;
-                    vo_hint_.clear();
-                    api_.job_done(job, {{"installed", value}});
-                    start_voice_test(true);  // also shows that the model runs
+                    api_.job_done(job, {{"installed", value}, {"chosen", row_value(config, models::kVoiceRow) == value}});
+                    if (!qwen) start_voice_test(true);  // also shows that the model runs
                 } else {
-                    const std::string row = row_value(config, models::kTranslateRow);
-                    if (row == models::kRowOff || row == models::kRowTranslator) {
-                        write_row(config, models::kTranslateRow, models::kRowTranslator);
-                    }
-                    api_.job_done(job, {{"installed", models::kRowTranslator}});
-                    if (row_value(config, models::kTranslateRow) == models::kRowTranslator) start_translator_test();
+                    const bool used = row_value(config, models::kTranslateRow) == models::kRowTranslator &&
+                                      models::feature_on(config, models::Feature::kTranslate);
+                    api_.job_done(job, {{"installed", models::kRowTranslator},
+                                        {"chosen", row_value(config, models::kTranslateRow) == models::kRowTranslator}});
+                    if (used) start_translator_test();  // an update of the model in use: it must run there
                 }
                 emit_change();
             });
@@ -1565,17 +1714,16 @@ private:
     void translator_delete(const Reply& reply) {
         if (api_.saving() || mt_.busy != Busy::kNone) return reply.fail("busy");
         const bool gone = sv().remove_translator();
-        // Removed: the row no longer uses it.
-        if (row_value(draft(), models::kTranslateRow) == models::kRowTranslator) {
-            mt_installed_ = Installed{};
-            write_row(draft(), models::kTranslateRow, models::kRowOff);
-        }
         remote_known_[0] = false;
         remote_[0].clear();
         mt_hint_.clear();
         mt_.note = gone ? std::string() : tr("learning.translator_remove_later");
         refresh();
-        reply.ok({{"view", api_.view()}});
+        // R6 + R8: the copies that chose it turn translation off (at once on disk).
+        const std::string note = fall_back(models::kTranslateRow, models::kRowTranslator);
+        json result = {{"view", api_.view()}};
+        if (!note.empty()) result["note"] = note;
+        reply.ok(result);
     }
 
     void start_translator_test() {
@@ -1591,9 +1739,11 @@ private:
                    [this](TranslatorTest tested) {
                        mt_.busy = Busy::kNone;
                        if (!tested.works) {
-                           // It does not run there: the row turns off and the page says why.
-                           if (row_value(draft(), models::kTranslateRow) == models::kRowTranslator) {
-                               write_row(draft(), models::kTranslateRow, models::kRowOff);
+                           // R4: it does not run there: translation turns off (never to the CPU by itself) and
+                           // the page says why.
+                           if (row_value(draft(), models::kTranslateRow) == models::kRowTranslator &&
+                               models::feature_on(draft(), models::Feature::kTranslate)) {
+                               models::set_feature_enabled(&draft(), models::Feature::kTranslate, false);
                            }
                            mt_hint_ = tr("learning.translator_card_failed");
                            mt_hint_warn_ = true;
@@ -1608,10 +1758,17 @@ private:
     }
 
     // ------------------------------------------------------------ the voice model
-    void voice_check(const Reply& reply) {
+    // The model a voice message is about: {qwen} when given, else the voice choice's built-in model.
+    bool qwen_arg(const json& args) {
+        if (args.contains("qwen") && args["qwen"].is_boolean()) return args["qwen"].get<bool>();
+        return voice_qwen(draft());
+    }
+
+    void voice_check(const json& args, const Reply& reply) {
         if (api_.saving() || vo_.busy != Busy::kNone) return reply.fail("busy");
-        const bool qwen = voice_qwen(draft());
+        const bool qwen = qwen_arg(args);
         vo_.busy = Busy::kChecking;
+        vo_.qwen = qwen;
         vo_.note.clear();
         reply.ok({{"view", api_.view()}});
         off_thread([this, qwen] { return sv().check_voice(qwen); },
@@ -1631,34 +1788,35 @@ private:
 
     void voice_download(const json& args, const Reply& reply) {
         if (api_.saving() || vo_.busy != Busy::kNone) return reply.fail("busy");
-        bool qwen = voice_qwen(draft());
-        if (args.contains("qwen") && args["qwen"].is_boolean()) qwen = args["qwen"].get<bool>();
-        if (args.value("choose", false)) pending_[1] = qwen ? models::kRowQwen : models::kRowSenseVoice;
-        start_model_job(true, qwen, std::wstring(), reply);
+        start_model_job(true, qwen_arg(args), std::wstring(), reply);
     }
 
-    void voice_delete(const Reply& reply) {
+    void voice_delete(const json& args, const Reply& reply) {
         if (api_.saving() || vo_.busy != Busy::kNone) return reply.fail("busy");
-        const bool qwen = voice_qwen(draft());
+        const bool qwen = qwen_arg(args);
         const bool gone = sv().remove_voice(qwen);
         const std::string value = qwen ? models::kRowQwen : models::kRowSenseVoice;
-        if (row_value(draft(), models::kVoiceRow) == value) {
-            voice_installed_[qwen ? 1 : 0] = Installed{};
-            write_row(draft(), models::kVoiceRow, models::kRowOff);
-        }
         remote_known_[qwen ? 2 : 1] = false;
         remote_[qwen ? 2 : 1].clear();
-        vo_cpu_ms_ = 0;
-        vo_hint_.clear();
+        if (!qwen) {
+            vo_cpu_ms_ = 0;
+            vo_hint_.clear();
+        }
+        vo_.qwen = qwen;
         vo_.note = gone ? std::string() : tr("learning.translator_remove_later");
         refresh();
-        reply.ok({{"view", api_.view()}});
+        // R6 + R8: the copies that chose it use the other downloaded model, else voice input turns off.
+        const std::string note = fall_back(models::kVoiceRow, value);
+        json result = {{"view", api_.view()}};
+        if (!note.empty()) result["note"] = note;
+        reply.ok(result);
     }
 
-    // Times the chosen device: a card and then the CPU, or the CPU alone (SenseVoice only).
+    // Times SenseVoice-Small (Qwen3-ASR runs on the CPU only) on the chosen device: a card and then the CPU, or
+    // the CPU alone.
     void start_voice_test(bool any_device) {
         const Config& config = draft();
-        if (vo_.busy != Busy::kNone || voice_qwen(config) || !voice_installed_[0].present) return;
+        if (vo_.busy != Busy::kNone || !voice_installed_[0].present) return;
         const auto cards = voice_cards();
         const auto chosen = std::find_if(cards.begin(), cards.end(),
                                          [&](const GpuAdapter& card) { return card.key == config.voice_device; });
@@ -1667,6 +1825,7 @@ private:
         const GpuAdapter adapter = card ? *chosen : GpuAdapter{};
         const std::string model = voice_model_id_;
         vo_.busy = Busy::kTesting;
+        vo_.qwen = false;
         vo_hint_.clear();
         vo_hint_warn_ = false;
         emit_change();
@@ -1739,7 +1898,10 @@ private:
                                : info.kind == OfflinePackageInfo::Kind::kGlossary ? "glossary"
                                                                                   : "";
             if (!*kind) return fail(tr("offline.invalid"));
-            const std::string place = fill(tr(("offline.place_" + std::string(kind)).c_str()), {tr("nav.models")});
+            // 2026-12-10: the translator's card is on the Learning page, the voice models' on the Voice page.
+            const bool card = std::string(kind) != "glossary";  // the built-in model's card, not a row any more
+            const std::string place = fill(tr(("offline.place_" + std::string(kind) + (card ? "_web" : "")).c_str()),
+                                           {tr(is_voice ? "nav.voice" : "nav.learning")});
             return fail(fill(tr("offline.wrong_kind"), {tr(("offline.kind_" + std::string(kind)).c_str()), place}));
         }
         if (info.needs_app) return fail(fill(tr(voice ? "voice.needs_app" : "learning.translator_needs_app"), {info.min_app}));
@@ -1760,10 +1922,34 @@ private:
                                                                    shown(installed.version, installed.name)})}});
         }
         if ((voice ? vo_ : mt_).busy != Busy::kNone) return reply.fail("busy");
-        if (voice && qwen != voice_qwen(draft())) {
-            remote_known_[1] = remote_known_[2] = false;
-        }
         start_model_job(voice, qwen, path, reply);
+    }
+
+    // The Learning page's "import from file": the package says what it is. A language pack file goes to the
+    // packs (web_api_pages.h import_packs_from, the same answer as packs.importOffline plus kind "glossary"), a
+    // translator package to the translator (as translator.importOffline, kind "translator"); anything else says
+    // where it goes.
+    void import_learning(const Reply& reply) {
+        if (api_.saving()) return reply.fail("busy");
+        WebApiHost::FilePick pick;
+        pick.title_key = "offline.pick_title";
+        pick.filters = {{"offline.file_type", L"*.zip;*.json"}, {"backup.all_files", L"*.*"}};
+        pick.start_in_downloads = true;
+        auto self = shared_from_this();
+        api_.host().pick_file(pick, [self, reply](bool ok, const std::wstring& path) {
+            if (!ok || path.empty()) return reply.ok({{"cancelled", true}});
+            self->off_thread([self, path] { return self->sv().open_offline(path); },
+                             [self, path, reply](OfflinePackageInfo info) {
+                                 if (info.status == Status::kOk && info.kind == OfflinePackageInfo::Kind::kGlossary &&
+                                     self->api_.import_packs_from) {
+                                     return self->api_.import_packs_from(path, reply);
+                                 }
+                                 if (self->mt_.busy != Busy::kNone && info.kind == OfflinePackageInfo::Kind::kTranslator) {
+                                     return reply.fail("busy");
+                                 }
+                                 self->offline_opened(false, path, info, reply);
+                             });
+        });
     }
 
     // ------------------------------------------------------------ settings (config.set)
@@ -1872,25 +2058,61 @@ private:
             return general::SetError::kUnknownPath;
         };
         api_.add_table(std::move(options));
+
+        // 2026-12-10: the two switches (Learning page, Voice page). On = what the engine does (feature_on); a
+        // switch that is off and has no usable choice is grayed (R3: "download a model first"); switching
+        // never changes the choice (R7) and keeps a plugin while off (plugins.*_paused).
+        SettingsTable switches;
+        switches.paths = {"learning.translator", "voice.enable"};
+        const auto row_of_path = [](const std::string& path) {
+            return path == "learning.translator" ? models::kTranslateRow : models::kVoiceRow;
+        };
+        switches.value = [row_of_path](const Config& config, const std::string& path) -> json {
+            return models::feature_on(config, feature_of(row_of_path(path)));
+        };
+        switches.enabled = [self, row_of_path](const Config& config, const std::string& path) {
+            const int row = row_of_path(path);
+            if (self->choosing_) return false;
+            return models::feature_on(config, feature_of(row)) || self->choice_usable(config, row);
+        };
+        switches.set = [self, row_of_path](Config& config, const std::string& path, const json& value) {
+            if (!value.is_boolean()) return general::SetError::kWrongType;
+            const int row = row_of_path(path);
+            const models::Feature feature = feature_of(row);
+            const bool on = value.get<bool>();
+            if (self->choosing_) return general::SetError::kDisabled;
+            if (on && !models::feature_on(config, feature) && !self->choice_usable(config, row)) {
+                return general::SetError::kDisabled;
+            }
+            // R4: the built-in translator gets a device written to the config and is timed there.
+            if (models::set_feature_enabled(&config, feature, on, self->translator_devices().front().first)) {
+                self->ensure_translator_device(config);
+                self->mt_hint_.clear();
+                self->post([self] { self->start_translator_test(); });
+            }
+            return general::SetError::kNone;
+        };
+        api_.add_table(std::move(switches));
     }
 
+    // 2026-12-10 (2.3): the device, language and numbers follow the choice, not the switch (set them before
+    // switching on): the device is the built-in model's (grayed for a plugin, and for Qwen3-ASR: CPU only); the
+    // language is for plugins too; the numbers for SenseVoice and for plugins that read "itn".
     bool option_enabled(const Config& config, const std::string& path) {
         if (path == "learning.translator_device") {
             return mt_installed_.present && mt_.busy == Busy::kNone &&
                    row_value(config, models::kTranslateRow) == models::kRowTranslator;
         }
-        const std::string row = row_value(config, models::kVoiceRow);
-        const std::string plugin = models::row_plugin(row);
-        const bool off = row == models::kRowOff;
+        const std::string plugin = row_plugin(config, models::kVoiceRow);
         const bool qwen = voice_qwen(config);
-        if (path == "voice.device") return plugin.empty() && !off && !qwen && voice_installed_[0].present && vo_.busy == Busy::kNone;
-        if (path == "voice.language") return !off;
+        if (path == "voice.device") return plugin.empty() && !qwen && voice_installed_[0].present && vo_.busy == Busy::kNone;
+        if (path == "voice.language") return true;
         if (path == "voice.itn") {
             if (!plugin.empty()) {
                 const PluginInfo* info = find_plugin(plugin);
                 return info && info->valid && info->voice && info->voice_itn;
             }
-            return !off && !qwen;  // Qwen3-ASR writes numbers as it does
+            return !qwen;  // Qwen3-ASR writes numbers as it does
         }
         return true;
     }
@@ -1920,7 +2142,6 @@ private:
     std::string vo_hint_;
     bool vo_hint_warn_ = false;
     double vo_cpu_ms_ = 0.0;
-    std::string pending_[2];  // the translation and voice rows while the model chosen is downloaded
     std::string selected_;
     std::string note_;
     bool note_error_ = false;
@@ -1963,10 +2184,12 @@ public:
         api_.on("translator.check", keep([](ModelsPage& p, const json&, const Reply& reply) { p.translator_check(reply); }));
         api_.on("translator.download", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.translator_download(args, reply); }));
         api_.on("translator.delete", keep([](ModelsPage& p, const json&, const Reply& reply) { p.translator_delete(reply); }));
+        api_.on("models.fix", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.fix(args, reply); }));
+        api_.on("learning.importOffline", keep([](ModelsPage& p, const json&, const Reply& reply) { p.import_learning(reply); }));
         api_.on("translator.importOffline", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.import_offline(false, args, reply); }));
-        api_.on("voice.check", keep([](ModelsPage& p, const json&, const Reply& reply) { p.voice_check(reply); }));
+        api_.on("voice.check", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.voice_check(args, reply); }));
         api_.on("voice.download", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.voice_download(args, reply); }));
-        api_.on("voice.delete", keep([](ModelsPage& p, const json&, const Reply& reply) { p.voice_delete(reply); }));
+        api_.on("voice.delete", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.voice_delete(args, reply); }));
         api_.on("voice.importOffline", keep([](ModelsPage& p, const json& args, const Reply& reply) { p.import_offline(true, args, reply); }));
     }
 };

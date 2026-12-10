@@ -2196,12 +2196,27 @@ int models_voice_builtin_qwen(const Config& config) {
 
 namespace {
 
-// The manifest of the plugin row `row` shows; false for the built-in model or an unreadable manifest.
-bool chosen_manifest(const Config& config, int row, plugin::Manifest* manifest) {
-    const std::string id = models_page_choice(config, row);
+// The manifest of plugin `id`; false for none ("") or an unreadable manifest.
+bool manifest_of(const std::string& id, plugin::Manifest* manifest) {
     if (id.empty()) return false;
     std::string error;
     return plugin::load_manifest(plugin::HostOptions::for_user().plugins_dir, id, manifest, &error);
+}
+
+// The manifest of the plugin row `row` shows; false for the built-in model or an unreadable manifest.
+bool chosen_manifest(const Config& config, int row, plugin::Manifest* manifest) {
+    return manifest_of(models_page_choice(config, row), manifest);
+}
+
+// The translation plugin whose languages the Learning page offers: the chosen one, else the one kept while
+// translation is switched off (plugins.translate_paused, 2026-12-10: switching it on again must not find the
+// target language cleared). The Win32 row choosing a built-in model drops the paused one.
+std::string translate_targets_plugin(const Config& config) {
+    const std::string id = models_page_choice(config, models::kTranslateRow);
+    if (!id.empty()) return id;
+    const Scenario& s = g.scenarios[models::kTranslateRow];
+    if (is_window(s.combo) && s.choice != models::kRowOff) return std::string();
+    return config.plugins.translate_paused;
 }
 
 }  // namespace
@@ -2219,7 +2234,7 @@ std::wstring models_provides_text(const Config& config, int row) {
 
 bool models_translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) {
     plugin::Manifest manifest;
-    if (!chosen_manifest(config, models::kTranslateRow, &manifest) || !manifest.translate) return false;
+    if (!manifest_of(translate_targets_plugin(config), &manifest) || !manifest.translate) return false;
     const std::vector<std::string>& sources = manifest.translate_options.sources;
     if (std::find(sources.begin(), sources.end(), source) == sources.end()) return false;
     if (targets) *targets = manifest.translate_options.targets;

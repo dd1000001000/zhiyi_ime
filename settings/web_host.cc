@@ -574,7 +574,7 @@ nlohmann::json WebSettingsWindow::platform() {
 nlohmann::json WebSettingsWindow::init_info() {
     return {
         {"version", CXXIME_VERSION_STRING},
-        {"page", page_id(options_.initial_page)},
+        {"page", web_page_id(options_.initial_page)},
         {"sidebar", state_.sidebar_collapsed ? "collapsed" : "expanded"},
         {"platform", platform()},
         {"selftest", selftest_},
@@ -1118,8 +1118,8 @@ LRESULT WebSettingsWindow::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         api_.refresh_from_disk();
         // Also the page app.init opens, for a request that comes while the page is still loading
         // (the event below would find no page to listen).
-        options_.initial_page = page_for_route(static_cast<SettingsPanel>(wparam));
-        api_.navigate(page_id(options_.initial_page));
+        options_.initial_page = web_page_for_route(static_cast<SettingsPanel>(wparam));
+        api_.navigate(web_page_id(options_.initial_page));
         if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
         show_now();
         SetForegroundWindow(hwnd_);

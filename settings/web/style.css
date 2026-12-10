@@ -424,6 +424,12 @@ html.sb-overlay .sidebar {
 .sub-links { display: flex; align-items: center; gap: 12px; padding: 2px 14px 10px; flex-wrap: wrap; }
 .sub-note { font-size: 12.5px; color: var(--text-2); padding: 0 14px 10px; }
 
+/* "Now using: X [Change model]" and the hints under it (model_cards.js; the Learning, Voice and General pages). */
+.mc-using { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); }
+.mc-using-text { min-width: 0; overflow-wrap: anywhere; }
+.mc-hint { margin-top: 4px; font-size: 12.5px; color: var(--warn); display: grid; gap: 2px; }
+.mc-hint[hidden] { display: none; }
+
 .link { color: var(--accent-text); text-decoration: none; font-size: 13px; cursor: pointer; border: 0; background: none; padding: 0; text-align: left; }
 .link:hover { text-decoration: underline; text-underline-offset: 2px; }
 .link svg { display: inline; width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
@@ -665,6 +671,7 @@ html.preload *, html.preload *::before, html.preload *::after { transition: none
 .tile.t-dictionary { background: linear-gradient(160deg, #d2a565, #a06c2c); }
 .tile.t-wordlists { background: linear-gradient(160deg, #52d68a, #1f9e57); }
 .tile.t-phrases { background: linear-gradient(160deg, #ffd04a, #f09a00); }
+.tile.t-voice { background: linear-gradient(160deg, #ff7f9f, #e0356b); }
 .tile.t-learning { background: linear-gradient(160deg, #55c8ec, #1590c2); }
 .tile.t-models { background: linear-gradient(160deg, #a283ff, #6743e6); }
 .tile.t-advanced { background: linear-gradient(160deg, #8690a2, #4e5769); }

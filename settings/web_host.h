@@ -17,7 +17,7 @@ namespace cxxime {
 namespace settings {
 
 struct WebRunOptions {
-    int initial_page = 0;       // settings_pages.h
+    int initial_page = 0;       // settings_pages.h kWebPageIds (the WebView2 window's pages)
     std::wstring data_argument;  // --data <dir> as given, passed on to the Win32 window
     // --web-selftest <file>: a window that is never shown loads the page, runs its self-test and
     // writes the result to the file; no single-instance lock, no zhiyi-server, no saving.

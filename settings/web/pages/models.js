@@ -1,9 +1,10 @@
 // The Models page (INVENTORY §3.9; the approved prototype's layout): which model serves 选词 / 组句 / 联想 /
-// 翻译 / 语音 and how much text before the caret each gets, the built-in translator and voice models under
-// their rows (state, download with progress and cancel, update, uninstall, device, language, numbers, the
-// voice key, offline packages), and the installed plugins. Everything is decided in C++
-// (settings/web_api_models.cc): the page draws the view and sends what the user did. Plugin consent and the
-// voice confirmation stay native dialogs (the host opens them); the rest asks in the page.
+// 翻译 / 语音 and how much text before the caret each gets, and the installed plugins. 2026-12-10
+// (dev/settings_models_pages/DESIGN.md 2.5): the rows list only what can be used (no "not used": translation
+// and voice are switched on the Learning and Voice pages, where the built-in models are downloaded too); one
+// usable model reads as plain text; a chosen plugin that is gone stays listed with "fix". Everything is
+// decided in C++ (settings/web_api_models.cc): the page draws the view and sends what the user did. Plugin
+// consent and the voice confirmation stay native dialogs (the host opens them); the rest asks in the page.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -35,7 +36,8 @@
   // ---------------------------------------------------------------- building blocks
   // A row's model list: a select the page handles itself (consent, downloads), not a data-path one.
   function rowSel(name, wide) {
-    return U.sel("models.row-" + name, wide ? "wide" : "").replace('data-path="models.row-' + name + '"', 'data-mrow="' + name + '"');
+    return U.sel("models.row-" + name, wide ? "wide" : "").replace('data-path="models.row-' + name + '"', 'data-mrow="' + name + '"') +
+      '<span class="mrow-text" id="text-' + name + '" hidden></span>';
   }
   function num(name) {
     return '<label class="num"><span class="num-label">' + esc(t("models.context")) + '</span><input type="text" inputmode="numeric" maxlength="6" data-ctx="' +
@@ -61,18 +63,6 @@
       return '<button type="button" class="chip' + (i === 0 ? " on" : "") + '" data-jump="' + j[0] + '">' + esc(t(j[1])) + "</button>";
     }).join("");
   }
-  function modelHead(kind) {
-    var p = kind === "mt" ? "mt" : "vo";
-    return '<div class="model-head"><span class="model-icon' + (kind === "mt" ? "" : " voice") + '">' + U.svg(kind === "mt" ? ICON.translate : ICON.mic) + "</span>" +
-      '<div class="model-meta"><div class="model-name" id="' + p + '-name"></div><div class="model-state" id="' + p + '-state"></div>' +
-      '<div class="progress" id="' + p + '-bar" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>' +
-      '<div class="row-ctl" id="' + p + '-actions"></div></div>';
-  }
-  function offlineLinks(kind, o) {
-    return '<div class="sub-links"' + (o && o.anchor ? ' data-anchor="' + o.anchor + '"' : "") + ">" + link(t("offline.link"), "offline-link") +
-      '<span class="models-grow"></span>' + U.btn(t("offline.import"), kind + "-import") + "</div>";
-  }
-
   // ---------------------------------------------------------------- the page
   function render(p) {
     var privacy = U.card('<div class="callout"><span class="callout-icon">' + U.svg(ICON.info) + "</span><div>" +
@@ -82,23 +72,13 @@
     var ctxRow = function (name, o) {
       return row({ anchor: o.anchor, title: esc(t("models." + name)), desc: esc(t("models." + name + "_hint")), descAttrs: ' id="desc-' + name + '"', ctl: rowSel(name) + num(name) });
     };
-    var translator = '<div class="collapsible closed" id="mt-wrap"><div class="inner"><div class="sub"><div class="sub-panel">' + modelHead("mt") +
-      '<div class="sub-note" id="mt-provided" hidden></div>' +
-      row({ anchor: "translator-device", attrs: ' data-on="learning.translator_device"', title: esc(label("learning.translator_device")), desc: esc(t("learning.translator_hint")), descAttrs: ' id="mt-hint"', ctl: U.sel("learning.translator_device", "wide") }) +
-      offlineLinks("mt", { anchor: "translator-offline" }) + "</div></div></div></div>";
-    var voice = '<div class="collapsible closed" id="vo-wrap"><div class="inner"><div class="sub"><div class="sub-panel">' + modelHead("voice") +
-      '<div class="sub-note" id="vo-model-hint"></div>' +
-      row({ anchor: "voice-device", attrs: ' data-on="voice.device"', title: esc(label("voice.device")), desc: esc(t("voice.device_hint")), descAttrs: ' id="vo-device-hint"', ctl: U.sel("voice.device", "wide") }) +
-      row({ anchor: "voice-language", attrs: ' data-on="voice.language"', title: esc(label("voice.language")), ctl: U.seg("voice.language", [["auto", "voice.lang_auto"], ["zh", "voice.lang_zh"], ["en", "voice.lang_en"], ["yue", "voice.lang_yue"]]) }) +
-      row({ anchor: "voice-itn", attrs: ' data-on="voice.itn"', title: esc(t("voice.itn")), ctl: U.sw("voice.itn") }) +
-      row({ anchor: "voice-key", title: esc(label("voice.key")), desc: esc(t("voice.usage")),
-        ctl: '<span class="keycaps" id="vo-key"></span>' + U.btn(t("voice.key_set"), "goto-keys") }) +
-      offlineLinks("voice") + "</div></div></div></div>";
+    // What the translation / voice row cannot do now, with where to fix it (filled by update).
+    var note = function (name) { return '<div class="sub-note mrow-note" id="note-' + name + '" hidden></div>'; };
     var use = U.card(
       ctxRow("rank", { anchor: "model-rank" }) + ctxRow("compose", { anchor: "model-compose" }) + ctxRow("next", { anchor: "model-next" }) +
-      row({ anchor: "model-translate", attrs: ' id="sec-translate" data-paths="plugins.translate models.translate"', title: esc(t("models.translate")), desc: esc(t("models.translate_hint")), descAttrs: ' id="desc-translate"',
-        ctl: rowSel("translate", true) + num("translate") }) + translator +
-      row({ anchor: "model-voice", attrs: ' id="sec-voice" data-paths="plugins.voice models.voice"', title: esc(t("models.voice")), desc: esc(t("models.voice_hint")), ctl: rowSel("voice", true) }) + voice +
+      row({ anchor: "model-translate", attrs: ' id="sec-translate" data-paths="plugins.translate models.translate"', title: esc(t("models.translate")), desc: esc(t("models.translate_choice_hint")), descAttrs: ' id="desc-translate"',
+        ctl: rowSel("translate", true) + num("translate") }) + note("translate") +
+      row({ anchor: "model-voice", attrs: ' id="sec-voice" data-paths="plugins.voice models.voice"', title: esc(t("models.voice")), desc: esc(t("models.voice_choice_hint")), ctl: rowSel("voice", true) }) + note("voice") +
       foot({ anchor: "model-context", html: U.nobreak(esc(t("models.context_hint"))) + '<span class="models-restart" id="ctx-restart" hidden> ' + esc(t("models.context_restart")) + "</span>" }) +
       foot({ id: "fallback", cls: "models-fallback" })
     );
@@ -135,16 +115,7 @@
     var m = M(view);
     if (!m || !pageEl) return;
     last = m;
-    ROWS.forEach(function (name) {
-      var r = m.rows[name];
-      var sel = $('[data-mrow="' + name + '"]');
-      if (!r || !sel) return;
-      var it = itemOf(r, r.value);
-      sel.querySelector(".val").textContent = it ? it.text : "";
-      sel.title = it && it.sub ? it.text + " · " + it.sub : "";
-      if (m.choosing) sel.setAttribute("aria-disabled", "true"); else sel.removeAttribute("aria-disabled");
-      if (name !== "voice") setText("#desc-" + name, r.desc);
-    });
+    ROWS.forEach(function (name) { paintRow(m, name); });
     // The numbers, unless being typed in.
     $$("[data-ctx]").forEach(function (input) {
       if (document.activeElement === input) return;
@@ -156,81 +127,55 @@
     setText("#fallback", m.fallback || "");
     var fb = $("#fallback");
     if (fb) fb.hidden = !m.fallback;
-    updateTranslator(m, view);
-    updateVoice(m, view);
     updateInstalled(m);
     if (m.collision && collisionAsked !== m.collision.id && !U.sheetIsOpen()) askCollision(m.collision);
   }
 
-  function showPanel(wrap, open) {
-    var el = $(wrap);
-    if (el) el.classList.toggle("closed", !open);
+  // A row: its list, or plain text when there is nothing to choose between (R1); for translation and voice
+  // what cannot work now and where to fix it (3.2: missing + fix, nothing downloaded, switched off).
+  var PLACE = {
+    translate: { page: "learning", models: "translator-builtin", on: "translator-switch",
+      none: "models.none_usable_translate", off: "models.feature_off_translate" },
+    voice: { page: "voice", models: "voice-models", on: "voice-enable", none: "models.none_usable_voice", off: "models.feature_off_voice" },
+  };
+  function goLink(page, anchor) {
+    return ' <button type="button" class="link" data-goto="' + page + ":" + anchor + '">' + esc(t("models.go")) + "</button>";
   }
-
-  function headActions(box, panel, prefix) {
-    if (!box) return;
-    var html = "";
-    if (panel.action) {
-      html += U.btn(panel.action.text, panel.action.act);
+  function paintRow(m, name) {
+    var r = m.rows[name];
+    var sel = $('[data-mrow="' + name + '"]');
+    var txt = $("#text-" + name);
+    if (!r || !sel) return;
+    var it = itemOf(r, r.value);
+    var none = !r.gone && !r.usableCount;                               // nothing can serve: no list
+    var plain = !none && !r.gone && !r.notChosen && r.usableCount <= 1;  // one choice: its name
+    sel.hidden = none || plain;
+    if (txt) {
+      txt.hidden = !(none || plain);
+      var shown = none ? t("models.none_usable") : it ? it.text : r.text;
+      if (txt.textContent !== shown) txt.textContent = shown;
     }
-    if (panel.remove) html += U.btn(t("learning.remove"), prefix + "-remove");
-    if (box.innerHTML !== html) box.innerHTML = html;
-    var a = panel.action && box.querySelector('[data-act="' + panel.action.act + '"]');
-    setBusyButton(a, panel.actionEnabled || /cancel$/.test(panel.action ? panel.action.act : ""));
-    setBusyButton(box.querySelector('[data-act="' + prefix + '-remove"]'), panel.removeEnabled);
-  }
-
-  function stateHtml(panel) {
-    return (panel.dot ? '<span class="dot ' + panel.dot + '"></span>' : '<span class="dot"></span>') + "<span>" + esc(panel.state) + "</span>";
-  }
-
-  function setBar(id, progress) {
-    var bar = $(id);
-    if (!bar) return;
-    bar.hidden = !progress;
-    if (!progress) return;
-    var pct = progress.total > 0 ? Math.min(100, 100 * progress.done / progress.total) : null;
-    bar.classList.toggle("indeterminate", pct === null);
-    bar.querySelector("i").style.width = (pct === null ? 30 : pct) + "%";
-    if (pct !== null) bar.setAttribute("aria-valuenow", String(Math.round(pct)));
-  }
-
-  function updateTranslator(m, view) {
-    var p = m.translator;
-    var rowValue = m.rows.translate.value;
-    showPanel("#mt-wrap", rowValue !== "@off" || p.busy !== "none" || p.remove);
-    setText("#mt-name", p.name);
-    var st = $("#mt-state");
-    if (st) { var h = stateHtml(p); if (st.innerHTML !== h) st.innerHTML = h; }
-    setBar("#mt-bar", p.progress);
-    headActions($("#mt-actions"), p, "mt");
-    var hint = $("#mt-hint");
-    // A translation plugin: said above the (grayed) device row, as the voice panel does.
-    var provided = $("#mt-provided");
-    if (provided) { provided.textContent = p.provided || ""; provided.hidden = !p.provided; }
-    if (hint) { hint.textContent = p.provided ? t("learning.translator_hint") : p.hint; hint.classList.toggle("warn-text", !!p.hintWarn); }
-    setBusyButton($('[data-act="mt-import"]'), p.importEnabled);
-  }
-
-  function updateVoice(m, view) {
-    var p = m.voice;
-    var rowValue = m.rows.voice.value;
-    showPanel("#vo-wrap", rowValue !== "@off" || p.busy !== "none" || p.remove);
-    setText("#vo-name", p.name);
-    var st = $("#vo-state");
-    if (st) { var h = stateHtml(p); if (st.innerHTML !== h) st.innerHTML = h; }
-    setBar("#vo-bar", p.progress);
-    headActions($("#vo-actions"), p, "voice");
-    setText("#vo-model-hint", p.modelHint);
-    var hint = $("#vo-device-hint");
-    if (hint) { hint.textContent = p.deviceHint; hint.classList.toggle("warn-text", !!p.deviceWarn); }
-    var key = $("#vo-key");
-    if (key) {
-      var parts = p.key ? p.key.split(" + ") : [];
-      var html = parts.length ? parts.map(function (k) { return "<kbd>" + esc(k) + "</kbd>"; }).join("+") : esc(p.keyNone);
-      if (key.innerHTML !== html) key.innerHTML = html;
+    sel.querySelector(".val").textContent = it ? it.text : r.text || "";
+    sel.title = it && it.sub ? it.text + " · " + it.sub : "";
+    if (m.choosing) sel.setAttribute("aria-disabled", "true"); else sel.removeAttribute("aria-disabled");
+    if (name !== "voice") setText("#desc-" + name, r.desc);
+    var ctx = $('[data-ctx="' + CTX[name] + '"]');
+    if (ctx) ctx.disabled = none;
+    var noteEl = $("#note-" + name);
+    var place = PLACE[name];
+    if (!noteEl || !place) return;
+    var parts = [];
+    if (r.gone) {
+      parts.push(esc(t("models.gone_hint")) + ' <button type="button" class="btn small" data-act="fix" data-row="' + name + '">' + esc(t("models.fix_choice")) + "</button>");
+    } else if (none) {
+      parts.push(esc(t(place.none)) + goLink(place.page, place.models));
+    } else if (r.notChosen) {
+      parts.push(esc(t("models.builtin_not_downloaded")) + goLink(place.page, place.models));
     }
-    setBusyButton($('[data-act="voice-import"]'), p.importEnabled);
+    if (!r.on && !none) parts.push(esc(t(place.off)) + goLink(place.page, place.on));
+    var html = parts.map(function (p) { return "<div>" + p + "</div>"; }).join("");
+    if (noteEl.innerHTML !== html) noteEl.innerHTML = html;
+    noteEl.hidden = !parts.length;
   }
 
   function tags(list) {
@@ -288,40 +233,17 @@
     U.toast((e && e.text) || t("web.invalid_value"), "error");
   }
 
-  // A row's list: plugins after their consent (native, in the host), a built-in model not downloaded
-  // after asking to download it (or to import its offline package).
+  // A row's list: plugins after their consent (native, in the host). Only what can be used is listed (the
+  // placeholder "not chosen" and a gone plugin are shown, not chosen again).
   function chooseRow(name, button) {
     if (!last || last.choosing || button.getAttribute("aria-disabled") === "true") return;
     var r = last.rows[name];
     if (U.menuOpenFor(button)) { U.closeMenu(false); return; }
     U.showMenu(button, r.items, r.value, function (v) {
       var it = itemOf(r, v);
-      if (it && it.missing) {
-        var mt = name === "translate";
-        U.sheet(t("window.title"), t("models.download_ask", it.text), [
-          { id: "download", text: t("learning.download"), primary: true },
-          { id: "import", text: t("offline.import") },
-          { id: "cancel", text: t("button.cancel") },
-        ]).then(function (id) {
-          if (id === "download") {
-            B.call(mt ? "translator.download" : "voice.download", { choose: true, qwen: v === "@qwen" }).then(showResult).catch(failed);
-          } else if (id === "import") {
-            importOffline(mt ? "translator.importOffline" : "voice.importOffline");
-          }
-        });
-        return;
-      }
+      if (!it || it.placeholder || it.gone || v === r.value) return;
       B.call("models.choose", { row: name, value: v }).then(showResult).catch(failed);
     });
-  }
-
-  function importOffline(type, confirmed) {
-    B.call(type, confirmed ? { confirmed: true } : {}).then(function (r) {
-      if (r.confirm) {
-        return U.confirm(t("window.title"), r.confirm).then(function (yes) { if (yes) importOffline(type, true); });
-      }
-      showResult(r);
-    }).catch(failed);
   }
 
   function selectPlugin(id) {
@@ -367,6 +289,8 @@
   function onClick(e) {
     var sel = e.target.closest("[data-mrow]");
     if (sel) { chooseRow(sel.dataset.mrow, sel); return; }
+    var go = e.target.closest("[data-goto]");
+    if (go) { var at = go.dataset.goto.split(":"); app().goTo(at[0], at[1]); return; }
     var jump = e.target.closest("[data-jump]");
     if (jump) { jumpTo(jump.dataset.jump); return; }
     var tr = e.target.closest("#plugin-rows tr[data-id]");
@@ -374,7 +298,6 @@
     var a = e.target.closest("[data-act]");
     if (!a || a.disabled) return;
     var act = a.dataset.act;
-    var job = function (panel) { return last && last[panel] && last[panel].job; };
     switch (act) {
       case "privacy":
         privacyOpen = !privacyOpen;
@@ -383,26 +306,8 @@
         a.setAttribute("aria-expanded", String(privacyOpen));
         break;
       case "doc-link": B.call("app.openUrl", { url: t("plugins.doc_url") }).catch(function () {}); break;
-      case "offline-link": if (last) B.call("app.openUrl", { url: last.offlineUrl }).catch(function () {}); break;
-      case "goto-keys": app().goTo("keys", "switch-voice"); break;
-      case "mt-download": B.call("translator.download", {}).then(showResult).catch(failed); break;
-      case "mt-check": B.call("translator.check").then(showResult).catch(failed); break;
-      case "mt-cancel": if (job("translator")) B.call("job.cancel", { job: job("translator") }).catch(function () {}); break;
-      case "mt-remove":
-        U.confirm(t("window.title"), t("learning.translator_remove_confirm"), { ok: t("learning.remove"), danger: true }).then(function (yes) {
-          if (yes) B.call("translator.delete").then(showResult).catch(failed);
-        });
-        break;
-      case "mt-import": importOffline("translator.importOffline"); break;
-      case "voice-download": B.call("voice.download", {}).then(showResult).catch(failed); break;
-      case "voice-check": B.call("voice.check").then(showResult).catch(failed); break;
-      case "voice-cancel": if (job("voice")) B.call("job.cancel", { job: job("voice") }).catch(function () {}); break;
-      case "voice-remove":
-        U.confirm(t("window.title"), t("voice.remove_confirm"), { ok: t("learning.remove"), danger: true }).then(function (yes) {
-          if (yes) B.call("voice.delete").then(showResult).catch(failed);
-        });
-        break;
-      case "voice-import": importOffline("voice.importOffline"); break;
+      // R2 / R6: a chosen plugin that is gone: another downloaded built-in model, else the feature off.
+      case "fix": B.call("models.fix", { row: a.dataset.row }).then(showResult).catch(failed); break;
       case "plugin-import": importPlugin(); break;
       case "plugin-delete": deletePlugin(); break;
       case "plugin-reload": B.call("plugins.reload").then(showResult).catch(failed); break;
@@ -447,22 +352,6 @@
     document.querySelectorAll("[data-jump]").forEach(function (c) { c.classList.toggle("on", c.dataset.jump === current); });
   }
 
-  // Download progress between the views (job.progress of the translator's and the voice model's jobs).
-  function onProgress(d) {
-    if (!last || !d) return;
-    [["translator", "#mt"], ["voice", "#vo"]].forEach(function (k) {
-      var p = last[k[0]];
-      if (!p || !p.job || p.job !== d.job) return;
-      setBar(k[1] + "-bar", { done: d.done, total: d.total });
-      var st = $(k[1] + "-state");
-      if (st && typeof d.text === "string") st.innerHTML = '<span class="dot"></span><span>' + esc(d.text) + "</span>";
-    });
-  }
-  function onDone(d) {
-    if (!last || !d || d.ok) return;
-    var mine = (last.translator && last.translator.job === d.job) || (last.voice && last.voice.job === d.job);
-    if (mine && d.error && d.error.code !== "cancelled" && d.error.text) U.toast(d.error.text, "error");
-  }
   function onActive(d) {
     if (d && d.active) B.call("models.state").then(function (r) { app().setView(r.view); }).catch(function () {});
   }
@@ -479,8 +368,6 @@
     el.addEventListener("change", onChange);
     el.addEventListener("keydown", onKey);
     if (content) content.addEventListener("scroll", spy, { passive: true });
-    listen("job.progress", onProgress);
-    listen("job.done", onDone);
     listen("app.active", onActive);
     // The files again (plugins, consents, models, cards): another program may have changed them.
     B.call("models.state").then(function (r) { if (pageEl === el) app().setView(r.view); }).catch(function () {});
@@ -511,14 +398,8 @@
     { id: "model-compose", title: "models.compose", desc: "models.compose_hint", path: "plugins.compose", keywords: "组句 整句 长句 compose sentence" },
     { id: "model-next", title: "models.next", desc: "models.next_hint", path: "plugins.next", keywords: "联想 续写 next word" },
     { id: "model-context", title: "models.context", desc: "models.context_hint", path: "context.rank", keywords: "上文 字数 长度 context length" },
-    { id: "model-translate", title: "models.translate", desc: "models.translate_hint", path: "plugins.translate", options: ["models.row_translator", "models.row_off"], keywords: "翻译 离线翻译 翻译模型 下载 translator V5 learning.translator" },
-    { id: "translator-device", title: "learning.translator_device", desc: "learning.translator_hint", path: "learning.translator_device", keywords: "显卡 GPU CPU 设备 翻译 device" },
-    { id: "translator-offline", title: "offline.link", options: ["offline.import"], keywords: "离线包 离线 导入 下载 魔搭 offline package import modelscope" },
-    { id: "model-voice", title: "models.voice", desc: "models.voice_hint", path: "plugins.voice", options: ["models.row_sensevoice", "models.row_qwen", "models.row_off"], keywords: "语音输入 语音识别 麦克风 下载 voice speech recognition voice.model" },
-    { id: "voice-device", title: "voice.device", desc: "voice.device_hint", path: "voice.device", keywords: "语音 显卡 GPU DirectML device" },
-    { id: "voice-language", title: "voice.language", path: "voice.language", options: ["voice.lang_auto", "voice.lang_zh", "voice.lang_en", "voice.lang_yue"], keywords: "语音 粤语 普通话 英语 cantonese" },
-    { id: "voice-itn", title: "voice.itn", path: "voice.itn", keywords: "语音 数字 阿拉伯数字 日期 numbers" },
-    { id: "voice-key", title: "voice.key", desc: "voice.usage", options: ["voice.key_set"], keywords: "语音 快捷键 按键 说话 voice key hotkey shortcut" },
+    { id: "model-translate", title: "models.translate", desc: "models.translate_choice_hint", path: "plugins.translate", options: ["models.row_translator"], keywords: "翻译 翻译模型 插件 translator V5 plugin" },
+    { id: "model-voice", title: "models.voice", desc: "models.voice_choice_hint", path: "plugins.voice", options: ["models.row_sensevoice", "models.row_qwen"], keywords: "语音识别 语音模型 插件 voice speech recognition plugin voice.model" },
     { id: "installed-models", title: "models.card_installed", desc: "models.installed_hint", options: ["models.import", "models.delete", "plugins.reload", "plugins.open_folder", "plugins.open_data_folder"], keywords: "插件 导入 已安装 删除 plugin install" },
   ];
 

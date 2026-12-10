@@ -24,12 +24,16 @@ the model that comes with Zhiyi. It is chosen the same way as a plugin, but it i
 method, starts no other program, needs no confirmation, and cannot be deleted or renamed. With "Zhiyi
 built-in" in all three scenarios, no plugin runs.
 
-**The Translation and Voice rows** (since 2026-12-08) are the one place for those two models: their lists hold
-"Not used", the recommended built-in models (the Zhiyi translator V5; SenseVoice-Small and Qwen3-ASR-0.6B, each
-followed by not downloaded / the version downloaded / an update) and the plugins that declare `translate` /
-`voice`. "Not used" turns offline translation / voice input off. Under each row are the built-in model's
-download, update and remove buttons and how it runs (device; for voice the recognition language, numbers and
-the voice key). A voice plugin needs a second confirmation after the first one ("Confirm voice": the recording
+**The Translation and Voice rows** (since 2026-12-10) only choose which model is used: their lists hold the
+downloaded built-in models (the Zhiyi translator V5; SenseVoice-Small and Qwen3-ASR-0.6B) and the plugins that
+declare `translate` / `voice`; there is no "Not used". The switches, the built-in models' downloads and how they
+run are on the Learning page (translation) and the Voice input page (voice; recognition language, numbers and the
+voice key). While a feature is off, its chosen plugin is kept in `plugins.translate_paused` / `plugins.voice_paused`:
+the IME does not read these, so the plugin is not started and receives nothing; turning the switch on moves it back
+to `plugins.translate` / `plugins.voice`. A plugin that is gone or unusable is still shown in the row, marked
+"(missing)", with a "Fix" button that switches to a downloaded built-in model, or turns the feature off when there is
+none (saved at once); it never switches to another plugin. The old settings window on 32-bit Windows still has
+"Not used". A voice plugin needs a second confirmation after the first one ("Confirm voice": the recording
 goes to the plugin; the dialog names its mode and whether it is `cloud`); until then the installed list says it needs the voice confirmation. A
 recognition language the plugin's `voice.languages` lacks is sent as `auto` when listed, otherwise the voice
 bar says "The plugin does not support this language". A translation plugin's targets come from its
@@ -55,7 +59,8 @@ run and uses no memory. English word completion belongs to word choice: with a w
    plugin keep using the new version without choosing again. You are asked to confirm again when any
    file differs from what you confirmed; if you decline, those scenarios go back to "Zhiyi built-in".
 4. **Delete**: select the plugin in the list and click "Delete"; the scenarios that used it go back to
-   "Zhiyi built-in" and its folder goes to the Recycle Bin, and so does its data folder (next item).
+   "Zhiyi built-in" (translation and voice switch to a downloaded built-in model, or turn off when there is none;
+   a plugin kept while the feature is off is cleared too) and its folder goes to the Recycle Bin, and so does its data folder (next item).
 5. **Data folder**: select the plugin in the list and click "Open plugin data folder" to open
    `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\` (with a changed data location,
    `<data location>\zhiyi\local\plugin-data\<id>\`). The plugin's log `plugin.log` and what the plugin saves are

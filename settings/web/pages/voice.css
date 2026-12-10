@@ -1,0 +1,7 @@
+/* The voice page's own styles (shared ones are in ../style.css; the key box's in keys.css). Linked by index.html. */
+
+.vp-using { padding: 0 16px 10px; }
+.vp-key-empty { display: block; margin-top: 4px; font-weight: 600; }
+.vp-key-empty[hidden] { display: none; }
+.vp-provided { padding: 12px 16px 0; }
+.vp-provided[hidden] { display: none; }

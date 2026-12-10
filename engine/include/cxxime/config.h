@@ -204,6 +204,12 @@ struct Config {
         // translator / recognizer.
         std::string translate;
         std::string voice;
+        // 2026-12-10 (dev/settings_models_pages/DESIGN.md 4.1): the plugin chosen for translation / voice while
+        // that feature is switched off. Only Settings reads and writes these; the engine and the plugin host
+        // never look at them, so a paused plugin gets nothing. At most one of translate / translate_paused
+        // (voice / voice_paused) is set.
+        std::string translate_paused;
+        std::string voice_paused;
         // F4: no context number here: each role has its own (context.*, role_chars). "plugins.context_chars"
         // in the file is read into legacy_context (a migration input) and written as the downgrade mirror
         // (min(rank, compose, next), at most 256).

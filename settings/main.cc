@@ -44,7 +44,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     cxxime::SettingsPanel initialPanel = cxxime::SettingsPanel::kInput;
     bool web = web_wanted_by_environment();
     bool legacy_from_web = false;  // started by the WebView2 window's "open in the old settings"
-    int initial_page = -1;
+    int initial_page = -1;      // the Win32 window's page (settings_pages.h kPageIds)
+    int initial_web_page = -1;  // the WebView2 window's (kWebPageIds: the Voice page too)
     cxxime::settings::WebRunOptions web_options;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -66,7 +67,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
             } else if (wcscmp(argv[i], L"--legacy-from-web") == 0) {
                 legacy_from_web = true;
             } else if (wcscmp(argv[i], L"--page") == 0 && i + 1 < argc) {
-                initial_page = cxxime::settings::page_index(utf8_of(argv[i + 1]));
+                const std::string name = utf8_of(argv[i + 1]);
+                initial_page = cxxime::settings::page_index(cxxime::settings::legacy_page_for(name));
+                initial_web_page = cxxime::settings::web_page_index(name);
                 ++i;
             } else if (wcscmp(argv[i], L"--web-selftest") == 0 && i + 1 < argc) {
                 web_options.selftest_output = argv[i + 1];
@@ -81,7 +84,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     web = false;  // the WebView2 window is built for x64 only (settings/CMakeLists.txt)
 #endif
     web_options.initial_page =
-        initial_page >= 0 ? initial_page : cxxime::settings::page_for_route(initialPanel);
+        initial_web_page >= 0 ? initial_web_page : cxxime::settings::web_page_for_route(initialPanel);
 
     // The WebView2 window follows each screen's scale (Per-Monitor V2); the Win32 window draws at
     // the scale it started with, as before.

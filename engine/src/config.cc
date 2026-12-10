@@ -665,6 +665,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_string(p, "compose", config.plugins.compose);
         load_string(p, "translate", config.plugins.translate);  // F3
         load_string(p, "voice", config.plugins.voice);
+        load_string(p, "translate_paused", config.plugins.translate_paused);  // Settings only (2026-12-10)
+        load_string(p, "voice_paused", config.plugins.voice_paused);
         // F4: a migration input only (legacy_context); the numbers per role are the "context" section.
         load_int(p, "context_chars", config.legacy_context.plugin_chars);
         config.legacy_context.plugin_chars = std::clamp(config.legacy_context.plugin_chars, 0, 256);
@@ -1119,6 +1121,8 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["plugins"]["compose"] = config.plugins.compose;
     j["plugins"]["translate"] = config.plugins.translate;  // F3
     j["plugins"]["voice"] = config.plugins.voice;
+    j["plugins"]["translate_paused"] = config.plugins.translate_paused;
+    j["plugins"]["voice_paused"] = config.plugins.voice_paused;
     // F4: the numbers per role, and the old keys as a mirror for a downgrade: an older version reads
     // plugins.context_chars for every plugin, so the smallest of the plugin roles (it never sends more
     // than the user set); learning.translator_context_chars the translator's cap.

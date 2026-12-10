@@ -2,12 +2,17 @@
 // editor_offline.cc): the two translation lists (gray = not downloaded, the translation plugin's
 // languages), the preview, the number keys switch, the language packs (download with progress and
 // cancel, sha256 + signature checked in C++, check for updates, remove, offline import). Same config
-// keys (learning.*), checked again in C++ (settings/web_api_data_pages.cc, learning_page.h). How a page
-// module is written: the top of ui.js; its search entries: search.js.
+// keys (learning.*), checked again in C++ (settings/web_api_data_pages.cc, learning_page.h). 2026-12-10
+// (dev/settings_models_pages/DESIGN.md 2.2): the translation switch (learning.translator) and what translates
+// now, and the built-in translator's card (download, update, remove, device, offline package) moved here from
+// the Models page; one "import from file" takes a language pack or a translator package (the package says
+// which: learning.importOffline, settings/web_api_models.cc). How a page module is written: the top of ui.js;
+// its search entries: search.js.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
   var B = window.ZhiyiBridge;
+  var C = window.ZhiyiModelCards;
   var t = U.t, esc = U.esc, label = U.label, row = U.row;
   var App = function () { return window.ZhiyiApp; };
 
@@ -17,12 +22,14 @@
   }
   function failed(e) { U.toast((e && e.text) || t("web.invalid_value"), "error"); }
 
-  // The lists' items from view.options[path] ({v, off, installed, offered, byPlugin}).
+  // The lists' items from view.options[path] ({v, off, installed, offered, byPlugin, translateOff}).
   function options(path, view) {
     var list = (view.options && view.options[path]) || [];
+    // The translator's devices (web_api_models.cc): their own texts.
+    if (path === "learning.translator_device") return list.map(function (o) { return { v: o.v, text: o.text }; });
     return list.map(function (o) {
       if (o.off) return { v: "", text: label("learning.off") };
-      var text = langName(o.v) + (o.byPlugin ? t("learning.by_plugin") : !o.offered ? t("learning.not_downloaded") : "");
+      var text = langName(o.v) + (o.byPlugin ? t("learning.by_plugin") + (o.translateOff ? t("learning.target_translate_off") : "") : !o.offered ? t("learning.not_downloaded") : "");
       return { v: o.v, text: text, disabled: !o.offered };
     });
   }
@@ -33,6 +40,9 @@
     var lists = U.card(
       row({ anchor: "chinese-target", title: esc(label("learning.chinese")), desc: esc(t("learning.hint")), ctl: U.sel("learning.chinese_target") }) +
       row({ anchor: "english-target", title: esc(label("learning.english")), ctl: U.sel("learning.english_target") }) +
+      '<div class="sub-note lp-target-hint warn-text" id="lp-target-hint" hidden></div>' +
+      row({ anchor: "translator-switch", title: esc(t("learning.translator_switch")), desc: esc(t("learning.translator_switch_desc")), ctl: U.sw("learning.translator") }) +
+      '<div class="sub-note lp-using" data-anchor="translator-using">' + C.using("translate") + "</div>" +
       '<div class="lp-preview" id="lp-preview" aria-live="polite"></div>' +
       row({ anchor: "digits-translation", attrs: ' data-on="learning.digits_type_translation"', title: esc(t("learning.digits_translation")),
         desc: esc(t("learning.digits_translation_hint")), ctl: U.sw("learning.digits_type_translation") })
@@ -44,13 +54,22 @@
       row({ anchor: "packs", cls: "lp-bar stack", title: tabs,
         ctl: '<button type="button" class="btn small" data-lp="check-all">' + esc(t("learning.check_all")) + "</button>" +
           '<button type="button" class="btn small" data-lp="offline-link">' + esc(t("offline.link")) + "</button>" +
-          '<button type="button" class="btn small" data-lp="offline-import">' + esc(t("offline.import")) + "</button>" }) +
+          '<button type="button" class="btn small" data-lp="offline-import" title="' + esc(t("offline.import_auto")) + '">' + esc(t("offline.import")) + "</button>" }) +
       '<div class="lp-status" id="lp-status" aria-live="polite" hidden></div>' +
       '<div class="lp-packs" id="lp-packs" role="tabpanel"></div>'
     );
+    // The built-in translator (the Models page's panel until 2026-12-10).
+    var translator = U.card(
+      U.block({ anchor: "translator-builtin" }, '<div class="sub"><div class="sub-panel">' + C.head("mt", "mt") +
+        '<div class="sub-note" id="mt-provided" hidden></div></div></div>') +
+      row({ anchor: "translator-device", attrs: ' data-on="learning.translator_device"', title: esc(label("learning.translator_device")), desc: esc(t("learning.translator_hint")), descAttrs: ' id="mt-hint"', ctl: U.sel("learning.translator_device", "wide") }) +
+      U.block({ anchor: "translator-offline", cls: "sub-links" }, C.link(t("offline.link"), "mt-offline-link") +
+        '<span class="models-grow"></span>' + U.btn(t("offline.import"), "mt-import", ' title="' + esc(t("offline.import_auto")) + '"'))
+    );
     return U.pageHead(p) +
       U.section(t("learning.card_translation"), lists) +
-      U.section(t("learning.card_packs"), packs);
+      U.section(t("learning.card_packs"), packs) +
+      U.section(t("learning.card_translator_builtin"), translator, t("learning.card_translator_builtin_hint"));
   }
 
   // ---- the preview: the sample candidates with their glosses (as the candidate window shows them)
@@ -135,16 +154,70 @@
     last = view;
     renderPreview(view.learning && view.learning.preview);
     renderPacks(view);
+    renderTranslator(view);
+  }
+
+  // The translation switch's line, the built-in translator's card, and what the targets need.
+  function renderTranslator(view) {
+    var m = view.models;
+    if (!root || !m) return;
+    C.paintUsing(root, m, "translate");
+    var p = m.translator || {};
+    C.paintHead(root, "mt", p, "mt");
+    var provided = root.querySelector("#mt-provided");
+    if (provided) { provided.textContent = p.provided ? t("learning.translator_not_used") : ""; provided.hidden = !p.provided; }
+    var hint = root.querySelector("#mt-hint");
+    if (hint) { hint.textContent = p.hint || t("learning.translator_hint"); hint.classList.toggle("warn-text", !!p.hintWarn); }
+    var imp = root.querySelector('[data-act="mt-import"]');
+    if (imp) imp.disabled = !p.importEnabled;
+    // Translation shows only with a target language, and a target needs its language pack (target_offered).
+    var v = view.values || {};
+    var packs = (view.learning && view.learning.packs) || [];
+    var target = root.querySelector("#lp-target-hint");
+    if (target) {
+      var text = !packs.some(function (x) { return x.installed; }) && !(m.rows.translate && m.rows.translate.plugin) ? t("learning.need_lang_pack")
+        : !v["learning.chinese_target"] && !v["learning.english_target"] && v["learning.translator"] ? t("learning.need_target") : "";
+      if (target.textContent !== text) target.textContent = text;
+      target.hidden = !text;
+    }
   }
 
   // job.progress of a download: its row's bar and text, without a whole view.
   function onProgress(d) {
-    if (!last || !last.learning || !d) return;
+    if (!last || !d) return;
+    var mt = last.models && last.models.translator;
+    if (mt && mt.job && mt.job === d.job) {
+      C.setBar(root, "#mt-bar", { done: d.done, total: d.total });
+      var st = root && root.querySelector("#mt-state");
+      if (st && typeof d.text === "string") st.innerHTML = '<span class="dot"></span><span>' + esc(d.text) + "</span>";
+      return;
+    }
+    if (!last.learning) return;
     var p = last.learning.packs.find(function (x) { return x.job === d.job; });
     if (p) progress(p.id, d.done, d.total, d.status);
   }
-  // job.done of a pack job: the view follows (config.changed); errors as a toast.
+  // job.done of a pack job: the view follows (config.changed); errors as a toast. The translator's: a
+  // download never chooses it (user decision, DESIGN section 8): say where to choose it and switch it on.
   function onDone(d) {
+    var mt = last && last.models && last.models.translator;
+    if (d && mt && mt.job && mt.job === d.job) {
+      if (!d.ok) {
+        if (d.error && d.error.code !== "cancelled" && d.error.text) U.toast(d.error.text, "error");
+        return;
+      }
+      var r = d.result || {};
+      var on = last.values && last.values["learning.translator"];
+      var choice = last.models.rows && last.models.rows.translate;
+      if (r.installed && !r.chosen && !(choice && choice.usable)) {  // section 8: only when the choice cannot serve
+        U.sheet(t("window.title"), t("models.downloaded_choose") + (on ? "" : t("models.downloaded_switch_on")), [
+          { id: "go", text: t("models.go"), primary: true },
+          { id: "ok", text: t("button.ok") },
+        ]).then(function (id) { if (id === "go") App().goTo("models", "model-translate"); });
+      } else if (r.installed && r.chosen && !on) {
+        U.toast(t("models.downloaded_switch_on_only"));
+      }
+      return;
+    }
     if (!d || d.ok || !d.error || !d.error.text) return;
     if (!last || !last.learning) return;
     var mine = last.learning.packs.some(function (x) { return x.job === d.job; }) || importJob === d.job;
@@ -167,27 +240,49 @@
       if (yes) B.call("packs.delete", { id: id }).catch(failed);
     });
   }
+  // One import for the page (2.2): the package says whether it is a language pack or the translator.
   function importOffline() {
-    B.call("packs.importOffline").then(function (r) {
-      if (!r || !r.job) return;
-      importJob = r.job;
-      var done = function (d) {
-        if (!d || d.job !== r.job) return;
-        B.off("job.done", done);
-        importJob = null;
-        if (!d.ok) return;  // onDone shows the error
-        var n = d.result.imported, bad = d.result.failed;
-        var text = n > 0 ? t("offline.packs_imported", n) : bad > 0 ? "" : t("offline.packs_none");
-        if (bad > 0) text += (text ? " " : "") + t("offline.packs_failed", bad);
-        U.toast(text, bad > 0 ? "error" : undefined);
-      };
-      B.on("job.done", done);
-    }, failed);
+    C.importOffline("learning.importOffline", function (r) {
+      if (!r || r.kind !== "glossary" || !r.job) return false;
+      trackPackImport(r);
+      return true;
+    });
+  }
+  function trackPackImport(r) {
+    importJob = r.job;
+    var done = function (d) {
+      if (!d || d.job !== r.job) return;
+      B.off("job.done", done);
+      importJob = null;
+      if (!d.ok) return;  // onDone shows the error
+      var n = d.result.imported, bad = d.result.failed;
+      var text = n > 0 ? t("offline.packs_imported", n) : bad > 0 ? "" : t("offline.packs_none");
+      if (bad > 0) text += (text ? " " : "") + t("offline.packs_failed", bad);
+      U.toast(text, bad > 0 ? "error" : undefined);
+    };
+    B.on("job.done", done);
   }
 
   function onClick(e) {
     var tb = e.target.closest("[data-lp-tab]");
     if (tb) { tab = tb.dataset.lpTab; if (last) renderPacks(last); return; }
+    var a = e.target.closest("[data-act]");
+    if (a && !a.disabled) {
+      var job = last && last.models && last.models.translator && last.models.translator.job;
+      switch (a.dataset.act) {
+        case "change-model": App().goTo("models", "model-translate"); return;
+        case "mt-offline-link": if (last && last.models) B.call("app.openUrl", { url: last.models.offlineUrl }).catch(failed); return;
+        case "mt-import": importOffline(); return;
+        case "mt-download": B.call("translator.download", {}).then(C.showResult).catch(C.failed); return;
+        case "mt-check": B.call("translator.check").then(C.showResult).catch(C.failed); return;
+        case "mt-cancel": if (job) B.call("job.cancel", { job: job }).catch(function () {}); return;
+        case "mt-remove":
+          U.confirm(t("window.title"), t("learning.translator_remove_confirm"), { ok: t("learning.remove"), danger: true }).then(function (yes) {
+            if (yes) B.call("translator.delete").then(C.showResult).catch(C.failed);
+          });
+          return;
+      }
+    }
     var b = e.target.closest("[data-lp]");
     if (!b || b.disabled) return;
     var act = b.dataset.lp;
@@ -214,11 +309,18 @@
     el.addEventListener("keydown", onKey);
     B.on("job.progress", onProgress);
     B.on("job.done", onDone);
+    B.on("app.active", onActive);
+    // The translator's state and the cards again (another program may have changed them).
+    B.call("models.state").then(function (r) { if (root === el) App().setView(r.view); }).catch(function () {});
+  }
+  function onActive(d) {
+    if (d && d.active) B.call("models.state").then(function (r) { App().setView(r.view); }).catch(function () {});
   }
   function unmount() {
     if (root) { root.removeEventListener("click", onClick); root.removeEventListener("keydown", onKey); }
     B.off("job.progress", onProgress);
     B.off("job.done", onDone);
+    B.off("app.active", onActive);
     root = null;
   }
 
@@ -227,6 +329,10 @@
     { id: "chinese-target", title: "learning.chinese", desc: "learning.hint", path: "learning.chinese_target", keywords: "学习模式 翻译 外语 释义 预览 translation learning mode preview" },
     { id: "english-target", title: "learning.english", path: "learning.english_target", keywords: "学习模式 翻译 释义 translation" },
     { id: "digits-translation", title: "learning.digits_translation", desc: "learning.digits_translation_hint", path: "learning.digits_type_translation", keywords: "数字键 翻译 上屏 ctrl" },
+    { id: "translator-switch", title: "learning.translator_switch", desc: "learning.translator_switch_desc", path: "learning.translator", keywords: "翻译 翻译模型 开关 打开 关闭 释义 translator translation on off" },
+    { id: "translator-builtin", title: "learning.card_translator_builtin", desc: "learning.card_translator_builtin_hint", options: ["learning.download", "learning.check", "learning.remove"], keywords: "翻译模型 离线翻译 下载 卸载 V5 translator download" },
+    { id: "translator-device", title: "learning.translator_device", desc: "learning.translator_hint", path: "learning.translator_device", keywords: "显卡 GPU CPU 设备 翻译 device" },
+    { id: "translator-offline", title: "offline.link", options: ["offline.import"], keywords: "离线包 离线 导入 下载 魔搭 翻译模型 offline package import modelscope" },
     { id: "packs", title: "learning.card_packs", options: ["learning.tab_chinese", "learning.tab_english", "learning.check_all", "learning.download", "offline.link", "offline.import"], keywords: "语言包 下载 词典 离线 更新 卸载 glossary language pack download offline update remove" },
   ];
 

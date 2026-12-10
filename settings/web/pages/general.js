@@ -62,7 +62,11 @@
     var recommend = U.card(
       row({ anchor: "laya", title: esc(t("general.laya_enable")), desc: esc(t("general.laya_hint")), ctl: U.sw("laya.enable") }) +
       row({ anchor: "exact-pinyin", cls: "child", attrs: ' data-on="laya.exact_pinyin_first"', title: esc(t("general.exact_pinyin")), desc: esc(t("general.exact_pinyin_hint")), ctl: U.sw("laya.exact_pinyin_first") }) +
-      row({ anchor: "next-words", cls: "child", attrs: ' data-on="laya.next_words"', title: esc(t("general.next_words")), desc: esc(t("general.next_words_hint")), ctl: U.sw("laya.next_words") })
+      row({ anchor: "next-words", cls: "child", attrs: ' data-on="laya.next_words"', title: esc(t("general.next_words")), desc: esc(t("general.next_words_hint")), ctl: U.sw("laya.next_words") }) +
+      // 2026-12-10 (dev/settings_models_pages/DESIGN.md 2.1): which model serves each, from the first view
+      // (view.models; no models.state here: this is the start page).
+      '<div class="card-foot gp-using" data-anchor="laya-using"><div class="mc-using"><span class="mc-using-text" id="gp-using"></span>' +
+      U.btn(t("models.change_model"), "change-model") + '</div><div class="gp-plugin-note" id="gp-plugin-note" hidden></div></div>'
     );
     var ui = U.card(
       // User 2026-12-09: follow the system (the default), light or dark.
@@ -77,11 +81,35 @@
       U.section(t("general.card_interface"), ui);
   }
 
-  // After each view: the aux scheme's data line.
+  // After each view: the aux scheme's data line; the models line.
   function update(view) {
     var el = document.getElementById("aux-status");
     if (el) el.textContent = view.auxStatus ? U.msg(view.auxStatus) : "";
+    var m = view.models;
+    var line = document.getElementById("gp-using");
+    if (!m || !m.using || !line) return;
+    var text = t("models.now_using_laya", m.using.rank, m.using.compose, m.using.next);
+    if (line.textContent !== text) line.textContent = text;
+    // A plugin that ranks or composes: the switch above only covers Zhiyi's own model (plain words).
+    var names = [];
+    ["rank", "compose"].forEach(function (r) {
+      if (m.rows && m.rows[r] && m.rows[r].plugin && names.indexOf(m.using[r]) < 0) names.push(m.using[r]);
+    });
+    var note = document.getElementById("gp-plugin-note");
+    if (note) {
+      var said = names.length ? t("models.plugin_owns_laya", names.join(t("models.name_sep"))) : "";
+      if (note.textContent !== said) note.textContent = said;
+      note.hidden = !said;
+    }
   }
+
+  var root = null;
+  function onClick(e) {
+    var a = e.target.closest('[data-act="change-model"]');
+    if (a) window.ZhiyiApp.goTo("models", "model-rank");
+  }
+  function mount(el) { root = el; el.addEventListener("click", onClick); }
+  function unmount() { if (root) root.removeEventListener("click", onClick); root = null; }
 
   // The settings search (search.js): one entry per row, `id` = the row's anchor.
   var search = [
@@ -109,5 +137,5 @@
     { id: "autostart", title: "general.autostart", desc: "general.autostart_hint", path: "startup.autostart", keywords: "开机 启动 自启 startup boot" },
   ];
 
-  window.ZhiyiPages.register({ id: "general", render: render, options: options, update: update, search: search });
+  window.ZhiyiPages.register({ id: "general", render: render, options: options, update: update, mount: mount, unmount: unmount, search: search });
 })();

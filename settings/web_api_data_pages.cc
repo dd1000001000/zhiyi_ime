@@ -127,6 +127,7 @@ private:
     void start_download(int row, const Reply& reply);
     void delete_pack(const std::string& id, const Reply& reply);
     void import_packs(const Reply& reply);
+    void import_packs_path(const std::wstring& path, const Reply& reply);
 
     WebApi& api_;
     std::shared_ptr<DataServices> s_;
@@ -633,14 +634,23 @@ void DataPages::import_packs(const Reply& reply) {
     import_job_ = "picking";
     Self self = shared_from_this();
     host().pick_file(pick, [self, reply](bool ok, const std::wstring& path) {
-        if (!ok || path.empty()) {
-            self->import_job_.clear();
-            return reply.ok({{"cancelled", true}});
-        }
+        self->import_job_.clear();
+        if (!ok || path.empty()) return reply.ok({{"cancelled", true}});
+        self->import_packs_path(path, reply);
+    });
+}
+
+// The packs of the offline package at `path` (picked by import_packs, or by the Learning page's one import:
+// web_api_models.cc import_learning): {job, kind: "glossary"}; job.done {imported, failed}.
+void DataPages::import_packs_path(const std::wstring& path, const Reply& reply) {
+    ensure_rows();
+    if (!import_job_.empty()) return reply.fail("busy");
+    Self self = shared_from_this();
+    {
         const std::string job = self->api_.start_job();
         self->import_job_ = job;
         self->push_view();
-        reply.ok({{"job", job}});
+        reply.ok({{"job", job}, {"kind", "glossary"}});
         self->s_->run_async([self, job, path] {
             auto package = std::make_shared<update::OfflinePackage>();
             const update::Status status = self->s_->open_offline_package(path, package.get());
@@ -653,8 +663,10 @@ void DataPages::import_packs(const Reply& reply) {
                     return;
                 }
                 if (package->kind != update::PackageKind::kGlossary) {
+                    // 2026-12-10: the translator's card is on the Learning page, the voice models' on the Voice page.
                     const std::string kind = offline_kind_key(package->kind);
-                    const std::string place = fill(self->text("offline.place_" + kind), {self->text("nav.models")});
+                    const std::string place = fill(self->text("offline.place_" + kind + "_web"),
+                                                   {self->text(kind == "voice" ? "nav.voice" : "nav.learning")});
                     self->import_job_.clear();
                     self->api_.job_failed(job, "wrong_kind",
                                           fill(self->text("offline.wrong_kind"), {self->text("offline.kind_" + kind), place}));
@@ -705,7 +717,7 @@ void DataPages::import_packs(const Reply& reply) {
                 });
             });
         });
-    });
+    }
 }
 
 // ---------------------------------------------------------------- registration
@@ -781,6 +793,7 @@ void DataPages::register_all() {
         self->delete_pack(string_arg(args, "id"), reply);
     }));
     api_.on("packs.importOffline", guard([self](const nlohmann::json&, const Reply& reply) { self->import_packs(reply); }));
+    api_.import_packs_from = [self, life](const std::wstring& path, const Reply& reply) { self->import_packs_path(path, reply); };
 }
 
 }  // namespace

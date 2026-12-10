@@ -1,0 +1,19 @@
+/* The scheme manager sheet (pages/schemes.js; shared styles are in ../style.css). Linked by index.html. */
+
+.sm-tabs { margin: 2px 0 12px; }
+.sm-tabs button[aria-pressed="true"] { background: var(--control-bg); box-shadow: var(--control-shadow); border-radius: 6px; }
+.sm-list .list-body { max-height: max(120px, min(250px, calc(100vh - 580px))); }
+.sm-list .list-cell .tag { height: 18px; font-size: 11px; margin-left: 4px; }
+.sm-use { background: var(--accent-soft); color: var(--accent); }
+.sm-state.ok { color: var(--ok); }
+.sm-state.warn { color: var(--warn); }
+.sm-state.error { color: #c42b1c; }
+html.dark .sm-state.error { color: #ff9a8f; }
+.sm-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 10px; }
+.sm-details {
+  margin: 0; padding: 10px 12px; min-height: 64px; max-height: min(200px, 30vh); overflow: auto; border-radius: var(--radius-ctl);
+  background: var(--seg-bg); font: 12.5px/1.6 var(--font); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sm-details.mono { font-family: var(--font-mono, Consolas, monospace); }  /* a key or code table */
+/* Author and licence wrap (a long name, GPL-3.0-only) instead of ending in "…"; the whole on hover. */
+.sm-list .list-cell:has(> .sm-wrap) { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; padding: 4px 0; }

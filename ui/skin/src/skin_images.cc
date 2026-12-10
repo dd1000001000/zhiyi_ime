@@ -18,6 +18,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <cxxime/skin_package.h>
 #include <cxxime/skin_placement.h>
 
 namespace cxxime {
@@ -107,6 +108,33 @@ std::vector<std::uint8_t> read_image_file(const SkinImage& image) {
     return bytes;
 }
 
+// The stored pixels turned upright by the EXIF orientation (1..8): 2 mirrored, 3 turned half
+// round, 4 flipped, 5 transposed, 6 turned a quarter clockwise, 7 transversed, 8 turned a quarter
+// counter-clockwise.
+SkinBitmap oriented(const SkinBitmap& stored, int orientation) {
+    if (orientation < 2 || orientation > 8) return stored;
+    const int w = stored.width, h = stored.height;
+    const bool turned = orientation >= 5;
+    SkinBitmap result = make_skin_bitmap(turned ? h : w, turned ? w : h);
+    if (result.empty()) return result;
+    for (int y = 0; y < result.height; ++y) {
+        for (int x = 0; x < result.width; ++x) {
+            int sx = x, sy = y;
+            switch (orientation) {
+            case 2: sx = w - 1 - x; break;
+            case 3: sx = w - 1 - x; sy = h - 1 - y; break;
+            case 4: sy = h - 1 - y; break;
+            case 5: sx = y; sy = x; break;
+            case 6: sx = y; sy = h - 1 - x; break;
+            case 7: sx = w - 1 - y; sy = h - 1 - x; break;
+            case 8: sx = w - 1 - y; sy = x; break;
+            }
+            std::memcpy(result.pixel(x, y), stored.pixel(sx, sy), 4);
+        }
+    }
+    return result;
+}
+
 std::shared_ptr<const SkinBitmap> decode(const SkinImage& image) {
     static const std::uint8_t kPng[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
     static const std::uint8_t kJpeg[3] = {0xFF, 0xD8, 0xFF};
@@ -116,6 +144,10 @@ std::shared_ptr<const SkinBitmap> decode(const SkinImage& image) {
                     image.jpeg ? sizeof(kJpeg) : sizeof(kPng)) != 0) {
         return nullptr;
     }
+    // WIC is lenient: it draws a cut-off or damaged picture as far as it got and says nothing. The
+    // whole file is checked first (checksums, the complete pixel data), so that such a file is
+    // "cannot be decoded" here, in validate and in the loader.
+    if (!check_skin_image(bytes.data(), bytes.size(), image.jpeg).ok) return nullptr;
     const ComScope com;
     const ComPtr<IWICImagingFactory> factory = imaging_factory();
     if (!factory) return nullptr;
@@ -133,11 +165,15 @@ std::shared_ptr<const SkinBitmap> decode(const SkinImage& image) {
         FAILED(decoder->GetFrame(0, &frame))) {
         return nullptr;
     }
+    // The package gives the size as shown; the frame has the stored one.
+    const bool turned = image.orientation >= 5 && image.orientation <= 8;
+    const int stored_width = turned ? image.height : image.width;
+    const int stored_height = turned ? image.width : image.height;
     UINT width = 0, height = 0;
     if (FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 ||
         width > static_cast<UINT>(kSkinMaxImageSide) ||
         height > static_cast<UINT>(kSkinMaxImageSide) ||
-        static_cast<int>(width) != image.width || static_cast<int>(height) != image.height) {
+        static_cast<int>(width) != stored_width || static_cast<int>(height) != stored_height) {
         return nullptr;
     }
     // Premultiplied before any resampling, or transparent edges turn dark.
@@ -154,6 +190,11 @@ std::shared_ptr<const SkinBitmap> decode(const SkinImage& image) {
                                      static_cast<UINT>(bitmap->pixels.size()),
                                      bitmap->pixels.data()))) {
         return nullptr;
+    }
+    if (image.orientation >= 2 && image.orientation <= 8) {
+        auto upright = std::make_shared<SkinBitmap>(oriented(*bitmap, image.orientation));
+        if (upright->empty()) return nullptr;
+        return upright;
     }
     return bitmap;
 }

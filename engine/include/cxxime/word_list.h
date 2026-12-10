@@ -89,6 +89,10 @@ struct ResolvedWordList {
     WordListLanguage language = WordListLanguage::kChinese;
     std::string name;
     std::vector<WordListEntry> entries;
+    // English (F2 rev 7): the words the built-in English list has already (counted in
+    // stats.existing, not in `entries`): a sentence reads them with the user's score. Kept as
+    // "# existing=<text>\t<score>" lines, which builds without them skip.
+    std::vector<WordListEntry> existing_english;
     WordListStats stats;
 };
 
@@ -174,6 +178,9 @@ struct ResolvedMyWords {
     std::vector<MyWordLine> lines;
     std::vector<WordListEntry> chinese;  // the lines kAdded, as entries of my-zh / my-en
     std::vector<WordListEntry> english;
+    // English lines kExisting (the built-in list has the word): kept too, as my-en's
+    // existing_english (F2 rev 7).
+    std::vector<WordListEntry> english_existing;
 };
 
 // Readings, Wubi codes and statuses of parsed lines. `mine_zh` / `mine_en`: My words now (null:
@@ -199,6 +206,8 @@ struct ExtensionWords {
     std::vector<ExtensionWord> pinyin;
     std::vector<ExtensionWord> wubi;
     std::vector<std::pair<std::string, int>> english;  // text, score
+    // The enabled lists' existing_english (text, score): EnglishLexicon::set_extension's `listed`.
+    std::vector<std::pair<std::string, int>> listed_english;
 };
 
 // Adds the entries of a list (an enabled one). The same word and code from several lists is

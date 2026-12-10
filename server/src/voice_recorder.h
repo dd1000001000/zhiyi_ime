@@ -27,6 +27,8 @@ public:
     struct Listener {
         // Each window: its level (0..1, for the overlay) and whether someone is speaking.
         std::function<void(float level, bool speaking)> level;
+        // F3 "stream": each window's samples (kVadWindow of them) and the detector's verdict, before `level`.
+        std::function<void(const float* samples, std::size_t count, bool speaking)> audio;
         // The microphone could not be opened or stopped working (recording has ended).
         std::function<void(Error)> error;
         // The recording reached its longest length (recording has ended).

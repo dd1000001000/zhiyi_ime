@@ -91,9 +91,9 @@ cmake -DCXXIME_PRODUCTION_BUILD=OFF  →  优先级 2
 NSIS 安装到 Program Files  →  优先级 3
 ```
 
-### 数据位置（设置 > 常规）
+### 数据位置（设置 > 词库）
 
-用户可以在“常规”页把所有数据放到别的文件夹（如 D 盘）。所选文件夹记在注册表
+用户可以在“词库”页把所有数据放到别的文件夹（如 D 盘）。所选文件夹记在注册表
 `HKCU\Software\ZhiyiIME` 的 `DataDirectory`（UTF-16 路径，不在数据文件夹里，否则启动时找不到）：
 
 | | 默认 | 选了文件夹后 |
@@ -219,7 +219,7 @@ Python 脚本分布在两个目录，职责不同：
 
 | 目录 | 定位 | 脚本 |
 |------|------|------|
-| `scripts/` | **主入口脚本**：依赖下载、词典准备与校验、诊断（打包与基准脚本不公开） | `fetch_onnxruntime.py`、`fetch_model.py`、`dictionary_bundle_layout.py`、`prepare_dictionary_bundle.py`、`build_pinyin_topn.py`、`verify_dictionary_bundle.py`、`collect_diagnostics.ps1` |
+| `scripts/` | **主入口脚本**：依赖下载、词典准备与校验、打包发版、诊断（基准脚本不公开） | `fetch_deps.py`、`package.py`、`fetch_onnxruntime.py`、`fetch_model.py`、`dictionary_bundle_layout.py`、`prepare_dictionary_bundle.py`、`build_pinyin_topn.py`、`verify_dictionary_bundle.py`、`collect_diagnostics.ps1` |
 | `data/tools/` | **词典数据处理工具**：由 `scripts/` 入口调用，也可独立运行 | `fetch_pinyin_dictionary.py`、`fetch_wubi_dictionary.py`、`convert_rime_dictionary.py`、`build_runtime_dictionary.py`、`generate_pinyin_spellings.py`、`generate_pinyin_syllable_ids.py`、`filter_dictionary_symbols.py`、`generate_symbols.py`、`generate_symbol_ranges.py`、`generate_emoji_classification.py`，以及 `dict_builder/` 实现包 |
 
 脚本通过 `--input`/`--output` 参数接收路径，不依赖环境变量。打包时经 `scripts/prepare_dictionary_bundle.py` 调用 `data/tools/` 下的词典工具时传入绝对路径：

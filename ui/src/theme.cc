@@ -6,6 +6,7 @@
 #include <cmath>
 #include <string>
 
+#include <cxxime/candidate_glass.h>
 #include <cxxime/config.h>
 #include <cxxime/data_path.h>
 
@@ -44,8 +45,8 @@ static int preedit_font_size(const Config& cfg) {
     return std::clamp(size, 1, 72);
 }
 
-Theme build_theme_from_config(const Config& cfg) {
-    const Config::SchemeColors* s = find_scheme(cfg, cfg.theme);
+static Theme theme_from_scheme(const Config& cfg, const std::string& name) {
+    const Config::SchemeColors* s = find_scheme(cfg, name);
     if (!s) s = find_scheme(cfg, "aqua");
 
     if (!s) {
@@ -90,6 +91,27 @@ Theme build_theme_from_config(const Config& cfg) {
     t.preedit_font_size = preedit_font_size(cfg);
     t.font_name    = to_wstr(cfg.font_name);
     return t;
+}
+
+Theme build_theme_from_config(const Config& cfg, bool system_uses_light_apps) {
+    const std::string scheme = resolve_candidate_scheme(cfg, system_uses_light_apps);
+    if (!cfg.skin_applied && is_glass_scheme(scheme)) {
+        // User 2026-12-09: the built-in themes are the glass look (candidate_glass.h).
+        Theme t = glass_theme(scheme == "moon_dark");
+        t.font_size = cfg.font_size;
+        t.preedit_font_size = preedit_font_size(cfg);
+        t.font_name = to_wstr(cfg.font_name);
+        return t;
+    }
+    Theme t = theme_from_scheme(cfg, scheme);
+    t.backdrop = cfg.skin_applied && cfg.skin_glass;
+    return t;
+}
+
+Theme build_theme_from_config(const Config& cfg) {
+    // Windows' app mode is read only when it matters.
+    const bool follows = cfg.theme_follow_system && !cfg.skin_applied;
+    return build_theme_from_config(cfg, follows ? system_apps_use_light_theme() : true);
 }
 
 Theme get_theme(const std::string& name) {

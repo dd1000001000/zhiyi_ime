@@ -12,7 +12,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <cstring>
 #include <stdexcept>
+#include <system_error>
 
 #include <json.hpp>  // cxx-ime vendors nlohmann/json as third_party/nlohmann/json.hpp
 #include <onnxruntime_cxx_api.h>
@@ -33,6 +35,31 @@ const char* const kNextStepFile = "laya.next.step.w4.onnx";
 namespace {
 
 std::string guess_state(const std::string& context) { return "已输入的上文: " + context; }
+
+// The load note is UTF-8, but MSVC builds filesystem_error / system_error messages in the ANSI code
+// page (paths included), so a cache folder with Chinese characters turned into mojibake (issue #55,
+// B3). Such errors are told by their code and our own UTF-8 path; other messages (ONNX Runtime's,
+// UTF-8 already) go in as they are, decoded from the ANSI code page only when they are not UTF-8.
+std::string load_error_note(const std::exception& e) {
+  if (const auto* fs_error = dynamic_cast<const std::filesystem::filesystem_error*>(&e)) {
+    std::string note = "filesystem error " + std::to_string(fs_error->code().value());
+    if (!fs_error->path1().empty()) note += " at " + wide_to_utf8(fs_error->path1().wstring());
+    if (!fs_error->path2().empty()) note += " -> " + wide_to_utf8(fs_error->path2().wstring());
+    return note;
+  }
+  if (const auto* sys_error = dynamic_cast<const std::system_error*>(&e)) {
+    return "system error " + std::to_string(sys_error->code().value());
+  }
+  const char* what = e.what();
+  const int size = what ? static_cast<int>(std::strlen(what)) : 0;
+  if (size == 0) return "unknown error";
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, what, size, nullptr, 0) > 0) return what;
+  const int wide_size = MultiByteToWideChar(CP_ACP, 0, what, size, nullptr, 0);
+  if (wide_size <= 0) return "unreadable error message";
+  std::wstring wide(static_cast<size_t>(wide_size), L'\0');
+  MultiByteToWideChar(CP_ACP, 0, what, size, &wide[0], wide_size);
+  return wide_to_utf8(wide);
+}
 
 // ---- Prepacked model cache ----
 //
@@ -265,10 +292,15 @@ Reranker::Reranker(const RerankerOptions& opt) {
       // past_enc_k (encoder layers, 1, heads, past, head_dim), past_choice_k (head layers, ...).
       const auto enc = input_shape(*session_, "past_enc_k");
       const auto head = input_shape(*session_, "past_choice_k");
+      // Composition by a continuation head (slot_pos in, char_logits out), or zhen-feather-1206's by the decoder: the
+      // composition encoder (is_compose; slot_states out) and the decoder's composition step (dec_comp, slot_x).
+      const auto slot_x = input_shape(*session_, "slot_x");
+      const bool compose_decoder = has_input(*session_, "is_compose") && has_input(*session_, "dec_comp") &&
+                                   slot_x.size() == 2 && slot_x[1] > 0 && has_output(*session_, "slot_states");
       if (enc.size() != 5 || head.size() != 5 || enc[0] <= 0 || head[0] <= 0 || enc[2] <= 0 || enc[4] <= 0 ||
           head[2] != enc[2] || head[4] != enc[4] || !has_input(*session_, "past_mask") ||
-          !has_input(*session_, "unit_ids") || !has_input(*session_, "slot_pos") ||
-          !has_output(*session_, "char_logits"))
+          !has_input(*session_, "unit_ids") ||
+          !((has_input(*session_, "slot_pos") && has_output(*session_, "char_logits")) || compose_decoder))
         throw std::runtime_error("not a one graph with both heads");
       enc_layers_ = enc[0];
       head_layers_ = head[0];
@@ -314,14 +346,19 @@ Reranker::Reranker(const RerankerOptions& opt) {
           load_note_ += std::string(kNextHeadFile) + " / " + kNextStepFile + " not used (inputs); ";
         }
       }
+      // zhen-feather-1206: its decoder (the one graph's step) composes, and has the Chinese word-list start (dec_word).
+      compose_decoder_ = compose_decoder && next_graph_ && !next_head_;
+      slot_width_ = compose_decoder_ ? slot_x[1] : 0;
+      dec_word_input_ = next_graph_ && !next_head_ && has_input(*session_, "dec_word");
       one_ = true;
       load_note_ += one_file + " with the context's cache" +
                     std::string(next_head_ ? " and the next-word decoder graphs"
                                 : next_graph_ ? " and the next-word decoder" : "") +
+                    std::string(compose_decoder_ ? " and the composition decoder" : "") +
                     ", weights packed on the heap";
     } catch (const std::exception& e) {
       session_.reset();
-      load_note_ += one_file + " not used (" + e.what() + "); ";
+      load_note_ += one_file + " not used (" + load_error_note(e) + "); ";
     }
   }
   if (one_) {
@@ -357,7 +394,7 @@ Reranker::Reranker(const RerankerOptions& opt) {
       session_.reset();
       std::filesystem::remove(cached, ec);
       std::filesystem::remove(dir / L"laya.data", ec);
-      load_note_ += std::string("prepacked cache unusable (") + e.what() + "); ";
+      load_note_ += std::string("prepacked cache unusable (") + load_error_note(e) + "); ";
     }
   }
   if (!session_) {
@@ -669,9 +706,17 @@ std::shared_ptr<const ContextKV> Reranker::context_kv(const std::vector<int64_t>
     in.push_back(Ort::Value::CreateTensor<float>(*mem_, head_past.data(), head_past.size() - 1, s_head, 5));
   in.push_back(Ort::Value::CreateTensor<bool>(*mem_, no_past, static_cast<size_t>(P0), s_past, 2));
   in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, zero.data(), 1, s_one, 2));
-  in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, zero.data(), 1, s_one, 2));
   std::vector<const char*> in_names = {"input_ids", "unit_ids", "past_enc_k", "past_enc_v", "past_choice_k",
-                                       "past_choice_v", "past_mask", "marker_pos", "slot_pos"};
+                                       "past_choice_v", "past_mask", "marker_pos"};
+  if (slot_pos_input_) {  // zhen-feather-1206 has none
+    in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, zero.data(), 1, s_one, 2));
+    in_names.push_back("slot_pos");
+  }
+  bool no_compose[1] = {false};
+  if (compose_decoder_) {  // the word choice's branch, not the composition encoder (a bool scalar)
+    in.push_back(Ort::Value::CreateTensor<bool>(*mem_, no_compose, 1, nullptr, 0));
+    in_names.push_back("is_compose");
+  }
   std::vector<int64_t> tail = context_tail(ids);
   const int64_t s_tail[2] = {1, 2};
   if (ctx_tail_) {
@@ -775,9 +820,12 @@ std::shared_ptr<const ContextKV> Reranker::next_context(const std::vector<int64_
 
 bool Reranker::next_step(const ContextKV& context, const std::vector<int64_t>& prev, int64_t step,
                          const std::vector<float>& past_k, const std::vector<float>& past_v, std::vector<float>* logits,
-                         std::vector<float>* present_k, std::vector<float>* present_v) const {
+                         std::vector<float>* present_k, std::vector<float>* present_v, const StepInputs& extra) const {
   if (!next_graph_ || !context.has_cross() || prev.empty() || step < 0) return false;
   const int64_t N = static_cast<int64_t>(prev.size());
+  // A composition step: one slot row per hypothesis (the composition decoder only).
+  if (extra.slot_x && (!compose_decoder_ || extra.slot_x->size() != static_cast<size_t>(N * slot_width_)))
+    return false;
   const int64_t L = next_layers_, H = next_heads_, D = next_head_dim_;
   const int64_t T = context.cross_len;
   const int64_t P = step + 1;  // the masked placeholder + the earlier steps
@@ -786,25 +834,41 @@ bool Reranker::next_step(const ContextKV& context, const std::vector<int64_t>& p
   if (context.cross_k.size() != static_cast<size_t>(L) * per_layer ||
       past_k.size() != static_cast<size_t>(L * N * H * P * D) || past_v.size() != past_k.size())
     return false;
-  // The context's cross keys and values, one copy per hypothesis: (L, N, H, T, D).
-  std::vector<float> ck(static_cast<size_t>(L * N) * per_layer), cv(ck.size());
-  for (int64_t l = 0; l < L; ++l) {
-    for (int64_t n = 0; n < N; ++n) {
-      const size_t src = static_cast<size_t>(l) * per_layer, dst = static_cast<size_t>(l * N + n) * per_layer;
-      std::copy_n(context.cross_k.begin() + static_cast<std::ptrdiff_t>(src), per_layer,
-                  ck.begin() + static_cast<std::ptrdiff_t>(dst));
-      std::copy_n(context.cross_v.begin() + static_cast<std::ptrdiff_t>(src), per_layer,
-                  cv.begin() + static_cast<std::ptrdiff_t>(dst));
+  // The context's cross keys and values, one copy per hypothesis: (L, N, H, T, D), and the mask (N, T); kept for
+  // the search's next steps while the context and N stay (extra.tiled).
+  TiledCross local;
+  TiledCross& tc = extra.tiled ? *extra.tiled : local;
+  if (tc.context != &context || tc.n != N || !tc.k || tc.size != static_cast<size_t>(L * N) * per_layer ||
+      tc.mask_size != static_cast<size_t>(N * T)) {
+    tc.size = static_cast<size_t>(L * N) * per_layer;
+    if (tc.capacity < tc.size) {
+      tc.k.reset(new float[tc.size]);
+      tc.v.reset(new float[tc.size]);
+      tc.capacity = tc.size;
     }
+    for (int64_t l = 0; l < L; ++l) {
+      for (int64_t n = 0; n < N; ++n) {
+        const size_t src = static_cast<size_t>(l) * per_layer, dst = static_cast<size_t>(l * N + n) * per_layer;
+        std::copy_n(context.cross_k.data() + src, per_layer, tc.k.get() + dst);
+        std::copy_n(context.cross_v.data() + src, per_layer, tc.v.get() + dst);
+      }
+    }
+    tc.mask_size = static_cast<size_t>(N * T);
+    if (tc.mask_capacity < tc.mask_size) {
+      tc.mask.reset(new bool[tc.mask_size]);
+      tc.mask_capacity = tc.mask_size;
+    }
+    for (int64_t n = 0; n < N; ++n)
+      for (int64_t t = 0; t < T; ++t)
+        tc.mask[static_cast<size_t>(n * T + t)] = context.cross_mask[static_cast<size_t>(t)] != 0;
+    tc.context = &context;
+    tc.n = N;
+    ++tc.builds;
   }
   std::vector<int64_t> prev_rows = prev, pos(static_cast<size_t>(N), step);
   std::unique_ptr<bool[]> past_mask(new bool[static_cast<size_t>(N * P)]);
   for (int64_t n = 0; n < N; ++n)
     for (int64_t p = 0; p < P; ++p) past_mask[static_cast<size_t>(n * P + p)] = p > 0;
-  std::unique_ptr<bool[]> cross_mask(new bool[static_cast<size_t>(N * T)]);
-  for (int64_t n = 0; n < N; ++n)
-    for (int64_t t = 0; t < T; ++t)
-      cross_mask[static_cast<size_t>(n * T + t)] = context.cross_mask[static_cast<size_t>(t)] != 0;
   bool is_step[1] = {true};
   const int64_t s_n[1] = {N}, s_past[5] = {L, N, H, P, D}, s_pmask[2] = {N, P}, s_cross[5] = {L, N, H, T, D},
                 s_cmask[2] = {N, T};
@@ -815,9 +879,9 @@ bool Reranker::next_step(const ContextKV& context, const std::vector<int64_t>& p
   in.push_back(Ort::Value::CreateTensor<float>(*mem_, const_cast<float*>(past_k.data()), past_k.size(), s_past, 5));
   in.push_back(Ort::Value::CreateTensor<float>(*mem_, const_cast<float*>(past_v.data()), past_v.size(), s_past, 5));
   in.push_back(Ort::Value::CreateTensor<bool>(*mem_, past_mask.get(), static_cast<size_t>(N * P), s_pmask, 2));
-  in.push_back(Ort::Value::CreateTensor<float>(*mem_, ck.data(), ck.size(), s_cross, 5));
-  in.push_back(Ort::Value::CreateTensor<float>(*mem_, cv.data(), cv.size(), s_cross, 5));
-  in.push_back(Ort::Value::CreateTensor<bool>(*mem_, cross_mask.get(), static_cast<size_t>(N * T), s_cmask, 2));
+  in.push_back(Ort::Value::CreateTensor<float>(*mem_, tc.k.get(), tc.size, s_cross, 5));
+  in.push_back(Ort::Value::CreateTensor<float>(*mem_, tc.v.get(), tc.size, s_cross, 5));
+  in.push_back(Ort::Value::CreateTensor<bool>(*mem_, tc.mask.get(), tc.mask_size, s_cmask, 2));
   // The one graph's decoder (is_step) or Lite's step graph: the same inputs under other names.
   static const char* const one_in[9] = {"is_step", "prev", "pos", "dec_past_k", "dec_past_v", "dec_past_mask",
                                         "cross_k", "cross_v", "cross_mask"};
@@ -825,9 +889,27 @@ bool Reranker::next_step(const ContextKV& context, const std::vector<int64_t>& p
                                          "cross_mask"};
   static const char* const one_out[3] = {"logits", "present_0", "present_1"};
   static const char* const step_out[3] = {"logits", "present_k", "present_v"};
+  std::vector<const char*> in_names(next_step_ ? step_in : one_in, next_step_ ? step_in + 8 : one_in + 9);
+  // zhen-feather-1206 (bool scalars, fed every step): the word-list start vector (read at position 0), or a
+  // composition step with each hypothesis' slot row.
+  bool word[1] = {extra.word}, comp[1] = {extra.slot_x != nullptr};
+  const int64_t s_slot_x[2] = {N, slot_width_};
+  if (!next_step_ && dec_word_input_) {
+    in.push_back(Ort::Value::CreateTensor<bool>(*mem_, word, 1, nullptr, 0));
+    in_names.push_back("dec_word");
+  }
+  if (!next_step_ && compose_decoder_) {
+    in.push_back(Ort::Value::CreateTensor<bool>(*mem_, comp, 1, nullptr, 0));
+    in_names.push_back("dec_comp");
+    if (extra.slot_x) {
+      in.push_back(Ort::Value::CreateTensor<float>(*mem_, const_cast<float*>(extra.slot_x->data()),
+                                                   extra.slot_x->size(), s_slot_x, 2));
+      in_names.push_back("slot_x");
+    }
+  }
   Ort::Session& session = next_step_ ? *next_step_ : *session_;
   try {
-    auto out = session.Run(Ort::RunOptions{nullptr}, next_step_ ? step_in : one_in, in.data(), in.size(),
+    auto out = session.Run(Ort::RunOptions{nullptr}, in_names.data(), in.data(), in.size(),
                            next_step_ ? step_out : one_out, 3);
     std::vector<float>* dst[3] = {logits, present_k, present_v};
     for (size_t i = 0; i < 3; ++i) {
@@ -892,15 +974,24 @@ bool Reranker::run_one(const Sequence& seq, std::vector<float>* logits, std::vec
   in.push_back(Ort::Value::CreateTensor<bool>(*mem_, past_mask.get(), n, s_past, 2));
   int64_t no_marker = 0;
   in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, no_markers ? &no_marker : pos.data(), pos.size(), s_mark, 2));
-  in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, slot_pos.data(), slot_pos.size(), s_slot, 2));
   std::vector<const char*> in_names = {"input_ids", "unit_ids", "past_enc_k", "past_enc_v", "past_choice_k",
-                                       "past_choice_v", "past_mask", "marker_pos", "slot_pos"};
+                                       "past_choice_v", "past_mask", "marker_pos"};
+  if (slot_pos_input_) {  // zhen-feather-1206 has none
+    in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, slot_pos.data(), slot_pos.size(), s_slot, 2));
+    in_names.push_back("slot_pos");
+  }
+  bool no_compose[1] = {false};
+  if (compose_decoder_) {
+    in.push_back(Ort::Value::CreateTensor<bool>(*mem_, no_compose, 1, nullptr, 0));
+    in_names.push_back("is_compose");
+  }
   std::vector<int64_t> tail = context_tail(kv->ids);
   const int64_t s_tail[2] = {1, 2};
   if (ctx_tail_) {  // the same as in context mode: a candidate's first tokens and the first slots are keyed on it
     in.push_back(Ort::Value::CreateTensor<int64_t>(*mem_, tail.data(), tail.size(), s_tail, 2));
     in_names.push_back("ctx_tail");
   }
+  if (!char_logits_output_) char_logits = nullptr;  // no continuation head (zhen-feather-1206)
   std::vector<const char*> out_names;
   if (logits) out_names.push_back("logits");
   if (char_logits) out_names.push_back("char_logits");

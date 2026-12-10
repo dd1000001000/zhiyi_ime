@@ -57,7 +57,9 @@ void CandidatePresentation::update_content(const cxxime::CandidatePresentationPa
                                            std::size_t focused_preedit_start,
                                            std::size_t focused_preedit_end,
                                            bool has_syllable_boundaries,
-                                           bool letter_labels) {
+                                           bool letter_labels,
+                                           std::size_t aux_suffix_bytes,
+                                           bool aux_error) {
     advance_generation();
     if (initial_layout_wait_) {
         caret_jump_pending_ = false;
@@ -72,6 +74,10 @@ void CandidatePresentation::update_content(const cxxime::CandidatePresentationPa
     focused_preedit_end_ = (std::min)(focused_preedit_end, popup_preedit_.size());
     has_syllable_boundaries_ = has_syllable_boundaries && !popup_preedit_.empty();
     letter_labels_ = letter_labels;
+    aux_suffix_bytes_ = aux_suffix_bytes <= popup_preedit_.size() - converted_prefix_bytes_
+                            ? aux_suffix_bytes
+                            : 0;
+    aux_error_ = aux_error;
     if (focused_preedit_start_ < converted_prefix_bytes_ ||
         focused_preedit_end_ < focused_preedit_start_) {
         focused_preedit_start_ = popup_preedit_.size();
@@ -110,7 +116,8 @@ void CandidatePresentation::update_page(const cxxime::CandidatePresentationPage&
                                         int page_total) {
     update_content(page, popup_preedit_, popup_preedit_cursor_, converted_prefix_bytes_,
                    candidate_revision, page_current, page_total, focused_preedit_start_,
-                   focused_preedit_end_, has_syllable_boundaries_);
+                   focused_preedit_end_, has_syllable_boundaries_, false, aux_suffix_bytes_,
+                   aux_error_);
 }
 
 void CandidatePresentation::set_ownership(CandidateOwnership ownership) {
@@ -379,6 +386,8 @@ void CandidatePresentation::finish() {
     focused_preedit_end_ = 0;
     has_syllable_boundaries_ = false;
     letter_labels_ = false;
+    aux_suffix_bytes_ = 0;
+    aux_error_ = false;
     candidate_revision_ = 0;
     reset_position_state();
 }

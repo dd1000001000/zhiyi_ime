@@ -83,8 +83,8 @@
 
 The word-choice models, word n-grams and offline translation models are Zhiyi's own and live in a repository of their
 own, [zhiyi_models](https://github.com/dd1000001000/zhiyi_models), with their structure, training data, results and downloads. The IME ships the
-word-choice and next-word model zhen-feather-1127 ([Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E28M)) and the word n-gram ng1017; learning mode's offline translation uses translation model V5
-(shown as v5 in Settings), downloaded on the Learning page of Settings.
+word-choice and next-word model zhen-feather-1206 ([Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)) and the word n-gram ng1017; learning mode's offline translation uses translation model V5
+(shown as v5 in Settings), downloaded in the Translation row of Settings > Models.
 
 ## Installation
 
@@ -93,7 +93,7 @@ word-choice and next-word model zhen-feather-1127 ([Hugging Face](https://huggin
 1. Download the latest `zhiyi-v<version>-setup.exe` from
    [Releases](https://github.com/dd1000001000/zhiyi_ime/releases/latest) and run it (administrator
    approval is needed). Where GitHub is slow or unreachable, the [offline packages on ModelScope](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files) have
-   every installer (`installers/`) and offline packages of the translation model, the voice models and the
+   every Windows installer (`installers/windows/`) and offline packages of the translation model, the voice models and the
    language packs, installed with "Import from file…" in Settings ([offline packages](docs/offline-packages.md)).
 2. Press `Win + Space` to switch to Zhiyi IME, or make it the default input method in Windows Settings
    > Time & language > Language & region.
@@ -139,4 +139,5 @@ checked automatically and corrected by hand; the word lists are open under GPL-3
 
 Zhiyi IME is licensed under [GPL-3.0-only](LICENSE). The weights of the models Zhiyi trained itself (every recommendation model, offline translation models v2, v3 and v4) are licensed under [Apache-2.0](data/licenses/Apache-2.0.txt) (GPL-3.0-only until 2026-10-20); the word n-gram ng1017 is licensed under [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt) like its base; the voice models (SenseVoice-Small, Qwen3-ASR-0.6B, Silero VAD) and the llama.cpp runtime are not Zhiyi's and keep their own licenses, which come with the download; full notices are in [NOTICE](NOTICE) and
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Development and build notes:
-[docs/development.md](docs/development.md).
+[docs/development.md](docs/development.md). From 1.8.0 on the installer is built by GitHub Actions; to build or
+check it yourself, see [docs/build-installer.en.md](docs/build-installer.en.md).

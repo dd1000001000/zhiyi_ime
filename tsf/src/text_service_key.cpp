@@ -6,9 +6,11 @@
 #include <cstring>
 #include <iterator>
 
+#include <cxxime/context_budget.h>
 #include <cxxime/diagnostics_config.h>
 #include <cxxime/key_event.h>
 #include <cxxime/logging.h>
+#include <cxxime/model_provider.h>
 
 #include "config_coordinator.h"
 #include "globals.h"
@@ -351,10 +353,9 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     if (starts_new_composition) {
         _report_input_target();  // the window title may have changed (another document)
     }
-    // For the model, and for a model plugin, which also must know of a private input box.
-    const bool wants_context =
-        _config.laya.enable ||
-        (_config.plugins.enable && (!_config.plugins.rank.empty() || !_config.plugins.next.empty()));
+    // For the model, for a model plugin (which also must know of a private input box, even when it gets
+    // no characters) and for the translator (F4, context_budget.h: the server decides alike).
+    const bool wants_context = cxxime::context_wanted(_config);
     const bool send_context =
         !_composing && !status_key && wants_context && can_start_text_input(wParam, modifiers);
     auto send_text_before_caret = [&]() {

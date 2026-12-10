@@ -1,7 +1,16 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// Updates from GitHub Releases. The settings program checks when it opens (Config::update_notify)
-// or on request (Settings > Updates); nothing else in the IME uses the network.
+// Updates from GitHub Releases and their ModelScope mirror. The settings program checks when it
+// opens (Config::update_notify) or on request (Settings > Updates); nothing else in the IME uses the
+// network.
+//
+// Two sources (update_source.cc): every signed manifest is asked of GitHub and of the mirror at
+// the same time, and the first source whose answer is valid (manifest and signature from that same
+// host, signature checked, manifest parsed) is used; its files come from that source first (or
+// from the source of this session's last finished download), the other source being the fallback
+// (failures, a missing file, a slow download). The mirror's addresses are not signed: they are
+// kMirrorBase + a fixed folder + a file name the signed manifest allows, and every file is checked
+// against the manifest's size and SHA-256, whatever host sent it.
 //
 // Every release has two extra assets next to the installer (scripts/update_signing.py):
 //   latest.json      {"version", "file", "url", "size", "sha256", "published", "notes": {lang}}
@@ -12,6 +21,7 @@
 #define CXXIME_UPDATE_H_
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -33,6 +43,29 @@ inline constexpr wchar_t kReleasesPage[] =
 // http allowed on 127.0.0.1 / localhost). The signature is still checked with the built-in key.
 inline constexpr wchar_t kTestBaseVariable[] = L"ZHIYI_UPDATE_TEST_BASE";
 
+// The ModelScope mirror (the maintainer's mirror script keeps it in step with the releases):
+//   releases/latest/latest.json(.sig)                 the latest release's manifest, same bytes
+//   installers/windows/zhiyi-v<ver>-setup.exe         the installer
+//   releases/<tag>/<name>.json(.sig)                  translator/, voice/, glossary/ manifests
+//   releases/translator/v<N>/<file>                   the translator's files of manifest version N
+//   releases/voice/v<N>/<file>                        SenseVoice's files
+//   releases/voice-qwen3-asr/v<N>/<file>              Qwen3-ASR's files
+//   releases/glossary/<id>.v<N>.gloss                 language packs (versioned names)
+inline constexpr char kMirrorBase[] =
+    "https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/resolve/master/";
+inline constexpr char kMirrorLatestPath[] = "releases/latest/";
+inline constexpr char kMirrorReleasesPath[] = "releases/";  // + kXxxReleasePath + manifest
+inline constexpr char kMirrorInstallerPath[] = "installers/windows/";
+inline constexpr char kMirrorTranslatorFiles[] = "releases/translator/";    // + v<N>/<file>
+inline constexpr char kMirrorVoiceFiles[] = "releases/voice/";              // + v<N>/<file>
+inline constexpr char kMirrorQwenVoiceFiles[] = "releases/voice-qwen3-asr/";  // + v<N>/<file>
+// Development only, with kTestBaseVariable: a second (mirror) base with the mirror's layout. When
+// either test variable is set, a source without one is not used (no real host is contacted).
+inline constexpr wchar_t kTestMirrorVariable[] = L"ZHIYI_UPDATE_TEST_MIRROR";
+
+enum class Source : std::uint8_t { kGitHub, kModelScope };
+const char* source_name(Source source);  // "GitHub" | "ModelScope"
+
 struct Manifest {
     std::string version;
     std::string file;  // installer file name, e.g. zhiyi-v0.6.3-setup.exe
@@ -41,15 +74,18 @@ struct Manifest {
     std::string sha256;  // lowercase hex
     std::string published;
     std::map<std::string, std::string> notes;  // UI language -> release notes
+    std::string mirror_url;  // the installer on the mirror ("" = none)
+    int checked_from = -1;   // the Source this manifest came from (-1 = not checked online)
 
     // The notes in `language`, else English, else any.
     std::string notes_for(const std::string& language) const;
 };
 
 // Parses latest.json. False when a field is missing or unsafe: the installer must be a file
-// named like zhiyi-v<version>-setup.exe under `download_prefix`.
+// named like zhiyi-v<version>-setup.exe under `download_prefix` (always GitHub's, also when the
+// manifest came from the mirror: the bytes are the same). With `mirror_base`, mirror_url is set.
 bool parse_manifest(const std::string& text, const std::string& download_prefix,
-                    Manifest* manifest);
+                    Manifest* manifest, const std::string& mirror_base = {});
 
 // True when `candidate` is a release (not a pre-release) newer than `current`.
 bool is_newer_release(const std::string& candidate, const std::string& current);
@@ -76,6 +112,7 @@ struct CheckResult {
     Status status = Status::kNetwork;
     Manifest manifest;
     bool newer = false;
+    Source source = Source::kGitHub;  // where the manifest came from (status kOk)
 };
 
 // Downloads and verifies latest.json (blocking; run on a worker thread).
@@ -83,10 +120,16 @@ CheckResult check_latest(const std::string& current_version);
 
 // Downloads the installer into `directory` (resumed from a .part file), then checks size and
 // SHA-256. `progress(done, total)` is called as data arrives; `cancel` stops the download.
+// The file comes from the source the manifest was checked from first, the other source being the
+// fallback: a connection that keeps failing, a missing file (404), an HTML page, a file of another
+// size, or a download much too slow (switched once) continue on the other source, resumed when its
+// file has the signed size. A SHA-256 mismatch is downloaded once more from one source only.
+// `on_source` (optional) is told each time another source starts sending the file.
 using Progress = std::function<void(std::uint64_t done, std::uint64_t total)>;
+using SourceChanged = std::function<void(Source source)>;
 Status download_installer(const Manifest& manifest, const std::wstring& directory,
                           const Progress& progress, const std::atomic<bool>* cancel,
-                          std::wstring* path);
+                          std::wstring* path, const SourceChanged& on_source = {});
 
 // Checks the installer again with the file locked against writes, then starts it elevated in
 // update mode (/UPDATE). ERROR_CANCELLED in *error when the user declined the UAC prompt.
@@ -122,14 +165,17 @@ struct GlossaryPack {
     std::uint64_t size = 0;
     std::string sha256;
     std::uint32_t entries = 0;
+    std::string mirror_url;  // the pack on the mirror ("" = none)
+    int checked_from = -1;   // the Source of the manifest (-1 = not checked online)
 };
 
 bool parse_glossary_manifest(const std::string& text, const std::string& download_prefix,
-                             std::vector<GlossaryPack>* packs);
+                             std::vector<GlossaryPack>* packs, const std::string& mirror_base = {});
 
 struct GlossaryCheckResult {
     Status status = Status::kNetwork;
     std::vector<GlossaryPack> packs;
+    Source source = Source::kGitHub;
 };
 
 // Downloads and verifies glossary.json (blocking; run on a worker thread).
@@ -139,7 +185,8 @@ GlossaryCheckResult check_glossaries();
 // installed pack may be mapped by the server, so the caller moves it into place.
 // `progress` and `cancel` as for download_installer.
 Status download_glossary(const GlossaryPack& pack, const std::wstring& path,
-                         const Progress& progress, const std::atomic<bool>* cancel);
+                         const Progress& progress, const std::atomic<bool>* cancel,
+                         const SourceChanged& on_source = {});
 
 // The offline translation model (docs/learning-mode.md, translator_files.h), in the release
 // tagged "translator" (not marked latest):
@@ -155,6 +202,8 @@ struct TranslatorFile {
     std::string url;
     std::uint64_t size = 0;
     std::string sha256;
+    std::string mirror_url;  // the file on the mirror, in its manifest version's folder ("" = none)
+    int checked_from = -1;   // the Source of the manifest (-1 = not checked online)
 };
 
 struct TranslatorManifest {
@@ -167,11 +216,12 @@ struct TranslatorManifest {
 };
 
 bool parse_translator_manifest(const std::string& text, const std::string& download_prefix,
-                               TranslatorManifest* manifest);
+                               TranslatorManifest* manifest, const std::string& mirror_base = {});
 
 struct TranslatorCheckResult {
     Status status = Status::kNetwork;
     TranslatorManifest manifest;
+    Source source = Source::kGitHub;
 };
 
 // Downloads and verifies translator.json (blocking; run on a worker thread).
@@ -179,7 +229,8 @@ TranslatorCheckResult check_translator();
 
 // Downloads one of its files to `path` (via path.part, resumed), checking size and SHA-256.
 Status download_translator_file(const TranslatorFile& file, const std::wstring& path,
-                                const Progress& progress, const std::atomic<bool>* cancel);
+                                const Progress& progress, const std::atomic<bool>* cancel,
+                                const SourceChanged& on_source = {});
 
 // Voice input's model (docs/voice-input.md, voice_files.h), in the release tagged "voice" (not
 // marked latest):
@@ -206,16 +257,28 @@ struct VoiceManifest {
 
 // qwen: voice-qwen3-asr.json's files instead of voice.json's.
 bool parse_voice_manifest(const std::string& text, const std::string& download_prefix,
-                          VoiceManifest* manifest, bool qwen = false);
+                          VoiceManifest* manifest, bool qwen = false,
+                          const std::string& mirror_base = {});
 
 struct VoiceCheckResult {
     Status status = Status::kNetwork;
     VoiceManifest manifest;
+    Source source = Source::kGitHub;
 };
 
 // Downloads and verifies voice.json, or voice-qwen3-asr.json with qwen (blocking; run on a worker
 // thread).
 VoiceCheckResult check_voice(bool qwen = false);
+
+// Diagnosis (zhiyi-update-tool sources): one signed manifest from one source only, no fallback.
+enum class ManifestKind { kLatest, kTranslator, kVoice, kQwenVoice, kGlossary };
+struct SourceCheck {
+    Status status = Status::kNetwork;
+    std::string url;      // the manifest's address
+    std::string version;  // what it offers: a version, or "<id> v<N> ..." for language packs
+    int milliseconds = 0;
+};
+SourceCheck check_source(Source source, ManifestKind kind);
 
 // Offline packages (docs/offline-packages.md, issue #52): for a computer that cannot download from
 // GitHub, each downloadable part also comes as one zip, zhiyi-offline-<part>-v<N>.zip (on ModelScope,
@@ -242,6 +305,9 @@ struct OfflinePackage {
 // or a file the manifest lists missing from the package (glossary packages may hold some of their packs);
 // kDisk: the file cannot be read.
 Status open_offline_package(const std::wstring& path, OfflinePackage* package);
+// The same with the signature checked with `public_key_base64` (tests: a test key).
+Status open_offline_package(const std::wstring& path, OfflinePackage* package,
+                            const std::string& public_key_base64);
 
 // Copies one of the package's files to `path` (via path.part), checking that it has `size` bytes and
 // the SHA-256 `sha256`. `progress` and `cancel` as for download_installer.

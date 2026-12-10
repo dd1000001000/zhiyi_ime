@@ -9,6 +9,8 @@
 
 #include <json.hpp>
 
+#include <cxxime/utf8_path.h>
+
 namespace cxxime {
 
 namespace {
@@ -21,6 +23,34 @@ bool is_valid_code(const std::string& code) {
                        [](char ch) { return ch >= 'a' && ch <= 'z'; });
 }
 
+using WordTexts = std::unordered_map<std::string, std::vector<std::string>>;
+
+// root[key]: Chinese word -> texts (symbols.json "emoji_words", "symbol_words"); false when it is
+// there but not an object of nonempty words with nonempty lists of nonempty texts.
+bool load_word_texts(const nlohmann::json& root, const char* key, WordTexts* out) {
+    if (!root.contains(key)) {
+        return true;
+    }
+    const nlohmann::json& words = root[key];
+    if (!words.is_object()) {
+        return false;
+    }
+    for (const auto& [word, values] : words.items()) {
+        if (word.empty() || !candidate_text_fits(word) || !values.is_array() || values.empty()) {
+            return false;
+        }
+        std::vector<std::string>& texts = (*out)[word];
+        for (const auto& value : values) {
+            if (!value.is_string() || value.get<std::string>().empty() ||
+                !candidate_text_fits(value.get<std::string>())) {
+                return false;
+            }
+            texts.push_back(value.get<std::string>());
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool SymbolTable::load(const std::string& path) {
@@ -28,13 +58,13 @@ bool SymbolTable::load(const std::string& path) {
     category_order_.clear();
     emoji_words_.clear();
 
-    std::ifstream file(path);
-    if (!file.is_open()) {
+    std::string text;
+    if (!cxxime::read_text_file_utf8(path, &text)) {  // UTF-8 path (#55)
         return false;
     }
 
     try {
-        const nlohmann::json root = nlohmann::json::parse(file);
+        const nlohmann::json root = nlohmann::json::parse(text);
         if (!root.is_object() ||
             root.value("version", 0) != 1 ||
             !root.contains("categories") ||
@@ -81,25 +111,30 @@ bool SymbolTable::load(const std::string& path) {
         if (loaded.empty()) {
             return false;
         }
-        std::unordered_map<std::string, std::vector<std::string>> emoji_words;
-        if (root.contains("emoji_words")) {
-            if (!root["emoji_words"].is_object()) {
-                return false;
-            }
-            for (const auto& [word, values] : root["emoji_words"].items()) {
-                if (word.empty() || !candidate_text_fits(word) || !values.is_array() ||
-                    values.empty()) {
-                    return false;
+        WordTexts emoji_words;
+        WordTexts symbol_words;
+        if (!load_word_texts(root, "emoji_words", &emoji_words) ||
+            !load_word_texts(root, "symbol_words", &symbol_words)) {
+            return false;
+        }
+        // Issue #59: a word's plain symbols (hand-written) come before its emoji (CLDR); a text
+        // listed twice is offered once (the first). A symbol and its emoji form (the symbol +
+        // U+FE0F, ↖ and ↖️) are two texts: both are offered (user, 2026-12-08).
+        for (auto& [word, symbols] : symbol_words) {
+            std::vector<std::string>& texts = emoji_words[word];
+            std::vector<std::string> merged;
+            std::unordered_set<std::string> seen;
+            for (std::string& text : symbols) {
+                if (seen.insert(text).second) {
+                    merged.push_back(std::move(text));
                 }
-                std::vector<std::string>& texts = emoji_words[word];
-                for (const auto& value : values) {
-                    if (!value.is_string() || value.get<std::string>().empty() ||
-                        !candidate_text_fits(value.get<std::string>())) {
-                        return false;
-                    }
-                    texts.push_back(value.get<std::string>());
+            }
+            for (std::string& text : texts) {
+                if (seen.insert(text).second) {
+                    merged.push_back(std::move(text));
                 }
             }
+            texts = std::move(merged);
         }
         categories_ = std::move(loaded);
         category_order_ = std::move(loaded_order);

@@ -4,6 +4,8 @@
 
 #include <utility>
 
+#include <cxxime/shuangpin_pack.h>
+
 namespace cxxime {
 
 PinyinResourceSet::PinyinResourceSet(std::string scheme_id, PinyinSchemeKind kind)
@@ -32,6 +34,20 @@ PinyinResourceSet::create(std::string scheme_id, PinyinSchemeKind kind,
     return nullptr;
 }
 
+std::shared_ptr<const PinyinResourceSet>
+PinyinResourceSet::create_from_bytes(std::string scheme_id, PinyinSchemeKind kind,
+                                     std::vector<uint8_t> bytes,
+                                     std::shared_ptr<const ShuangpinPackInfo> pack) {
+    std::unique_ptr<PinyinResourceSet> resources(new PinyinResourceSet(std::move(scheme_id), kind));
+    resources->pack_ = std::move(pack);
+    if (resources->pack_) resources->syllabifier_.erhua_key_ = resources->pack_->erhua_key;  // F8 §6.5
+    if (!resources->spellings_.load_from_bytes(std::move(bytes)) ||
+        !resources->spellings_.has_spellings()) {
+        return nullptr;
+    }
+    return std::shared_ptr<const PinyinResourceSet>(resources.release());
+}
+
 SegmentResult PinyinResourceSet::segment(const std::string& input, const QueryDeadline* deadline,
                                          const SyllabifierOptions& options) const {
     return syllabifier_.segment(input, deadline, options);
@@ -40,6 +56,16 @@ SegmentResult PinyinResourceSet::segment(const std::string& input, const QueryDe
 bool PinyinResourceSet::has_fuzzy_path(const std::string& input,
                                        const SyllabifierOptions& options) const {
     return syllabifier_.has_fuzzy_path(input, options);
+}
+
+SyllableGraph PinyinResourceSet::syllable_graph(const std::string& input,
+                                                const PinyinQueryPolicy& policy) const {
+    SyllabifierOptions options;
+    options.enable_fuzzy = policy.enable_fuzzy;
+    options.fuzzy_groups = policy.enable_fuzzy ? policy.fuzzy_groups : 0;
+    options.initials_only = policy.initials_only;
+    options.enable_terminal_completion = true;
+    return syllabifier_.build_graph(input, options);
 }
 
 std::vector<SpellingMatch> PinyinResourceSet::prefix_search(std::string_view input,

@@ -1,14 +1,24 @@
 # 构建与数据脚本
 
-`scripts/` 保存构建依赖下载、词典 bundle 生成与诊断收集脚本。词典源数据及 `data/tools/` 内部转换工具见
-[`data/README.md`](../data/README.md)。打包、发布与测试工具不在公开仓库中。
+`scripts/` 保存构建依赖下载、词典 bundle 生成、打包发版与诊断收集脚本。词典源数据及 `data/tools/` 内部转换工具见
+[`data/README.md`](../data/README.md)。打包与发版的用法见 [RELEASING.md](../RELEASING.md) 和
+[自己构建安装包](../docs/build-installer.md)；测试工具不在公开仓库中。
 
 ## 脚本
 
 | 脚本 | 职责 |
 |------|------|
-| `fetch_onnxruntime.py` | 下载 ONNX Runtime 到 `third_party/onnxruntime/` |
-| `fetch_model.py` | 从 [zhiyi_models](https://github.com/dd1000001000/zhiyi_models) 的 Release 下载 Laya 模型到 `models/laya/` |
+| `fetch_deps.py`、`deps.lock.json` | 按固定地址和 SHA-256 下载构建与安装包需要的文件（模型、n-gram、VAD、语言包、ONNX Runtime、WebView2 SDK、NSIS） |
+| `fetch_onnxruntime.py` | 只下载 ONNX Runtime 和 DirectML 到 `third_party/onnxruntime/`（`fetch_deps.py --group runtime`） |
+| `fetch_model.py` | 只下载 Laya 模型到 `models/laya/`、词语 n-gram 到 `models/ngram/` |
+| `package.py` | 构建 x64 与 x86、准备词典、收集文件、校验、用 NSIS 生成安装包（`package_laya.bat` 调用） |
+| `install_payload.py`、`verify_package.py`、`package_checks/` | 安装文件清单与发布包静态校验；`package_checks/private_paths.py` 检查发版脚本里没有私人路径 |
+| `zhiyi-setup.nsi`、`nsis/` | NSIS 安装与卸载流程 |
+| `toolchain_info.py`、`toolchain.lock.json` | 记录构建工具版本（`build-info.json`）并和正式版要求的版本比较 |
+| `source_date.py` | 构建时间（`SOURCE_DATE_EPOCH`，默认提交时间），让同一提交重建出相同的文件 |
+| `check_installer.py` | 核对安装包里的文件和 dist 归档一致，`SHA256SUMS` 和文件一致 |
+| `finish_release.py` | 维护者发版收尾：下载 Actions 建的 draft release 的文件、验证来源证明、本地重建比较、装上后跑 e2e、签名 `latest.json` 并传到 draft（不发布） |
+| `update_signing.py` | 更新签名：`verify-pub` 只用公钥验签；签名需要只在维护者电脑上的私钥 |
 | `dictionary_bundle_layout.py` | 运行时词典文件与 manifest 角色的共享清单 |
 | `prepare_dictionary_bundle.py` | 并行准备拼音、五笔运行时词典并生成 manifest |
 | `build_pinyin_topn.py` | 生成供 `topn_builder` 使用的拼音 Top-N 中间索引 |

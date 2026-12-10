@@ -239,6 +239,7 @@ STDMETHODIMP CandidateUIElement::SetSelection(UINT index) {
     if (index >= _candidates.size())
         return E_INVALIDARG;
     _selection = index;
+    _selection_explicit = true;
     cxxime_tsf::trace_candidate_behavior_number(
         _service, _ui_element_id, "SetSelection", "selection", index);
     return S_OK;
@@ -248,7 +249,9 @@ STDMETHODIMP CandidateUIElement::Finalize() {
     const DWORD element_id = _ui_element_id;
     const UINT selection = _selection;
     HRESULT result = E_FAIL;
-    if (_service && !_candidates.empty()) {
+    if (_service && finalize_commits_typed_text()) {
+        result = _service->finalize_exact_candidate_ui_from_tsf();
+    } else if (_service && !_candidates.empty()) {
         result = _service->select_candidate_from_ui(selection, _candidateRevision) ? S_OK
             : E_FAIL;
     }
@@ -320,8 +323,11 @@ STDMETHODIMP CandidateUIElement::FinalizeExactCompositionString() {
 void CandidateUIElement::set_page(const cxxime::CandidatePresentationPage& page,
                                   std::uint64_t candidate_revision,
                                   int page_current,
-                                  int page_total) {
+                                  int page_total,
+                                  bool aux_error) {
     _candidates.clear();
+    _selection_explicit = false;
+    _aux_error = aux_error;
     _candidates.reserve(page.items.size());
     for (const auto& candidate : page.items) {
         _candidates.push_back(utf8_to_wstring(
@@ -345,6 +351,8 @@ void CandidateUIElement::clear_page() {
     _candidates.clear();
     _candidateRevision = 0;
     _selection = 0;
+    _selection_explicit = false;
+    _aux_error = false;
 }
 
 bool CandidateUIElement::begin(ITfThreadMgr* thread_mgr, ITfDocumentMgr* document_mgr) {

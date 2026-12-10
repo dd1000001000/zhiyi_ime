@@ -1,0 +1,77 @@
+// The About page (INVENTORY §3.13): name, version and licence, tagline, the three links of the
+// Win32 page (editor_about_panel.cc). The links' addresses stay in the program (web_api_basic.cc
+// about.openLink; DESIGN §4.4); right click copies one. How a page module is written: the top of ui.js.
+(function () {
+  "use strict";
+  var U = window.ZhiyiUI;
+  var B = window.ZhiyiBridge;
+  var t = U.t, esc = U.esc, label = U.label, row = U.row;
+
+  // The link's name in the program, its text, what it shows.
+  var LINKS = [
+    { link: "project", key: "about.project", shown: "github.com/dd1000001000/zhiyi_ime" },
+    { link: "upstream", key: "about.based_on", shown: "github.com/deanxyuan/cxx-ime" },
+    { link: "glossary", key: "about.glossary", shown: "github.com/dd1000001000/zhiyi-glossary" },
+  ];
+  var version = "";
+
+  function linkRow(l, o) {
+    return row({ anchor: o.anchor, title: esc(label(l.key)),
+      ctl: '<button type="button" class="link about-link" data-about-link="' + l.link + '">' + esc(l.shown) +
+        U.svg('<path d="M4.5 2.5h5v5M9.5 2.5 3 9"/>', "0 0 12 12") + "</button>" });
+  }
+
+  function render(p) {
+    var hero = row({ anchor: "about-version", cls: "about-hero",
+      // The app's own mark (the page head already shows the About icon).
+      title: '<span class="app-mark about-mark" aria-hidden="true">知</span><span class="about-name">' + esc(t("app.name")) + "</span>",
+      desc: '<span class="about-version" id="about-version"></span><span class="about-tagline">' + esc(t("about.tagline")) + "</span>" });
+    var links = linkRow(LINKS[0], { anchor: "about-links" }) + linkRow(LINKS[1], {}) + linkRow(LINKS[2], {});
+    return U.pageHead(p) + U.section("", U.card(hero)) +
+      U.section(t("about.card_links"), U.card(links));
+  }
+
+  function paintVersion() {
+    var el = document.getElementById("about-version");
+    if (el) el.textContent = label("about.version") + " " + version + " · GPL-3.0";
+  }
+
+  var root = null;
+  function onClick(e) {
+    var a = e.target.closest("[data-about-link]");
+    if (!a) return;
+    B.call("about.openLink", { link: a.dataset.aboutLink }).catch(function (err) { U.toast((err && err.text) || t("about.open_failed"), "error"); });
+  }
+  function onContextMenu(e) {
+    var a = e.target.closest("[data-about-link]");
+    if (!a) return;
+    e.preventDefault();
+    U.showMenu(a, [{ v: "copy", text: t("about.copy_link") }], null, function () {
+      B.call("about.copyLink", { link: a.dataset.aboutLink }).then(function () { U.toast(t("about.copy_link")); },
+        function (err) { U.toast((err && err.text) || t("about.copy_failed"), "error"); });
+    });
+  }
+  function mount(el) {
+    root = el;
+    el.addEventListener("click", onClick);
+    el.addEventListener("contextmenu", onContextMenu);
+    var v = window.ZhiyiApp.view();
+    version = (v && v.update && v.update.current) || version;
+    paintVersion();
+  }
+  function unmount() {
+    if (root) { root.removeEventListener("click", onClick); root.removeEventListener("contextmenu", onContextMenu); }
+    root = null;
+  }
+  function update(view) {
+    if (view && view.update && view.update.current) { version = view.update.current; paintVersion(); }
+  }
+
+  // Settings search (search.js): one entry per row, `id` = the row's anchor (U.row({anchor})).
+  var search = [
+    { id: "about-version", title: "about.version", options: ["about.tagline"], keywords: "版本 关于 许可 GPL license version" },
+    { id: "about-links", title: "about.card_links", options: ["about.project", "about.based_on", "about.glossary"], keywords: "GitHub 项目主页 CxxIME 链接 homepage" },
+  ];
+
+  window.ZhiyiPages.register({ id: "about", render: render, update: update, mount: mount, unmount: unmount, search: search });
+})();

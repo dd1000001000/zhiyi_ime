@@ -9,11 +9,14 @@
 #ifndef CXXIME_MACHINE_TRANSLATION_H_
 #define CXXIME_MACHINE_TRANSLATION_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <cxxime/context_budget.h>
 
 namespace cxxime {
 namespace mt {
@@ -86,6 +89,26 @@ std::string translation_prompt(const std::string& target, const std::string& tex
 //   <|im_start|>assistant\n
 // without the Context line when there is no text before.
 std::string student_prompt(const Item& item, const std::string& context);
+
+// F4 (D6): the server's slot holds 512 tokens and 48 are predicted; the instruction and the chat template
+// take at most 96. The rest is for the context and the candidate: kTranslateContextTokens
+// (context_budget.h), from which the translator's cap in characters is derived too.
+constexpr std::size_t kContextTokenBudget = static_cast<std::size_t>(kTranslateContextTokens);
+// The context cut from its start so that the context and the longest candidate of `items` together take at
+// most kContextTokenBudget bytes (a byte-level tokenizer never makes more tokens than bytes): a prompt never
+// overflows the slot, which the server would refuse. Starts on a character; a short context is unchanged
+// except for its line breaks (normalize_translation_context, applied first: the cut counts the one-line text).
+std::string fit_translation_context(const std::string& context, const std::vector<Item>& items);
+
+// The text before the caret on one line, as the translator was trained (user 2026-12-08: 0 of ~650k training
+// contexts held a line break, and the line above leaked into translations). Every run of line breaks (CR, LF,
+// VT, FF, U+0085, U+2028, U+2029), with the spaces and tabs next to it, becomes one ASCII space; such a run at
+// either end goes. Other whitespace is left as it is. Plugins get the raw text (plugin_translation.cc).
+std::string normalize_translation_context(const std::string& context);
+
+// The key of a remembered translation (server/src/machine_translator.cc): the target, a 64-bit hash of the
+// context with its length (the cache keeps no copy of the text before the caret) and the candidate.
+std::string cache_key(const std::string& target, const std::string& context, const std::string& text);
 
 // One running llama-server.exe. Not thread-safe except translate(), which may run from several
 // threads at once.

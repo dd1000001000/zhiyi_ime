@@ -103,6 +103,9 @@ private:
     explicit Syllabifier(const SpellingsIndex& spellings);
 
     const SpellingsIndex& spellings_;
+    // F8 §6.5: the key that types the erhua 儿 after a syllable: the r initial's key of the
+    // scheme (ShuangpinPackInfo::erhua_key); 'r' for full pinyin; 0: no erhua.
+    char erhua_key_ = 'r';
 
     // Best-first enumeration of the paths from 0 to end_pos, most plausible first.
     // Returns true if the deadline expired during enumeration.

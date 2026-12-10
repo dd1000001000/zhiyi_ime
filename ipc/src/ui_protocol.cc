@@ -202,6 +202,11 @@ UiPacketParseResult decode_ui_snapshot_packet(const void* data, std::size_t size
     if (header.payload_size < kGlossesPayloadSize) {
         for (auto& gloss : parsed.candidate_glosses) gloss = {};
     }
+    constexpr std::size_t kAuxSuffixPayloadSize =
+        offsetof(UiPresentationSnapshot, aux_suffix_bytes) + sizeof(std::uint32_t);
+    if (header.payload_size < kAuxSuffixPayloadSize) {
+        parsed.aux_suffix_bytes = 0;
+    }
     parsed.candidate_recommended_mask &=
         parsed.candidate_page.count >= 32 ? ~0u : ((1u << parsed.candidate_page.count) - 1u);
     if ((parsed.flags & ~kKnownSnapshotFlags) != 0 || !valid_ownership(parsed.ownership)) {
@@ -265,8 +270,11 @@ bool parse_ui_command_packet(const void* data, std::size_t size, UiCommand* comm
 bool is_valid_ui_snapshot(const UiPresentationSnapshot& snapshot) {
     constexpr std::uint32_t kSyllableBoundaries =
         preedit_presentation_flag(PreeditPresentationFlag::SyllableBoundaries);
+    constexpr std::uint32_t kAuxSuffix =
+        preedit_presentation_flag(PreeditPresentationFlag::AuxSuffix);
     constexpr std::uint32_t kKnownPreeditPresentationFlags =
-        kSyllableBoundaries | preedit_presentation_flag(PreeditPresentationFlag::LetterLabels);
+        kSyllableBoundaries | preedit_presentation_flag(PreeditPresentationFlag::LetterLabels) |
+        kAuxSuffix | preedit_presentation_flag(PreeditPresentationFlag::AuxError);
     if (snapshot.session_id == 0 || snapshot.session_generation == 0 ||
         snapshot.presentation_generation == 0 ||
         (snapshot.flags & ~kKnownSnapshotFlags) != 0 || !valid_ownership(snapshot.ownership) ||
@@ -283,7 +291,17 @@ bool is_valid_ui_snapshot(const UiPresentationSnapshot& snapshot) {
         (snapshot.preedit_presentation_flags & ~kKnownPreeditPresentationFlags) != 0 ||
         ((snapshot.preedit_presentation_flags & kSyllableBoundaries) != 0 &&
          snapshot.preedit_length == 0) ||
+        // The aux suffix: flag and length together, inside the text after the converted prefix.
+        // AuxError may come alone (the program shows the text inline, the window greys the list).
+        ((snapshot.preedit_presentation_flags & kAuxSuffix) != 0) !=
+            (snapshot.aux_suffix_bytes != 0) ||
+        snapshot.aux_suffix_bytes >
+            snapshot.preedit_length - (std::min)(snapshot.converted_prefix_bytes,
+                                                 snapshot.preedit_length) ||
         !is_valid_utf8(snapshot.preedit, snapshot.preedit_length) ||
+        !is_utf8_boundary(snapshot.preedit, snapshot.preedit_length,
+                          snapshot.preedit_length - (std::min)(snapshot.aux_suffix_bytes,
+                                                               snapshot.preedit_length)) ||
         !is_utf8_boundary(snapshot.preedit, snapshot.preedit_length,
                           snapshot.preedit_cursor) ||
         !is_utf8_boundary(snapshot.preedit, snapshot.preedit_length,

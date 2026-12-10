@@ -7,6 +7,8 @@ add_library(cxxime-plugin-host STATIC
     src/plugin_manifest.cc
     src/plugin_process.cc
     src/plugin_ranking.cc
+    src/plugin_text.cc
+    src/plugin_translation.cc
 )
 target_include_directories(cxxime-plugin-host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -39,11 +41,15 @@ add_executable(cxxime-server WIN32
     src/ui_presentation_controller.cc
     src/ui_presentation_router.cc
     src/user_backup_service.cc
+    src/voice_bar_text.cc
+    src/voice_builtin.cc
     src/voice_overlay.cc
+    src/voice_plugin_backend.cc
     src/voice_recorder.cc
     src/voice_service.cc
     src/word_list_service.cc
     src/phrase_service.cc
+    src/aux_code_service.cc
 )
 
 target_include_directories(cxxime-server PRIVATE
@@ -87,7 +93,7 @@ if(EXISTS ${LAYA_MODEL_SOURCE_DIR}/tokenizer.json)
     # (engine/src/laya/reranker.h kOneGraphFiles); the next-word one graph comes with
     # next_rows.json (its rows' texts and each language's masks, engine/src/laya/next_words.h); a Lite
     # model's one graph (laya.one.w4.onnx) has its decoder beside it (laya.next.head / step.w4.onnx);
-    # zhen-feather-1127 is one file (laya.feather.onnx). rl_agent_config.json: only the old Laya prompt format.
+    # zhen-feather-1206 (as 1127 before it) is one file (laya.feather.onnx). rl_agent_config.json: only the old Laya prompt format.
     foreach(file rl_agent_config.json laya.feather.onnx laya.one.next.slim.onnx laya.one.next.w8.onnx next_rows.json laya.one.w4.onnx
             laya.next.head.w4.onnx laya.next.step.w4.onnx laya.one.fused.int8g.onnx laya.one.int8g.onnx laya.int8g.onnx)
         if(EXISTS ${LAYA_MODEL_SOURCE_DIR}/${file})

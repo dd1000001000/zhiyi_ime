@@ -1,6 +1,7 @@
 project(cxxime-ui CXX)
 
 add_library(cxxime-ui STATIC
+    src/candidate_glass.cc
     src/candidate_window.cc
     src/d2d_renderer.cc
     src/gdi_renderer.cc

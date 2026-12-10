@@ -5,11 +5,14 @@
 
 #include <cxxime/ipc_client.h>
 
+#include <cxxime/context_wire.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include <windows.h>
@@ -120,7 +123,7 @@ bool IpcClient::ensure_connected() {
 // Core send/recv
 // Reference: weasel PipeChannel::_Send / _ReceiveResponse
 // ============================================================
-bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response) {
+bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, std::string_view tail) {
     auto start = std::chrono::steady_clock::now();
 
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -132,10 +135,13 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response) {
         HANDLE pipe = (HANDLE)pipe_handle_;
 
         IPCWireHeader request_header = {};
-        request_header.payload_size = sizeof(IPCRequest);
-        std::vector<uint8_t> request_wire(sizeof(request_header) + sizeof(request));
+        request_header.payload_size = static_cast<uint32_t>(sizeof(IPCRequest) + tail.size());
+        std::vector<uint8_t> request_wire(sizeof(request_header) + sizeof(request) + tail.size());
         memcpy(request_wire.data(), &request_header, sizeof(request_header));
         memcpy(request_wire.data() + sizeof(request_header), &request, sizeof(request));
+        if (!tail.empty()) {
+            memcpy(request_wire.data() + sizeof(request_header) + sizeof(request), tail.data(), tail.size());
+        }
 
         // No FlushFileBuffers needed for message-mode pipe.
         DWORD bytes_written = 0;
@@ -350,20 +356,18 @@ bool IpcClient::set_context(uint32_t session_id, const std::string& text, uint32
     req.command = IPCCommand::SET_CONTEXT;
     req.session_id = session_id;
     req.candidate_index = flags;
-    // The most recent text matters: keep the tail, starting at a UTF-8 character boundary.
-    const size_t room = sizeof(req.search_query) - 1 + sizeof(req.search_result) - 1;
-    size_t start = text.size() > room ? text.size() - room : 0;
-    while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) ++start;
-    const std::string tail = text.substr(start);
-    size_t first = (std::min)(tail.size(), sizeof(req.search_query) - 1);
-    while (first > 0 && first < tail.size() && (static_cast<unsigned char>(tail[first]) & 0xC0) == 0x80) {
-        --first;
+    // F4: cut from the end (the most recent text matters), each part on a UTF-8 character: the last
+    // ~255 bytes in search_result, the ~255 before them in search_query (an older server joins the
+    // two), the older part after the struct.
+    const ContextWireParts parts = split_context_text(text);
+    std::memcpy(req.search_query, parts.query.data(), parts.query.size());
+    std::memcpy(req.search_result, parts.result.data(), parts.result.size());
+    if (!parts.head.empty()) {
+        req.context_head_offset = static_cast<uint32_t>(sizeof(IPCRequest));
+        req.context_head_bytes = static_cast<uint32_t>(parts.head.size());
     }
-    std::memcpy(req.search_query, tail.data(), first);
-    const size_t second = (std::min)(tail.size() - first, sizeof(req.search_result) - 1);
-    std::memcpy(req.search_result, tail.data() + first, second);
     IPCResponse resp = {};
-    return send_request(req, resp) && resp.status == IPCStatus::OK;
+    return send_request(req, resp, parts.head) && resp.status == IPCStatus::OK;
 }
 
 bool IpcClient::focus_out(uint32_t session_id) {
@@ -436,6 +440,27 @@ bool IpcClient::get_status(uint32_t session_id, IPCResponse& response) {
     req.command = IPCCommand::GET_STATUS;
     req.session_id = session_id;
     return send_request(req, response);
+}
+
+bool IpcClient::get_scheme_name(uint32_t session_id, std::wstring* chinese, std::wstring* english) {
+    IPCRequest req = {};
+    req.command = IPCCommand::GET_SCHEME_NAME;
+    req.session_id = session_id;
+    auto response = std::make_unique<IPCResponse>();
+    if (!send_request(req, *response) || response->status != IPCStatus::OK) return false;
+    const auto wide = [](const char* text, std::size_t capacity) {
+        const int bytes = static_cast<int>(strnlen(text, capacity));
+        std::wstring out;
+        if (bytes == 0) return out;
+        const int n = MultiByteToWideChar(CP_UTF8, 0, text, bytes, nullptr, 0);
+        if (n <= 0) return out;
+        out.resize(static_cast<std::size_t>(n));
+        MultiByteToWideChar(CP_UTF8, 0, text, bytes, out.data(), n);
+        return out;
+    };
+    *chinese = wide(response->commit_text, sizeof(response->commit_text));
+    *english = wide(response->preedit, sizeof(response->preedit));
+    return !chinese->empty() || !english->empty();
 }
 
 bool IpcClient::sync_caps_lock(uint32_t session_id, bool caps_lock, IPCResponse& response) {

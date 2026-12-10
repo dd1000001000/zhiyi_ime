@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dd1000001000/zhiyi_ime/main/data/schemes/spec/scheme.v1.json-schema.json",
+  "schema_version": 1,
+  "kind": "shuangpin",
+  "id": "abc_shuangpin",
+  "name": "智能ABC双拼",
+  "name_en": "Smart ABC Shuangpin",
+  "short_name": "智能ABC",
+  "short_name_en": "Smart ABC",
+  "author": "知意输入法（键位：智能ABC双拼）",
+  "license": "GPL-3.0-only",
+  "shuangpin": {
+    "alphabet": "abcdefghijklmnopqrstuvwxyz",
+    "initials": {"zh": "a", "ch": "e", "sh": "v"},
+    "finals": {
+      "a": "a", "ai": "l", "an": "j", "ang": "h", "ao": "k", "e": "e", "ei": "q", "en": "f",
+      "eng": "g", "i": "i", "ia": "d", "ian": "w", "iang": "t", "iao": "z", "ie": "x", "in": "c",
+      "ing": "y", "iong": "s", "iu": "r", "o": "o", "ong": "s", "ou": "b", "u": "u", "ua": "d",
+      "uai": "c", "uan": "p", "uang": "t", "ue": "m", "ui": "m", "un": "n", "uo": "o", "v": "v",
+      "van": "p", "ve": "m", "vn": "n"
+    },
+    "zero_initials": {
+      "a": "oa", "ai": "ol", "an": "oj", "ang": "oh", "ao": "ok", "e": "oe", "ei": "oq", "en": "of",
+      "eng": "og", "er": "or", "o": "oo", "ou": "ob"
+    },
+    "expected_collisions": {"lm": ["lue", "lve"], "nm": ["nue", "nve"]},
+    "example": {"text": "你好", "keys": "nihk"}
+  }
+}

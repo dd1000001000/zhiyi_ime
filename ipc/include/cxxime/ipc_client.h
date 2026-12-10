@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/pipe_names.h>
@@ -28,7 +29,9 @@ public:
     bool is_connected() const;
     bool ensure_connected();
 
-    bool send_request(const IPCRequest& request, IPCResponse& response);
+    // `tail`: bytes sent after the struct in the same message (SET_CONTEXT's head); payload_size counts
+    // them. Empty for every other request.
+    bool send_request(const IPCRequest& request, IPCResponse& response, std::string_view tail = {});
 
     // High-level methods
     bool start_session(uint32_t& session_id, uint64_t client_capabilities = 0);
@@ -50,7 +53,8 @@ public:
     bool set_input_target(uint32_t session_id, const std::string& app,
                           const std::string& window_title);
     bool focus_out(uint32_t session_id);
-    // SET_CONTEXT: keeps the tail of `text` that fits (about 510 bytes).
+    // SET_CONTEXT: the last ~510 bytes of `text` in the struct and up to 4096 older bytes after it
+    // (cxxime/context_wire.h), all cut on character boundaries.
     bool set_context(uint32_t session_id, const std::string& text, uint32_t flags);
 
     bool toggle_chinese(uint32_t session_id, IPCResponse& response);
@@ -65,6 +69,9 @@ public:
     bool set_input_style(uint32_t session_id, bool english_style, bool value,
                          IPCResponse& response);
     bool get_status(uint32_t session_id, IPCResponse& response);
+    // F8: the short names of the imported shuangpin scheme loaded (GET_SCHEME_NAME); false when
+    // the server does not know the command or gives no name.
+    bool get_scheme_name(uint32_t session_id, std::wstring* chinese, std::wstring* english);
     bool sync_caps_lock(uint32_t session_id, bool caps_lock, IPCResponse& response);
     bool ping(IPCResponse* response = nullptr);
     bool search_candidates(const std::string& query, IPCResponse& response);

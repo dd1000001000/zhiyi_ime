@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <share.h>
 
 #include <atomic>
 #include <chrono>
@@ -79,39 +80,28 @@ bool tsf_queue_empty() {
     return g_tsf_tail.load(std::memory_order_relaxed) == g_tsf_head.load(std::memory_order_acquire);
 }
 
-std::string tsf_get_log_dir() {
-    const std::wstring directory = cxxime::diagnostic_log_directory();
-    if (directory.empty()) {
-        return {};
-    }
+// Wide paths end to end (issue #55): the log folder can hold Chinese characters, and this DLL runs
+// inside host processes whose ANSI code page is anything, so no narrow fopen / *A API here.
+std::wstring tsf_get_log_dir() { return cxxime::diagnostic_log_directory(); }
 
-    const int required =
-        WideCharToMultiByte(CP_UTF8, 0, directory.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (required <= 1) {
-        return {};
-    }
-    std::string utf8(static_cast<size_t>(required), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, directory.c_str(), -1, &utf8[0], required, nullptr, nullptr);
-    utf8.pop_back();
-    return utf8;
-}
+FILE* tsf_open_log(const std::wstring& path) { return _wfsopen(path.c_str(), L"a", _SH_DENYNO); }
 
-void tsf_rotate_log(FILE*& file, size_t& file_size, const std::string& path,
+void tsf_rotate_log(FILE*& file, size_t& file_size, const std::wstring& path,
                     const cxxime::DiagnosticsConfig& config) {
     if (file) {
         fclose(file);
         file = nullptr;
     }
-    DeleteFileA((path + "." + std::to_string(config.log_max_files)).c_str());
+    DeleteFileW((path + L"." + std::to_wstring(config.log_max_files)).c_str());
     for (int i = config.log_max_files - 1; i >= 1; --i) {
-        MoveFileA((path + "." + std::to_string(i)).c_str(),
-                  (path + "." + std::to_string(i + 1)).c_str());
+        MoveFileExW((path + L"." + std::to_wstring(i)).c_str(),
+                    (path + L"." + std::to_wstring(i + 1)).c_str(), MOVEFILE_REPLACE_EXISTING);
     }
-    MoveFileA(path.c_str(), (path + ".1").c_str());
+    MoveFileExW(path.c_str(), (path + L".1").c_str(), MOVEFILE_REPLACE_EXISTING);
     file_size = 0;
 }
 
-void tsf_writer_thread_func(std::string dir) {
+void tsf_writer_thread_func(std::wstring dir) {
     if (g_tsf_writer_state.load(std::memory_order_relaxed) == TsfWriterState::kStarting) {
         g_tsf_writer_state.store(TsfWriterState::kRunning, std::memory_order_release);
     }
@@ -128,14 +118,13 @@ void tsf_writer_thread_func(std::string dir) {
             log_directory, cxxime::diagnostic_log_retention_options(cxxime::diagnostics_config()));
     }
 
-    char pid_str[32];
-    snprintf(pid_str, sizeof(pid_str), "tsf-%d-trace.jsonl", (int)GetCurrentProcessId());
-    std::string path = dir + "\\" + pid_str;
+    const std::wstring path =
+        dir + L"\\tsf-" + std::to_wstring(static_cast<int>(GetCurrentProcessId())) + L"-trace.jsonl";
 
     FILE* file = nullptr;
     size_t file_size = 0;
 
-    file = fopen(path.c_str(), "a");
+    file = tsf_open_log(path);
     if (file) {
         fseek(file, 0, SEEK_END);
         file_size = ftell(file);
@@ -170,7 +159,7 @@ void tsf_writer_thread_func(std::string dir) {
         }
 
         if (!file) {
-            file = fopen(path.c_str(), "a");
+            file = tsf_open_log(path);
             if (!file) {
                 continue;
             }
@@ -182,7 +171,7 @@ void tsf_writer_thread_func(std::string dir) {
             cxxime::DiagnosticsConfig config = cxxime::diagnostics_config();
             if (file_size + batch[i].len + 1 > config.log_max_size) {
                 tsf_rotate_log(file, file_size, path, config);
-                file = fopen(path.c_str(), "a");
+                file = tsf_open_log(path);
                 if (!file) {
                     break;
                 }
@@ -211,7 +200,7 @@ void tsf_writer_thread_func(std::string dir) {
             cxxime::DiagnosticsConfig config = cxxime::diagnostics_config();
             if (file_size + entry.len + 1 > config.log_max_size) {
                 tsf_rotate_log(file, file_size, path, config);
-                file = fopen(path.c_str(), "a");
+                file = tsf_open_log(path);
                 if (!file) {
                     continue;
                 }
@@ -248,7 +237,7 @@ bool tsf_ensure_writer_started_locked() {
         g_tsf_writer_thread = nullptr;
         g_tsf_writer_has_thread.store(false, std::memory_order_release);
     }
-    std::string log_dir = tsf_get_log_dir();
+    std::wstring log_dir = tsf_get_log_dir();
     if (log_dir.empty()) {
         return false;
     }

@@ -12,6 +12,7 @@
 
 #include <cxxime/logging.h>
 #include <cxxime/output_composer.h>
+#include <cxxime/utf8_path.h>
 
 namespace cxxime {
 
@@ -136,12 +137,11 @@ std::optional<PunctMapping> parse_punctuation_json(const std::string& json_text)
 
 std::shared_ptr<PunctMapping> load_punctuation_file(const std::string& path) {
     if (path.empty()) return nullptr;
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
-        CXXIME_LOG(L"Punct: file not found: %S", path.c_str());
+    std::string text;
+    if (!cxxime::read_text_file_utf8(path, &text)) {  // UTF-8 path (#55)
+        CXXIME_LOG(L"Punct: file not found: %ls", cxxime::utf8_to_wide_path(path).c_str());
         return nullptr;
     }
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     auto mapping = parse_punctuation_json(text);
     if (!mapping) return nullptr;
     return std::make_shared<PunctMapping>(std::move(*mapping));

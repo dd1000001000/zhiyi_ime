@@ -58,7 +58,7 @@ void TextService::_sync_candidate_ui_element_snapshot() {
         _candidateUiElement->set_page(
             _candidatePresentation.page(), _candidatePresentation.candidate_revision(),
             _candidatePresentation.page_current(),
-            _candidatePresentation.page_total());
+            _candidatePresentation.page_total(), _candidatePresentation.aux_error());
     } else {
         _candidateUiElement->clear_page();
     }

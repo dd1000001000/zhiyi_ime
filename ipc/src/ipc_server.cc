@@ -9,6 +9,8 @@
 
 #include <cxxime/ipc_server.h>
 
+#include <cxxime/context_wire.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -23,7 +25,10 @@ namespace {
 constexpr DWORD kAcceptWaitMs = 100;
 constexpr size_t kMaxIpcMessage = 65536;
 
-bool decode_request(const uint8_t* data, size_t size, IPCRequest* request) {
+// `payload` / `payload_size`: the bytes after the wire header (the struct first, then e.g. a
+// SET_CONTEXT head).
+bool decode_request(const uint8_t* data, size_t size, IPCRequest* request,
+                    const uint8_t** payload = nullptr, size_t* payload_size = nullptr) {
     if (!data || !request) {
         return false;
     }
@@ -43,6 +48,10 @@ bool decode_request(const uint8_t* data, size_t size, IPCRequest* request) {
         const size_t request_size =
             (std::min)(static_cast<size_t>(header.payload_size), sizeof(*request));
         memcpy(request, data + header.header_size, request_size);
+        // An older client's SET_CONTEXT head where later fields would be: those read as 0.
+        clear_fields_after_context_head(request, request_size);
+        if (payload) *payload = data + header.header_size;
+        if (payload_size) *payload_size = header.payload_size;
         return true;
     }
 
@@ -55,6 +64,16 @@ void encode_response(const IPCResponse& response, std::vector<uint8_t>* wire) {
     wire->resize(sizeof(header) + sizeof(response));
     memcpy(wire->data(), &header, sizeof(header));
     memcpy(wire->data() + sizeof(header), &response, sizeof(response));
+}
+
+HANDLE create_pipe_instance(const std::wstring& pipe_name, SecurityAttributes& sa) {
+    return CreateNamedPipeW(
+        pipe_name.c_str(),
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+        PIPE_UNLIMITED_INSTANCES,
+        65536, 65536, 0,
+        sa.get());
 }
 
 void unblock_accept_thread(const std::wstring& pipe_name) {
@@ -131,7 +150,12 @@ bool IpcServer::start(const std::wstring& pipe_name) {
         workers_.emplace_back(&IpcServer::worker_loop, this);
     }
 
-    accept_thread_ = std::thread(&IpcServer::accept_loop, this);
+    // The first instance exists before start() returns: a client connecting right after it (the
+    // TSF after the server starts, tests) would otherwise find no pipe, and WaitNamedPipe fails at
+    // once instead of waiting, until the accept thread got to run.
+    SecurityAttributes sa;
+    HANDLE first_pipe = create_pipe_instance(pipe_name_, sa);
+    accept_thread_ = std::thread(&IpcServer::accept_loop, this, first_pipe);
     return true;
 }
 
@@ -186,6 +210,10 @@ void IpcServer::set_handler(RequestHandler handler) {
     handler_ = std::move(handler);
 }
 
+void IpcServer::set_handler_ex(RequestHandlerEx handler) {
+    handler_ex_ = std::move(handler);
+}
+
 void IpcServer::set_disconnect_handler(DisconnectHandler handler) {
     disconnect_handler_ = std::move(handler);
 }
@@ -193,17 +221,13 @@ void IpcServer::set_disconnect_handler(DisconnectHandler handler) {
 // ============================================================
 // Accept loop — synchronous accept (infrequent, simple)
 // ============================================================
-void IpcServer::accept_loop() {
+void IpcServer::accept_loop(HANDLE first_pipe) {
     SecurityAttributes sa;
 
     while (running_.load()) {
-        HANDLE pipe = CreateNamedPipeW(
-            pipe_name_.c_str(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-            PIPE_UNLIMITED_INSTANCES,
-            65536, 65536, 0,
-            sa.get());
+        HANDLE pipe = first_pipe != INVALID_HANDLE_VALUE ? first_pipe
+                                                         : create_pipe_instance(pipe_name_, sa);
+        first_pipe = INVALID_HANDLE_VALUE;
 
         if (pipe == INVALID_HANDLE_VALUE) {
             if (!running_.load()) break;
@@ -245,6 +269,9 @@ void IpcServer::accept_loop() {
             }
         }
     }
+    if (first_pipe != INVALID_HANDLE_VALUE) {
+        CloseHandle(first_pipe);  // stopped before the loop ran
+    }
 }
 
 // ============================================================
@@ -271,11 +298,20 @@ void IpcServer::worker_loop() {
 
         if (ctx->read_pending) {
             // Read completed — dispatch to handler, post overlapped write
-            if (!decode_request(ctx->read_buffer.data(), bytes, &ctx->request)) {
+            const uint8_t* payload = nullptr;
+            size_t payload_size = 0;
+            if (!decode_request(ctx->read_buffer.data(), bytes, &ctx->request, &payload, &payload_size)) {
                 cleanup_client(ctx);
                 continue;
             }
-            if (handler_) {
+            if (handler_ex_) {
+                bool malformed = false;
+                const std::string head = context_head_of(ctx->request, payload, payload_size, &malformed);
+                if (malformed) {
+                    OutputDebugStringA("[ZhiyiIME] ipc: SET_CONTEXT head fields out of range, head dropped\n");
+                }
+                ctx->response = handler_ex_(ctx->request, head);
+            } else if (handler_) {
                 ctx->response = handler_(ctx->request);
             } else {
                 memset(&ctx->response, 0, sizeof(ctx->response));

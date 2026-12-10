@@ -70,6 +70,7 @@ std::unique_ptr<Process> Process::start(const ProcessSpec& spec, LineHandler on_
     std::unique_ptr<Process> self(new Process());
     self->on_line_ = std::move(on_line);
     self->on_fault_ = std::move(on_fault);
+    self->on_written_ = spec.on_written;
     self->log_path_ = spec.log_path;
     self->max_line_ = spec.max_line;
     self->log_cap_ = spec.log_cap;
@@ -118,12 +119,21 @@ std::unique_ptr<Process> Process::start(const ProcessSpec& spec, LineHandler on_
         startup.lpAttributeList = attributes;
         std::wstring line = spec.command_line;
         std::wstring environment = environment_block(spec.env);
+        // A program Windows cannot run (damaged, 16-bit, wrong architecture) must come back as an
+        // error code, not as a system dialog on the user's desktop that returns on every retry.
+        DWORD previous_mode = 0;
+        const bool mode_set = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &previous_mode) != 0;
         // Suspended until it is in the job, so nothing it starts can leave it.
         created = CreateProcessW(spec.program.c_str(), &line[0], nullptr, nullptr, TRUE,
                                  CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS |
                                      CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                                  &environment[0], spec.folder.c_str(), &startup.StartupInfo,
                                  &process);
+        if (mode_set) {
+            const DWORD create_failure = created ? ERROR_SUCCESS : GetLastError();
+            SetThreadErrorMode(previous_mode, nullptr);
+            if (!created) SetLastError(create_failure);
+        }
     }
     const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
     DeleteProcThreadAttributeList(attributes);
@@ -181,14 +191,65 @@ void Process::join(std::thread& thread, DWORD grace_ms) {
     thread.join();
 }
 
-void Process::write(std::string line) {
+void Process::push(Line line, bool front) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (closing_ || stopping_) return;
-        line += '\n';
-        queue_.push_back(std::move(line));
+        if (front) {
+            queue_.push_front(std::move(line));
+        } else {
+            queue_.push_back(std::move(line));
+        }
     }
     wake_.notify_all();
+}
+
+void Process::write(std::string line) { write(std::move(line), 0); }
+
+void Process::write(std::string line, std::uint64_t tag) {
+    line += '\n';
+    push({std::move(line), std::string(), tag}, false);
+}
+
+void Process::write(std::string head, std::string body, std::uint64_t tag) {
+    push({std::move(head), std::move(body), tag}, false);
+}
+
+void Process::write_front(std::string line) {
+    line += '\n';
+    push({std::move(line), std::string(), 0}, true);
+}
+
+bool Process::drop_unwritten(std::uint64_t tag) {
+    if (tag == 0) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+        if (it->tag == tag) {
+            queue_.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::size_t Process::drop_all_unwritten(std::uint64_t tag) {
+    if (tag == 0) return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::size_t before = queue_.size();
+    queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [tag](const Line& line) { return line.tag == tag; }),
+                 queue_.end());
+    return before - queue_.size();
+}
+
+std::size_t Process::queued() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return queue_.size();
+}
+
+std::size_t Process::queued(std::uint64_t tag) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<std::size_t>(
+        std::count_if(queue_.begin(), queue_.end(), [tag](const Line& line) { return line.tag == tag; }));
 }
 
 void Process::close_input() {
@@ -200,6 +261,10 @@ void Process::close_input() {
 }
 
 bool Process::exited() const { return WaitForSingleObject(process_, 0) == WAIT_OBJECT_0; }
+
+void Process::set_priority(bool normal) {
+    if (process_) SetPriorityClass(process_, normal ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS);
+}
 
 unsigned long Process::exit_code() const {
     DWORD code = 0;
@@ -214,8 +279,21 @@ void Process::drain() {
 }
 
 void Process::write_loop() {
+    const auto write_all = [this](const char* data, std::size_t size) {
+        std::size_t sent = 0;
+        while (sent < size) {
+            DWORD written = 0;
+            // At most 1 MB a call: a body of many MB goes in pieces like any long line.
+            const DWORD part = static_cast<DWORD>((std::min)(size - sent, std::size_t(1) << 20));
+            if (stopping_ || !WriteFile(input_, data + sent, part, &written, nullptr)) {
+                return false;  // stopping, or the program is gone (its exit is noticed elsewhere)
+            }
+            sent += written;
+        }
+        return true;
+    };
     for (;;) {
-        std::string line;
+        Line line;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             wake_.wait(lock, [this] { return stopping_ || closing_ || !queue_.empty(); });
@@ -224,15 +302,12 @@ void Process::write_loop() {
             line = std::move(queue_.front());
             queue_.pop_front();
         }
-        std::size_t sent = 0;
-        while (sent < line.size()) {
-            DWORD written = 0;
-            if (stopping_ || !WriteFile(input_, line.data() + sent,
-                                        static_cast<DWORD>(line.size() - sent), &written, nullptr)) {
-                return;  // stopping, or the program is gone (its exit is noticed elsewhere)
-            }
-            sent += written;
+        if (!write_all(line.head.data(), line.head.size())) return;
+        if (!line.body.empty() &&
+            (!write_all(line.body.data(), line.body.size()) || !write_all("\n", 1))) {
+            return;
         }
+        if (on_written_) on_written_();
     }
     close_handle(input_);  // end of input
 }

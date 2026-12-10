@@ -195,7 +195,8 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
         // "yihuir"), a whole syllable like "er" typed out; the r-initial readings (华人, 纳入)
         // stay as abbreviations. After an initial only as the last letter (一会儿 "yhr"): in
         // the middle ("zgrm") the r is an initial too, not 儿 (职工而没).
-        if (pos > 0 && !remaining.empty() && remaining[0] == 'r' && !options.initials_only &&
+        if (pos > 0 && erhua_key_ != 0 && !remaining.empty() && remaining[0] == erhua_key_ &&
+            !options.initials_only &&
             (after_separators(input, pos + 1) == input.size() || follows_full_syllable(graph, pos))) {
             const size_t end_pos = after_separators(input, pos + 1);
             graph[pos][end_pos].push_back(

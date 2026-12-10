@@ -19,9 +19,6 @@
 namespace laya {
 namespace {
 
-// A Lite model's word: at least this many characters by its rows' counts (next_onnx.py min_chars).
-constexpr int kMinWordChars = 2;
-
 const std::string kMeta = "\xE2\x96\x81";  // "▁"
 
 double log_add(double a, double b) {
@@ -214,13 +211,24 @@ std::vector<int32_t> NextWords::word_rows(const std::string& word, const Lang& l
   return rows;
 }
 
+bool NextWords::word_mode(const std::string& code) const { return code == "zh" && model_.has_dec_word(); }
+
 std::vector<NextWord> NextWords::predict(const std::string& context, const std::string& code, size_t k,
                                          size_t beam) const {
+  return predict_block(block(context, code), code, k, beam, word_mode(code));
+}
+
+std::vector<NextWord> NextWords::predict_block(const std::vector<int64_t>& context_block, const std::string& code,
+                                               size_t k, size_t beam, bool word, int min_chars, int max_chars) const {
   const auto lit = langs_.find(code);
-  if (lit == langs_.end() || k == 0 || beam == 0) return {};
+  if (lit == langs_.end() || k == 0 || beam == 0 || context_block.empty()) return {};
   const Lang& lang = lit->second;
-  const auto ctx = model_.next_context(block(context, code));
+  const auto ctx = model_.next_context(context_block);
   if (!ctx) return {};
+  StepInputs extra;
+  extra.word = word && code == "zh";  // English has no word mode (example.py: word and lang == "zh")
+  TiledCross tiled;  // the context's cross keys and values for the beam, kept while it has as many hypotheses
+  extra.tiled = &tiled;
   const int64_t L = model_.next_layers(), H = model_.next_heads(), D = model_.next_head_dim();
   const bool vi = code == "vi" && !lite_;
   // The rows each step may write (bench OnnxNext.add): CJK any of the language's rows (the end
@@ -237,22 +245,28 @@ std::vector<NextWord> NextWords::predict(const std::string& context, const std::
     if (std::find(later.begin(), later.end(), end_) == later.end()) later.push_back(end_);
   }
   const std::vector<int32_t> only_end{end_};
-  const size_t need = lang.cjk ? 2 : 1;
+  const size_t need = lang.cjk ? static_cast<size_t>((std::max)(min_chars, 0)) : 1;
   // A Lite model's Chinese step 0: the softmax over the rows and the end, the end then not picked.
   const std::vector<int32_t>& norm0 = lite_ && lang.cjk ? lang.allow_rows : step0;
   auto complete = [&](const std::vector<int32_t>& rows, const std::string& w) {
     if (!lite_) return utf8_count(w) >= need;
     int chars = 0;
     for (int32_t r : rows) chars += lang.chars[static_cast<size_t>(r)];
-    return chars >= kMinWordChars;
+    return chars >= min_chars;
+  };
+  // The cap (CJK only): a row whose characters would take the text past max_chars is not written.
+  const int cap = lang.cjk && max_chars > 0 ? max_chars : 0;
+  auto row_chars = [&](int32_t r) {
+    return lite_ ? lang.chars[static_cast<size_t>(r)] : static_cast<int>(utf8_count(body_[static_cast<size_t>(r)]));
   };
 
   struct Hyp {
     double lp;
     std::vector<int32_t> rows;
     size_t parent;
+    int chars = 0;  // the text's characters so far (for the cap)
   };
-  std::vector<Hyp> beams{{0.0, {}, 0}};
+  std::vector<Hyp> beams{{0.0, {}, 0, 0}};
   std::map<std::string, double> done;
   std::vector<float> dk(static_cast<size_t>(L * H * D), 0.0f), dv(dk.size(), 0.0f), logits, pk, pv;
   const size_t max_tok = max_word_tokens_;
@@ -260,7 +274,7 @@ std::vector<NextWord> NextWords::predict(const std::string& context, const std::
     const int64_t N = static_cast<int64_t>(beams.size());
     std::vector<int64_t> prev;
     for (const Hyp& h : beams) prev.push_back(h.rows.empty() ? 0 : h.rows.back());
-    if (!model_.next_step(*ctx, prev, static_cast<int64_t>(step), dk, dv, &logits, &pk, &pv)) return {};
+    if (!model_.next_step(*ctx, prev, static_cast<int64_t>(step), dk, dv, &logits, &pk, &pv, extra)) return {};
     const size_t R = logits.size() / static_cast<size_t>(N);
     const std::vector<int32_t>& allowed = step == 0 ? step0 : later;
     std::vector<Hyp> next;
@@ -269,14 +283,15 @@ std::vector<NextWord> NextWords::predict(const std::string& context, const std::
       const double lse = log_sum(x, step == 0 ? norm0 : allowed);
       // The best `beam` of the allowed rows (at the last step only the end).
       const std::vector<int32_t>& pick_from = step == max_tok ? only_end : allowed;
+      const Hyp& h = beams[static_cast<size_t>(j)];
       std::vector<std::pair<double, int32_t>> top;
       top.reserve(pick_from.size());
-      for (int32_t r : pick_from) top.emplace_back(static_cast<double>(x[r]) - lse, r);
+      for (int32_t r : pick_from)
+        if (!cap || r == end_ || h.chars + row_chars(r) <= cap) top.emplace_back(static_cast<double>(x[r]) - lse, r);
       const size_t keep = (std::min)(beam, top.size());
       std::partial_sort(top.begin(), top.begin() + static_cast<std::ptrdiff_t>(keep), top.end(),
                         [](const auto& a, const auto& b) { return a.first > b.first; });
       top.resize(keep);
-      const Hyp& h = beams[static_cast<size_t>(j)];
       for (const auto& [v, r] : top) {
         if (r == end_) {
           const std::string w = text(h.rows, lang, code);
@@ -286,7 +301,7 @@ std::vector<NextWord> NextWords::predict(const std::string& context, const std::
             done[w] = log_add(cur, h.lp + v);
           }
         } else {
-          Hyp n{h.lp + v, h.rows, static_cast<size_t>(j)};
+          Hyp n{h.lp + v, h.rows, static_cast<size_t>(j), h.chars + (cap ? row_chars(r) : 0)};
           n.rows.push_back(r);
           next.push_back(std::move(n));
         }
@@ -325,6 +340,11 @@ std::vector<NextWord> NextWords::predict(const std::string& context, const std::
 
 std::vector<double> NextWords::score(const std::string& context, const std::string& code,
                                      const std::vector<std::string>& words) const {
+  return score(context, code, words, word_mode(code));
+}
+
+std::vector<double> NextWords::score(const std::string& context, const std::string& code,
+                                     const std::vector<std::string>& words, bool word) const {
   std::vector<double> out(words.size(), std::numeric_limits<double>::quiet_NaN());
   const auto lit = langs_.find(code);
   if (lit == langs_.end() || words.empty()) return out;
@@ -341,6 +361,10 @@ std::vector<double> NextWords::score(const std::string& context, const std::stri
   if (paths.empty()) return out;
   const auto ctx = model_.next_context(block(context, code));
   if (!ctx) return out;
+  StepInputs extra;
+  extra.word = word && word_mode(code);  // as the list's search: the n-gram's words mixed with it on one scale
+  TiledCross tiled;
+  extra.tiled = &tiled;
   const int64_t L = model_.next_layers(), H = model_.next_heads(), D = model_.next_head_dim();
   size_t longest = 0;
   for (const auto& p : paths) longest = (std::max)(longest, p.size());
@@ -354,7 +378,7 @@ std::vector<double> NextWords::score(const std::string& context, const std::stri
     const int64_t N = static_cast<int64_t>(prefixes.size());
     std::vector<int64_t> prev;
     for (const auto& p : prefixes) prev.push_back(p.empty() ? 0 : p.back());
-    if (!model_.next_step(*ctx, prev, static_cast<int64_t>(t), dk, dv, &logits, &pk, &pv)) return out;
+    if (!model_.next_step(*ctx, prev, static_cast<int64_t>(t), dk, dv, &logits, &pk, &pv, extra)) return out;
     const size_t R = logits.size() / static_cast<size_t>(N);
     std::vector<double> lse(static_cast<size_t>(N), std::numeric_limits<double>::quiet_NaN());
     for (size_t n = 0; n < paths.size(); ++n) {
@@ -399,27 +423,45 @@ std::vector<double> NextWords::score(const std::string& context, const std::stri
 
 std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const std::string& code, size_t k,
                                                size_t beam, const Ngram* ngram, double weight, size_t pool,
-                                               size_t ngram_pool, double min_probability) const {
-  const double min_lp = min_probability > 0 ? std::log(min_probability) : -std::numeric_limits<double>::infinity();
+                                               size_t ngram_pool, double min_probability, int min_chars,
+                                               int max_chars, double relative_probability) const {
+  const double inf = std::numeric_limits<double>::infinity();
+  const double min_lp = min_probability > 0 ? std::log(min_probability) : -inf;
+  // The cut-off for a list whose best decoder ln p is `top`: min(ln min_probability, ln r + top) (user 2026-12-08,
+  // dev calibration: a flat list keeps a full page, a steep one the absolute cut); r 0: the absolute cut alone.
+  const double rel_lp = relative_probability > 0 ? std::log(relative_probability) : -inf;
+  auto limit = [&](double top) { return relative_probability > 0 ? (std::min)(min_lp, top + rel_lp) : min_lp; };
   auto cut = [&](std::vector<NextWord> words) {
+    double top = -inf;
+    for (const NextWord& w : words) top = (std::max)(top, w.ln_p);
+    const double lim = limit(top);
     std::vector<NextWord> kept;
     for (NextWord& w : words)
-      if (w.ln_p >= min_lp && kept.size() < k) kept.push_back(std::move(w));
+      if (w.ln_p >= lim && kept.size() < k) kept.push_back(std::move(w));
     return kept;
   };
-  if (!ngram || !ngram->is_open() || weight <= 0 || ngram_pool == 0 || code != "zh")
-    return cut(predict(context, code, k, beam));
-  std::vector<NextWord> gen = predict(context, code, (std::max)(pool, k), beam);
+  // Chinese: any mode for a list that may hold single characters, word mode (dec_word) for words only. The lengths
+  // are the CJK languages'; a spaced language keeps its words as before (min 2 counts only a Lite model's rows).
+  const auto lit = langs_.find(code);
+  const bool cjk = lit != langs_.end() && lit->second.cjk;
+  if (!cjk) min_chars = 2, max_chars = 0;
+  const bool word = word_mode(code) && min_chars >= 2;
+  auto search = [&](size_t n) { return predict_block(block(context, code), code, n, beam, word, min_chars, max_chars); };
+  if (!ngram || !ngram->is_open() || weight <= 0 || ngram_pool == 0 || code != "zh") return cut(search(k));
+  std::vector<NextWord> gen = search((std::max)(pool, k));
   std::unordered_map<std::string, double> dec;
   for (const NextWord& w : gen) dec[w.text] = w.ln_p;
   const auto ng_words = ngram->next_words(context, ngram_pool);
   std::unordered_map<std::string, double> ng;
   std::vector<std::string> to_score;
   for (const auto& [w, lp] : ng_words) {
+    const size_t n = utf8_count(w);  // the list's lengths (the n-gram's words have 2-6 characters)
+    if (n < static_cast<size_t>((std::max)(min_chars, 1)) || (max_chars > 0 && n > static_cast<size_t>(max_chars)))
+      continue;
     ng[w] = lp;
     if (!dec.count(w)) to_score.push_back(w);
   }
-  const std::vector<double> sc = score(context, code, to_score);
+  const std::vector<double> sc = score(context, code, to_score, word);
   for (size_t i = 0; i < to_score.size(); ++i)
     if (!std::isnan(sc[i])) dec[to_score[i]] = sc[i];
   if (dec.empty() && ng.empty()) return {};
@@ -442,11 +484,14 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
   // n-gram, often below it by the decoder: cutting them lost more than it saved, dev/flashnext_ime).
   // The k best, less those cut (not filled up from further down: a page of fewer words).
   if (all.size() > k) all.resize(k);
+  double top = -inf;  // the best decoder ln p of the list (its words and the n-gram's it scored)
+  for (const auto& [w, v] : dec) top = (std::max)(top, v);
+  const double lim = limit(top);
   std::vector<NextWord> out;
   for (const std::string& w : all) {
     const auto a = dec.find(w);
     const double lp = a == dec.end() ? fd : a->second;
-    if (lp >= min_lp || ng.count(w)) out.push_back({w, lp});
+    if (lp >= lim || ng.count(w)) out.push_back({w, lp});
   }
   return out;
 }

@@ -102,11 +102,12 @@ ProcessResult UvModeProcessor::process_key(const KeyEvent& event, std::optional<
     if (ch && v && is_v_mode_symbol(*ch)) return insert(context, *ch);
     if (ch && !v && *ch == '\'') return insert(context, *ch);
 
+    // Paging needs results: without them the key goes on as in pinyin (issue #57: - and = are the
+    // default page keys).
     if (const PageKey page = page_key(event, context); page != PageKey::kNone) {
-        if (context.candidate_count() > 0) {
-            if (page == PageKey::kNext) context.request_next_page();
-            else context.request_previous_page();
-        }
+        if (context.candidate_count() <= 0) return ProcessResult::REJECTED;
+        if (page == PageKey::kNext) context.request_next_page();
+        else context.request_previous_page();
         return ProcessResult::ACCEPTED;
     }
     return ProcessResult::REJECTED;

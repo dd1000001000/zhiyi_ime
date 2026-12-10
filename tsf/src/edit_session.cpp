@@ -2,6 +2,7 @@
 
 #include "edit_session.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstring>
 
@@ -79,9 +80,10 @@ bool composition_text_rect(TextService* service, TfEditCookie ec, ITfContextView
 struct RangeCaretResult {
     RECT rect = {};
     RECT view_rect = {};
+    cxxime_tsf::CaretSource source = cxxime_tsf::CaretSource::kCount;
     bool viewport_fallback = false;
     // Not the application's caret: a viewport fallback, or where it asked IMM for the
-    // candidate window.
+    // candidate window (cxxime_tsf::caret_source_is_guess).
     bool guessed = false;
     bool remember_visible = false;
 };
@@ -145,11 +147,20 @@ bool get_range_caret_rect(TextService* service,
         cxxime_tsf::text_rect_is_outside_view(S_OK, view_rect, S_OK, rc, false)) {
         resolved = false;
     }
-    // No caret, or one with no height (issue #24: Age of Empires II DE answers its window's
-    // bottom-right corner, where Microsoft Pinyin still finds the chat box): the composed text
-    // as a whole, the foreground thread's system caret, then where the program asked for the
-    // candidate window through IMM.
-    if (!resolved || raw_rect.bottom == raw_rect.top) {
+    // Every source that answered, chosen by cxxime_tsf::choose_caret_source (A5: the real
+    // caret first). No caret, or one with no height (issue #24: Age of Empires II DE answers its
+    // window's bottom-right corner, where Microsoft Pinyin still finds the chat box): the composed
+    // text as a whole, the foreground thread's system caret, then where the program asked for
+    // the candidate window through IMM; a viewport guess only when none of them answered.
+    cxxime_tsf::CaretSourceResults sources;
+    const bool text_ext_has_height = raw_rect.bottom != raw_rect.top;
+    if (resolved) {
+        sources.set(text_ext_has_height ? cxxime_tsf::CaretSource::kTextExt
+                                        : cxxime_tsf::CaretSource::kTextExtNoHeight,
+                    rc);
+    }
+    bool alternative_found = false;
+    if (!resolved || !text_ext_has_height) {
         cxxime_tsf::TextExtRectTrace* alternative_trace = trace_enabled ? &trace : nullptr;
         if (trace_enabled) {
             trace.alternatives = true;
@@ -159,43 +170,50 @@ bool get_range_caret_rect(TextService* service,
         const char* branch = nullptr;
         if (composition_text_rect(service, ec, pView, foreground, &alternative,
                                   alternative_trace)) {
+            sources.set(cxxime_tsf::CaretSource::kCompositionText, alternative);
             branch = "composition_text";
         } else if (cxxime_tsf::foreground_caret_rect(foreground, &alternative, &focus,
                                                      alternative_trace)) {
+            sources.set(cxxime_tsf::CaretSource::kForegroundCaret, alternative);
             branch = "foreground_caret";
         } else if (cxxime_tsf::imm_candidate_caret_rect(
                        focus ? focus : (view_hwnd ? view_hwnd : foreground), &alternative,
                        alternative_trace)) {
+            sources.set(cxxime_tsf::CaretSource::kImmCandidateForm, alternative);
             branch = "imm_candidate_form";
         }
-        if (branch) {
-            rc = alternative;
-            resolved = true;
-            out->guessed = std::strcmp(branch, "imm_candidate_form") == 0;
-            if (trace_enabled) {
-                trace.branch = branch;
-            }
+        alternative_found = branch != nullptr;
+        if (branch && trace_enabled) {
+            trace.branch = branch;
         }
     }
-    if (!resolved && service) {
+    if (!resolved && !alternative_found && service) {
+        RECT viewport_rect = {};
         viewport_fallback = service->resolve_viewport_caret(
             has_view_rect ? &view_rect : nullptr,
             has_logical_rect ? &logical_rect : nullptr,
-            clipped != FALSE, &rc);
-        resolved = viewport_fallback != cxxime_tsf::CaretViewportFallback::None;
-        if (trace_enabled && resolved) {
-            switch (viewport_fallback) {
-            case cxxime_tsf::CaretViewportFallback::Projected:
-                trace.branch = "viewport_projection";
-                break;
-            case cxxime_tsf::CaretViewportFallback::Boundary:
-                trace.branch = "viewport_boundary";
-                break;
-            default:
-                trace.branch = "viewport_anchor";
-                break;
+            clipped != FALSE, &viewport_rect);
+        if (viewport_fallback != cxxime_tsf::CaretViewportFallback::None) {
+            sources.set(cxxime_tsf::CaretSource::kViewport, viewport_rect);
+            if (trace_enabled) {
+                switch (viewport_fallback) {
+                case cxxime_tsf::CaretViewportFallback::Projected:
+                    trace.branch = "viewport_projection";
+                    break;
+                case cxxime_tsf::CaretViewportFallback::Boundary:
+                    trace.branch = "viewport_boundary";
+                    break;
+                default:
+                    trace.branch = "viewport_anchor";
+                    break;
+                }
             }
         }
+    }
+    const cxxime_tsf::CaretChoice choice = cxxime_tsf::choose_caret_source(sources);
+    resolved = choice.found;
+    if (resolved) {
+        rc = choice.rect;
     }
     if (trace_enabled) {
         trace.result = rc;
@@ -205,8 +223,9 @@ bool get_range_caret_rect(TextService* service,
     if (resolved) {
         out->rect = rc;
         out->view_rect = view_rect;
-        out->viewport_fallback = viewport_fallback != cxxime_tsf::CaretViewportFallback::None;
-        out->guessed = out->guessed || out->viewport_fallback;
+        out->source = choice.source;
+        out->viewport_fallback = choice.source == cxxime_tsf::CaretSource::kViewport;
+        out->guessed = choice.guessed;
         out->remember_visible = !out->viewport_fallback && has_view_rect && clipped == FALSE;
     }
 
@@ -215,13 +234,14 @@ bool get_range_caret_rect(TextService* service,
     return resolved;
 }
 
-bool resolve_caret_rect_from_range(TextService* service,
-                                   ITfContext* context,
-                                   TfEditCookie ec,
-                                   ITfRange* range,
-                                   TfAnchor anchor,
-                                   RECT* out,
-                                   bool* viewport_fallback_out = nullptr) {
+// One place's caret, without remembering it; false when there is none or it is a placeholder
+// the host has not laid out yet.
+bool probe_range_caret(TextService* service,
+                       ITfContext* context,
+                       TfEditCookie ec,
+                       ITfRange* range,
+                       TfAnchor anchor,
+                       RangeCaretResult* out) {
     RangeCaretResult result;
     if (!get_range_caret_rect(service, context, ec, range, anchor, &result))
         return false;
@@ -232,11 +252,30 @@ bool resolve_caret_rect_from_range(TextService* service,
         }
         return false;
     }
+    *out = result;
+    return true;
+}
 
-    if (service && result.remember_visible) {
+void remember_range_caret(TextService* service, const RangeCaretResult& result) {
+    if (!service)
+        return;
+    if (result.remember_visible) {
         service->remember_viewport_caret(result.view_rect, result.rect);
     }
-    if (service) service->note_caret_guess(result.rect, result.guessed);
+    service->note_caret_guess(result.rect, result.guessed);
+}
+
+bool resolve_caret_rect_from_range(TextService* service,
+                                   ITfContext* context,
+                                   TfEditCookie ec,
+                                   ITfRange* range,
+                                   TfAnchor anchor,
+                                   RECT* out,
+                                   bool* viewport_fallback_out = nullptr) {
+    RangeCaretResult result;
+    if (!probe_range_caret(service, context, ec, range, anchor, &result))
+        return false;
+    remember_range_caret(service, result);
     if (out)
         *out = result.rect;
     if (viewport_fallback_out)
@@ -244,71 +283,109 @@ bool resolve_caret_rect_from_range(TextService* service,
     return true;
 }
 
+ITfRange* default_selection_range(ITfContext* context, TfEditCookie ec) {
+    if (!context)
+        return nullptr;
+    TF_SELECTION selection = {};
+    ULONG fetched = 0;
+    HRESULT hr = context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
+    if (FAILED(hr) || fetched == 0)
+        return nullptr;
+    return selection.range;
+}
+
 bool resolve_caret_rect_from_selection(TextService* service,
                                        ITfContext* context,
                                        TfEditCookie ec,
                                        RECT* out,
                                        bool* viewport_fallback_out = nullptr) {
-    if (!context)
+    ITfRange* selection = default_selection_range(context, ec);
+    if (!selection)
         return false;
 
-    TF_SELECTION selection = {};
-    ULONG fetched = 0;
-    HRESULT hr = context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
-    if (FAILED(hr) || fetched == 0 || !selection.range)
-        return false;
-
-    bool resolved = resolve_caret_rect_from_range(service, context, ec, selection.range,
+    bool resolved = resolve_caret_rect_from_range(service, context, ec, selection,
                                                  TF_ANCHOR_END, out,
                                                  viewport_fallback_out);
-    selection.range->Release();
+    selection->Release();
     return resolved;
 }
 
-bool resolve_caret_rect_from_composition(TextService* service,
-                                       ITfContext* context,
-                                       TfEditCookie ec,
-                                       RECT* out,
-                                       const char** source_out = nullptr,
-                                       bool* viewport_fallback_out = nullptr) {
-    ITfComposition* composition =
-        service && service->is_composing() ? service->get_composition() : nullptr;
-    ITfRange* range = nullptr;
-    if (!composition || FAILED(composition->GetRange(&range)) || !range)
-        return false;
+// A place where the caret is asked for, in order.
+struct CaretPlace {
+    ITfRange* range;
+    TfAnchor anchor;
+    const char* name;           // trace source with a real caret or an IMM position
+    const char* viewport_name;  // trace source with a viewport guess
+};
 
-    RECT rc = {};
-    bool viewport_fallback = false;
-    bool resolved = resolve_caret_rect_from_range(service, context, ec, range,
-                                                  TF_ANCHOR_END, &rc, &viewport_fallback);
-    const char* source = "composition_end";
-    if (!resolved) {
-        resolved = resolve_caret_rect_from_range(service, context, ec, range,
-                                                 TF_ANCHOR_START, &rc, &viewport_fallback);
-        source = "composition_start";
+// User decision A5 (2026-12-06): ask each place for the application's real caret, and take a
+// guess (a viewport projection, the IMM candidate position) only when no place gives a real one;
+// before, a guess at the first place ended the search.
+bool resolve_caret_rect_from_places(TextService* service,
+                                    ITfContext* context,
+                                    TfEditCookie ec,
+                                    const CaretPlace* places,
+                                    size_t count,
+                                    RECT* out,
+                                    const char** source_out,
+                                    bool* viewport_fallback_out) {
+    constexpr size_t kMaxPlaces = 4;
+    RangeCaretResult results[kMaxPlaces];
+    cxxime_tsf::CaretChoice choices[kMaxPlaces];
+    count = (std::min)(count, kMaxPlaces);
+    for (size_t i = 0; i < count; ++i) {
+        if (!places[i].range ||
+            !probe_range_caret(service, context, ec, places[i].range, places[i].anchor,
+                               &results[i])) {
+            continue;
+        }
+        choices[i].found = true;
+        choices[i].source = results[i].source;
+        choices[i].rect = results[i].rect;
+        choices[i].guessed = results[i].guessed;
+        if (!results[i].guessed) {
+            break;  // a real caret; later places are not asked
+        }
     }
-    range->Release();
-    if (!resolved)
+    size_t chosen = count;
+    cxxime_tsf::choose_first_real_caret(choices, count, &chosen);
+    if (chosen >= count)
         return false;
 
+    const RangeCaretResult& result = results[chosen];
+    remember_range_caret(service, result);
     if (out)
-        *out = rc;
+        *out = result.rect;
     if (source_out)
-        *source_out = source;
+        *source_out = result.viewport_fallback ? places[chosen].viewport_name
+                                               : places[chosen].name;
     if (viewport_fallback_out)
-        *viewport_fallback_out = viewport_fallback;
+        *viewport_fallback_out = result.viewport_fallback;
     return true;
+}
+
+bool range_is_empty(ITfRange* range, TfEditCookie ec) {
+    BOOL empty = TRUE;
+    return !range || FAILED(range->IsEmpty(ec, &empty)) || empty != FALSE;
 }
 
 void update_caret_rect(TextService* service, ITfContext* context, TfEditCookie ec, ITfRange* range) {
     if (!service || !context)
         return;
 
+    ITfRange* selection = default_selection_range(context, ec);
+    const CaretPlace places[] = {
+        {selection, TF_ANCHOR_END, "selection", "selection_viewport"},
+        {range, TF_ANCHOR_END, "range_end", "range_end_viewport"},
+        {range, TF_ANCHOR_START, "range_start", "range_start_viewport"},
+    };
     RECT rc = {};
-    if (resolve_caret_rect_from_selection(service, context, ec, &rc) ||
-        resolve_caret_rect_from_range(service, context, ec, range, TF_ANCHOR_END, &rc)) {
+    if (resolve_caret_rect_from_places(service, context, ec, places, ARRAYSIZE(places), &rc,
+                                       nullptr, nullptr)) {
         service->set_caret_rect(rc);
     }
+    if (selection)
+        selection->Release();
 }
 
 bool resolve_current_caret_rect(TextService* service,
@@ -317,31 +394,38 @@ bool resolve_current_caret_rect(TextService* service,
                                 RECT* out,
                                 const char** source_out = nullptr,
                                 bool* viewport_fallback_out = nullptr) {
+    ITfRange* selection = default_selection_range(context, ec);
+    ITfComposition* composition =
+        service && service->is_composing() ? service->get_composition() : nullptr;
+    ITfRange* composition_range = nullptr;
+    if (composition && (FAILED(composition->GetRange(&composition_range)) || !composition_range))
+        composition_range = nullptr;
+    // The start of a selection only when it covers text (else it is the same place as its end).
+    ITfRange* selection_start = range_is_empty(selection, ec) ? nullptr : selection;
+    const CaretPlace places[] = {
+        {selection, TF_ANCHOR_END, "selection", "selection_viewport"},
+        {selection_start, TF_ANCHOR_START, "selection_start", "selection_start_viewport"},
+        {composition_range, TF_ANCHOR_END, "composition_end", "composition_end_viewport"},
+        {composition_range, TF_ANCHOR_START, "composition_start", "composition_start_viewport"},
+    };
     RECT rc = {};
     bool viewport_fallback = false;
-    if (resolve_caret_rect_from_selection(service, context, ec, &rc,
-                                          &viewport_fallback)) {
-        if (out)
-            *out = rc;
-        if (source_out)
-            *source_out = viewport_fallback ? "selection_viewport" : "selection";
-        if (viewport_fallback_out)
-            *viewport_fallback_out = viewport_fallback;
-        return true;
-    }
-
-    if (resolve_caret_rect_from_composition(service, context, ec, &rc, source_out,
-                                            &viewport_fallback)) {
-        if (out)
-            *out = rc;
-        if (viewport_fallback_out)
-            *viewport_fallback_out = viewport_fallback;
-        return true;
-    }
-
+    const char* source = "none";
+    const bool resolved = resolve_caret_rect_from_places(
+        service, context, ec, places, ARRAYSIZE(places), &rc, &source, &viewport_fallback);
+    if (composition_range)
+        composition_range->Release();
+    if (selection)
+        selection->Release();
     if (source_out)
-        *source_out = "none";
-    return false;
+        *source_out = source;
+    if (!resolved)
+        return false;
+    if (out)
+        *out = rc;
+    if (viewport_fallback_out)
+        *viewport_fallback_out = viewport_fallback;
+    return true;
 }
 
 HRESULT set_selection_to_range(ITfContext* context, TfEditCookie ec, ITfRange* range) {
@@ -585,7 +669,9 @@ HRESULT apply_composition_text(TextService* service, ITfContext* context, TfEdit
                                bool focused_converted,
                                const std::optional<std::wstring>& host_termination_text,
                                bool composition_started,
-                               bool* text_written) {
+                               bool* text_written,
+                               size_t aux_suffix_utf16,
+                               bool aux_error) {
     *text_written = false;
     if (!service || !context || !range) {
         return E_INVALIDARG;
@@ -618,7 +704,9 @@ HRESULT apply_composition_text(TextService* service, ITfContext* context, TfEdit
     set_composition_language(context, ec, range);
     service->apply_composition_display_attributes(
         context, range, ec, converted_prefix_utf16, focused_start_utf16,
-        focused_end_utf16, focused_converted);
+        focused_end_utf16, focused_converted,
+        aux_error && aux_suffix_utf16 <= text.size() ? text.size() - aux_suffix_utf16 : 0,
+        aux_error && aux_suffix_utf16 <= text.size() ? text.size() : 0);
     result = has_selection_offset
         ? set_selection_to_range_offset(context, ec, range, selection_offset)
         : set_selection_to_range(context, ec, range);
@@ -747,6 +835,8 @@ void EditSession::set_action(Action action, const std::wstring& text) {
     _focusedStartUtf16 = 0;
     _focusedEndUtf16 = 0;
     _focusedConverted = false;
+    _auxSuffixUtf16 = 0;
+    _auxError = false;
     _hostTerminationText.reset();
     _actionResult = E_PENDING;
     _compositionStartAttempted = false;
@@ -806,7 +896,10 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                 set_composition_language(_context, ec, pRange);
                 _service->apply_composition_display_attributes(
                     _context, pRange, ec, _convertedPrefixUtf16, _focusedStartUtf16,
-                    _focusedEndUtf16, _focusedConverted);
+                    _focusedEndUtf16, _focusedConverted,
+                    _auxError && _auxSuffixUtf16 <= _text.size() ? _text.size() - _auxSuffixUtf16
+                                                                 : 0,
+                    _auxError && _auxSuffixUtf16 <= _text.size() ? _text.size() : 0);
                 _actionResult = _hasSelectionOffset
                     ? set_selection_to_range_offset(
                         _context, ec, pRange, _selectionOffset)
@@ -850,7 +943,8 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                         _service, _context, ec, range, _text, _selectionOffset,
                         _hasSelectionOffset, _convertedPrefixUtf16, _focusedStartUtf16,
                         _focusedEndUtf16, _focusedConverted, _hostTerminationText,
-                        _compositionStartAttempted, &composition_text_written);
+                        _compositionStartAttempted, &composition_text_written, _auxSuffixUtf16,
+                        _auxError);
                     range->Release();
                 }
                 if (SUCCEEDED(_actionResult) && range) {

@@ -26,8 +26,8 @@
       "divider": "#EADFC8",
       "page_arrow": "#9A8362",
       "placeholder_text": "#B5A893",
-      "recommend_start": "#7C5CE0",
-      "recommend_end": "#2F7DD8"
+      "recommend_start": "#B8651B",
+      "recommend_end": "#A8402A"
     },
     "geometry": {
       "corner_radius": 10,
@@ -42,36 +42,6 @@
     "layouts": {
       "vertical": {
         "geometry": { "row_gap": 6, "min_width": 200 }
-      }
-    }
-  },
-  "variants": {
-    "dark": {
-      "base": "moon_dark",
-      "candidate": {
-        "colors": {
-          "background": "#2A241D",
-          "border": "#4D4234",
-          "text": "#F0E6D6",
-          "label": "#BBA88A",
-          "comment": "#A89B86",
-          "preedit_text": "#F0D9B0",
-          "preedit_separator": "#7D6F59",
-          "preedit_caret": "#F0A857",
-          "preedit_active_background": "#40362A",
-          "preedit_active_border": "#6A5940",
-          "highlight_background": "#C97B2D",
-          "highlight_text": "#1F1A14",
-          "highlight_label": "#4A2E10",
-          "highlight_comment": "#4A2E10",
-          "hover_background": "#3B3228",
-          "divider": "#43392D",
-          "page_arrow": "#BBA88A",
-          "placeholder_text": "#7D7262",
-          "recommend_start": "#B7A2FF",
-          "recommend_end": "#7FC0FF"
-        },
-        "shadow": { "color": "#00000060" }
       }
     }
   }

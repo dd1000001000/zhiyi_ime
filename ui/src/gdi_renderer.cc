@@ -48,11 +48,15 @@ static COLORREF skin_color(const RenderContext& ctx, std::optional<Color> SkinSt
                : fallback;
 }
 
+// The glass look in GDI (no alpha): its colours mixed onto the opaque box.
+static bool glass(const RenderContext& ctx) { return ctx.theme && ctx.theme->glass_style; }
+
 static void draw_preedit_separator(HDC dc, const RECT& clip, const RenderContext& ctx,
                                    int margin) {
     auto* cfg = ctx.layout_cfg;
     int sep_y = ctx.preedit_rect.bottom + (cfg ? cfg->spacing / 3 : 5);
     const Color color = ctx.high_contrast ? ctx.theme->border
+                        : glass(ctx) ? over(ctx.theme->glass.divider, ctx.theme->background)
                         : ctx.skin && ctx.skin->divider
                             ? over(*ctx.skin->divider, ctx.theme->background)
                             : separator_color(ctx.theme);
@@ -66,6 +70,22 @@ static void draw_preedit_separator(HDC dc, const RECT& clip, const RenderContext
 
 static void draw_border(HDC dc, const RECT& clip, const RenderContext& ctx) {
     auto* cfg = ctx.layout_cfg;
+    if (glass(ctx)) {
+        // Where DWM draws no border: 1 px, rounded as the drawn box is.
+        if (!ctx.draw_edge) return;
+        const Color edge = ctx.high_contrast
+                               ? ctx.theme->border
+                               : over(ctx.theme->glass.edge_opaque, ctx.theme->background);
+        HPEN pen = CreatePen(PS_SOLID, 1, clr(edge));
+        HPEN old_pen = (HPEN)SelectObject(dc, pen);
+        HBRUSH old_brush = (HBRUSH)SelectObject(dc, GetStockObject(NULL_BRUSH));
+        const int ellipse = static_cast<int>(ctx.glass_corner * 2.0f + 0.5f);
+        RoundRect(dc, 0, 0, clip.right, clip.bottom, ellipse, ellipse);
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        DeleteObject(pen);
+        return;
+    }
     if (!ctx.theme || !cfg || cfg->border_width <= 0)
         return;
     int bw = cfg->border_width;
@@ -93,6 +113,7 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
     if (ctx.preedit_active_rect.right > ctx.preedit_active_rect.left) {
         const COLORREF active_back = clr(ctx.theme->preedit_active_back);
         const COLORREF active_border = clr(ctx.theme->preedit_active_border);
+        // (The glass look's theme already has these mixed onto the opaque box.)
         HBRUSH brush = CreateSolidBrush(active_back);
         HPEN pen = ctx.preedit_border_width > 0
                        ? CreatePen(PS_SOLID, ctx.preedit_border_width, active_border)
@@ -121,6 +142,10 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
         } else if (!ctx.high_contrast && run.kind == PreeditRunKind::Separator) {
             color = skin_color(ctx, &SkinStyle::preedit_separator,
                                clr(ctx.theme->preedit_separator));
+        } else if (!ctx.high_contrast && run.kind == PreeditRunKind::AuxSuffix) {
+            color = clr(ctx.theme->preedit_cursor);
+        } else if (!ctx.high_contrast && run.kind == PreeditRunKind::AuxError) {
+            color = clr(glass(ctx) ? ctx.theme->glass.aux_error : kAuxErrorColor);
         }
         SetTextColor(dc, color);
         const std::wstring text = to_wstr(run.text);
@@ -179,6 +204,36 @@ void GdiRenderer::initialize(HWND hwnd, const Theme& theme, UINT dpi) {
                               0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                               DEFAULT_PITCH | FF_DONTCARE, theme.font_name.c_str());
+    if (theme.glass_style) {
+        // The same rounding as layout.cc's LayoutFont.
+        const auto font = [&](float scale) {
+            return CreateFontW(-static_cast<int>(theme.font_size * scale * dpi / 72.0f + 0.5f),
+                               0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                               DEFAULT_PITCH | FF_DONTCARE, theme.font_name.c_str());
+        };
+        label_font_ = font(kGlassLabelScale);
+        annotation_font_ = font(kGlassAnnotationScale);
+        DeleteObject(hover_brush_);
+        hover_brush_ = CreateSolidBrush(clr(over(theme.glass.hover, theme.background)));
+    }
+}
+
+// The glass look: `text` in the smaller `font`, on the baseline of candidate text (`main`)
+// centred in `row` as DT_VCENTER centres it.
+static void draw_on_baseline(HDC dc, HFONT main, HFONT font, const std::wstring& text,
+                             const RECT& row) {
+    TEXTMETRICW metrics = {};
+    HFONT old = (HFONT)SelectObject(dc, main);
+    GetTextMetricsW(dc, &metrics);
+    const int baseline =
+        row.top + (row.bottom - row.top - metrics.tmHeight) / 2 + metrics.tmAscent;
+    SelectObject(dc, font);
+    const UINT old_align = SetTextAlign(dc, TA_BASELINE | TA_LEFT | TA_NOUPDATECP);
+    ExtTextOutW(dc, row.left, baseline, 0, nullptr, text.c_str(),
+                static_cast<UINT>(text.size()), nullptr);
+    SetTextAlign(dc, old_align);
+    SelectObject(dc, old);
 }
 
 void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
@@ -212,6 +267,7 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
     auto* cfg = ctx.layout_cfg;
     int margin = cfg ? cfg->margin_x : 12;
     int corner = cfg ? cfg->round_corner : 4;
+    if (glass(ctx)) corner *= 2;  // RoundRect takes the ellipse; the glass pill has radius 4
 
     if (!ctx.rects || ctx.rects->empty()) {
         // No candidates — show preedit if available, otherwise placeholder
@@ -258,8 +314,12 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
                                  ctx.theme;
         if (hl && recommended) {
             // The gradient highlight of a recommended candidate.
-            const Color start = over(recommend_color(ctx.skin, false, true), ctx.theme->background);
-            const Color end = over(recommend_color(ctx.skin, true, true), ctx.theme->background);
+            const Color start = glass(ctx) ? ctx.theme->glass.recommend_from
+                                : over(recommend_color(ctx.skin, false, true),
+                                       ctx.theme->background);
+            const Color end = glass(ctx) ? ctx.theme->glass.recommend_to
+                              : over(recommend_color(ctx.skin, true, true),
+                                     ctx.theme->background);
             TRIVERTEX v[2] = {};
             v[0].x = cr.highlight_rect.left;
             v[0].y = cr.highlight_rect.top;
@@ -297,25 +357,42 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
             if (skin_hover) DeleteObject(skin_hover);
         }
 
+        // The glass look's secondary colour on the pill, mixed onto it.
+        const COLORREF glass_on_pill =
+            glass(ctx) ? clr(over(ctx.theme->glass.on_highlight_secondary,
+                                  recommended ? ctx.theme->glass.recommend_from
+                                              : ctx.theme->hilited_back))
+                       : hl_text_color_;
         // Label "N. "
         SetTextColor(target_dc,
-                     hl ? skin_color(ctx, &SkinStyle::highlight_label, hl_text_color_)
+                     hl ? (glass(ctx) ? glass_on_pill
+                                      : skin_color(ctx, &SkinStyle::highlight_label,
+                                                   hl_text_color_))
                         : label_color_);
         const std::wstring label = cr.label.empty() ? candidate_label(i) : cr.label;
-        DrawTextW(target_dc, label.c_str(), -1, const_cast<RECT*>(&cr.label_rect),
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (glass(ctx) && label_font_) {
+            draw_on_baseline(target_dc, hfont_, label_font_, label, cr.label_rect);
+        } else {
+            DrawTextW(target_dc, label.c_str(), -1, const_cast<RECT*>(&cr.label_rect),
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
 
         // Candidate text
-        SetTextColor(target_dc, hl ? hl_text_color_ : text_color_);
+        const COLORREF greyed = glass(ctx) ? clr(ctx.theme->glass.greyed) : comment_color_;
+        SetTextColor(target_dc,
+                     hl ? hl_text_color_ : (ctx.candidates_greyed ? greyed : text_color_));
         DrawTextW(target_dc, to_wstr(cr.text).c_str(), -1, const_cast<RECT*>(&cr.text_rect),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         if (recommended) {
             // GDI fallback: a solid star (white on the gradient highlight, purple elsewhere).
             const SparkleStar star = sparkle_star(cr.mark_rect, ctx.sparkle_t);
             if (star.r >= 0.5f) {
-                const Color c = hl ? Color{255, 255, 255, 255}
-                                   : over(recommend_color(ctx.skin, true, false),
-                                          ctx.theme->background);
+                const Color c =
+                    glass(ctx) ? over(hl ? ctx.theme->glass.star_selected_to
+                                         : ctx.theme->glass.star_to,
+                                      hl ? ctx.theme->glass.recommend_to : ctx.theme->background)
+                    : hl ? Color{255, 255, 255, 255}
+                         : over(recommend_color(ctx.skin, true, false), ctx.theme->background);
                 HBRUSH brush = CreateSolidBrush(RGB(c.r, c.g, c.b));
                 HBRUSH ob = (HBRUSH)SelectObject(target_dc, brush);
                 HPEN op = (HPEN)SelectObject(target_dc, GetStockObject(NULL_PEN));
@@ -326,8 +403,14 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
                 DeleteObject(brush);
             }
         }
-        const COLORREF hl_comment = skin_color(ctx, &SkinStyle::highlight_comment, hl_text_color_);
-        if (!cr.comment.empty()) {
+        const COLORREF hl_comment =
+            glass(ctx) ? glass_on_pill
+                       : skin_color(ctx, &SkinStyle::highlight_comment, hl_text_color_);
+        if (!cr.comment.empty() && glass(ctx) && annotation_font_) {
+            SetTextColor(target_dc, hl ? hl_comment : comment_color_);
+            draw_on_baseline(target_dc, hfont_, annotation_font_, to_wstr(cr.comment),
+                             cr.comment_rect);
+        } else if (!cr.comment.empty()) {
             SetTextColor(target_dc, hl ? hl_comment : (hv ? text_color_ : comment_color_));
             DrawTextW(target_dc, to_wstr(cr.comment).c_str(), -1,
                     const_cast<RECT*>(&cr.comment_rect),
@@ -335,7 +418,9 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
         }
         if (!cr.gloss.empty() && gloss_font_) {
             HFONT row_font = (HFONT)SelectObject(target_dc, gloss_font_);
-            SetTextColor(target_dc, hl ? hl_comment : comment_color_);
+            SetTextColor(target_dc,
+                         hl ? hl_comment
+                            : glass(ctx) ? clr(ctx.theme->glass.gloss) : comment_color_);
             DrawTextW(target_dc, to_wstr(cr.gloss).c_str(), -1,
                       const_cast<RECT*>(&cr.gloss_rect),
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -344,7 +429,51 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
     }
 
     // Page nav (always visible, dimmed when disabled)
-    if (ctx.page_total > 1 && nav_font_) {
+    if (glass(ctx) && ctx.page_total > 1) {
+        const Color back = ctx.theme->background;
+        if (ctx.nav_separator_x > 0) {
+            HPEN line = CreatePen(PS_SOLID, 1, clr(over(ctx.theme->glass.divider, back)));
+            HPEN old_pen = (HPEN)SelectObject(target_dc, line);
+            const int inset = static_cast<int>(4 * ctx.scale + 0.5f);
+            MoveToEx(target_dc, ctx.nav_separator_x, ctx.prev_button_rect.top + inset, nullptr);
+            LineTo(target_dc, ctx.nav_separator_x, ctx.prev_button_rect.bottom - inset);
+            SelectObject(target_dc, old_pen);
+            DeleteObject(line);
+        }
+        const auto button = [&](const RECT& r, bool next, bool enabled, bool hovered) {
+            if (hovered) {
+                HBRUSH ob = (HBRUSH)SelectObject(target_dc, hover_brush_);
+                HPEN op = (HPEN)SelectObject(target_dc, GetStockObject(NULL_PEN));
+                const int c = static_cast<int>(8 * ctx.scale + 0.5f);
+                RoundRect(target_dc, r.left, r.top, r.right, r.bottom, c, c);
+                SelectObject(target_dc, op);
+                SelectObject(target_dc, ob);
+            }
+            const Color color = enabled ? ctx.theme->glass.nav
+                                        : over(ctx.theme->glass.nav_disabled, back);
+            LOGBRUSH brush = {BS_SOLID, clr(color), 0};
+            HPEN pen = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND,
+                                    (std::max)(1, static_cast<int>(1.7f * ctx.scale + 0.5f)),
+                                    &brush, 0, nullptr);
+            HPEN op = (HPEN)SelectObject(target_dc, pen);
+            const float s = ctx.scale;
+            const float left = (r.left + r.right) / 2.0f - 5.0f * s;
+            const float top = (r.top + r.bottom) / 2.0f - 5.0f * s;
+            const auto at = [&](float x, float y) {
+                return POINT{static_cast<LONG>(std::lround(left + (next ? 10.0f - x : x) * s)),
+                             static_cast<LONG>(std::lround(top + y * s))};
+            };
+            const POINT points[] = {at(6.4f, 1.6f), at(3.0f, 5.0f), at(6.4f, 8.4f)};
+            Polyline(target_dc, points, 3);
+            SelectObject(target_dc, op);
+            DeleteObject(pen);
+        };
+        const bool pe = ctx.page_current > 1, ne = ctx.page_current < ctx.page_total;
+        button(ctx.prev_button_rect, false, pe,
+               pe && ctx.hovered_target == CandidateHoverTarget::PreviousPage);
+        button(ctx.next_button_rect, true, ne,
+               ne && ctx.hovered_target == CandidateHoverTarget::NextPage);
+    } else if (ctx.page_total > 1 && nav_font_) {
         HFONT old_nav = (HFONT)SelectObject(target_dc, nav_font_);
         int nc = corner > 2 ? corner - 1 : 1;
         bool pe = (ctx.page_current > 1), ne = (ctx.page_current < ctx.page_total);
@@ -400,6 +529,8 @@ void GdiRenderer::finalize() {
     if (preedit_font_) { DeleteObject(preedit_font_); preedit_font_ = nullptr; }
     if (nav_font_)     { DeleteObject(nav_font_); nav_font_ = nullptr; }
     if (gloss_font_)   { DeleteObject(gloss_font_); gloss_font_ = nullptr; }
+    if (label_font_)   { DeleteObject(label_font_); label_font_ = nullptr; }
+    if (annotation_font_) { DeleteObject(annotation_font_); annotation_font_ = nullptr; }
     if (bg_brush_)     { DeleteObject(bg_brush_); bg_brush_ = nullptr; }
     if (hl_brush_)     { DeleteObject(hl_brush_); hl_brush_ = nullptr; }
     if (hover_brush_)  { DeleteObject(hover_brush_); hover_brush_ = nullptr; }

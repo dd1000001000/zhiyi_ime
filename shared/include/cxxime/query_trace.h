@@ -18,6 +18,8 @@ enum class CandidateNavigationOutcome : uint32_t {
     kConfirmedEnd = 2,
     kRetryable = 3,
     kMovedPrevious = 4,
+    // No longer produced (issue #57: a later page never goes back to the first); the number
+    // stays taken so old traces read the same.
     kSequenceReset = 5,
 };
 
@@ -52,6 +54,7 @@ struct QueryTrace {
     // Scan counts (items checked, not results returned)
     uint32_t exact_scan_count = 0;      // System dict exact code/syllableId range scans
     uint32_t prefix_scan_count = 0;     // System dict prefix range scans
+    uint32_t prefix_entry_scan_count = 0;  // System dict prefix entries read by lookup_by_ids (no searches)
     uint32_t user_scan_count = 0;       // User dict related index scans
     uint32_t mixed_scan_count = 0;      // Mixed index items scanned
     uint32_t mixed_bucket_size = 0;     // Mixed index bucket size at lookup time

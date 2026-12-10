@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <iterator>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -321,8 +323,19 @@ void append_pinyin_partial_candidates(Dict& dict,
                                                       : TranslationStatus::kStableDegraded;
     }
 
-    const std::vector<PartialBoundary> boundaries =
+    std::vector<PartialBoundary> boundaries =
         collect_partial_boundaries(dict, segmented, request.input);
+    // Issue #57: the later pages' query looks the first syllable up apart (first_boundaries), first,
+    // with a budget of its own; the other parts as always.
+    std::vector<PartialBoundary> first_boundaries;
+    if (request.first_syllable_chars) {
+        const auto first = std::stable_partition(boundaries.begin(), boundaries.end(),
+                                                 [](const PartialBoundary& boundary) {
+                                                     return boundary.ids.size() == 1;
+                                                 });
+        first_boundaries.assign(std::make_move_iterator(boundaries.begin()), std::make_move_iterator(first));
+        boundaries.erase(boundaries.begin(), first);
+    }
     std::vector<PartialCandidate> partials;
     SpanLookupStats span_stats;
     const QueryDeadline no_deadline;
@@ -335,21 +348,33 @@ void append_pinyin_partial_candidates(Dict& dict,
     limits.max_results = static_cast<uint32_t>(kMaxSegmentedPartialCandidateCount);
     UserLookupStats user_stats;
     bool span_scan_budget_truncated = false;
+    // Issue #57 §3.2b: the paging pool scans every reading in full (each stops at its own limit, the
+    // dictionary lists a reading's words by frequency) and keeps every group (no cap over all).
+    const bool paging = request.paging > 0;
 
     std::vector<std::pair<std::size_t, std::string>> queried_user_prefixes;
-    for (const PartialBoundary& boundary : boundaries) {
+    // Looks `group`'s boundaries up into `out`, counting the scans in `stats` (the budget of one
+    // lookup pass), at most `per_range` words a reading.
+    const auto scan = [&](const std::vector<PartialBoundary>& group, std::vector<PartialCandidate>& out,
+                          SpanLookupStats& stats, uint32_t per_range) {
+    limits.max_candidates_per_range = per_range;
+    limits.max_results = per_range;
+    SpanLookupStats& span_stats = stats;
+    std::vector<PartialCandidate>& partials = out;
+    for (const PartialBoundary& boundary : group) {
         const std::string lookup_key =
             shuangpin ? boundary.canonical_key
                       : without_separators(request.input.substr(0, boundary.consumed));
         const auto user_prefix = std::make_pair(boundary.consumed, lookup_key);
-        if (span_stats.entry_scans >= effective_budget.max_exact_scan) {
+        if (!paging && span_stats.entry_scans >= effective_budget.max_exact_scan) {
             span_stats.truncated = true;
             span_scan_budget_truncated = true;
             break;
         }
 
         SpanLookupStats boundary_stats;
-        limits.max_entry_scans = effective_budget.max_exact_scan - span_stats.entry_scans;
+        limits.max_entry_scans = paging ? (std::numeric_limits<uint32_t>::max)()
+                                        : effective_budget.max_exact_scan - span_stats.entry_scans;
         std::vector<Candidate> candidates;
         dict.lookup_exact_span(boundary.ids, 0, boundary.ids.size(), limits,
                                effective_deadline, candidates, boundary_stats);
@@ -400,6 +425,24 @@ void append_pinyin_partial_candidates(Dict& dict,
             break;
         }
     }
+    };
+
+    std::vector<PartialCandidate> first_partials;
+    SpanLookupStats first_stats;
+    if (!first_boundaries.empty()) {
+        scan(first_boundaries, first_partials, first_stats,
+             static_cast<uint32_t>(kMaxFirstSyllableCharCount));
+    }
+    scan(boundaries, partials, span_stats, static_cast<uint32_t>(kMaxSegmentedPartialCandidateCount));
+    if (first_stats.truncated) {
+        status = status == TranslationStatus::kFailed ? TranslationStatus::kFailed
+                                                      : TranslationStatus::kStableDegraded;
+    }
+    span_stats.range_queries += first_stats.range_queries;
+    span_stats.entry_scans += first_stats.entry_scans;
+    span_stats.result_count += first_stats.result_count;
+    span_stats.deadline_exceeded = span_stats.deadline_exceeded || first_stats.deadline_exceeded;
+    span_stats.truncated = span_stats.truncated || first_stats.truncated;
 
     if (span_stats.truncated || user_stats.truncated) {
         status = status == TranslationStatus::kFailed ? TranslationStatus::kFailed
@@ -407,12 +450,32 @@ void append_pinyin_partial_candidates(Dict& dict,
     }
 
     rank_partial_candidates(dict, request.input, candidate_learning_enabled, shuangpin, partials,
-                            static_cast<int>(limits.max_candidates_per_range));
-    if (partials.size() > kMaxSegmentedPartialCandidateCount) {
+                            static_cast<int>(kMaxSegmentedPartialCandidateCount));
+    if (!paging && partials.size() > kMaxSegmentedPartialCandidateCount) {
         partials.resize(kMaxSegmentedPartialCandidateCount);
     }
-    for (auto& partial : partials) {
-        merge_or_append_visible_candidate(entries, std::move(partial.entry), request.input.size());
+    for (std::size_t i = 0; i < partials.size(); ++i) {
+        // The paging pool (§3.2b, T4): past the parts an ordinary list holds, a text already listed
+        // keeps its entry (洗 read xi stays, 洗 read xian from the rare reading does not replace it).
+        if (i >= kMaxSegmentedPartialCandidateCount &&
+            std::any_of(entries.begin(), entries.end(), [&](const CandidateEntry& entry) {
+                return entry.candidate.text == partials[i].entry.candidate.text;
+            })) {
+            continue;
+        }
+        merge_or_append_visible_candidate(entries, std::move(partials[i].entry), request.input.size());
+    }
+    if (!first_partials.empty()) {
+        // Issue #57: the first syllable's characters after the other parts, ranked the same way
+        // (learning, manual order), their own limit.
+        rank_partial_candidates(dict, request.input, candidate_learning_enabled, shuangpin, first_partials,
+                                static_cast<int>(kMaxFirstSyllableCharCount));
+        if (first_partials.size() > kMaxFirstSyllableCharCount) {
+            first_partials.resize(kMaxFirstSyllableCharCount);
+        }
+        for (auto& partial : first_partials) {
+            merge_or_append_visible_candidate(entries, std::move(partial.entry), request.input.size());
+        }
     }
     if (request.trace) {
         request.trace->span_query_count += span_stats.range_queries;

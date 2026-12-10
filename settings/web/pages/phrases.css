@@ -1,0 +1,10 @@
+/* The phrases page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+.ph-list { padding: 4px 8px 0; }
+.ph-list .list-body { max-height: 380px; }
+.ph-code { font-family: var(--font-mono, Consolas, monospace); }
+.ph-more[hidden] { display: none; }
+.ph-more { padding-top: 10px; }
+.ph-pos { justify-self: start; min-width: 120px; }
+.ph-code-input { width: 220px; font-family: var(--font-mono, Consolas, monospace); }
+.ph-text { width: 100%; box-sizing: border-box; min-height: 140px; }

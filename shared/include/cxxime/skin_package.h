@@ -103,8 +103,11 @@ struct SkinImage {
     std::string path;    // inside the skin folder, '/' separated
     std::wstring file;   // absolute
     double scale = 1.0;  // source pixels per DIP (1..4)
-    int width = 0, height = 0;  // source pixels, from the header
+    int width = 0, height = 0;  // source pixels as shown (after `orientation`), from the header
     bool jpeg = false;   // by the content, not the name
+    // The EXIF orientation (1..8) of a JPEG's APP1 or a PNG's eXIf chunk; 1 without one. The
+    // pixels are turned upright when decoded; 5..8 swap the stored width and height.
+    int orientation = 1;
     // With `file`, the key for caches of decoded pixels.
     std::uint64_t file_size = 0;
     std::uint64_t write_time = 0;  // FILETIME
@@ -192,9 +195,13 @@ struct SkinPackage {
     std::string id;
     std::string folder;  // absolute, UTF-8, with a trailing '\'
     std::string name, name_en, version, author, description, license;
-    std::string base = "moon_light";  // the theme the missing colors come from
-    bool dark = false;                // resolved for the dark appearance (theme moon_dark)
-    bool has_dark_variant = false;
+    // The built-in theme (data/themes.json: moon_light or moon_dark) the colors the skin does not
+    // give come from. The input box's mode (Config::theme) is set to it when the skin is chosen.
+    std::string base = "moon_light";
+    // User 2026-12-09: "glass": true puts the box on the Windows backdrop (acrylic) like the
+    // built-in themes; the skin's own colours, geometry and pictures stay (the background colour
+    // is the tint over it). Off: the skin looks as it always has.
+    bool glass = false;
     SkinCandidate horizontal, vertical;
     // Names every image of the skin with its size and time ("" without images, or with
     // images_disabled): the content of the crash guard's marker.
@@ -214,20 +221,32 @@ struct SkinDiagnostic {
 };
 
 struct SkinLoadResult {
-    // Both set when there is no error; without a "dark" variant they differ only in `dark`.
-    std::shared_ptr<const SkinPackage> light, dark;
+    // Set when there is no error. A skin is one look (no light/dark variants).
+    std::shared_ptr<const SkinPackage> package;
     std::vector<SkinDiagnostic> diagnostics;
 
-    bool ok() const { return light && dark; }
-    std::shared_ptr<const SkinPackage> package(bool dark_appearance) const {
-        return dark_appearance ? dark : light;
-    }
+    bool ok() const { return package != nullptr; }
 };
 
 struct SkinLoadOptions {
     // Whether a font family is installed; empty: ask Windows.
     std::function<bool(const std::string& family)> font_installed;
+    // Read every picture completely (check_skin_image) instead of only its header, so that a
+    // cut-off or damaged file is an error. Off by default: the loader of the running input method
+    // decodes the pictures itself (zhiyi-skin and the import turn it on).
+    bool verify_images = false;
 };
+
+// Whether the bytes of a PNG or JPEG file are a complete picture. PNG: the size says how many bytes
+// of pixels there must be, every critical chunk has its checksum, and the zlib stream of the pixel
+// data inflates to exactly that many bytes with a correct checksum. JPEG: the segments and scans
+// are whole and the file ends with the end-of-image marker (the entropy-coded data itself is not
+// decoded). Pictures are never read with this unless a caller asks (it inflates the whole picture).
+struct SkinImageCheck {
+    bool ok = true;
+    std::string zh, en;  // what is wrong, when not ok
+};
+SkinImageCheck check_skin_image(const unsigned char* bytes, std::size_t size, bool jpeg);
 
 // The folders skins are looked for in (UTF-8, with a trailing '\'); the user's comes first.
 struct SkinRoots {
@@ -254,6 +273,10 @@ std::vector<std::string> list_skin_ids(const SkinRoots& roots);
 // The keys the parser knows, by object ("root", "candidate", "colors", ...). The JSON Schema
 // lists the same ones.
 const std::map<std::string, std::vector<std::string>>& skin_key_table();
+
+// Writes `contents` to `path` (UTF-8) through a temporary file and a rename, so a reader (the
+// server) never sees half of it. False when it cannot.
+bool write_file_atomically(const std::string& path, const std::string& contents);
 
 // skin_status.json: what the server made of the skin it was asked to use.
 struct SkinStatus {

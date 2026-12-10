@@ -120,6 +120,8 @@ bool TextService::_present_local_candidate_window(const cxxime::CandidatePresent
         _candidatePresentation.has_syllable_boundaries());
     _localCandidateWindow->move_to_caret(caret);
     _localCandidateWindow->set_letter_labels(_candidatePresentation.letter_labels());
+    _localCandidateWindow->set_aux_code(_candidatePresentation.aux_suffix_bytes(),
+                                        _candidatePresentation.aux_error());
     _localCandidateWindow->update(page);
     _localCandidateWindow->show();
     if (!_localCandidateWindow->is_visible()) {
@@ -262,6 +264,18 @@ void TextService::_publish_ui_presentation() {
     if (_candidatePresentation.letter_labels()) {
         snapshot.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels);
+    }
+    // F1 aux codes: the popup preedit's suffix (drawn apart) and the error state (no highlight).
+    const std::size_t aux_suffix_bytes = _candidatePresentation.aux_suffix_bytes();
+    if (aux_suffix_bytes != 0 && snapshot.preedit_length >= snapshot.converted_prefix_bytes &&
+        aux_suffix_bytes <= snapshot.preedit_length - snapshot.converted_prefix_bytes) {
+        snapshot.aux_suffix_bytes = static_cast<std::uint32_t>(aux_suffix_bytes);
+        snapshot.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxSuffix);
+    }
+    if (_candidatePresentation.aux_error()) {
+        snapshot.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
     }
 
     bool candidate_visible = snapshot.ownership == cxxime::UiOwnership::kExternal &&

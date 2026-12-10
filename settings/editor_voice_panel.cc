@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The Voice input page (docs/voice-input.md): turn it on, the voice key set on the Keys page,
-// the model (voice.model: SenseVoice-Small or Qwen3-ASR-0.6B), download, update and remove it
-// (update.h: the release tagged "voice"; voice_files.h: where it goes), and where and how it
-// recognizes: the CPU or a graphics card (DirectML; SenseVoice only), the language, numbers as
-// digits (SenseVoice only). The longest recording (voice.max_seconds) is only in the file.
+// Voice input under the Models page's voice row (docs/voice-input.md; 2026-12-08, the user: no Voice page; the
+// row turns voice input on, "not used" is off, and chooses SenseVoice-Small, Qwen3-ASR-0.6B or a plugin):
+// the built-in model's state, download, update and remove (update.h: the release tagged "voice";
+// voice_files.h: where it goes), and where and how it recognizes: the CPU or a graphics card (DirectML;
+// SenseVoice only), the language, numbers as digits (SenseVoice only, or a plugin that reads "itn"); the
+// voice key (set on the Keys page) and how to use it. The longest recording (voice.max_seconds) is only in
+// the file.
 //
 // Choosing a card times the model there and on the CPU (voice::time_recognition, 5 s of sound)
 // as the General page does for the recommendation model; the hint shows both, in the warning
@@ -32,6 +34,9 @@
 #include "editor_app_internal.h"
 #include "i18n.h"
 #include "key_capture.h"
+#include "models_choice.h"
+#include "models_install.h"
+#include "models_util.h"
 
 namespace cxxime {
 namespace settings {
@@ -41,15 +46,14 @@ namespace {
 namespace fs = std::filesystem;
 
 enum ControlId {
-    kVoiceEnableId = 5801,
-    kVoiceKeysLinkId,
+    kVoiceKeysLinkId = 5802,  // 5801 was the Voice page's "on" box (the row is the switch now)
     kVoiceActionId,
     kVoiceRemoveId,
     kVoiceDeviceId,
     kVoiceLanguageId,
     kVoiceItnId,
-    kVoiceModelId,
-    kVoiceImportId,
+    // 5808 was the model list, 5810 the link to the Models page (both the row now)
+    kVoiceImportId = 5809,
 };
 
 constexpr UINT kVoiceCheckedMessage = WM_APP + 100;    // lParam: VoiceChecked*
@@ -64,6 +68,7 @@ const char* const kLanguageLabels[] = {"voice.lang_auto", "voice.lang_zh", "voic
 
 struct VoiceChecked {
     update::VoiceCheckResult result;
+    bool qwen = false;  // the model checked
 };
 
 struct VoiceInstalled {
@@ -79,62 +84,19 @@ struct VoiceTested {
     double cpu_ms = 0.0;  // 0: not timed, or it failed
 };
 
-fs::path voice_root(voice::VoiceModel model) {
-    return fs::path(utf8_to_wstr(local_data_dir())) / voice::voice_model_dir(model);
+// The built-in model the voice row stands for: the one chosen, else the one chosen last (what the state and
+// the download buttons are about while the row says "not used").
+voice::VoiceModel chosen_model(const Config& config) {
+    return models_voice_builtin_qwen(config) ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice;
 }
 
-// The model chosen in the combo (its items in VoiceModel order).
-voice::VoiceModel chosen_model(HWND combo) {
-    return combo && SendMessageW(combo, CB_GETCURSEL, 0, 0) == 1 ? voice::VoiceModel::kQwen
-                                                                  : voice::VoiceModel::kSenseVoice;
-}
-
-// What the speed tests are kept for: the installed model's version ("" without one).
-std::string model_id() {
-    voice::InstalledModel installed;
-    return voice::find_installed(&installed) ? "sensevoice-v" + std::to_string(installed.version) : "";
-}
-
-std::wstring test_state_path() { return utf8_to_wstr(local_data_path("voice-gpu.json")); }
-
-nlohmann::json read_test_state() {
-    std::ifstream file{fs::path(test_state_path())};
-    nlohmann::json state = nlohmann::json::parse(file, nullptr, false);
-    if (!state.is_object() || !state.contains("tests") || !state["tests"].is_array()) {
-        state = {{"tests", nlohmann::json::array()}};
-    }
-    return state;
-}
-
-// The recorded test of this card with this driver and model, or nullptr.
+std::string model_id() { return model_install::voice_model_id(); }
+nlohmann::json read_test_state() { return model_install::read_voice_tests(); }
 const nlohmann::json* find_test(const nlohmann::json& state, const GpuAdapter& adapter, const std::string& model) {
-    for (const auto& test : state["tests"]) {
-        if (test.is_object() && test.value("key", "") == adapter.key &&
-            test.value("driver", std::uint64_t{0}) == adapter.driver_version && test.value("model", "") == model) {
-            return &test;
-        }
-    }
-    return nullptr;
+    return model_install::find_voice_test(state, adapter, model);
 }
-
 void remember_test(const VoiceTested& tested) {
-    nlohmann::json state = read_test_state();
-    auto& tests = state["tests"];
-    tests.erase(std::remove_if(tests.begin(), tests.end(),
-                               [&](const nlohmann::json& test) {
-                                   return test.is_object() && test.value("key", "") == tested.adapter.key;
-                               }),
-                tests.end());
-    tests.push_back({{"key", tested.adapter.key},
-                     {"name", tested.adapter.name},
-                     {"driver", tested.adapter.driver_version},
-                     {"model", tested.model},
-                     {"gpu_ms", tested.gpu_ms},
-                     {"cpu_ms", tested.cpu_ms}});
-    const std::wstring path = test_state_path();
-    CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
-    std::ofstream file{fs::path(path), std::ios::binary | std::ios::trunc};
-    file << state.dump(2) << "\n";
+    model_install::remember_voice_test(tested.adapter, tested.model, tested.gpu_ms, tested.cpu_ms);
 }
 
 std::wstring format_ms(const wchar_t* text, double gpu_ms, double cpu_ms) {
@@ -157,150 +119,64 @@ std::wstring fill(std::wstring text, std::initializer_list<std::wstring> values)
     return text;
 }
 
-bool same_sha256(const fs::path& path, const std::string& sha256) {
-    std::string hash;
-    return update::sha256_file(path.wstring(), &hash) && hash == sha256;
-}
-
-// Downloads `manifest` into voice\v<N> and points voice.json at it. Files the installed version
-// already has (same SHA-256) are linked, not downloaded again.
-// With `package`, the files are copied from that offline package instead (issue #52).
+// Downloads `manifest` (or copies it from the offline package `package`, issue #52) and installs it
+// (models_install.h); the progress goes to the window.
 VoiceInstalled install(const update::VoiceManifest& manifest, const std::atomic<bool>* cancel,
                        HWND window, voice::VoiceModel model, const update::OfflinePackage* package = nullptr) {
     VoiceInstalled result;
-    const fs::path root = voice_root(model);
-    const fs::path downloads = root / L"download";
-    const std::wstring version = L"v" + std::to_wstring(manifest.version);
-    const fs::path staging = root / (version + L".new");
-    const fs::path final_dir = root / version;
-    std::error_code error;
-    fs::create_directories(downloads, error);
-    fs::remove_all(staging, error);
-    fs::create_directories(staging, error);
-
-    const std::uint64_t total = manifest.total_size();
-    std::uint64_t base = 0;
-    DWORD last_post = 0;
-    auto progress = [&](std::uint64_t done, std::uint64_t size) {
-        if (done < size && GetTickCount() - last_post < 200) return;  // the end always shows
-        last_post = GetTickCount();
-        PostMessageW(window, kVoiceProgressMessage, static_cast<WPARAM>((base + done) >> 20),
-                     static_cast<LPARAM>(total >> 20));
-    };
-    voice::InstalledModel installed;
-    const bool have = voice::find_installed(model, &installed);
-    for (const update::TranslatorFile& file : manifest.files) {
-        const fs::path target = staging / fs::u8path(file.file);
-        const fs::path old = have ? fs::path(installed.dir) / fs::u8path(file.file) : fs::path();
-        if (have && fs::exists(old, error) && same_sha256(old, file.sha256)) {
-            if (!CreateHardLinkW(target.c_str(), old.c_str(), nullptr)) fs::copy_file(old, target, error);
-        }
-        if (!fs::exists(target, error)) {
-            // Downloads stay until the whole install is done: a failed try keeps what came.
-            const fs::path download = downloads / fs::u8path(file.file);
-            if (fs::exists(download, error) && same_sha256(download, file.sha256)) {
-                progress(file.size, file.size);
-            } else {
-                result.status = package ? update::extract_offline_file(*package, file.file, file.size, file.sha256,
-                                                                       download.wstring(), progress, cancel)
-                                        : update::download_translator_file(file, download.wstring(), progress, cancel);
-                if (result.status != update::Status::kOk) return result;
-            }
-            if (!CreateHardLinkW(target.c_str(), download.c_str(), nullptr)) {
-                fs::copy_file(download, target, error);
-                if (error) {
-                    result.status = update::Status::kDisk;
-                    return result;
-                }
-            }
-        }
-        base += file.size;
-    }
-    // Into place: the version folder, then voice.json (written beside it and swapped).
-    fs::remove_all(final_dir, error);
-    fs::rename(staging, final_dir, error);
-    if (error) {
-        result.status = update::Status::kDisk;
-        return result;
-    }
-    const nlohmann::json state = {{"version", manifest.version}, {"dir", wstr_to_utf8(version)}};
-    const fs::path json = root / voice::kVoiceInstalled;
-    {
-        std::ofstream out(fs::path(json.wstring() + L".tmp"), std::ios::binary | std::ios::trunc);
-        out << state.dump(2) << "\n";
-    }
-    if (!MoveFileExW((json.wstring() + L".tmp").c_str(), json.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        result.status = update::Status::kDisk;
-        return result;
-    }
-    // Older versions and the downloads go (a version the server still has loaded stays until
-    // next time).
-    fs::remove_all(downloads, error);
-    for (const auto& entry : fs::directory_iterator(root, error)) {
-        if (entry.is_directory() && entry.path() != final_dir) fs::remove_all(entry.path(), error);
-    }
-    result.status = update::Status::kOk;
+    result.status = model_install::install_voice(
+        manifest, cancel,
+        [window](std::uint64_t done_mb, std::uint64_t total_mb) {
+            PostMessageW(window, kVoiceProgressMessage, static_cast<WPARAM>(done_mb), static_cast<LPARAM>(total_mb));
+        },
+        model, package);
     return result;
 }
 
 }  // namespace
 
-void EditorApp::create_voice_panel(HWND panel) {
-    const int x0 = kPanelPadLeft;
-    RECT client = {};
-    GetClientRect(panel, &client);
-    const int labels = label_width({"voice.key", "voice.model", "voice.device", "voice.language"});
-
-    int y = card_begin(panel, kPanelPadTop, tr("voice.card"));
-    hVoiceEnable_ = make_check(kVoiceEnableId, tr("voice.enable"), x0, y, S(440), panel);
-    y += kRowH;
-    const int key_x = make_aligned_label(tr("voice.key"), x0, labels, y, panel);
-    hVoiceKeyText_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, key_x,
-                                     y + S(5), S(200), S(kFontPt + 8), panel, nullptr,
-                                     GetModuleHandle(nullptr), nullptr);
-    SendMessageW(hVoiceKeyText_, WM_SETFONT, reinterpret_cast<WPARAM>(get_font()), TRUE);
-    make_button(kVoiceKeysLinkId, tr("voice.key_set"), key_x + S(210), y, S(150), panel);
-    y += kRowH;
-    make_hint(tr("voice.usage"), x0, y - S(2), S(560), panel, 2);
-    y += S(2 * (kFontPt + 6) + 6);
-    y = card_end(panel, y);
-
-    y = card_begin(panel, y, tr("voice.card_model"));
-    const int model_x = make_aligned_label(tr("voice.model"), x0, labels, y, panel);
-    hVoiceModel_ = make_combo(kVoiceModelId, model_x, y, S(420), panel);
-    combo_add(hVoiceModel_, tr("voice.model_sensevoice"));
-    combo_add(hVoiceModel_, tr("voice.model_qwen"));
-    combo_set_index(hVoiceModel_, 0);
-    y += kRowH;
+// 2026-12-08: under the Models page's voice row (the inference options of the user's request): the built-in
+// model's state and downloads, the device, the language, numbers, then the voice key and how to use it.
+int EditorApp::create_voice_controls(HWND panel, int x0, int y, int width) {
+    const int right = x0 + width;
+    const int labels = label_width({"voice.device", "voice.language", "voice.key"});
     hVoiceStatus_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS,
-                                    x0, y + S(5), client.right - x0 - S(240), S(kFontPt + 8), panel,
+                                    x0, y + S(5), (std::max)(S(120), width - S(216)), S(kFontPt + 8), panel,
                                     nullptr, GetModuleHandle(nullptr), nullptr);
     SendMessageW(hVoiceStatus_, WM_SETFONT, reinterpret_cast<WPARAM>(get_font()), TRUE);
-    hVoiceAction_ = make_button(kVoiceActionId, L"", client.right - x0 - S(206), y, S(120), panel);
-    hVoiceRemove_ = make_button(kVoiceRemoveId, tr("learning.remove"), client.right - x0 - S(78), y,
-                                S(78), panel);
+    hVoiceAction_ = make_button(kVoiceActionId, L"", right - S(206), y, S(120), panel);
+    hVoiceRemove_ = make_button(kVoiceRemoveId, tr("learning.remove"), right - S(78), y, S(78), panel);
     y += kRowH;
     // Without GitHub: the offline package, downloaded elsewhere (issue #52).
     make_web_link(kOfflinePackagesLinkId, tr("offline.link"), x0, y + S(4), S(260), panel);
-    hVoiceImport_ = make_button(kVoiceImportId, tr("offline.import"), client.right - x0 - S(206), y, S(206), panel);
+    hVoiceImport_ = make_button(kVoiceImportId, tr("offline.import"), right - S(206), y, S(206), panel);
     y += kRowH;
-    hVoiceModelHint_ = make_hint(tr("voice.model_hint"), x0, y - S(4), S(560), panel, 2);
+    hVoiceModelHint_ = make_hint(tr("voice.model_hint"), x0, y - S(4), width, panel, 2);
     y += S(2 * (kFontPt + 6) + 8);
 
     const int device_x = make_aligned_label(tr("voice.device"), x0, labels, y, panel);
-    hVoiceDevice_ = make_combo(kVoiceDeviceId, device_x, y, S(420), panel);
+    hVoiceDevice_ = make_combo(kVoiceDeviceId, device_x, y, (std::min)(S(420), right - device_x), panel);
     fill_voice_devices();
     y += kRowH;
-    hVoiceDeviceHint_ = make_hint(tr("voice.device_hint"), device_x, y - S(6), S(440), panel, 2);
+    hVoiceDeviceHint_ = make_hint(tr("voice.device_hint"), device_x, y - S(6), right - device_x, panel, 2);
     y += S(2 * (kFontPt + 6));
     const int language_x = make_aligned_label(tr("voice.language"), x0, labels, y, panel);
-    hVoiceLanguage_ = make_combo(kVoiceLanguageId, language_x, y, S(300), panel);
+    hVoiceLanguage_ = make_combo(kVoiceLanguageId, language_x, y, (std::min)(S(300), right - language_x), panel);
     for (const char* key : kLanguageLabels) combo_add(hVoiceLanguage_, tr(key));
     y += kRowH;
-    hVoiceItn_ = make_check(kVoiceItnId, tr("voice.itn"), x0, y, S(520), panel);
+    hVoiceItn_ = make_check(kVoiceItnId, tr("voice.itn"), x0, y, width, panel);
     y += kRowH;
-    card_end(panel, y + S(4));
-    show_voice_state();
+    // The voice key stays on the Keys page; here what it is and the way there, then how to use it.
+    const int key_x = make_aligned_label(tr("voice.key"), x0, labels, y, panel);
+    hVoiceKeyText_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, key_x, y + S(5), S(200),
+                                     S(kFontPt + 8), panel, nullptr, GetModuleHandle(nullptr), nullptr);
+    SendMessageW(hVoiceKeyText_, WM_SETFONT, reinterpret_cast<WPARAM>(get_font()), TRUE);
+    make_button(kVoiceKeysLinkId, tr("voice.key_set"), (std::min)(key_x + S(210), right - S(150)), y, S(150), panel);
+    y += kRowH;
+    const int lines = hint_lines(tr("voice.usage"), x0, width, panel);
+    make_hint(tr("voice.usage"), x0, y - S(2), width, panel, lines);
+    y += S(lines * (kFontPt + 6) + 6);
+    return y;
 }
 
 // "CPU（…）", then the cards DirectML offers ("GPU（…）", "GPU 1（…）" …) as on the General page,
@@ -345,7 +221,7 @@ void EditorApp::show_voice_device_hint(const wchar_t* text, bool warning) {
 
 // The hint for the device chosen now: a card's recorded times, else what choosing one does.
 void EditorApp::show_voice_device() {
-    if (chosen_model(hVoiceModel_) == voice::VoiceModel::kQwen) {
+    if (chosen_model(config_) == voice::VoiceModel::kQwen) {
         show_voice_device_hint(tr("voice.device_hint_qwen"), false);
         return;
     }
@@ -372,7 +248,7 @@ void EditorApp::show_voice_device() {
 void EditorApp::start_voice_test() {
     // SenseVoice only: Qwen3-ASR runs on the CPU.
     voice::InstalledModel installed;
-    if (voice_busy_ != VoiceBusy::kNone || chosen_model(hVoiceModel_) != voice::VoiceModel::kSenseVoice ||
+    if (voice_busy_ != VoiceBusy::kNone || chosen_model(config_) != voice::VoiceModel::kSenseVoice ||
         !voice::find_installed(&installed)) {
         return;
     }
@@ -401,10 +277,7 @@ void EditorApp::start_voice_test() {
 }
 
 void EditorApp::populate_voice() {
-    if (!hVoiceEnable_) return;
-    const voice::VoiceModel model = voice::parse_voice_model(config_.voice_model);
-    combo_set_index(hVoiceModel_, model == voice::VoiceModel::kQwen ? 1 : 0);
-    set_check(hVoiceEnable_, config_.voice_enable && voice::find_installed(model, nullptr));
+    if (!hVoiceDevice_) return;
     int device = 0;
     for (std::size_t i = 0; i < voice_choices_.size(); ++i) {
         if (voice_choices_[i].key == config_.voice_device) device = static_cast<int>(i) + 1;
@@ -421,11 +294,9 @@ void EditorApp::populate_voice() {
     show_voice_state();
 }
 
+// voice.enable, voice.model and plugins.voice are the Models page's voice row (models_read_controls).
 void EditorApp::read_voice(Config& config) {
-    if (!hVoiceEnable_) return;
-    const voice::VoiceModel model = chosen_model(hVoiceModel_);
-    config.voice_model = voice::voice_model_name(model);
-    config.voice_enable = voice::find_installed(model, nullptr) && get_check(hVoiceEnable_);
+    if (!hVoiceDevice_) return;
     const int device = combo_index(hVoiceDevice_);
     config.voice_device = device > 0 && device <= static_cast<int>(voice_choices_.size())
                               ? voice_choices_[static_cast<std::size_t>(device - 1)].key
@@ -444,7 +315,7 @@ void EditorApp::show_voice_key() {
 
 void EditorApp::show_voice_state() {
     if (!hVoiceStatus_) return;
-    const voice::VoiceModel model = chosen_model(hVoiceModel_);
+    const voice::VoiceModel model = chosen_model(config_);
     const bool qwen = model == voice::VoiceModel::kQwen;
     voice::InstalledModel installed;
     const bool have = voice::find_installed(model, &installed);
@@ -489,13 +360,33 @@ void EditorApp::show_voice_state() {
     ShowWindow(hVoiceAction_, action ? SW_SHOW : SW_HIDE);
     EnableWindow(hVoiceAction_, voice_busy_ != VoiceBusy::kChecking && voice_busy_ != VoiceBusy::kTesting);
     ShowWindow(hVoiceRemove_, have && voice_busy_ == VoiceBusy::kNone ? SW_SHOW : SW_HIDE);
-    // Voice input needs the model; the device is timed with it.
-    EnableWindow(hVoiceEnable_, have && voice_busy_ == VoiceBusy::kNone);
-    EnableWindow(hVoiceDevice_, have && !qwen && voice_busy_ == VoiceBusy::kNone);
-    EnableWindow(hVoiceItn_, !qwen);  // Qwen3-ASR writes numbers as it does
-    EnableWindow(hVoiceModel_, voice_busy_ == VoiceBusy::kNone);
+    // The device is timed with the model; the options count while the row uses a model (not "not used").
+    const std::string row = models_row(models::kVoiceRow);
+    const bool off = row == models::kRowOff;
+    EnableWindow(hVoiceDevice_, have && !qwen && !off && voice_busy_ == VoiceBusy::kNone);
+    EnableWindow(hVoiceItn_, !qwen && !off);  // Qwen3-ASR writes numbers as it does
+    EnableWindow(hVoiceLanguage_, !off);
     EnableWindow(hVoiceImport_, voice_busy_ == VoiceBusy::kNone);
-    if (!have) set_check(hVoiceEnable_, false);
+    // F3 11.2: a voice plugin replaces the built-in model: the model, the device and the downloads are grayed
+    // and the card says who recognizes; voice input can be on without a model; the number box follows the
+    // plugin's manifest ("itn"); a plugin that takes less than the user's longest recording says so.
+    const bool by_plugin = !models_page_choice(config_, models::kVoiceRow).empty();
+    if (by_plugin) {
+        bool itn = false;
+        int most = 0;
+        const bool known = models_voice_plugin(config_, &itn, &most);
+        for (HWND control : {hVoiceDevice_, hVoiceAction_, hVoiceRemove_, hVoiceImport_}) {
+            EnableWindow(control, FALSE);
+        }
+        EnableWindow(hVoiceItn_, known && itn);
+        EnableWindow(hVoiceLanguage_, TRUE);
+        std::wstring text = models_provides_text(config_, models::kVoiceRow);
+        if (known && most < config_.voice_max_seconds) {
+            text += L" " + fill(tr("models.voice_plugin_max"), {std::to_wstring(most)});
+        }
+        if (hVoiceModelHint_) SetWindowTextW(hVoiceModelHint_, text.c_str());
+    }
+    models_builtin_shown();  // the voice row's items say the models' state
 }
 
 void EditorApp::start_voice_check() {
@@ -503,9 +394,9 @@ void EditorApp::start_voice_check() {
     voice_note_.clear();
     show_voice_state();
     const HWND window = hwnd_;
-    const bool qwen = chosen_model(hVoiceModel_) == voice::VoiceModel::kQwen;
+    const bool qwen = chosen_model(config_) == voice::VoiceModel::kQwen;
     std::thread([window, qwen] {
-        auto* checked = new VoiceChecked{update::check_voice(qwen)};
+        auto* checked = new VoiceChecked{update::check_voice(qwen), qwen};
         if (!PostMessageW(window, kVoiceCheckedMessage, 0, reinterpret_cast<LPARAM>(checked))) delete checked;
     }).detach();
 }
@@ -519,10 +410,18 @@ void EditorApp::start_voice_install() {
     show_voice_state();
     const HWND window = hwnd_;
     const auto cancel = voice_cancel_;
-    const voice::VoiceModel model = chosen_model(hVoiceModel_);
-    std::thread([window, cancel, model] {
+    const voice::VoiceModel model = chosen_model(config_);
+    voice_installing_qwen_ = model == voice::VoiceModel::kQwen;
+    // The version shown, not a new check (as start_translator_install).
+    update::VoiceCheckResult shown;
+    if (voice_remote_known_ && voice_remote_qwen_ == (model == voice::VoiceModel::kQwen)) {
+        shown.status = update::Status::kOk;
+        shown.manifest = voice_remote_;
+    }
+    std::thread([window, cancel, model, shown] {
         auto* done = new VoiceInstalled;
-        const update::VoiceCheckResult checked = update::check_voice(model == voice::VoiceModel::kQwen);
+        const update::VoiceCheckResult checked =
+            shown.status == update::Status::kOk ? shown : update::check_voice(model == voice::VoiceModel::kQwen);
         if (checked.status != update::Status::kOk) {
             done->status = checked.status;
         } else if (!checked.manifest.min_app.empty() &&
@@ -548,8 +447,8 @@ void EditorApp::start_voice_import() {
     // The package's model is the one shown (and installed).
     const voice::VoiceModel model =
         package.kind == update::PackageKind::kQwenVoice ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice;
-    if (chosen_model(hVoiceModel_) != model) {
-        combo_set_index(hVoiceModel_, model == voice::VoiceModel::kQwen ? 1 : 0);
+    voice_installing_qwen_ = model == voice::VoiceModel::kQwen;
+    if (chosen_model(config_) != model) {
         voice_remote_known_ = false;
         show_voice_device();
     }
@@ -592,8 +491,12 @@ void EditorApp::remove_voice() {
         return;
     }
     std::error_code error;
-    fs::remove_all(voice_root(chosen_model(hVoiceModel_)), error);
-    set_check(hVoiceEnable_, false);
+    const voice::VoiceModel model = chosen_model(config_);
+    fs::remove_all(model_install::voice_root(model), error);
+    // Removed: the row no longer uses it.
+    const char* value = model == voice::VoiceModel::kQwen ? models::kRowQwen : models::kRowSenseVoice;
+    if (models_row(models::kVoiceRow) == value) models_set_row(models::kVoiceRow, models::kRowOff);
+    models_remote_version(value, std::wstring());
     voice_remote_known_ = false;
     voice_cpu_ms_ = 0;
     voice_note_ = error ? tr("learning.translator_remove_later") : L"";
@@ -603,11 +506,8 @@ void EditorApp::remove_voice() {
 
 bool EditorApp::handle_voice_command(int control_id, int notification) {
     switch (control_id) {
-    case kVoiceEnableId:
-        if (notification == BN_CLICKED) show_voice_state();
-        return true;
     case kVoiceKeysLinkId:
-        if (notification == BN_CLICKED) show_panel(2);  // the Keys page
+        if (notification == BN_CLICKED) show_panel(kKeysPanel);
         return true;
     case kVoiceDeviceId:
         if (notification == CBN_SELCHANGE) {
@@ -625,22 +525,13 @@ bool EditorApp::handle_voice_command(int control_id, int notification) {
     case kVoiceLanguageId:
     case kVoiceItnId:
         return true;
-    case kVoiceModelId:
-        if (notification == CBN_SELCHANGE) {
-            // The other model's state: checked again when asked.
-            voice_remote_known_ = false;
-            voice_note_.clear();
-            show_voice_state();
-            show_voice_device();
-        }
-        return true;
     case kVoiceActionId:
         if (notification != BN_CLICKED) return true;
         if (voice_busy_ == VoiceBusy::kDownloading) {
             if (voice_cancel_) voice_cancel_->store(true);
         } else if (voice_busy_ == VoiceBusy::kNone) {
             voice::InstalledModel installed;
-            const bool have = voice::find_installed(chosen_model(hVoiceModel_), &installed);
+            const bool have = voice::find_installed(chosen_model(config_), &installed);
             if (!have || (voice_remote_known_ && voice_remote_.version > installed.version)) {
                 start_voice_install();
             } else {
@@ -664,9 +555,18 @@ bool EditorApp::handle_voice_message(UINT message, WPARAM wparam, LPARAM lparam)
     case kVoiceCheckedMessage: {
         std::unique_ptr<VoiceChecked> checked(reinterpret_cast<VoiceChecked*>(lparam));
         voice_busy_ = VoiceBusy::kNone;
+        // Another model chosen meanwhile: this answer is not about it (and not installed for it).
+        if (checked->qwen != (chosen_model(config_) == voice::VoiceModel::kQwen)) {
+            show_voice_state();
+            return true;
+        }
         if (checked->result.status == update::Status::kOk) {
             voice_remote_ = checked->result.manifest;
+            voice_remote_qwen_ = checked->qwen;
             voice_remote_known_ = true;
+            models_remote_version(chosen_model(config_) == voice::VoiceModel::kQwen ? models::kRowQwen
+                                                                                   : models::kRowSenseVoice,
+                                  std::to_wstring(voice_remote_.version));
         } else {
             voice_note_ = checked->result.status == update::Status::kInvalid ? tr("learning.failed_invalid")
                                                                               : tr("learning.failed_network");
@@ -688,7 +588,13 @@ bool EditorApp::handle_voice_message(UINT message, WPARAM wparam, LPARAM lparam)
         voice_remote_known_ = false;
         if (done->status == update::Status::kOk) {
             voice_note_.clear();
-            set_check(hVoiceEnable_, true);  // downloaded to be used: on (saved with the others)
+            // Downloaded to be used: the row uses it (saved with the others) unless it uses something else.
+            const char* value = voice_installing_qwen_ ? models::kRowQwen : models::kRowSenseVoice;
+            models_remote_version(value, std::wstring());
+            const std::string row = models_row(models::kVoiceRow);
+            if (row == models::kRowOff || row == models::kRowQwen || row == models::kRowSenseVoice) {
+                models_set_row(models::kVoiceRow, value);
+            }
             // Another model: the cards are offered and timed again.
             const int index = combo_index(hVoiceDevice_);
             const std::string chosen = index > 0 && index <= static_cast<int>(voice_choices_.size())

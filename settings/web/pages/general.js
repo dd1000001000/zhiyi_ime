@@ -1,0 +1,113 @@
+// The General page (DESIGN §11 step 3): every control of the Win32 page (editor_general_panel.cc),
+// same config keys, checked again in C++ (config.set, settings_view_model.cc). How a page module
+// is written: the top of ui.js; its search entries: search.js.
+(function () {
+  "use strict";
+  var U = window.ZhiyiUI;
+  var t = U.t, esc = U.esc, label = U.label, row = U.row;
+
+  function schemeText(item, kind) {
+    if (item.key) return t(item.key);
+    if (item.missing) {
+      // What the IME uses meanwhile: Xiaohe for shuangpin, no aux codes (as label_of()).
+      return t("scheme.missing_row", item.name || item.v, t(kind === "shuangpin" ? "general.shuangpin_xiaohe" : "scheme.no_aux"));
+    }
+    return t("scheme.imported_row", item.name || item.v);
+  }
+
+  // The items of a list, from the view the host sent.
+  function options(path, view) {
+    var list = (view.options && view.options[path]) || [];
+    if (path === "engine.shuangpin_scheme" || path === "advanced.aux_code_scheme") {
+      var kind = path === "engine.shuangpin_scheme" ? "shuangpin" : "aux";
+      return list.map(function (item) { return { v: item.v, text: schemeText(item, kind) }; });
+    }
+    if (path === "ui.language") {
+      var out = [];
+      list.forEach(function (item, i) {
+        if (item.v === "auto") out.push({ v: "auto", text: t("general.follow_system") });
+        else {
+          if (i > 0 && out.length === 1) out.push({ sep: true });
+          out.push({ v: item.v, text: item.name || item.v });
+        }
+      });
+      return out;
+    }
+    return [];
+  }
+
+  function schemeButtons(kind) {
+    return U.btn(t("scheme.import"), "scheme-import", ' data-scheme="' + kind + '"') +
+      U.btn(t("scheme.manage"), "scheme-manage", ' data-scheme="' + kind + '"');
+  }
+
+  function render(p) {
+    var chinese = U.card(
+      row({ anchor: "input-style", title: esc(label("general.chinese_input")), desc: esc(t("general.input_style_hint")),
+        ctl: U.seg("engine.input_style", [["full", "general.full_pinyin"], ["initials", "general.initials"], ["wubi", "general.wubi"], ["shuangpin", "general.shuangpin"]]) }) +
+      row({ anchor: "shuangpin-scheme", title: esc(label("general.shuangpin_scheme")), ctl: U.sel("engine.shuangpin_scheme", "wide") + schemeButtons("shuangpin") }) +
+      row({ anchor: "aux-code", title: esc(label("general.aux_code")), desc: esc(t("general.aux_code_hint")), ctl: U.sw("advanced.aux_code") }) +
+      U.collapsible("advanced.aux_code",
+        row({ anchor: "aux-scheme", cls: "child", title: esc(t("advanced.aux_code_scheme")), desc: "", descCls: "status-line", descAttrs: ' id="aux-status"',
+          ctl: U.sel("advanced.aux_code_scheme", "wide") + schemeButtons("aux") }))
+    );
+    var english = U.card(
+      row({ anchor: "english-input", title: esc(label("general.english_input")), desc: esc(t("general.english_input_hint")),
+        ctl: U.seg("english.word_mode", [[true, "general.english_words"], [false, "general.english_letters"]]) }) +
+      row({ anchor: "english-correction", title: esc(t("general.english_correction")), desc: esc(t("general.english_correction_hint")), ctl: U.sw("english.correction") }) +
+      row({ anchor: "auto-space", title: esc(t("general.auto_space")), desc: esc(t("general.auto_space_hint")), ctl: U.sw("engine.auto_space") }) +
+      row({ anchor: "english-mixed", title: esc(t("general.english_mixed")), desc: esc(t("general.english_mixed_hint")), ctl: U.sw("english.mixed_in_sentence") }) +
+      row({ anchor: "emoji", title: esc(t("general.emoji_candidates")), desc: esc(t("general.emoji_hint")), ctl: U.sw("engine.emoji_candidates") })
+    );
+    var recommend = U.card(
+      row({ anchor: "laya", title: esc(t("general.laya_enable")), desc: esc(t("general.laya_hint")), ctl: U.sw("laya.enable") }) +
+      row({ anchor: "exact-pinyin", cls: "child", attrs: ' data-on="laya.exact_pinyin_first"', title: esc(t("general.exact_pinyin")), desc: esc(t("general.exact_pinyin_hint")), ctl: U.sw("laya.exact_pinyin_first") }) +
+      row({ anchor: "next-words", cls: "child", attrs: ' data-on="laya.next_words"', title: esc(t("general.next_words")), desc: esc(t("general.next_words_hint")), ctl: U.sw("laya.next_words") })
+    );
+    var ui = U.card(
+      // User 2026-12-09: follow the system (the default), light or dark.
+      row({ anchor: "settings-theme", title: esc(label("general.settings_theme")), desc: esc(t("general.settings_theme_hint")),
+        ctl: U.seg("ui.settings_theme", [["system", "general.follow_system"], ["light", "general.light"], ["dark", "general.dark"]]) }) +
+      row({ anchor: "language", title: esc(label("general.language")), ctl: U.sel("ui.language") }) +
+      row({ anchor: "autostart", title: esc(t("general.autostart")), desc: esc(t("general.autostart_hint")), ctl: U.sw("startup.autostart") })
+    );
+    return U.pageHead(p) +
+      U.section(t("general.card_input"), chinese + english) +
+      U.section(t("general.card_recommend"), recommend) +
+      U.section(t("general.card_interface"), ui);
+  }
+
+  // After each view: the aux scheme's data line.
+  function update(view) {
+    var el = document.getElementById("aux-status");
+    if (el) el.textContent = view.auxStatus ? U.msg(view.auxStatus) : "";
+  }
+
+  // The settings search (search.js): one entry per row, `id` = the row's anchor.
+  var search = [
+    { id: "input-style", title: "general.chinese_input", desc: "general.input_style_hint", path: "engine.input_style",
+      options: ["general.full_pinyin", "general.initials", "general.wubi", "general.shuangpin"], keywords: "拼音 简拼 输入方式 pinyin input method" },
+    { id: "shuangpin-scheme", title: "general.shuangpin_scheme", path: "engine.shuangpin_scheme",
+      options: ["general.shuangpin_microsoft", "general.shuangpin_xiaohe", "general.shuangpin_ziranma", "general.shuangpin_sogou", "general.shuangpin_abc", "scheme.import", "scheme.manage"],
+      keywords: "方案 导入 管理 double pinyin scheme layout" },
+    { id: "aux-code", title: "general.aux_code", desc: "general.aux_code_hint", path: "advanced.aux_code", keywords: "形码 选字 aux code shape code auxiliary code" },
+    { id: "aux-scheme", title: "advanced.aux_code_scheme", path: "advanced.aux_code_scheme",
+      options: ["advanced.aux_code_scheme_components", "advanced.aux_code_scheme_wubi", "advanced.aux_code_scheme_strokes", "advanced.aux_code_scheme_user"],
+      keywords: "辅助码方案 部件 笔画 五笔 aux scheme auxiliary code" },
+    { id: "english-input", title: "general.english_input", desc: "general.english_input_hint", path: "english.word_mode",
+      options: ["general.english_words", "general.english_letters"], keywords: "英文模式 english mode" },
+    { id: "english-correction", title: "general.english_correction", desc: "general.english_correction_hint", path: "english.correction", keywords: "拼写 纠错 spelling spell check" },
+    { id: "auto-space", title: "general.auto_space", desc: "general.auto_space_hint", path: "engine.auto_space", keywords: "空格 space" },
+    { id: "english-mixed", title: "general.english_mixed", desc: "general.english_mixed_hint", path: "english.mixed_in_sentence", keywords: "中英混输 混合 mixed english chinese" },
+    { id: "emoji", title: "general.emoji_candidates", desc: "general.emoji_hint", path: "engine.emoji_candidates", keywords: "表情 符号 emoji symbol" },
+    { id: "laya", title: "general.laya_enable", desc: "general.laya_hint", path: "laya.enable", keywords: "上文 推荐 模型 组句 整句 智能 model context ai" },
+    { id: "exact-pinyin", title: "general.exact_pinyin", desc: "general.exact_pinyin_hint", path: "laya.exact_pinyin_first", keywords: "首位 拼音 exact" },
+    { id: "next-words", title: "general.next_words", desc: "general.next_words_hint", path: "laya.next_words", keywords: "联想 续写 预测 next word prediction" },
+    { id: "settings-theme", title: "general.settings_theme", desc: "general.settings_theme_hint", path: "ui.settings_theme",
+      options: ["general.follow_system", "general.light", "general.dark"], keywords: "主题 外观 深色 浅色 暗色 夜间 theme dark light appearance" },
+    { id: "language", title: "general.language", path: "ui.language", options: ["general.follow_system"], keywords: "语言 界面 English 中文 language interface" },
+    { id: "autostart", title: "general.autostart", desc: "general.autostart_hint", path: "startup.autostart", keywords: "开机 启动 自启 startup boot" },
+  ];
+
+  window.ZhiyiPages.register({ id: "general", render: render, options: options, update: update, search: search });
+})();

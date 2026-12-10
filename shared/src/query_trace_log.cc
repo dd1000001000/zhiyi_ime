@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <share.h>
 
 #include <algorithm>
 #include <atomic>
@@ -154,22 +155,19 @@ enum class WriterState {
 static std::atomic<WriterState> g_writer_state{WriterState::kStopped};
 static std::once_flag g_atexit_once;
 
-static std::string get_log_dir() {
+// Wide paths end to end (issue #55): the log folder can be a user or data folder with Chinese
+// characters, which the narrow fopen / *A APIs read in the ANSI code page.
+static std::wstring get_trace_path() {
     const std::wstring directory = diagnostic_log_directory();
     if (directory.empty())
         return {};
-    const int required =
-        WideCharToMultiByte(CP_UTF8, 0, directory.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    if (required <= 1)
-        return {};
-    std::string utf8(static_cast<size_t>(required), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, directory.c_str(), -1, &utf8[0], required, nullptr, nullptr);
-    utf8.pop_back();
-    return utf8;
+    return directory + L"\\server-trace.jsonl";
 }
 
-static std::string get_trace_path() {
-    return get_log_dir() + "\\server-trace.jsonl";
+static FILE* open_trace_file(const std::wstring& path) {
+    if (path.empty())
+        return nullptr;
+    return _wfsopen(path.c_str(), L"a", _SH_DENYNO);
 }
 
 static void rotate_log_file(FILE*& file, size_t& file_size, const DiagnosticsConfig& config) {
@@ -178,21 +176,23 @@ static void rotate_log_file(FILE*& file, size_t& file_size, const DiagnosticsCon
         file = nullptr;
     }
 
-    std::string base_path = get_trace_path();
+    const std::wstring base_path = get_trace_path();
+    file_size = 0;
+    if (base_path.empty())
+        return;
 
     // Delete oldest generation
-    std::string oldest = base_path + "." + std::to_string(config.log_max_files);
-    DeleteFileA(oldest.c_str());
+    const std::wstring oldest = base_path + L"." + std::to_wstring(config.log_max_files);
+    DeleteFileW(oldest.c_str());
 
     // Rotate existing files
     for (int i = config.log_max_files - 1; i >= 1; --i) {
-        std::string from = base_path + "." + std::to_string(i);
-        std::string to = base_path + "." + std::to_string(i + 1);
-        MoveFileA(from.c_str(), to.c_str());
+        const std::wstring from = base_path + L"." + std::to_wstring(i);
+        const std::wstring to = base_path + L"." + std::to_wstring(i + 1);
+        MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
 
-    MoveFileA(base_path.c_str(), (base_path + ".1").c_str());
-    file_size = 0;
+    MoveFileExW(base_path.c_str(), (base_path + L".1").c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 // ─── Writer thread ───────────────────────────────────────────
@@ -209,8 +209,8 @@ static void writer_thread_func() {
     size_t file_size = 0;
 
     // Open initial file
-    std::string path = get_trace_path();
-    file = fopen(path.c_str(), "a");
+    const std::wstring path = get_trace_path();
+    file = open_trace_file(path);
     if (file) {
         fseek(file, 0, SEEK_END);
         file_size = ftell(file);
@@ -240,7 +240,7 @@ static void writer_thread_func() {
 
         // Open file if needed
         if (!file) {
-            file = fopen(path.c_str(), "a");
+            file = open_trace_file(path);
             if (!file) continue;
             fseek(file, 0, SEEK_END);
             file_size = ftell(file);
@@ -254,7 +254,7 @@ static void writer_thread_func() {
             // Check rotation
             if (file_size + entry.len + 1 > config.log_max_size) {
                 rotate_log_file(file, file_size, config);
-                file = fopen(path.c_str(), "a");
+                file = open_trace_file(path);
                 if (!file) break;
                 file_size = 0;
             }
@@ -282,7 +282,7 @@ static void writer_thread_func() {
                 DiagnosticsConfig config = diagnostics_config();
                 if (file_size + entry.len + 1 > config.log_max_size) {
                     rotate_log_file(file, file_size, config);
-                    file = fopen(path.c_str(), "a");
+                    file = open_trace_file(path);
                     if (!file) break;
                     file_size = 0;
                 }

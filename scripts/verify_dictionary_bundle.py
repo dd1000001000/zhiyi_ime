@@ -28,9 +28,19 @@ from dictionary_bundle_layout import (
     REQUIRED_BUNDLE_FILES,
     REQUIRED_MANIFEST_ROLES,
 )
+from install_payload import AUX_CODE_SCHEME_IDS
 from package_checks.reverse_index import check_reverse_index
 
 REQUIRED_FILES = REQUIRED_BUNDLE_FILES
+
+# The built-in shuangpin scheme packs (F8): schemes/shuangpin/<id>/scheme.json.
+SHUANGPIN_SCHEME_IDS = (
+    "microsoft_shuangpin",
+    "xiaohe_shuangpin",
+    "ziranma_shuangpin",
+    "sogou_shuangpin",
+    "abc_shuangpin",
+)
 
 # Sample keys whose Top-N lists must be complete. ("sddf" is not complete with the compact
 # ~400k-entry dictionary; such keys take the regular query path.)
@@ -568,17 +578,70 @@ def check_symbols_json(data_dir, errors):
     if "bd" not in codes:
         errors.append("symbols.json: required category missing: bd")
         return False
-    words = root.get("emoji_words", {})
-    if not isinstance(words, dict) or any(
-        not word
-        or not isinstance(texts, list)
-        or not texts
-        or any(not isinstance(text, str) or not text for text in texts)
-        for word, texts in words.items()
-    ):
-        errors.append("symbols.json: invalid emoji_words")
-        return False
+    # emoji_words (from CLDR) and symbol_words (hand-written, issue #59): word -> texts.
+    for key in ("emoji_words", "symbol_words"):
+        words = root.get(key, {})
+        if not isinstance(words, dict) or any(
+            not word
+            or not isinstance(texts, list)
+            or not texts
+            or any(not isinstance(text, str) or not text for text in texts)
+            for word, texts in words.items()
+        ):
+            errors.append(f"symbols.json: invalid {key}")
+            return False
     return True
+
+
+def check_scheme_packs(data_dir, errors):
+    """Each built-in shuangpin pack is there: JSON, kind shuangpin, its id the folder's name."""
+    for scheme_id in SHUANGPIN_SCHEME_IDS:
+        relative = f"schemes/shuangpin/{scheme_id}/scheme.json"
+        path = os.path.join(data_dir, "schemes", "shuangpin", scheme_id, "scheme.json")
+        if not os.path.isfile(path):
+            errors.append(f"{relative}: file not found")
+            continue
+        try:
+            with open(path, encoding="utf-8-sig") as source:
+                manifest = json.load(source)
+        except (OSError, ValueError) as error:
+            errors.append(f"{relative}: {error}")
+            continue
+        if (not isinstance(manifest, dict) or manifest.get("kind") != "shuangpin"
+                or manifest.get("id", scheme_id) != scheme_id or manifest.get("schema_version") != 1):
+            errors.append(f"{relative}: not the {scheme_id} shuangpin pack")
+
+
+def check_aux_code_packs(data_dir, errors):
+    """Each built-in aux-code pack is in auxcode/ (flat names, docs/aux-code.md): its scheme.json
+    (kind aux_code, its id, data chars.tsv), the chars.tsv whose SHA-256 the manifest pins (the
+    engine refuses a built-in pack whose hash differs) and its LICENSE.txt. One error a pack."""
+    for scheme_id in AUX_CODE_SCHEME_IDS:
+        base = os.path.join(data_dir, "auxcode", scheme_id)
+        manifest_name = f"auxcode/{scheme_id}.scheme.json"
+        try:
+            with open(base + ".scheme.json", encoding="utf-8-sig") as source:
+                manifest = json.load(source)
+        except (OSError, ValueError) as error:
+            errors.append(f"{manifest_name}: {error}")
+            continue
+        aux = manifest.get("aux_code") if isinstance(manifest, dict) else None
+        if (not isinstance(aux, dict) or manifest.get("kind") != "aux_code" or manifest.get("id") != scheme_id
+                or manifest.get("schema_version") != 1 or aux.get("data") != "chars.tsv"):
+            errors.append(f"{manifest_name}: not the {scheme_id} aux-code pack")
+            continue
+        try:
+            with open(base + ".chars.tsv", "rb") as source:
+                digest = hashlib.sha256(source.read()).hexdigest()
+        except OSError as error:
+            errors.append(f"auxcode/{scheme_id}.chars.tsv: {error}")
+            continue
+        if digest != str(aux.get("data_sha256", "")).lower():
+            errors.append(f"auxcode/{scheme_id}.chars.tsv: SHA-256 differs from its scheme.json")
+            continue
+        license_path = base + ".LICENSE.txt"
+        if not os.path.isfile(license_path) or os.path.getsize(license_path) == 0:
+            errors.append(f"auxcode/{scheme_id}.LICENSE.txt: file not found")
 
 
 def verify(data_dir):
@@ -609,6 +672,8 @@ def verify(data_dir):
         check_spellings_bin(data_dir, filename, errors)
     check_topn_bin(data_dir, errors)
     check_symbols_json(data_dir, errors)
+    check_scheme_packs(data_dir, errors)
+    check_aux_code_packs(data_dir, errors)
 
     return errors
 

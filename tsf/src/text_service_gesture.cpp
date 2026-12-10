@@ -8,6 +8,7 @@
 #include "text_service.h"
 
 #include <cxxime/key_event.h>
+#include <cxxime/model_provider.h>
 
 #include "config_coordinator.h"
 
@@ -196,6 +197,12 @@ void TextService::_handle_key_gestures(const std::vector<cxxime::Gesture>& gestu
 
 uint32_t TextService::_send_voice_key(uint32_t code) {
     if (!_ensure_ipc_session()) return cxxime::kVoiceIdle;
+    // A press that may start a voice plugin: the server decides by the box reported last, so report the
+    // one in focus now. Not while recording (the press stops it) or composing (the composition's first
+    // key reported this box, and the text before the caret would hold the composition).
+    if (code == cxxime::kVoiceKeyPress && !_voicePolling && !_composing && cxxime::voice_plugin_chosen(_config)) {
+        _report_box_for_voice();
+    }
     cxxime::IPCResponse response = {};
     if (!_client.process_key(_sessionId, code, _get_modifiers() & cxxime::kKeyModifierCapsLock,
                              response) ||

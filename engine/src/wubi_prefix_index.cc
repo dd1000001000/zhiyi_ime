@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <cxxime/logging.h>
+#include <cxxime/utf8_path.h>
 
 #include "wubi_prefix_index_format.h"
 
@@ -108,10 +109,10 @@ WubiPrefixIndex::~WubiPrefixIndex() { unload(); }
 bool WubiPrefixIndex::load(const std::string& path, uint32_t expected_dict_entry_count) {
     unload();
 
-    HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = static_cast<HANDLE>(cxxime::open_read_handle_utf8(path));  // UTF-8 path (#55)
     if (file == INVALID_HANDLE_VALUE) {
-        CXXIME_LOG(L"WubiPrefixIndex::load CreateFileA FAILED path=%S", path.c_str());
+        CXXIME_LOG(L"WubiPrefixIndex::load open FAILED path=%ls",
+                   cxxime::utf8_to_wide_path(path).c_str());
         return false;
     }
 
@@ -135,7 +136,8 @@ bool WubiPrefixIndex::load(const std::string& path, uint32_t expected_dict_entry
     CloseHandle(file);
     if (!read || bytes_read != data_size_ ||
         !validate_index(data_, data_size_, expected_dict_entry_count, &keys_, &postings_)) {
-        CXXIME_LOG(L"WubiPrefixIndex::load invalid index path=%S", path.c_str());
+        CXXIME_LOG(L"WubiPrefixIndex::load invalid index path=%ls",
+                   cxxime::utf8_to_wide_path(path).c_str());
         unload();
         return false;
     }

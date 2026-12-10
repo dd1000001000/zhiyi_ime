@@ -2,6 +2,7 @@
 
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/data_path.h>
+#include <cxxime/utf8_path.h>
 
 #include <bcrypt.h>
 #include <json.hpp>
@@ -57,13 +58,7 @@ std::string to_hex(const unsigned char* data, size_t size) {
 }
 
 bool read_file_size(const std::string& path, uint64_t& size) {
-    WIN32_FILE_ATTRIBUTE_DATA data = {};
-    if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &data))
-        return false;
-    if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
-        return false;
-    size = (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
-    return true;
+    return file_size_utf8(path, &size);  // UTF-8 path (#55)
 }
 
 void set_error(std::string* error, const std::string& message) {
@@ -178,8 +173,7 @@ bool compute_file_sha256(const std::string& path, std::string& out, std::string*
         return false;
     }
 
-    HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = static_cast<HANDLE>(open_read_handle_utf8(path));  // UTF-8 path (#55)
     if (file == INVALID_HANDLE_VALUE) {
         BCryptDestroyHash(hash);
         BCryptCloseAlgorithmProvider(alg, 0);
@@ -236,15 +230,15 @@ bool load_dictionary_manifest(const std::string& manifest_path,
                               DictionaryManifest& out,
                               std::string* error) {
     out = {};
-    std::ifstream file(manifest_path);
-    if (!file.is_open()) {
+    std::string text;
+    if (!read_text_file_utf8(manifest_path, &text)) {  // UTF-8 path (#55)
         set_error(error, "manifest not found: " + manifest_path);
         return false;
     }
 
     nlohmann::json json;
     try {
-        json = nlohmann::json::parse(file);
+        json = nlohmann::json::parse(text);
     } catch (const nlohmann::json::exception& e) {
         set_error(error, std::string("manifest parse failed: ") + e.what());
         return false;

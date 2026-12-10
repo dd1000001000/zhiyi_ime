@@ -1,0 +1,116 @@
+{
+  "comment": "Every file the installer build downloads, at a fixed URL and SHA-256 (scripts/fetch_deps.py). A release asset can be replaced, so the hashes decide: a mismatch is an error, there is no fallback source.",
+  "schema": 1,
+  "items": [
+    {
+      "name": "laya-model",
+      "group": "model",
+      "what": "zhen-feather-1206: word choice, composition and next words in one ONNX file (Apache-2.0)",
+      "url_base": "https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M/resolve/51b80681393e380d5c16ad0e6a8c2583bf5b5d38/onnx/",
+      "dest": "models/laya",
+      "files": [
+        {"name": "laya.feather.onnx", "sha256": "1e996265f215c0947d31615e36078d16a8761c09f2352b3f27a807c352e40ca0"},
+        {"name": "next_rows.json", "sha256": "40eba16abd5ac187db8b744ec8c35ef7ba64760c950444de49f5cfd18e95cfac"},
+        {"name": "tokenizer.json", "sha256": "c15b29233af2d53707b61d999037bef16433b48a652651521f038220eb4cf814"},
+        {"name": "unified_vocab.json", "sha256": "196812c096c7d2a54e5d1be020ca0850601ad21dca849f92dc53a766643cfb53"}
+      ]
+    },
+    {
+      "name": "ngram",
+      "group": "model",
+      "what": "ng1017 word n-gram (LGPL-2.1-or-later)",
+      "url": "https://github.com/dd1000001000/zhiyi_models/releases/download/ngram-zh-1017/zhiyi-ngram-zh-1017.zip",
+      "sha256": "addba56e17dc7c1786ab786c47c5039f1c67cd03c94f5510201c70b7b1bb32da",
+      "dest": "models/ngram",
+      "extract": [
+        {"member": "zh.ngram", "to": "zh.ngram", "sha256": "0a9e5c151d7dc90665358b3f6ab10436520457a26e9cfe1fa2054d6c046f72cd"}
+      ]
+    },
+    {
+      "name": "onnxruntime",
+      "group": "runtime",
+      "what": "ONNX Runtime 1.24.4, DirectML build (NuGet Microsoft.ML.OnnxRuntime.DirectML, MIT)",
+      "version": "1.24.4",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg",
+      "sha256": "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681",
+      "dest": "third_party/onnxruntime",
+      "extract": [
+        {"member": "build/native/include/", "to": "include/"},
+        {"member": "runtimes/win-x64/native/onnxruntime.dll", "to": "lib/onnxruntime.dll", "sha256": "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40"},
+        {"member": "runtimes/win-x64/native/onnxruntime.lib", "to": "lib/onnxruntime.lib", "sha256": "281d55c95107ad75ac060569c005031baf1bb7fe1011bdc07a6bef1dee8792b5"},
+        {"member": "runtimes/win-x64/native/onnxruntime_providers_shared.dll", "to": "lib/onnxruntime_providers_shared.dll", "sha256": "265c8daf29637cb259cac8be9f08f2cd45f3883f0f0e4949cbfddd5b4cbec3b6"},
+        {"member": "LICENSE", "to": "LICENSE", "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"},
+        {"member": "ThirdPartyNotices.txt", "to": "ThirdPartyNotices.txt", "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"}
+      ],
+      "marker": {"file": "VERSION_NUMBER", "text": "1.24.4"}
+    },
+    {
+      "name": "directml",
+      "group": "runtime",
+      "what": "DirectML.dll 1.15.4 (Microsoft DirectML license, redistributable), from the onnxruntime-directml 1.24.4 wheel on PyPI",
+      "url": "https://files.pythonhosted.org/packages/60/53/2bd2696fac19cf8ca55496a0bcfe431f3aff9579eabbb0e231dc238acf6f/onnxruntime_directml-1.24.4-cp313-cp313-win_amd64.whl",
+      "sha256": "2f1031cb2281e5b27cca9efe0b9399317c7286e4d226f7a79d4ab79bbd94d19e",
+      "dest": "third_party/onnxruntime",
+      "extract": [
+        {"member": "onnxruntime/capi/DirectML.dll", "to": "lib/DirectML.dll", "sha256": "9f7d19ab3bec5488bbcd572942c202c8ad2cd23d4f6ecf00000a2200e574b6c9"}
+      ]
+    },
+    {
+      "name": "silero-vad",
+      "group": "voice",
+      "what": "Silero VAD (MIT), beside zhiyi-server.exe for voice plugins",
+      "url": "https://github.com/dd1000001000/zhiyi_ime/releases/download/voice/silero_vad.onnx",
+      "sha256": "a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28",
+      "dest": "models/voice",
+      "file": "silero_vad.onnx"
+    },
+    {
+      "name": "glossary-zh-en",
+      "group": "glossary",
+      "what": "built-in learning-mode language pack zh-en (format v2)",
+      "url": "https://github.com/dd1000001000/zhiyi_ime/releases/download/glossary/zh-en.v2.gloss",
+      "sha256": "ddc5e1cc2fb0ec76c53d78885e2075e24b46623e0f25e2911354e1bc9a0acac4",
+      "dest": "models/glossary",
+      "file": "zh-en.gloss"
+    },
+    {
+      "name": "glossary-en-zh",
+      "group": "glossary",
+      "what": "built-in learning-mode language pack en-zh (format v2)",
+      "url": "https://github.com/dd1000001000/zhiyi_ime/releases/download/glossary/en-zh.v2.gloss",
+      "sha256": "50fa8d877c511a47a28b2e2b64f2554fbb34f5e01ca3894f9336d8bcda51b2d2",
+      "dest": "models/glossary",
+      "file": "en-zh.gloss"
+    },
+    {
+      "name": "webview2",
+      "group": "webview2",
+      "what": "Microsoft.Web.WebView2 1.0.4370.26 SDK (BSD-3-Clause), linked statically into zhiyi-settings.exe",
+      "url": "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.4370.26",
+      "sha256": "1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4",
+      "dest": "third_party/webview2",
+      "extract": [
+        {"member": "build/native/include/WebView2.h", "to": "include/WebView2.h", "sha256": "4e47763725f507235e8a12f35b9f41d7e348586153414c39fc1e9108875c181f"},
+        {"member": "build/native/include/WebView2EnvironmentOptions.h", "to": "include/WebView2EnvironmentOptions.h", "sha256": "f422e264f7c73e65f5ca5013e032e4d3f97cd588eb7c69e1b84a3dd6b07a442a"},
+        {"member": "build/native/x64/WebView2LoaderStatic.lib", "to": "x64/WebView2LoaderStatic.lib", "sha256": "4548e52f78e651651b96b42640b1c75c22e66568c7ac2966bddda2be9d23e45e"},
+        {"member": "LICENSE.txt", "to": "LICENSE.txt", "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55"},
+        {"member": "NOTICE.txt", "to": "NOTICE.txt", "sha256": "106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90"}
+      ]
+    },
+    {
+      "name": "nsis",
+      "group": "nsis",
+      "what": "NSIS 3.13 (zlib/libpng license), the installer compiler; the zip is the same build as the official NSIS 3.13 setup",
+      "version": "3.13",
+      "url": "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip",
+      "sha256": "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8",
+      "dest": "tools-cache/nsis-3.13",
+      "extract": [
+        {"member": "nsis-3.13/", "to": ""},
+        {"member": "nsis-3.13/makensis.exe", "to": "makensis.exe", "sha256": "4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0"},
+        {"member": "nsis-3.13/Bin/makensis.exe", "to": "Bin/makensis.exe", "sha256": "65343c225ec88393cc4453b0963caf63f763f42f48cb55736d51893ff2e29d4a"},
+        {"member": "nsis-3.13/Stubs/lzma-x86-unicode", "to": "Stubs/lzma-x86-unicode", "sha256": "7a37a19706b44313499402a80e1e973be5e64cdf1413b5ed81b3547956a983e0"}
+      ]
+    }
+  ]
+}

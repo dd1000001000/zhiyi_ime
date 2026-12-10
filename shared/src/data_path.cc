@@ -1,6 +1,7 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 
 #include <cxxime/data_path.h>
+#include <cxxime/utf8_path.h>
 #include <mutex>
 #include <windows.h>
 #include <shlobj.h>
@@ -78,28 +79,9 @@ namespace {
 constexpr wchar_t kRegistryValue[] = L"DataDirectory";
 const wchar_t* g_registry_key = L"Software\\ZhiyiIME";
 
-std::string to_utf8(const std::wstring& text) {
-    if (text.empty()) return {};
-    const int len = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                                        nullptr, 0, nullptr, nullptr);
-    std::string out(static_cast<size_t>(len > 0 ? len : 0), '\0');
-    if (len > 0) {
-        WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &out[0], len,
-                            nullptr, nullptr);
-    }
-    return out;
-}
+std::string to_utf8(const std::wstring& text) { return wide_to_utf8_path(text); }
 
-std::wstring to_wide(const std::string& text) {
-    if (text.empty()) return {};
-    const int len = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                                        nullptr, 0);
-    std::wstring out(static_cast<size_t>(len > 0 ? len : 0), L'\0');
-    if (len > 0) {
-        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), &out[0], len);
-    }
-    return out;
-}
+std::wstring to_wide(const std::string& text) { return utf8_to_wide_path(text); }
 
 std::wstring known_folder(int csidl, const wchar_t* tail) {
     wchar_t buf[MAX_PATH] = {};

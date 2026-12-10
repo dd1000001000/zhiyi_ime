@@ -253,17 +253,9 @@ public:
                          float scale) override {
         if (!look_ || !look_->background_image || !background_) return false;
         const SkinBackgroundImage& background = *look_->background_image;
-        const auto picture = composed(0, box.cx, box.cy, scale, [&]() -> SkinBitmap {
-            SkinBitmap image = skin::nine_slice(*background_, background.slice,
-                                                scale / background.image.scale, box.cx, box.cy);
-            if (!image.empty() && background.opacity < 1.0) {
-                // A faded picture lies on the box color.
-                SkinBitmap faded = make_skin_bitmap(box.cx, box.cy, background_color_);
-                composite_skin_bitmap(&faded, image, 0, 0, background.opacity);
-                image = std::move(faded);
-            }
-            skin::mask_rounded(&image, corner_radius);
-            return image;
+        const auto picture = composed(0, box.cx, box.cy, scale, [&] {
+            return skin::box_picture(background, *background_, background_color_, box.cx, box.cy,
+                                     corner_radius, scale);
         });
         return picture && draw(target, *picture, 0, 0);
     }

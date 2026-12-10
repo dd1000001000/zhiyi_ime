@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include <cxxime/data_path.h>
+#include <cxxime/utf8_path.h>
 
 namespace cxxime {
 namespace {
@@ -77,11 +78,9 @@ SharedTable& shared_table() {
 }  // namespace
 
 bool UModeTable::load(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return parse(buffer.str());
+    std::string text;
+    if (!read_text_file_utf8(path, &text)) return false;  // UTF-8 path (#55)
+    return parse(std::move(text));
 }
 
 bool UModeTable::parse(std::string text) {

@@ -23,7 +23,19 @@
 // and the end at every step; at step 0 the end is in the softmax but never picked) and en
 // ("en_start" rows first, then "en_cont" rows or the end); each row's text (text_zh / text_en, a
 // word = its rows' texts joined, English trimmed) and characters (chars_zh / chars_en: a word needs
-// kMinWordChars of them).
+// predict_block's min_chars of them, 2 by default).
+//
+// zhen-feather-1206 (Reranker::has_dec_word; reference dev/hf_feather1206/example.py next_words): the decoder has a
+// second start vector for Chinese word lists (dec_word, its "word mode", trained on the rows whose answer is a word of
+// 2+ characters and on completions). The Chinese lists of 2+-character words (predict, score, predict_mixed) use it,
+// and so do a completion and a Chinese mid-text completion (predict_block with word = true); English has none; a
+// list that may hold single characters, or the decoder as a language model, goes without (word = false). Without it the scores are a language model's (about 1 nat lower, longer
+// beams): the IME's cut-off by probability (predict_mixed's min_probability) is meant for the list it makes.
+//
+// Since 2026-12-08 the IME's Chinese list is ONE list in any mode (predict_mixed with min_chars 1, laya.next_min_chars):
+// single characters, words and longer pieces ranked together by the decoder's probability; max_chars
+// (laya.next_max_chars, 4) stops a hypothesis longer than that (any mode would otherwise fill the list with long
+// strings), and the cut-off is tuned for any-mode scores (dev/next_any_ime). min_chars 2+ keeps the word-mode list.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -51,23 +63,42 @@ class NextWords {
   bool has_language(const std::string& lang) const { return langs_.count(lang) != 0; }
 
   // The k most likely next words after `context` in `lang` (zh, en, hant, ja, ko, vi), best first:
-  // the decoder's beam search alone. Empty when the model fails. Thread-safe.
+  // the decoder's beam search alone. Empty when the model fails. Thread-safe. Chinese in word mode when the model
+  // has it (word_mode).
   std::vector<NextWord> predict(const std::string& context, const std::string& lang, size_t k, size_t beam) const;
+  // predict() after a block given as it is (a mid-text block with the mask token at the cursor, a completion's),
+  // word mode as asked (Chinese only, a model with dec_word), words of at least min_chars characters (a Lite
+  // model's rows' counts; others: Chinese characters, any word in a spaced language) and, in a CJK language, at
+  // most max_chars (0: no cap): a hypothesis whose text would be longer is not extended.
+  std::vector<NextWord> predict_block(const std::vector<int64_t>& block, const std::string& lang, size_t k, size_t beam,
+                                      bool word, int min_chars = 2, int max_chars = 0) const;
+  // The decoder's word mode for the lists of 2+-character words in `lang`: Chinese with a model that has it.
+  bool word_mode(const std::string& lang) const;
 
   // ln P(word, then the end | context) of each word under the decoder, teacher forced, every step
   // within the language's rows; NaN for a word it cannot write (a token outside its rows, too
-  // long). Thread-safe.
+  // long). Thread-safe. In the mode predict() uses (word_mode), so the two are comparable.
   std::vector<double> score(const std::string& context, const std::string& lang,
                             const std::vector<std::string>& words) const;
+  // The same in the mode given (word: Chinese word mode, a model with dec_word; false: any mode).
+  std::vector<double> score(const std::string& context, const std::string& lang, const std::vector<std::string>& words,
+                            bool word) const;
 
   // predict() with the n-gram's next words mixed in (when `ngram` is open and weight > 0; only
   // for the n-gram's language, Simplified Chinese): the decoder's `pool` words (beam `beam`) and
   // the n-gram's `ngram_pool` words, each word's score ln P_decoder + weight * ln P_ngram (a word
   // missing on one side: that side's lowest less 1), the k best. Words whose decoder probability
-  // is below min_probability are left out (also below k then), but not the n-gram's own words.
+  // is below the cut-off are left out (also below k then, not filled from further down), but not the n-gram's own
+  // words. The cut-off is min(min_probability, relative_probability x the best decoder probability of the list)
+  // (user 2026-12-08, laya.next_relative_probability: a flat list keeps a full page; 0: min_probability alone);
+  // the best is over the decoder's words and the n-gram's words it scored. A CJK list holds
+  // min_chars..max_chars characters (max 0: no cap), the n-gram's words too; Chinese with min_chars 1 is in any mode
+  // (single characters and words in one list, the n-gram's words scored in it), with 2+ in word mode (dec_word);
+  // English as before (no cut by length). The cut-off is for the scores of the mode used.
   std::vector<NextWord> predict_mixed(const std::string& context, const std::string& lang, size_t k, size_t beam,
                                       const Ngram* ngram, double weight, size_t pool, size_t ngram_pool,
-                                      double min_probability) const;
+                                      double min_probability, int min_chars = 2, int max_chars = 0,
+                                      double relative_probability = 0.0) const;
 
   // The block the decoder reads (exposed for tests).
   std::vector<int64_t> block(const std::string& context, const std::string& lang) const;

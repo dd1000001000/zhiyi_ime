@@ -23,8 +23,11 @@ enum class TextBeforeCaret {
 bool context_is_imm_document(ITfContext* context);
 
 // A synchronous read-only edit session; call it while handling a key. check_private_imm: also
-// ask an IMM document whether it is private (its text is never read).
+// ask an IMM document whether it is private (its text is never read). asked (optional): true when
+// the box was asked (the read session ran), so a kUnavailable with asked true is a box known not to
+// be private (an IMM box, or max_chars 0) and with asked false one that could not be asked at all.
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text, bool check_private_imm = false);
+                                       std::wstring* text, bool check_private_imm = false,
+                                       bool* asked = nullptr);
 
 #endif  // ZHIYI_TSF_TEXT_BEFORE_CARET_H_

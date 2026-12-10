@@ -4,7 +4,9 @@
 #define CXXIME_TSF_CONFIG_COORDINATOR_H_
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 
 #include <windows.h>
 
@@ -29,6 +31,9 @@ constexpr UINT WM_CXXIME_ALT_KEY = WM_APP + 0x319;
 // _resume_composition_after_focus_gap). The candidates are shown again outside the focus
 // notification, where the document may be locked.
 constexpr UINT WM_CXXIME_RESUME_COMPOSITION = WM_APP + 0x31A;
+// Issue #56: the taskbar theme may have changed (TaskbarThemeWatcher, on a pool thread); wParam
+// the subscription. The thread reads the theme again and redraws the taskbar icon if it changed.
+constexpr UINT WM_CXXIME_THEME_CHANGED = WM_APP + 0x31B;
 constexpr UINT_PTR TIMER_CXXIME_INPUT_INDICATOR_REFRESH = 0xC317;
 // A conversion mode change from outside is judged a moment later (TextService::
 // _settle_conversion_change): restored by a focus change, or set by a program.
@@ -38,6 +43,11 @@ constexpr UINT_PTR TIMER_CXXIME_VOICE_POLL = 0xC319;
 // A shortcut is held: long presses begin, missing key-ups are found
 // (TextService::_tick_key_gestures).
 constexpr UINT_PTR TIMER_CXXIME_KEY_GESTURE = 0xC31A;
+// Issue #56: the taskbar theme is read again a moment after WM_CXXIME_THEME_CHANGED
+// (TextService::_on_theme_recheck_timer).
+constexpr UINT_PTR TIMER_CXXIME_THEME_RECHECK = 0xC31B;
+
+class ThemeChangeSource;
 
 struct ConfigSnapshot {
     cxxime::ConfigGeneration generation;
@@ -49,6 +59,14 @@ ConfigSnapshot subscribe_config_updates(HWND window, std::uint32_t subscription_
 void unsubscribe_config_updates(HWND window, std::uint32_t subscription_id);
 void shutdown_tsf_log_writer_if_no_config_subscribers();
 ConfigSnapshot current_config_snapshot();
+
+// Tests only: a control pipe other than the real one, and a theme change source other than the
+// registry. Takes effect when the next first subscriber creates the coordinator; {} restores.
+struct ConfigCoordinatorTestHooks {
+    std::wstring control_pipe_name;
+    std::function<std::unique_ptr<ThemeChangeSource>()> theme_change_source;
+};
+void set_config_coordinator_test_hooks(ConfigCoordinatorTestHooks hooks);
 
 } // namespace cxxime_tsf
 

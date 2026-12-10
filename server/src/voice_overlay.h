@@ -20,38 +20,29 @@
 
 #include <cxxime/config.h>
 
-class VoiceOverlay {
-public:
-    enum class Message {
-        kNoSpeech,        // nothing was said
-        kNoText,          // speech, but no text came out
-        kNoMicrophone,
-        kMicrophoneDenied,
-        kMicrophoneFailed,
-        kNoModel,         // the model is not downloaded
-        kDisabled,        // voice input is off in Settings
-        kRestartProgram,  // the program still has the text service from before voice input
-        kFailed,          // the model failed
-    };
+#include "voice_ui.h"
 
+class VoiceOverlay : public VoiceUi {
+public:
     VoiceOverlay();
-    ~VoiceOverlay();
+    ~VoiceOverlay() override;
     VoiceOverlay(const VoiceOverlay&) = delete;
     VoiceOverlay& operator=(const VoiceOverlay&) = delete;
 
-    // `stop_clicked` is called (on the window's thread) when the stop button is clicked.
-    bool start(std::function<void()> stop_clicked);
-    void stop();
-    void update_config(const std::shared_ptr<const cxxime::Config>& config);
+    bool start(std::function<void()> stop_clicked) override;
+    void stop() override;
+    void update_config(const std::shared_ptr<const cxxime::Config>& config) override;
 
-    void show_listening();
-    // The level of the last 32 ms (0..1) and whether someone is speaking.
-    void add_level(float level, bool speaking);
-    // The text recognized so far while recording ("" none); cleared by show_listening().
-    void show_partial(const std::wstring& text);
-    void show_recognizing();
-    void show_message(Message message);
-    void hide();
+    // With a plugin its name follows the waveform (F3 8.1: the recording goes to it).
+    void show_listening(const std::wstring& plugin = {}) override;
+    void add_level(float level, bool speaking) override;
+    void show_partial(const std::wstring& text) override;
+    // With a plugin: its name and the seconds waited, and that Esc cancels.
+    void show_recognizing(const std::wstring& plugin = {}, int seconds = -1) override;
+    // F3 "stream": recognizing, the plugin's last text while speaking still shown (greyed).
+    void show_recognizing_keeping_text(const std::wstring& plugin, int seconds) override;
+    void show_message(Message message) override;
+    void hide() override;
 
 private:
     struct Impl;

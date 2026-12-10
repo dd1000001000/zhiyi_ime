@@ -286,6 +286,8 @@ void AsciiComposer::toggle_mode(uint32_t key_code, Context& ctx) {
         return;
 
     case AsciiModeSwitchStyle::SET_ASCII_MODE:
+        // F1: the aux code turns into text with the composition; never without room (eaten then).
+        if (composing && !ctx.aux_fits_as_text()) return;
         if (composing && ctx.composition_scheme() != CompositionScheme::kInlineAscii) {
             ctx.enter_inline_ascii(false);
             ctx.clear_translation();
@@ -300,6 +302,7 @@ void AsciiComposer::toggle_mode(uint32_t key_code, Context& ctx) {
 
     case AsciiModeSwitchStyle::INLINE_ASCII:
         if (composing) {
+            if (!ctx.aux_fits_as_text()) return;  // F1, as above
             if (ctx.composition_scheme() != CompositionScheme::kInlineAscii) {
                 ctx.enter_inline_ascii(true);
                 ctx.clear_translation();

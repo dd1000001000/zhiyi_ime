@@ -62,8 +62,8 @@
     },
     "shortcuts": {
         "activate_ime": "disabled",
-        "page_up": "",
-        "page_down": "",
+        "page_up": "-",
+        "page_down": "=",
         "hold_ms": 400
     },
     "privacy": {
@@ -94,9 +94,19 @@
         "key_mode": "tap",
         "auto_stop_ms": 2000
     },
+    "advanced": {
+        "aux_code": false,
+        "aux_code_scheme": "components",
+        "aux_code_key": "`",
+        "aux_code_match": "last",
+        "aux_code_show": false,
+        "later_page_segments": true
+    },
     "theme": "moon_light",
+    "theme_follow_system": false,
     "ui": {
-        "language": "auto"
+        "language": "auto",
+        "settings_theme": ""
     },
     "diagnostics": {
         "trace_mode": "off",

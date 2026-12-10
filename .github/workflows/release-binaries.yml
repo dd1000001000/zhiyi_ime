@@ -18,7 +18,7 @@ concurrency:
 
 # Builds the binaries a release ships, as the installer packages them: the 64-bit program and the
 # 32-bit input method modules (production build). These are the files that would go to code
-# signing; the installer itself is assembled elsewhere.
+# signing; the installer itself is built by release-installer.yml.
 jobs:
   build:
     name: Build x64 + Win32
@@ -29,16 +29,17 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
 
-      - name: Fetch ONNX Runtime
+      # ONNX Runtime + DirectML and the WebView2 SDK (zhiyi-settings), at scripts/deps.lock.json's hashes.
+      - name: Fetch ONNX Runtime and the WebView2 SDK
         shell: pwsh
-        run: python scripts/fetch_onnxruntime.py
+        run: python scripts/fetch_deps.py --group runtime --group webview2
 
       - name: Build x64
         shell: pwsh
@@ -70,7 +71,7 @@ jobs:
           }
 
       - name: Upload binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zhiyi-binaries-${{ github.sha }}
           path: binaries/

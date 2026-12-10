@@ -34,8 +34,9 @@ public:
     CandidatePage translate_page(const std::string& code, int page_index, int page_size,
                                  int candidate_offset = -1,
                                  const std::vector<SymbolCategory>& extra = {}) const;
-    // The emoji of a Chinese word (symbols.json "emoji_words", from the CLDR zh annotations),
-    // best first; nullptr when it has none.
+    // What follows a Chinese word on the candidate list, best first: its plain symbols
+    // (symbols.json "symbol_words", hand-written, issue #59), then its emoji ("emoji_words", from
+    // the CLDR zh annotations), each text once; nullptr when it has none.
     const std::vector<std::string>* emoji_for(const std::string& word) const;
 
 private:

@@ -15,7 +15,10 @@ param(
     [switch]$IncludeUserDict,
     [switch]$IncludeCandidatePreferences,
     [switch]$IncludeDisabledSystemLexicon,
-    [switch]$NoZip
+    [switch]$NoZip,
+    # Where the data folder chosen in Settings > General is kept (value DataDirectory); tests
+    # point it at a key of their own.
+    [string]$DataFolderRegistryKey = "HKCU:\Software\ZhiyiIME"
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,6 +54,74 @@ function Get-ZhiyiImeInstallDir {
     }
 
     return ""
+}
+
+# The user data folder the IME uses, as shared/src/data_path.cc chosen_data_root does: when the
+# DataDirectory value names an existing folder, <that folder>\zhiyi (the IME makes the zhiyi
+# folder there when it starts, so it may not exist yet: the report then says exists = false, and
+# there is no fallback); otherwise %USERPROFILE%\zhiyi. The value is read as RegGetValueW with
+# RRF_RT_REG_SZ reads it: REG_SZ, or REG_EXPAND_SZ with the variables expanded; any other type
+# (DWORD, MULTI_SZ, ...) counts as no value. Trailing separators are dropped, not from "D:\".
+function Get-ZhiyiChosenFolder {
+    param([string]$RegistryKey)
+
+    if (-not $RegistryKey) {
+        return ""
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $RegistryKey)) {
+            return ""
+        }
+        $key = Get-Item -LiteralPath $RegistryKey -ErrorAction Stop
+        if ($key.GetValueNames() -notcontains "DataDirectory") {
+            return ""
+        }
+        $kind = $key.GetValueKind("DataDirectory")
+        if ($kind -ne [Microsoft.Win32.RegistryValueKind]::String -and
+            $kind -ne [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+            return ""
+        }
+        $folder = [string]$key.GetValue("DataDirectory")  # REG_EXPAND_SZ comes expanded
+    } catch {
+        return ""
+    }
+    # data_path.cc reads into MAX_PATH * 2 characters: a longer value is no value there.
+    if ($folder.Length -ge 519) {
+        return ""
+    }
+    while ($folder.Length -gt 3 -and ($folder.EndsWith("\") -or $folder.EndsWith("/"))) {
+        $folder = $folder.Substring(0, $folder.Length - 1)
+    }
+    return $folder
+}
+
+function Get-ZhiyiUserDir {
+    param([string]$RegistryKey)
+
+    $chosen = Get-ZhiyiChosenFolder -RegistryKey $RegistryKey
+    if ($chosen -and (Test-Path -LiteralPath $chosen -PathType Container)) {
+        return (Join-Path $chosen "zhiyi")
+    }
+    return (Join-Path $env:USERPROFILE "zhiyi")
+}
+
+# Packaged (MSIX) programs that load the text service write its logs to their own LocalState
+# (shared/src/diagnostic_log_path.cc): %LOCALAPPDATA%\Packages\<family>\LocalState\zhiyi\logs.
+function Get-PackagedLogDirs {
+    $packages = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Packages" } else { "" }
+    if (-not $packages -or -not (Test-Path -LiteralPath $packages -PathType Container)) {
+        return @()
+    }
+    return @(Get-ChildItem -LiteralPath $packages -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $logs = Join-Path $_.FullName "LocalState\zhiyi\logs"
+            if (Test-Path -LiteralPath $logs -PathType Container) {
+                [ordered]@{
+                    family = $_.Name
+                    path = $logs
+                }
+            }
+        })
 }
 
 function New-DiagnosticRoot {
@@ -245,9 +316,10 @@ function Get-OsInfoSafe {
 }
 
 $installDir = Get-ZhiyiImeInstallDir -ExplicitInstallDir $InstallDir
-$userDir = Join-Path $env:USERPROFILE "zhiyi"
+$userDir = Get-ZhiyiUserDir -RegistryKey $DataFolderRegistryKey
 $dataDir = if ($installDir) { Join-Path $installDir "data" } else { "" }
 $logsDir = Join-Path $userDir "logs"
+$packagedLogDirs = @(Get-PackagedLogDirs)
 $root = New-DiagnosticRoot -ExplicitOutputDir $OutputDir
 $cxxImeClsid = "{4EAC2DF0-F298-453E-BD4A-B4B3D3579718}"
 $systemImeX64 = Join-Path $env:WINDIR "System32\zhiyi.ime"
@@ -285,6 +357,13 @@ $report = [ordered]@{
         resources = if ($installDir) { Join-Path $installDir "zhiyi-resources.dll" } else { "" }
     }
     log_inventory = Get-LogInventory $logsDir
+    packaged_log_inventory = @($packagedLogDirs | ForEach-Object {
+        [ordered]@{
+            family = $_.family
+            path = $_.path
+            files = Get-LogInventory $_.path
+        }
+    })
 }
 
 $programFiles = @(
@@ -450,6 +529,16 @@ if ($IncludeLogs -and (Test-Path -LiteralPath $logsDir -PathType Container)) {
     Get-ChildItem -LiteralPath $logsDir -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like "*.jsonl*" -or $_.Name -like "*.log*" } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $dst -Force }
+}
+
+if ($IncludeLogs) {
+    foreach ($packaged in $packagedLogDirs) {
+        $dst = Join-Path (Join-Path $root "logs\packages") $packaged.family
+        New-Item -ItemType Directory -Force -Path $dst | Out-Null
+        Get-ChildItem -LiteralPath $packaged.path -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like "*.jsonl*" -or $_.Name -like "*.log*" } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $dst -Force }
+    }
 }
 
 if ($IncludeUserConfig) {

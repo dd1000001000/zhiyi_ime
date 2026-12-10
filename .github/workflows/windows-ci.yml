@@ -28,16 +28,17 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
 
-      - name: Fetch ONNX Runtime
+      # ONNX Runtime + DirectML and the WebView2 SDK (zhiyi-settings), at scripts/deps.lock.json's hashes.
+      - name: Fetch ONNX Runtime and the WebView2 SDK
         shell: pwsh
-        run: python scripts/fetch_onnxruntime.py
+        run: python scripts/fetch_deps.py --group runtime --group webview2
 
       - name: Build
         shell: cmd
@@ -50,4 +51,5 @@ jobs:
             --data-dir data `
             --output-dir data `
             --workers 2 `
-            --topn-builder build/tools/topn_index/Release/topn_builder.exe
+            --topn-builder build/tools/topn_index/Release/topn_builder.exe `
+            --scheme-tool build/tools/zhiyi_scheme/Release/zhiyi-scheme.exe

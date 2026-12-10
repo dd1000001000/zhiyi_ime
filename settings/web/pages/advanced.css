@@ -1,0 +1,35 @@
+/* The advanced page: the aux-code note, the punctuation state and the punctuation table drawer. */
+.adv-aux-hint { margin-top: 6px; }
+.adv-punct-state.changed { color: var(--accent); }
+
+.pt-wrap { border: 1px solid var(--divider); border-radius: var(--radius-ctl); max-height: calc(100vh - 250px); overflow: auto; scroll-padding-top: 36px; }
+.pt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pt thead th {
+  position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600; font-size: 12px; color: var(--text-2);
+  padding: 9px 10px 7px; background: #f8fafd; border-bottom: 1px solid var(--divider);
+}
+html.dark .pt thead th { background: #222530; }
+.pt td { padding: 2px 4px; border-bottom: 1px solid var(--divider); }
+.pt tr:last-child td { border-bottom: 0; }
+.pt th:first-child, .pt td:first-child { width: 64px; }
+.pt th:last-child, .pt td:last-child { width: 132px; }
+.pt-cell {
+  display: block; width: 100%; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pt-cell:hover { background: var(--nav-hover); }
+.pt-key { font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-weight: 600; text-align: center; }
+.pt-cell.changed { color: var(--accent); font-weight: 600; }
+.pt-cell.page-key { color: var(--text-3); cursor: default; }
+.pt-cell.page-key:hover { background: transparent; }
+.pt-input {
+  width: 100%; height: 30px; padding: 0 8px; font: inherit; color: var(--text);
+  border-radius: 6px; border: 1px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--control-bg); outline: none;
+}
+.pt-hint { margin: 12px 2px 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+@media (forced-colors: active) {
+  .pt-cell.changed { color: Highlight; }
+  .pt-input { border: 1px solid Highlight; }
+}

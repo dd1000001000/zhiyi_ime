@@ -5,22 +5,23 @@
 ## 环境要求
 
 - Windows 10/11 x64（只支持 64 位）
-- Visual Studio 2022 或更新版本（C++ 桌面开发工作负载；默认路径见 `build_laya.bat`，可用环境变量
-  `VS_PATH` 覆盖）
-- CMake 3.15+、Python 3.10+
+- Visual Studio 2022 或更新版本（C++ 桌面开发工作负载；`build_laya.bat` 和 `package_laya.bat` 用 vswhere
+  找最新的一个，可用环境变量 `VS_PATH` 覆盖）
+- CMake 3.15+、Python 3.10+（打包用 3.13）
 
 ## 公开范围
 
 公开仓库包含输入法本身的全部源码（引擎、TSF 模块、后台服务、候选窗口、设置程序、更新、安装辅助程序、
-IMM 兼容模块）、构建脚本，以及生成运行时词典的工具（`data/tools/`、`scripts/` 中的词典脚本、`tools/topn_index`）。
-**打包与发布工具、测试、调试与基准工具不公开**；技术文档里提到的测试文件、工具名称和命令指向这些
-不公开的部分，仅供参考。CMake 只在这些目录存在时才构建它们。
+IMM 兼容模块）、构建脚本、生成运行时词典的工具（`data/tools/`、`scripts/` 中的词典脚本、`tools/topn_index`），
+以及 1.8.0 起的打包与发版脚本（`package_laya.bat`、`scripts/package.py`、NSIS 脚本、`scripts/fetch_deps.py`、
+`scripts/finish_release.py`，见[自己构建安装包](build-installer.md)）。**测试、调试与基准工具不公开**；
+技术文档里提到的测试文件、工具名称和命令指向这些不公开的部分，仅供参考。CMake 只在这些目录存在时才构建它们。
 
 ## 构建与测试
 
 ```cmd
-python scripts\fetch_onnxruntime.py   :: ONNX Runtime 1.24.4（DirectML 版）+ DirectML.dll -> third_party\onnxruntime\
-python scripts\fetch_model.py         :: Laya 模型（zhiyi_models 的 Release model-ml-flash-1103）-> models\laya\
+python scripts\fetch_deps.py          :: 按 scripts\deps.lock.json 下载并核对 SHA-256：ONNX Runtime 1.24.4（DirectML 版）+ DirectML.dll、
+                                      :: WebView2 SDK、推荐模型 zhen-feather-1206 -> models\laya\、词语 n-gram -> models\ngram\ 等
 build_laya.bat                        :: Ninja Release 构建，产物在 build\
 ```
 
@@ -36,7 +37,10 @@ build_laya.bat                        :: Ninja Release 构建，产物在 build\
 
 ## 发布
 
-安装包和 GitHub Release（含签名的更新清单 `latest.json`）由维护者用不公开的打包工具生成，安装程序做了什么见
+1.8.0 起安装包只由 GitHub Actions 从推送的标签构建（`.github/workflows/release-installer.yml`，带构建来源证明），
+并由它建一个 draft release；维护者在本机核对、装上这份安装包跑 e2e 测试后签名更新清单 `latest.json`，传到 draft，
+再手动发布；流程和验证方法见 [RELEASING.md](../RELEASING.md)，
+自己构建安装包见[自己构建安装包](build-installer.md)（[English](build-installer.en.md)）。安装程序做了什么见
 [安装、更新与卸载](installation.md)。版本号在仓库根目录的 `VERSION`，每个版本的更新说明放在
 `docs/release-notes/<版本>.zh-CN.md` 与 `<版本>.en-US.md`。
 
@@ -116,6 +120,7 @@ build_laya.bat                        :: Ninja Release 构建，产物在 build\
 |------|------|
 | [架构总览](architecture.md) | 模块划分、技术选型、目录结构 |
 | [安装、更新与卸载](installation.md) | 打包、安装程序、多版本安装、卸载、诊断包 |
+| [自己构建安装包](build-installer.md)（[English](build-installer.en.md)） | 打包脚本、固定的依赖、和正式版对照、验证正式版 |
 | [路径解析](path-resolution.md) | 程序目录与用户目录的结构、路径函数 |
 | [设置指南](settings-guide.md) | 设置程序、任务栏菜单、配置文件 |
 | [隐私说明](privacy.md)（[English](privacy.en.md)） | 用户体验改进计划记录的内容 |

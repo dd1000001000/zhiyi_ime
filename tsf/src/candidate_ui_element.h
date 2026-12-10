@@ -59,8 +59,14 @@ public:
     void set_page(const cxxime::CandidatePresentationPage& page,
                   std::uint64_t candidate_revision,
                   int page_current,
-                  int page_total);
+                  int page_total,
+                  bool aux_error = false);
     void clear_page();
+    // F1 aux codes: the program chose a candidate with SetSelection since the last page.
+    bool selection_explicit() const { return _selection_explicit; }
+    // The aux codes match nothing (the list is greyed, nothing highlighted) and the program chose
+    // none: Finalize commits the typed text, as Enter does, not the first candidate.
+    bool finalize_commits_typed_text() const { return _aux_error && !_selection_explicit; }
     bool begin(ITfThreadMgr* thread_mgr, ITfDocumentMgr* document_mgr = nullptr);
     void notify_update(ITfThreadMgr* thread_mgr);
     void end(ITfThreadMgr* thread_mgr);
@@ -85,6 +91,8 @@ private:
     std::vector<std::wstring> _candidates;
     std::uint64_t _candidateRevision = 0;
     UINT _selection = 0;
+    bool _selection_explicit = false;
+    bool _aux_error = false;
 };
 
 #endif // CXXIME_TSF_CANDIDATE_UI_ELEMENT_H_

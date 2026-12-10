@@ -352,6 +352,122 @@ bool foreground_caret_rect(HWND foreground, RECT* out, HWND* focus, TextExtRectT
     return true;
 }
 
+bool trusted_context_caret_window(HWND context_window, HWND caret_window) {
+    if (!context_window || !caret_window || GetAncestor(context_window, GA_ROOT) == context_window ||
+        GetAncestor(caret_window, GA_ROOT) == caret_window) {
+        return false;
+    }
+    return caret_window == context_window || IsChild(context_window, caret_window) != FALSE;
+}
+
+bool context_foreground_caret_rect(HWND foreground, HWND context_window, RECT* out,
+                                   HWND* focus) {
+    if (!out) {
+        return false;
+    }
+    TextExtRectTrace trace;
+    RECT rect = {};
+    if (!foreground_caret_rect(foreground, &rect, focus, &trace) ||
+        !trusted_context_caret_window(context_window, trace.foreground_caret_hwnd)) {
+        return false;
+    }
+    *out = rect;
+    return true;
+}
+
+bool caret_source_is_guess(CaretSource source) {
+    switch (source) {
+    case CaretSource::kImmCandidateForm:
+    case CaretSource::kRememberedGuess:
+    case CaretSource::kViewport:
+    case CaretSource::kViewOrigin:
+    case CaretSource::kWindowOrigin:
+        return true;
+    default:
+        return false;
+    }
+}
+
+const char* caret_source_name(CaretSource source) {
+    switch (source) {
+    case CaretSource::kTextExt:
+        return "text_ext";
+    case CaretSource::kCompositionText:
+        return "composition_text";
+    case CaretSource::kNativeCaret:
+        return "native_caret";
+    case CaretSource::kRemembered:
+        return "remembered";
+    case CaretSource::kForegroundCaret:
+        return "foreground_caret";
+    case CaretSource::kImmCandidateForm:
+        return "imm_candidate_form";
+    case CaretSource::kTextExtNoHeight:
+        return "text_ext_no_height";
+    case CaretSource::kRememberedGuess:
+        return "remembered_guess";
+    case CaretSource::kViewport:
+        return "viewport";
+    case CaretSource::kViewOrigin:
+        return "view_origin";
+    case CaretSource::kWindowOrigin:
+        return "window_origin";
+    default:
+        return "none";
+    }
+}
+
+void CaretSourceResults::set(CaretSource source, const RECT& value) {
+    const auto index = static_cast<std::size_t>(source);
+    if (index < kCaretSourceCount) {
+        found[index] = true;
+        rect[index] = value;
+    }
+}
+
+bool CaretSourceResults::has(CaretSource source) const {
+    const auto index = static_cast<std::size_t>(source);
+    return index < kCaretSourceCount && found[index];
+}
+
+CaretChoice choose_caret_source(const CaretSourceResults& results) {
+    CaretChoice choice;
+    for (std::size_t index = 0; index < kCaretSourceCount; ++index) {
+        if (!results.found[index] || !is_valid_rect(results.rect[index])) {
+            continue;
+        }
+        choice.found = true;
+        choice.source = static_cast<CaretSource>(index);
+        choice.rect = results.rect[index];
+        choice.guessed = caret_source_is_guess(choice.source);
+        return choice;
+    }
+    return choice;
+}
+
+CaretChoice choose_first_real_caret(const CaretChoice* choices, std::size_t count,
+                                    std::size_t* index) {
+    std::size_t first_guess = count;
+    for (std::size_t i = 0; choices && i < count; ++i) {
+        if (!choices[i].found) {
+            continue;
+        }
+        if (!choices[i].guessed) {
+            if (index) {
+                *index = i;
+            }
+            return choices[i];
+        }
+        if (first_guess == count) {
+            first_guess = i;
+        }
+    }
+    if (index) {
+        *index = first_guess;
+    }
+    return choices && first_guess < count ? choices[first_guess] : CaretChoice{};
+}
+
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped) {
     const bool screen_rect_valid = SUCCEEDED(screen_rect_hr) &&

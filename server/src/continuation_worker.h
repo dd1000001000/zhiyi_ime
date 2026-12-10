@@ -25,22 +25,26 @@ class EngineRuntimeState;
 
 class ContinuationWorker {
 public:
-    // Computes `work` (the model calls); false when it could not (no model yet).
+    // True once the work being computed is stale: newer work was submitted for its session, or the worker
+    // stops. Thread-safe; cheap enough to ask between the model calls.
+    using Stale = std::function<bool()>;
+    // Computes `work` (the model calls); false when it could not (no model yet) or stopped because `stale` said
+    // so (its partial results are its own business: nothing is reported).
     using Compute = std::function<bool(const cxxime::ContinuationWork& work,
-                                       const cxxime::EngineRuntimeState& runtime)>;
+                                       const cxxime::EngineRuntimeState& runtime, const Stale& stale)>;
     // The work for `key` of session `session_id` is done.
     using Done = std::function<void(std::uint32_t session_id, const std::string& key)>;
 
     ContinuationWorker(Compute compute, Done done);
     ~ContinuationWorker();
 
-    // Replaces what is waiting for the session (an earlier composition is not computed); it
-    // starts `delay` after this call, unless replaced in the meantime.
+    // Replaces what is waiting for the session (an earlier composition is not computed, and one
+    // being computed becomes stale); it starts `delay` after this call, unless replaced in the meantime.
     void submit(std::uint32_t session_id, std::string key,
                 std::shared_ptr<const cxxime::ContinuationWork> work,
                 std::shared_ptr<const cxxime::EngineRuntimeState> runtime,
                 std::chrono::milliseconds delay = std::chrono::milliseconds(0));
-    // Waits for the computation running, if any; nothing else is computed or reported.
+    // Waits for the computation running, if any (it is stale from now on); nothing else is computed or reported.
     void stop();
 
 private:

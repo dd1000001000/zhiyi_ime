@@ -159,22 +159,33 @@ TranslationResult WubiTranslator::translate(const TranslationRequest& request) {
         result.status = TranslationStatus::kFailed;
         return result;
     }
+    // A trace of its own when the caller gives none: without one a scan the deadline cut looks complete
+    // (and the snapshot would say the code is exhausted).
     QueryTrace local_trace;
-    QueryTrace* trace = request.trace;
-    if (!trace && request.policy.allow_partial_selection) {
-        trace = &local_trace;
+    QueryTrace* trace = request.trace ? request.trace : &local_trace;
+    trace->deadline_exceeded = false;
+    trace->scan_budget_truncated = false;
+    trace->topk_truncated = false;
+    // Issue #57 §3.2b: the paging pool is the snapshot's first request.paging candidates (the snapshot
+    // only grows, so a larger pool starts with a smaller one); no collector cap, the scans by effort.
+    const QueryBudget* budget = request.budget;
+    QueryBudget paging_budget;
+    if (request.paging > 0) {
+        paging_budget = scale_query_budget(make_budget(static_cast<int>(request.input.size()), request.paging),
+                                           request.paging_effort);
+        paging_budget.max_exact_scan = (std::numeric_limits<uint32_t>::max)();
+        paging_budget.max_results_before_merge = 0;
+        paging_budget.topk = 0;
+        paging_budget.deadline = request.budget ? request.budget->deadline : QueryDeadline{};
+        budget = &paging_budget;
     }
-    if (trace) {
-        trace->deadline_exceeded = false;
-        trace->scan_budget_truncated = false;
-        trace->topk_truncated = false;
-    }
-    CandidatePage page = translate_page(request.input, request.page_index, request.page_size,
-                                        trace, request.budget, request.scratch,
-                                        request.page_offset);
+    CandidatePage page = request.paging > 0
+                             ? translate_page(request.input, 0, request.paging, trace, budget, request.scratch, 0)
+                             : translate_page(request.input, request.page_index, request.page_size, trace,
+                                              request.budget, request.scratch, request.page_offset);
     result = make_translation_result(std::move(page), request.input.size());
-    const bool query_incomplete = !result.extent.complete ||
-        (trace && (trace->deadline_exceeded || trace->scan_budget_truncated));
+    const bool query_incomplete =
+        !result.extent.complete || trace->deadline_exceeded || trace->scan_budget_truncated;
     if (query_incomplete) {
         result.status = result.entries.empty() ? TranslationStatus::kFailed
                                                : TranslationStatus::kStableDegraded;

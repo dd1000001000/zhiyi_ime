@@ -3,6 +3,13 @@
 #ifndef CXXIME_PROCESSOR_H_
 #define CXXIME_PROCESSOR_H_
 
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <cxxime/aux_code.h>
 #include <cxxime/context.h>
 #include <cxxime/key_event.h>
 
@@ -43,6 +50,11 @@ PageKey page_key(const KeyEvent& event, const Context& context);
 // (Context::cycle_highlight).
 bool is_cycle_key(const KeyEvent& event);
 
+// F1 aux codes: the lead key of advanced.aux_code_key ("`" or "/"): its virtual key (VK_OEM_3 or
+// VK_OEM_2, the physical key on any layout) and the character it puts into the text.
+uint32_t aux_lead_vk(const std::string& aux_code_key);
+char aux_lead_char(uint32_t lead_vk);
+
 // Abstract processor interface
 class IProcessor {
 public:
@@ -55,11 +67,32 @@ public:
 class PinyinProcessor : public IProcessor {
 public:
     void set_shuangpin_enabled(bool enabled) { shuangpin_enabled_ = enabled; }
+    // F1 aux codes (advanced.aux_code, aux_code_key, aux_code_scheme): whether the lead key starts
+    // the aux state. Whether the scheme's data is there is asked at the key (AuxCodeTable::shared()):
+    // the table of `scheme_ref` itself (F8, AuxCodeTable::ready_for), so not another imported
+    // scheme's table still shared during a switch.
+    void set_aux_key_policy(bool enabled, uint32_t lead_vk, AuxScheme scheme, std::string scheme_ref) {
+        aux_enabled_ = enabled;
+        aux_lead_vk_ = lead_vk;
+        aux_scheme_ = scheme;
+        aux_scheme_ref_ = std::move(scheme_ref);
+    }
     bool accepts_code_key(const KeyEvent& event, const Context& context) const override;
     ProcessResult process_key(const KeyEvent& event, Context& context) override;
 
+    // Whether the lead key `event` starts the aux state now: on, the scheme's data loaded, a pinyin
+    // composition typed as codes (not CapsLock's letters kept as typed).
+    bool aux_lead_starts(const KeyEvent& event, const Context& context) const;
+
 private:
+    // The keys of the aux state (design §3.3); nothing when the key goes on as usual.
+    std::optional<ProcessResult> process_aux_key(const KeyEvent& event, Context& context) const;
+
     bool shuangpin_enabled_ = false;
+    bool aux_enabled_ = false;
+    uint32_t aux_lead_vk_ = 0;
+    AuxScheme aux_scheme_ = AuxScheme::kComponents;
+    std::string aux_scheme_ref_;  // advanced.aux_code_scheme as configured
 };
 
 } // namespace cxxime

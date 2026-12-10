@@ -4,7 +4,7 @@
   "name": "My skin",
   "version": "1.0",
   "author": "",
-  "description": "候选框旁带一个图片的起点（图是占位符）/ a starting point with a picture beside the box (a placeholder)",
+  "description": "一个人物站在候选框右侧的起点，不挡正在输入的那一行（图是占位符）/ a starting point with a figure standing beside the box, clear of the line being typed (a placeholder picture)",
   "base": "moon_light",
   "candidate": {
     "colors": {
@@ -26,8 +26,8 @@
       "divider": "#F4D8D3",
       "page_arrow": "#A8706A",
       "placeholder_text": "#BFA29E",
-      "recommend_start": "#7C5CE0",
-      "recommend_end": "#2F7DD8"
+      "recommend_start": "#C95348",
+      "recommend_end": "#A83265"
     },
     "geometry": {
       "corner_radius": 12,
@@ -39,55 +39,14 @@
     "shadow": { "color": "#00000030", "blur": 12, "offset": [0, 3] },
     "decorations": [
       {
-        "id": "figure-below",
+        "id": "figure",
         "src": "assets/figure.png",
         "scale": 2,
         "height": 56,
         "anchor": "bottom-right",
-        "pivot": "top-right",
-        "offset": [-12, -8],
-        "placements": ["below_caret"]
-      },
-      {
-        "id": "figure-above",
-        "src": "assets/figure.png",
-        "scale": 2,
-        "height": 56,
-        "anchor": "top-right",
-        "pivot": "bottom-right",
-        "offset": [-12, 8],
-        "placements": ["above_caret"]
+        "pivot": "bottom-left",
+        "offset": [4, 0]
       }
     ]
-  },
-  "variants": {
-    "dark": {
-      "base": "moon_dark",
-      "candidate": {
-        "colors": {
-          "background": "#2D2322",
-          "border": "#59403D",
-          "text": "#F5E4E1",
-          "label": "#CFA09A",
-          "comment": "#AD918D",
-          "preedit_text": "#F5C3BC",
-          "preedit_separator": "#85625E",
-          "preedit_caret": "#FF8D7F",
-          "preedit_active_background": "#44302E",
-          "preedit_active_border": "#6E4A46",
-          "highlight_background": "#D96A5E",
-          "highlight_text": "#220F0D",
-          "highlight_label": "#4A1D18",
-          "highlight_comment": "#4A1D18",
-          "hover_background": "#3E2E2C",
-          "divider": "#46332F",
-          "page_arrow": "#CFA09A",
-          "placeholder_text": "#80696A",
-          "recommend_start": "#B7A2FF",
-          "recommend_end": "#7FC0FF"
-        },
-        "shadow": { "color": "#00000060" }
-      }
-    }
   }
 }

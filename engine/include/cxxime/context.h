@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -37,6 +38,35 @@ struct CompositionOrigin {
     std::size_t cursor = 0;
 };
 
+// Issue #57 §3.2b: the pages after the first of a pinyin or Wubi composition (engine/src/later_pages.h has
+// the design). Engine::translate_later_page builds it at the first PageDown from the first page (Wubi's
+// grows); a page is a slice of `seq`, which only grows, so a page shown again is the same. The Context
+// drops it with the pages (reset_pagination, replace_composition, ...).
+struct PagingState {
+    bool built = false;        // seq holds a committed pool (before: only the cuts of this input count)
+    uint64_t revision = 0;     // the composition (CompositionState::revision), its input and first page
+    std::string input;
+    uint64_t lead_key = 0;     // the first page's entries and how many the window showed
+    bool arranged = false;     // long pinyin's later pages (C): seq is arrange_later_pages' sequence
+    std::size_t caret = 0;     // ... for this caret (the caret moves without a new revision)
+    bool aux = false;          // F1 aux state: seq is the matching block, then the tail
+    int seq_base = 0;          // the page offset of seq[0]
+    std::vector<CandidateEntry> seq;
+    std::vector<std::uint8_t> in_block;  // F1: per entry of seq, in the matching block
+    std::size_t late_begin = 0;          // C: the sentences past the first few start here (in seq)
+    bool pool_complete = false;  // the last committed pool: complete (pinyin's always), and Wubi's size,
+    int pool_size = 0;           // scan effort and whether a scan stopped at its budget
+    uint32_t pool_effort = 0;
+    bool pool_scan_cut = false;
+    int cuts = 0;              // pool builds the deadline cut
+    bool aux_error = false;    // F1
+    // Entries shown or in seq (later_pages.h PagingAdmission): their identities, their texts (a text
+    // choice's: a text comes once, whatever its reading), the extension words among them.
+    std::unordered_set<std::string> seen_ids;
+    std::unordered_set<std::string> seen_texts;
+    int extension_words = 0;
+};
+
 class Context {
 public:
     std::string committed_text;
@@ -51,6 +81,17 @@ public:
     std::size_t preedit_cursor() const { return composition_.active().cursor; }
     uint64_t preedit_revision() const { return composition_.revision(); }
     CompositionScheme composition_scheme() const { return composition_.active().scheme; }
+    // F1 aux state (composition_state.h): the lead key typed, the letters after it, and whether
+    // no candidate matches them (the translation's aux_error: nothing highlighted, Space, digits
+    // and punctuation commit nothing).
+    bool aux_active() const { return composition_.active().aux_active; }
+    const std::string& aux_input() const { return composition_.active().aux; }
+    char aux_lead() const { return composition_.active().aux_lead; }
+    bool aux_error() const { return translation_.aux_error; }
+    // User 2026-12-08: in the error state the literal sentence (Candidate::literal_letters, uppercase letters read
+    // as an aux code: shiVQ -> 是VQ at the end of page 1) is still a choice, by its number and by click. Its index
+    // on the page, or -1 (not the error state, or no such entry).
+    int aux_error_literal_index() const;
     const CompositionState& composition() const { return composition_; }
     const TranslationResult& translation() const { return translation_; }
     TranslationResult& translation() { return translation_; }
@@ -76,6 +117,16 @@ public:
     bool move_preedit_cursor_home();
     bool move_preedit_cursor_end();
     bool edit_preedit(const KeyEvent& event);
+    // F1 (CompositionState's): the lead key, a letter, Backspace, leaving the aux state.
+    bool enter_aux(char lead) { return composition_.enter_aux(lead); }
+    bool append_aux(char letter, std::size_t max_letters) {
+        return composition_.append_aux(letter, max_letters);
+    }
+    bool erase_aux() { return composition_.erase_aux(); }
+    bool clear_aux() { return composition_.clear_aux(); }
+    // Off, or the lead key and the letters still fit as text (always, given the checks on the way
+    // in; Shift's inline styles check it before turning the composition into inline ASCII).
+    bool aux_fits_as_text() const { return composition_.aux_fits_as_text(); }
     void reset();
     bool commit_candidate(int index);
     bool commit_entry(const CandidateEntry& entry);
@@ -95,9 +146,15 @@ public:
     bool apply_next_page(TranslationResult&& result, int visible_candidate_count);
     bool apply_previous_page(bool highlight_last = false);
     void update_current_extent(CandidateExtent extent);
-    uint32_t begin_candidate_continuation();
-    bool candidate_was_published(const CandidateEntry& entry,
-                                 int current_visible_count) const;
+    // Issue #57: the first page of the composition's pages (the current one on the first page),
+    // and how many of its candidates the window showed.
+    const TranslationResult& first_page_translation() const;
+    int first_page_shown(int current_visible_count) const;
+    // Issue #57: every candidate a page showed so far, in the pages' order.
+    std::vector<CandidateEntry> published_candidates(int current_visible_count) const;
+    // Issue #57: the pages after the first (later_pages.h).
+    PagingState& paging_state() { return paging_state_; }
+    const PagingState& paging_state() const { return paging_state_; }
     void replace_candidate_sequence(TranslationResult&& result);
     void move_to_next_candidate();
     void move_to_previous_candidate();
@@ -123,7 +180,6 @@ private:
     struct PageHistoryEntry {
         TranslationResult translation;
         int visible_candidate_count = 0;
-        uint32_t continuation_effort = 0;
     };
 
     bool commit_selection(const TextSelectionAction& action);
@@ -137,7 +193,7 @@ private:
     CommitLearningPlan commit_learning_plan_;
     std::optional<int> requested_candidate_index_;
     std::optional<CandidateNavigationRequest> requested_navigation_;
-    uint32_t continuation_effort_ = 0;
+    PagingState paging_state_;
     std::optional<CompositionOrigin> composition_origin_;
 };
 

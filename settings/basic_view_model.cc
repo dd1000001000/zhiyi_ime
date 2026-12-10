@@ -1,0 +1,405 @@
+// Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
+
+#include "basic_view_model.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include <windows.h>
+
+#include "aux_code_data.h"
+
+namespace cxxime {
+namespace settings {
+namespace basic {
+namespace {
+
+// The page keys in the Win32 combo's order; "" is none (editor_general_panel.cc kPageUpKeys).
+constexpr const char* kPageUpValues[] = {"", "-", ",", "["};
+constexpr const char* kPageDownValues[] = {"", "=", ".", "]"};
+constexpr std::uint16_t kFuzzyMask = (1u << kFuzzyGroupCount) - 1;
+
+template <std::size_t N>
+bool one_of(const char* const (&values)[N], const std::string& value) {
+    for (const char* v : values) {
+        if (value == v) return true;
+    }
+    return false;
+}
+
+std::string page_key_value(char key, const char* const (&values)[4]) {
+    const std::string text = key ? std::string(1, key) : std::string();
+    return one_of(values, text) ? text : std::string();  // anything else shows (and is) none
+}
+
+// The bool settings by path (const for a const config).
+template <typename ConfigT>
+auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.fuzzy_pinyin) {
+    if (path == "engine.fuzzy_pinyin") return &config.fuzzy_pinyin;
+    if (path == "advanced.u_mode") return &config.advanced.u_mode;
+    if (path == "advanced.v_mode") return &config.advanced.v_mode;
+    if (path == "advanced.aux_code_show") return &config.advanced.aux_code_show;
+    if (path == "privacy.experience_program") return &config.experience_program;
+    if (path == "update.notify") return &config.update_notify;
+    return nullptr;
+}
+
+}  // namespace
+
+const std::vector<std::string>& paths() {
+    static const std::vector<std::string> list = {
+        "engine.fuzzy_pinyin",     "engine.fuzzy_groups",        "voice.key_mode",
+        "shortcuts.page_up",       "shortcuts.page_down",        "advanced.u_mode",
+        "advanced.v_mode",         "advanced.aux_code_key",      "advanced.aux_code_match",
+        "advanced.aux_code_show",  "privacy.experience_program", "privacy.collect_input",
+        "update.notify",
+    };
+    return list;
+}
+
+nlohmann::json value(const Config& config, const std::string& path) {
+    if (const bool* member = bool_member(config, path)) return *member;
+    if (path == "engine.fuzzy_groups") return static_cast<int>(config.fuzzy_groups & kFuzzyMask);
+    if (path == "voice.key_mode") return config.voice_key_mode == "hold" ? "hold" : "tap";
+    if (path == "shortcuts.page_up") return page_key_value(config.page_up_key, kPageUpValues);
+    if (path == "shortcuts.page_down") return page_key_value(config.page_down_key, kPageDownValues);
+    if (path == "advanced.aux_code_key") {
+        return aux_data::value_at(aux_data::kKeyValues,
+                                  aux_data::index_of(aux_data::kKeyValues, config.advanced.aux_code_key));
+    }
+    if (path == "advanced.aux_code_match") {
+        return aux_data::value_at(aux_data::kMatchValues,
+                                  aux_data::index_of(aux_data::kMatchValues, config.advanced.aux_code_match));
+    }
+    // Shown off while the program is off (the Win32 page: experience_program && collect_input).
+    if (path == "privacy.collect_input") return config.experience_program && config.collect_input;
+    return nullptr;
+}
+
+bool enabled(const Config& config, const std::string& path) {
+    if (path == "engine.fuzzy_groups") return config.fuzzy_pinyin;
+    if (path == "advanced.aux_code_show") return config.advanced.aux_code;  // F8 §5.1
+    return std::find(paths().begin(), paths().end(), path) != paths().end();
+}
+
+general::SetError set(Config& config, const std::string& path, const nlohmann::json& value) {
+    if (std::find(paths().begin(), paths().end(), path) == paths().end()) return general::SetError::kUnknownPath;
+    if (!enabled(config, path)) return general::SetError::kDisabled;
+    if (bool* member = bool_member(config, path)) {
+        if (!value.is_boolean()) return general::SetError::kWrongType;
+        *member = value.get<bool>();
+        if (path == "privacy.experience_program" && !*member) config.collect_input = false;
+        return general::SetError::kNone;
+    }
+    if (path == "privacy.collect_input") {
+        if (!value.is_boolean()) return general::SetError::kWrongType;
+        config.collect_input = value.get<bool>();
+        if (config.collect_input) config.experience_program = true;  // needs the program
+        return general::SetError::kNone;
+    }
+    if (path == "engine.fuzzy_groups") {
+        if (!value.is_number_integer()) return general::SetError::kWrongType;
+        const auto mask = value.get<long long>();
+        if (mask < 0 || mask > kFuzzyMask) return general::SetError::kBadValue;
+        config.fuzzy_groups = static_cast<std::uint16_t>(mask);
+        return general::SetError::kNone;
+    }
+    if (!value.is_string()) return general::SetError::kWrongType;
+    const std::string text = value.get<std::string>();
+    if (path == "voice.key_mode") {
+        if (text != "tap" && text != "hold") return general::SetError::kBadValue;
+        config.voice_key_mode = text;
+    } else if (path == "shortcuts.page_up" || path == "shortcuts.page_down") {
+        const bool up = path == "shortcuts.page_up";
+        if (!(up ? one_of(kPageUpValues, text) : one_of(kPageDownValues, text))) return general::SetError::kBadValue;
+        (up ? config.page_up_key : config.page_down_key) = text.empty() ? 0 : text[0];
+    } else if (path == "advanced.aux_code_key") {
+        if (!one_of(aux_data::kKeyValues, text)) return general::SetError::kBadValue;
+        config.advanced.aux_code_key = text;
+    } else if (path == "advanced.aux_code_match") {
+        if (!one_of(aux_data::kMatchValues, text)) return general::SetError::kBadValue;
+        config.advanced.aux_code_match = text;
+    } else {
+        return general::SetError::kUnknownPath;
+    }
+    return general::SetError::kNone;
+}
+
+}  // namespace basic
+
+namespace keys {
+namespace {
+
+constexpr const char* kSlotPaths[kSlotCount] = {"shortcuts.ascii_toggle", "shortcuts.english_style",
+                                                 "shortcuts.punct_toggle", "shortcuts.shape_toggle",
+                                                 "shortcuts.voice_input"};
+constexpr const char* kSlotLabels[kSlotCount] = {"keys.switch", "keys.style", "keys.punct", "keys.shape",
+                                                  "keys.voice"};
+
+const char* family_name(std::uint32_t vk) {
+    switch (tap_family(vk)) {
+    case VK_SHIFT: return "shift";
+    case VK_CONTROL: return "ctrl";
+    case VK_MENU: return "alt";
+    default: return nullptr;
+    }
+}
+
+// The rule of Capture: another box with the same key keeps it from this one.
+Capture checked(const Config& config, int slot, const KeyChoice& choice) {
+    Capture result;
+    if (choice.kind != KeyChoice::Kind::kNone) {
+        for (int other = 0; other < kSlotCount; ++other) {
+            if (other != slot && same_choice(choice, choice_of(config, other))) {
+                result.outcome = Outcome::kTaken;
+                result.other = other;
+                return result;
+            }
+        }
+    }
+    result.outcome = Outcome::kSet;
+    result.choice = choice;
+    return result;
+}
+
+Capture rejected(const char* message) {
+    Capture result;
+    result.outcome = Outcome::kReject;
+    result.message = message;
+    return result;
+}
+
+bool is_modifier_vk(std::uint32_t vk) {
+    switch (vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_MENU: case VK_LMENU: case VK_RMENU:
+        return true;
+    default:
+        return false;
+    }
+}
+
+}  // namespace
+
+const std::vector<std::string>& paths() {
+    static const std::vector<std::string> list(std::begin(kSlotPaths), std::end(kSlotPaths));
+    return list;
+}
+
+int slot_of(const std::string& path) {
+    for (int slot = 0; slot < kSlotCount; ++slot) {
+        if (path == kSlotPaths[slot]) return slot;
+    }
+    return -1;
+}
+
+const char* slot_label_key(int slot) { return slot >= 0 && slot < kSlotCount ? kSlotLabels[slot] : ""; }
+
+nlohmann::json choice_json(const KeyChoice& choice) {
+    switch (choice.kind) {
+    case KeyChoice::Kind::kTap: {
+        const char* name = family_name(choice.tap_key);
+        if (!name) return {{"kind", "none"}};
+        const TapSide side = tap_side(choice.tap_key);
+        return {{"kind", "tap"},
+                {"key", name},
+                {"side", side == TapSide::kLeft ? "left" : side == TapSide::kRight ? "right" : "either"}};
+    }
+    case KeyChoice::Kind::kCombo: {
+        // "Ctrl+Shift+E" -> "Ctrl + Shift + E" (a trailing "+" is the key itself), as the Win32 box.
+        const std::string text = keyboard_shortcut_string(choice.combo);
+        std::string out;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (text[i] == '+' && i + 1 < text.size()) {
+                out += " + ";
+            } else {
+                out += text[i];
+            }
+        }
+        return {{"kind", "combo"}, {"text", out}};
+    }
+    case KeyChoice::Kind::kNone:
+    default:
+        return {{"kind", "none"}};
+    }
+}
+
+bool choice_from_json(const nlohmann::json& value, KeyChoice* choice) {
+    if (!value.is_object() || !value.contains("kind") || !value["kind"].is_string()) return false;
+    const std::string kind = value["kind"].get<std::string>();
+    if (kind == "none") {
+        *choice = KeyChoice::none();
+        return true;
+    }
+    if (kind != "tap" || !value.contains("key") || !value["key"].is_string()) return false;
+    const std::uint32_t family = tap_vk_of(value["key"].get<std::string>());
+    if (family == 0) return false;
+    TapSide side = TapSide::kEither;
+    if (value.contains("side")) {
+        if (!value["side"].is_string()) return false;
+        const std::string text = value["side"].get<std::string>();
+        if (text == "left") {
+            side = TapSide::kLeft;
+        } else if (text == "right") {
+            side = TapSide::kRight;
+        } else if (text != "either") {
+            return false;
+        }
+    }
+    *choice = KeyChoice::tap(tap_key_on_side(tap_family(family), side));
+    return true;
+}
+
+bool same_choice(const KeyChoice& left, const KeyChoice& right) {
+    if (left.kind != right.kind) return false;
+    switch (left.kind) {
+    case KeyChoice::Kind::kTap:
+        return tap_keys_overlap(left.tap_key, right.tap_key);
+    case KeyChoice::Kind::kCombo:
+        return left.combo == right.combo;
+    case KeyChoice::Kind::kNone:
+    default:
+        return true;
+    }
+}
+
+KeyChoice choice_of(const Config& config, int slot) {
+    return slot >= 0 && slot < kSlotCount ? switch_key_choice(config, slot) : KeyChoice::none();
+}
+
+nlohmann::json value(const Config& config, const std::string& path) {
+    const int slot = slot_of(path);
+    return slot < 0 ? nlohmann::json() : choice_json(choice_of(config, slot));
+}
+
+void set_choice(Config& config, int slot, const KeyChoice& choice) {
+    if (slot < 0 || slot >= kSlotCount) return;
+    KeyChoice choices[kSwitchKeyCount];
+    for (int i = 0; i < kSwitchKeyCount; ++i) choices[i] = i == slot ? choice : switch_key_choice(config, i);
+    apply_switch_key_choices(config, choices);
+}
+
+void restore_defaults(Config& config) {
+    Config defaults = config;
+    reset_switch_keys(defaults);
+    KeyChoice choices[kSwitchKeyCount];
+    for (int i = 0; i < kSwitchKeyCount; ++i) choices[i] = switch_key_choice(defaults, i);
+    apply_switch_key_choices(config, choices);
+}
+
+Capture press(const Config& config, int slot, std::uint32_t vk, std::uint32_t modifiers) {
+    if (is_modifier_vk(vk)) return {};
+    if (vk == 0 || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL) {
+        return rejected("keys.unsupported");
+    }
+    const KeyboardShortcut shortcut = {modifiers & kShortcutModifierMask, vk};
+    if (vk == VK_ESCAPE && shortcut.modifiers == 0) {
+        Capture result;
+        result.outcome = Outcome::kCancel;
+        return result;
+    }
+    if (is_common_app_shortcut(shortcut)) return rejected("keys.common");
+    if (!is_valid_input_mode_shortcut(shortcut)) {
+        return rejected(is_valid_keyboard_shortcut(shortcut) ? "keys.need_combo" : "keys.unsupported");
+    }
+    return checked(config, slot, KeyChoice::of(shortcut));
+}
+
+Capture tap(const Config& config, int slot, std::uint32_t vk) {
+    // Taken as either side, whichever was pressed (the side menu picks one), as the Win32 box.
+    const std::uint32_t family = tap_family(vk);
+    if (family == 0) return rejected("keys.unsupported");
+    return checked(config, slot, KeyChoice::tap(family));
+}
+
+Capture choose(const Config& config, int slot, const KeyChoice& choice) { return checked(config, slot, choice); }
+
+std::uint32_t vk_of_code(const std::string& code) {
+    if (code.size() == 4 && code.compare(0, 3, "Key") == 0 && code[3] >= 'A' && code[3] <= 'Z') {
+        return static_cast<std::uint32_t>(code[3]);
+    }
+    if (code.size() == 6 && code.compare(0, 5, "Digit") == 0 && code[5] >= '0' && code[5] <= '9') {
+        return static_cast<std::uint32_t>(code[5]);
+    }
+    if (code.size() == 7 && code.compare(0, 6, "Numpad") == 0 && code[6] >= '0' && code[6] <= '9') {
+        return static_cast<std::uint32_t>(VK_NUMPAD0 + (code[6] - '0'));
+    }
+    if (code.size() >= 2 && code.size() <= 3 && code[0] == 'F' && code[1] >= '1' && code[1] <= '9') {
+        const int n = std::atoi(code.c_str() + 1);
+        if (n >= 1 && n <= 24 && std::to_string(n) == code.substr(1)) return static_cast<std::uint32_t>(VK_F1 + n - 1);
+        return 0;
+    }
+    static const struct {
+        const char* code;
+        std::uint32_t vk;
+    } kCodes[] = {
+        {"Space", VK_SPACE},          {"Enter", VK_RETURN},          {"NumpadEnter", VK_RETURN},
+        {"Tab", VK_TAB},              {"Escape", VK_ESCAPE},         {"Backspace", VK_BACK},
+        {"Delete", VK_DELETE},        {"Insert", VK_INSERT},         {"Home", VK_HOME},
+        {"End", VK_END},              {"PageUp", VK_PRIOR},          {"PageDown", VK_NEXT},
+        {"ArrowLeft", VK_LEFT},       {"ArrowRight", VK_RIGHT},      {"ArrowUp", VK_UP},
+        {"ArrowDown", VK_DOWN},       {"Backquote", VK_OEM_3},       {"Minus", VK_OEM_MINUS},
+        {"Equal", VK_OEM_PLUS},       {"BracketLeft", VK_OEM_4},     {"BracketRight", VK_OEM_6},
+        {"Backslash", VK_OEM_5},      {"IntlBackslash", VK_OEM_102}, {"Semicolon", VK_OEM_1},
+        {"Quote", VK_OEM_7},          {"Comma", VK_OEM_COMMA},       {"Period", VK_OEM_PERIOD},
+        {"Slash", VK_OEM_2},          {"NumpadAdd", VK_ADD},         {"NumpadSubtract", VK_SUBTRACT},
+        {"NumpadMultiply", VK_MULTIPLY}, {"NumpadDivide", VK_DIVIDE}, {"NumpadDecimal", VK_DECIMAL},
+        {"CapsLock", VK_CAPITAL},     {"NumLock", VK_NUMLOCK},       {"ScrollLock", VK_SCROLL},
+        {"MetaLeft", VK_LWIN},        {"MetaRight", VK_RWIN},        {"OSLeft", VK_LWIN},
+        {"OSRight", VK_RWIN},         {"ContextMenu", VK_APPS},      {"Pause", VK_PAUSE},
+        {"PrintScreen", VK_SNAPSHOT}, {"ShiftLeft", VK_LSHIFT},      {"ShiftRight", VK_RSHIFT},
+        {"ControlLeft", VK_LCONTROL}, {"ControlRight", VK_RCONTROL}, {"AltLeft", VK_LMENU},
+        {"AltRight", VK_RMENU},
+    };
+    for (const auto& item : kCodes) {
+        if (code == item.code) return item.vk;
+    }
+    return 0;
+}
+
+std::uint32_t tap_vk_of(const std::string& name) {
+    if (name == "shift") return VK_SHIFT;
+    if (name == "ctrl") return VK_CONTROL;
+    if (name == "alt") return VK_MENU;
+    if (name == "ShiftLeft") return VK_LSHIFT;
+    if (name == "ShiftRight") return VK_RSHIFT;
+    if (name == "ControlLeft") return VK_LCONTROL;
+    if (name == "ControlRight") return VK_RCONTROL;
+    if (name == "AltLeft") return VK_LMENU;
+    if (name == "AltRight") return VK_RMENU;
+    return 0;
+}
+
+nlohmann::json note_json(const KeyChoice& choice, const HotkeyProbe& probe) {
+    if (choice.kind != KeyChoice::Kind::kCombo) return nullptr;
+    if (probe.taken_by_other_program && probe.taken_by_other_program(choice.combo)) {
+        return {{"kind", "warning"}, {"key", "keys.note_taken"}, {"args", nlohmann::json::array()}};
+    }
+    const char* system_name = nullptr;
+    switch (probe.system_ime_hotkey ? probe.system_ime_hotkey(choice.combo) : SystemHotkey::kNone) {
+    case SystemHotkey::kImeToggle: system_name = "keys.sys_ime_toggle"; break;
+    case SystemHotkey::kShape: system_name = "keys.sys_shape"; break;
+    case SystemHotkey::kSymbol: system_name = "keys.sys_symbol"; break;
+    case SystemHotkey::kLayout: system_name = "keys.sys_layout"; break;
+    case SystemHotkey::kOtherIme: system_name = "keys.sys_other_ime"; break;
+    case SystemHotkey::kNone: break;
+    }
+    if (system_name) {
+        // The argument is a text too ({key, args}: the page translates nested ones).
+        nlohmann::json name = nlohmann::json::object();
+        name["key"] = system_name;
+        name["args"] = nlohmann::json::array();
+        nlohmann::json note = {{"kind", "info"}, {"key", "keys.note_system"}, {"args", nlohmann::json::array()}};
+        note["args"].push_back(std::move(name));
+        return note;
+    }
+    if (is_common_program_shortcut(choice.combo)) {
+        return {{"kind", "info"}, {"key", "keys.note_program"}, {"args", nlohmann::json::array()}};
+    }
+    return nullptr;
+}
+
+}  // namespace keys
+}  // namespace settings
+}  // namespace cxxime

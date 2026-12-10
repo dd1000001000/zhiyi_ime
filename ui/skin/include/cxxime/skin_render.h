@@ -56,7 +56,7 @@ struct SkinPreview {
 };
 
 // `config` is a loaded configuration without a skin (themes loaded); `skin` (may be null) is put
-// on a copy of it for state.layout, choosing the theme by SkinPackage::dark.
+// on a copy of it for state.layout, choosing the theme by SkinPackage::base.
 bool render_skin_preview(const Config& config, std::shared_ptr<const SkinPackage> skin,
                          const SkinPreviewState& state, SkinPreview* preview,
                          std::string* error = nullptr);

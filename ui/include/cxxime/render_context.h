@@ -25,6 +25,33 @@ inline std::wstring candidate_label(int index, bool letters = false) {
 
 struct Color { uint8_t r, g, b, a; };
 
+// User 2026-12-09: the built-in light and dark candidate themes are the glass look
+// (dev/candidate_glass/NOTES.md §1). The colours the theme fields below cannot carry: alpha, and
+// the parts the old look has no colour for. The theme fields themselves hold the opaque
+// fallback's colours (what GDI, the opaque window and everything outside the box use).
+struct GlassColors {
+    // The colours over the backdrop hold WCAG AA over the worst backdrop (NOTES §1).
+    Color tint{255, 255, 255, 179};     // the box over the backdrop (70%; the plan's alpha)
+    Color opaque{247, 248, 250, 255};   // the box when the backdrop is off
+    Color edge{0, 0, 0, 33};            // 1 px outer line over the backdrop
+    Color edge_opaque{0, 0, 0, 38};     // ... over the opaque box
+    Color rim{255, 255, 255, 179};      // the inner highlight along the top
+    Color annotation{54, 60, 72, 255};  // " (x)" after a candidate
+    Color on_highlight_secondary{255, 255, 255, 235};  // label, annotation, gloss on the pill
+    Color recommend_from{19, 99, 216, 255}, recommend_to{116, 80, 228, 255};
+    Color star_from{35, 82, 172, 255}, star_to{96, 62, 182, 255};
+    Color star_selected_from{255, 255, 255, 245}, star_selected_to{255, 255, 255, 245};
+    Color glow{156, 104, 255, 13}, glow_selected{255, 255, 255, 77};  // glow ~5% (user 2026-12-09)
+    float wash_opacity = 0.10f;          // the gradient under a recommended, unselected candidate
+    Color hover{19, 99, 216, 26};
+    Color divider{0, 0, 0, 23};
+    Color nav{54, 60, 72, 255}, nav_disabled{20, 25, 35, 61};
+    Color preedit_active_back{19, 99, 216, 23}, preedit_active_border{19, 99, 216, 77};
+    Color gloss{54, 60, 72, 255};
+    Color aux_error{119, 24, 19, 255};
+    Color greyed{81, 86, 96, 255};       // candidates while the aux code matches nothing
+};
+
 struct Theme {
     Color background{255, 255, 255, 255};
     Color text{0, 0, 0, 255};               // normal candidate text
@@ -43,7 +70,19 @@ struct Theme {
     int font_size = 14;
     int preedit_font_size = 12;
     std::wstring font_name = L"Microsoft YaHei UI";
+    // The built-in glass look (moon_light / moon_dark without a skin): its metrics, colours and
+    // drawing. False for user skins, which keep the look they always had.
+    bool glass_style = false;
+    bool dark = false;  // the glass look's dark variant
+    GlassColors glass;
+    // The box wants the DWM backdrop behind it: the glass look, or a skin with "glass": true.
+    bool backdrop = false;
 };
+
+// The glass look's labels ("1.") and annotations (" (x)") are smaller than the candidates
+// (NOTES §2): 80% and 74% of the candidate font, on the candidates' baseline.
+inline constexpr float kGlassLabelScale = 0.80f;
+inline constexpr float kGlassAnnotationScale = 0.74f;
 
 struct CandidateRect {
     int index;
@@ -90,7 +129,12 @@ struct LayoutConfig;
 struct SkinStyle;    // skin_painter.h
 class SkinPainter;
 enum class CandidateHoverTarget { None, Candidate, PreviousPage, NextPage };
-enum class PreeditRunKind { Converted, Active, Separator };
+// AuxSuffix / AuxError: the aux-code lead key and letters (F1), in the accent colour, or in the
+// warning colour when they match no candidate.
+enum class PreeditRunKind { Converted, Active, Separator, AuxSuffix, AuxError };
+
+// F1 aux codes matching nothing: no theme has a warning colour, so one fixed red.
+inline constexpr Color kAuxErrorColor{196, 43, 28, 255};
 
 struct PreeditTextRun {
     std::string text;
@@ -120,6 +164,8 @@ struct RenderContext {
     int preedit_corner_radius = 3;
     int preedit_border_width = 1;
     bool high_contrast = false;
+    // F1 aux codes matching nothing: the list is greyed (comment colour) and has no highlight.
+    bool candidates_greyed = false;
     std::vector<PreeditTextRun> preedit_runs;
     RECT page_indicator_rect{};
     RECT prev_button_rect{};
@@ -134,6 +180,16 @@ struct RenderContext {
     // A skin's corner_radius is the radius of the box's shape; without a skin the window region
     // keeps taking it as the size of the corner ellipse.
     bool true_corner = false;
+    // The glass window (User 2026-12-09, dev/candidate_glass/NOTES.md §3). `translucent`: the
+    // backdrop shows through the box, which is filled with `backdrop_tint` (else the theme's opaque
+    // colours); text is then grayscale. `draw_edge`: DWM draws no border, the 1 px edge is drawn
+    // here. `glass_corner`: the radius of the drawn box (0 when DWM rounds the window or it is
+    // square). Page arrows: `nav_separator_x` > 0 draws the line before them (horizontal).
+    bool translucent = false;
+    bool draw_edge = false;
+    float glass_corner = 0.0f;
+    Color backdrop_tint{};
+    int nav_separator_x = 0;
 };
 
 } // namespace cxxime

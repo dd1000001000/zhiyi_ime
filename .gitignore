@@ -62,17 +62,17 @@ __pycache__/
 # Update signing keys (scripts/update_signing.py) never go into the repository
 *.pem
 
-# Not published (kept locally): packaging, release, tests and development tools.
-/package_laya.bat
-/scripts/RELEASING.md
-/scripts/package.py
+# Installer build output and downloads (scripts/package.py, scripts/fetch_deps.py; RELEASING.md).
+/out/
+/tools-cache/
+/third_party/webview2/*
+!/third_party/webview2/VERSION
+# A maintainer's own settings for package_laya.bat (output folder and the like).
+/package_laya.local.bat
+
+# Not published (kept locally): release mirroring, tests and development tools.
 /scripts/make_offline_packages.py
-/scripts/install_payload.py
-/scripts/update_signing.py
-/scripts/verify_package.py
-/scripts/package_checks/
-/scripts/zhiyi-setup.nsi
-/scripts/nsis/
+/scripts/mirror_modelscope.py
 /scripts/benchmark.bat
 /scripts/benchmark_topn.ps1
 /scripts/check_query_bench.py
@@ -82,8 +82,8 @@ __pycache__/
 /tools/*
 !/tools/topn_index/
 !/tools/zhiyi_skin/
+!/tools/zhiyi_scheme/
 /tools/topn_index/benchmark.cc
 /tools/topn_index/topn_index_test.cc
 /diagnostics/host_takeover/probe/
 /diagnostics/host_takeover/scripts/
-/.github/workflows/windows-release.yml

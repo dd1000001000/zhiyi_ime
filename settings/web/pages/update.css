@@ -1,0 +1,14 @@
+/* The update page: the new version's panel (notes, install, download progress). */
+.upd-panel { padding: 12px 14px; }
+.upd-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.upd-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; }
+.upd-notes {
+  margin-top: 8px; font-size: 12.5px; line-height: 1.6; color: var(--text-2);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto;
+}
+.upd-notes.empty { font-style: italic; }
+.upd-foot { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.upd-hint { flex: 1; min-width: 180px; font-size: 12px; color: var(--text-2); }
+.upd-progress .progress-row { padding-bottom: 0; }
+.upd-progress .progress { width: 100%; }
+#upd-new[hidden] { display: none; }

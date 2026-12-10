@@ -7,6 +7,8 @@ add_library(cxxime-update STATIC
     src/update_http.cc
     src/update_manifest.cc
     src/update_offline.cc
+    src/update_source.cc
+    src/update_source.h
     src/update_public_key.inc
 )
 

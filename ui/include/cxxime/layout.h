@@ -26,9 +26,22 @@ struct PageNavigationMetrics {
     int button_width = 0;
     int gap = 0;
     int leading_gap = 0;
+    // The glass look (NOTES §2): 22 x 28 DIP buttons after a 1 px line `separator_offset` pixels
+    // right of the last pill. 0 = the old look (the row's height, no line).
+    int button_height = 0;
+    int separator_offset = 0;
 };
 
-PageNavigationMetrics candidate_page_navigation_metrics(UINT dpi);
+PageNavigationMetrics candidate_page_navigation_metrics(UINT dpi, bool glass = false);
+
+// The glass look's layout (User 2026-12-09, dev/candidate_glass/NOTES.md §2) on top of the
+// LayoutConfig values it comes with (glass_layout_config): labels and annotations measured in
+// their smaller fonts, and the window's edge `edge` pixels outside the pills rather than the
+// margin after the content.
+struct GlassLayout {
+    bool enabled = false;
+    int edge = 0;  // physical pixels
+};
 
 // Returns the automatic candidate-window width limit in physical pixels.
 int calculate_auto_candidate_window_max_width(int work_area_width, float dpi_scale);
@@ -39,12 +52,13 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
     const LayoutConfig& cfg, int page_total = 1, UINT dpi = USER_DEFAULT_SCREEN_DPI,
-    bool letter_labels = false);
+    bool letter_labels = false, const GlassLayout& glass = {});
 
 LayoutResult calculate_vertical_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
-    const LayoutConfig& cfg, UINT dpi = USER_DEFAULT_SCREEN_DPI, bool letter_labels = false);
+    const LayoutConfig& cfg, UINT dpi = USER_DEFAULT_SCREEN_DPI, bool letter_labels = false,
+    const GlassLayout& glass = {});
 
 } // namespace cxxime
 #endif

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,6 +40,10 @@ constexpr UINT kPreeditCursorEmphasisDurationMs = 160;
 // Layered windows only: they are not painted through WM_PAINT.
 constexpr UINT kRedrawMessage = WM_APP + 1;
 constexpr UINT kApplyMoveMessage = WM_APP + 2;
+// The glass look's metrics (DIP, dev/candidate_glass/NOTES.md §2): the window's corner radius
+// and its padding outside the pills.
+constexpr int kGlassCornerDips = 8;
+constexpr int kGlassEdgeDips = 6;
 // A taller caret rectangle is a whole view or window, not a caret (DIP).
 constexpr int kMaximumCaretHeightDips = 256;
 
@@ -93,7 +99,45 @@ Theme theme_for_rendering(const Theme& configured, bool high_contrast) {
     result.border = system_color(COLOR_WINDOWTEXT);
     result.prev_page = system_color(COLOR_WINDOWTEXT);
     result.next_page = system_color(COLOR_WINDOWTEXT);
+    // The glass look keeps its layout; its own colours become the system's too (NOTES §1).
+    if (result.glass_style) result.glass = high_contrast_glass_colors(result);
     return result;
+}
+
+// The glass look's LayoutConfig (NOTES §2, DIP): a 6 px window padding outside the pills, which
+// have 8 x 4 padding and stand 2 apart, labels 5 before the text, an 8 px window corner and 4 px
+// pills; the preedit row's line 3 below it and the list 5 below the line. A metric replaces only
+// a value left as shipped (data/default.json, or LayoutConfig's own default): one the user set in
+// the advanced layout settings is theirs. The size limits stay.
+LayoutConfig glass_layout_config(const LayoutConfig& configured) {
+    LayoutConfig cfg = configured;
+    constexpr int kPillX = 8, kPillY = 4, kBetweenPills = 2;
+    struct Metric {
+        int LayoutConfig::*field;
+        int shipped;         // data/default.json
+        int struct_default;  // LayoutConfig{}
+        int glass;
+    };
+    static constexpr Metric kMetrics[] = {
+        {&LayoutConfig::margin_x, 12, 12, kGlassEdgeDips + kPillX},
+        {&LayoutConfig::margin_y, 12, 12, kGlassEdgeDips + kPillY},
+        {&LayoutConfig::hilite_padding_x, 5, 4, kPillX},
+        {&LayoutConfig::hilite_padding_y, 2, 2, kPillY},
+        {&LayoutConfig::candidate_spacing, 11, 8, kBetweenPills + kPillX * 2},
+        {&LayoutConfig::row_spacing, 4, 4, kBetweenPills + kPillY * 2},
+        {&LayoutConfig::hilite_spacing, 4, 4, 5},
+        {&LayoutConfig::round_corner, 4, 4, 4},
+        {&LayoutConfig::round_corner_ex, 4, 4, kGlassCornerDips},
+        {&LayoutConfig::border_width, 1, 1, 0},  // the 1 px edge is DWM's or drawn in the box
+        {&LayoutConfig::spacing, 10, 10, 14},
+        {&LayoutConfig::preedit_highlight_padding_x, 4, 4, 5},
+        {&LayoutConfig::preedit_highlight_corner, 3, 3, 4},
+    };
+    for (const Metric& metric : kMetrics) {
+        int& value = cfg.*metric.field;
+        if (value == metric.shipped || value == metric.struct_default) value = metric.glass;
+    }
+    return cfg;
 }
 
 std::wstring utf8_to_wstring(const std::string& text) {
@@ -166,6 +210,52 @@ void append_preedit_runs(RenderContext& context, HDC hdc, HFONT font, const std:
         x += width;
         begin = separator + 1;
     }
+}
+
+// F1 aux codes: the runs from byte `suffix_start` of the preedit on become `kind` (a run across
+// it is split there). In high contrast, where the colours are the system's, an error gets a
+// trailing mark instead.
+void mark_preedit_aux_suffix(RenderContext& context, HDC hdc, HFONT font, std::size_t suffix_start,
+                             PreeditRunKind kind) {
+    std::vector<PreeditTextRun> adjusted;
+    adjusted.reserve(context.preedit_runs.size() + 2);
+    std::size_t run_begin = 0;
+    for (const PreeditTextRun& original : context.preedit_runs) {
+        const std::size_t run_end = run_begin + original.text.size();
+        if (suffix_start > run_begin && suffix_start < run_end) {
+            const std::size_t split = suffix_start - run_begin;
+            PreeditTextRun prefix = original;
+            prefix.text = original.text.substr(0, split);
+            const int prefix_width = measure_text_width(hdc, font, prefix.text);
+            prefix.rect.right = prefix.rect.left + prefix_width;
+            adjusted.push_back(std::move(prefix));
+
+            PreeditTextRun suffix = original;
+            suffix.text = original.text.substr(split);
+            suffix.kind = kind;
+            suffix.rect.left = original.rect.left + prefix_width;
+            const int run_height = static_cast<int>(suffix.rect.bottom - suffix.rect.top);
+            suffix.rect.right = suffix.rect.left + measure_text_width(hdc, font, suffix.text) +
+                                (std::max)(2, run_height / 4);
+            adjusted.push_back(std::move(suffix));
+        } else {
+            PreeditTextRun run = original;
+            if (run_begin >= suffix_start) run.kind = kind;
+            adjusted.push_back(std::move(run));
+        }
+        run_begin = run_end;
+    }
+    if (context.high_contrast && kind == PreeditRunKind::AuxError && !adjusted.empty()) {
+        PreeditTextRun mark = adjusted.back();
+        mark.text = "×";
+        mark.rect.left = adjusted.back().rect.left +
+                         measure_text_width(hdc, font, adjusted.back().text);
+        const int run_height = static_cast<int>(mark.rect.bottom - mark.rect.top);
+        mark.rect.right = mark.rect.left + measure_text_width(hdc, font, mark.text) +
+                          (std::max)(2, run_height / 4);
+        adjusted.push_back(std::move(mark));
+    }
+    context.preedit_runs = std::move(adjusted);
 }
 
 void insert_preedit_cursor_slot(RenderContext& context, HDC hdc, HFONT font, std::size_t cursor,
@@ -249,8 +339,148 @@ void CandidateWindow::select_skin() {
 }
 
 bool CandidateWindow::wants_layered() const {
+    // A skin with "glass" is on the backdrop instead, while that is available.
     return has_skin_ && config_ && painter_->style().layered && config_->render_backend != "gdi" &&
-           !layered_failed_ && !high_contrast_enabled();
+           !layered_failed_ && !high_contrast_enabled() && !skin_backdrop_available();
+}
+
+bool CandidateWindow::builtin_glass() const {
+    // Both built-in themes are the glass look, so "follow system" needs no reading here.
+    return config_ && !config_->skin_applied &&
+           (config_->theme_follow_system || is_glass_scheme(config_->theme));
+}
+
+bool CandidateWindow::skin_backdrop_available() const {
+    if (!config_ || !config_->skin_applied || !config_->skin_glass || glass_failed_) return false;
+    BackdropFacts facts = facts_;
+    facts.wants_backdrop = true;
+    facts.glass_style = false;
+    facts.high_contrast = high_contrast_enabled();
+    facts.direct2d = config_->render_backend != "gdi";
+    facts.offscreen = offscreen_;
+    facts.request = backdrop_request();
+    return plan_backdrop(facts).translucent;
+}
+
+bool CandidateWindow::wants_glass_window() const {
+    return !wants_layered() && (builtin_glass() || skin_backdrop_available());
+}
+
+bool CandidateWindow::wants_glass_layered() const {
+    return wants_glass_window() && planned_backdrop().layered;
+}
+
+BackdropRequest CandidateWindow::backdrop_request() const {
+    BackdropRequest request =
+        parse_backdrop_request(config_ ? config_->candidate_backdrop : std::string());
+    if (env_tint_percent_ > 0) request.tint_percent = env_tint_percent_;  // the dev switch
+    return request;
+}
+
+BackdropPlan CandidateWindow::planned_backdrop(bool force_opaque) const {
+    if (!config_) return {};
+    BackdropFacts facts = facts_;
+    facts.wants_backdrop = theme_.backdrop && !glass_failed_;
+    facts.glass_style = theme_.glass_style;
+    facts.dark = theme_.dark;
+    facts.high_contrast = high_contrast_enabled();
+    facts.direct2d = config_->render_backend != "gdi";
+    facts.offscreen = offscreen_;
+    facts.request = backdrop_request();
+    if (force_opaque) facts.request.method = BackdropMethod::kOpaque;
+    return plan_backdrop(facts);
+}
+
+int CandidateWindow::glass_layered_corner() const {
+    if (theme_.glass_style) return static_cast<int>(std::lround(kGlassCornerDips * dpi_scale_));
+    return (std::max)(0, scaled_cfg_.round_corner_ex);  // a skin's own corners
+}
+
+void CandidateWindow::refresh_backdrop_facts() {
+    facts_ = facts_override_ ? *facts_override_ : read_backdrop_facts();
+}
+
+bool CandidateWindow::apply_glass_backdrop() {
+    const bool was_translucent = backdrop_.translucent;
+    if (!glass_window_ || !hwnd_ || !config_) {
+        backdrop_ = {};
+        return was_translucent;
+    }
+    backdrop_ = planned_backdrop();
+    // The window's kind (layered or not) is made with it: until refresh_window_mode makes it
+    // again, a plan for the other kind is the opaque one on this window.
+    if (backdrop_.layered != glass_layered_) backdrop_ = planned_backdrop(true);
+    if (glass_layered_) {
+        // The region shapes the layered window: no DWM corners, border or shadow on it.
+        backdrop_.dwm_corners = false;
+        backdrop_.draw_edge = theme_.glass_style && !backdrop_.square;
+    }
+    if (!offscreen_) {
+        // DWM's border: the edge over the box (it takes no alpha).
+        const Color under = backdrop_.translucent ? theme_.glass.tint : theme_.glass.opaque;
+        const Color edge = backdrop_.translucent ? theme_.glass.edge : theme_.glass.edge_opaque;
+        const auto mix = [&](uint8_t top, uint8_t bottom) {
+            return static_cast<uint8_t>((top * edge.a + bottom * (255 - edge.a) + 127) / 255);
+        };
+        const Color border = theme_.glass_style
+                                 ? Color{mix(edge.r, under.r), mix(edge.g, under.g),
+                                         mix(edge.b, under.b), 255}
+                                 : theme_.border;
+        apply_backdrop(hwnd_, backdrop_, theme_.dark, border, theme_.glass_style
+                                                                ? theme_.glass.tint
+                                                                : theme_.background);
+    }
+    sync_glass_context();
+    return was_translucent != backdrop_.translucent;
+}
+
+void CandidateWindow::sync_glass_context() {
+    render_ctx_.translucent = glass_window_ && backdrop_.translucent;
+    render_ctx_.draw_edge = glass_window_ && backdrop_.draw_edge;
+    // Drawn corners where nothing else shapes the window: the layered glass window (its region
+    // cuts the same corners, the drawing gives them their anti-aliased edge), and an opaque box
+    // without DWM's rounding (Windows 10, previews), which the window region cuts as well.
+    const bool drawn_corner =
+        glass_window_ && !backdrop_.square &&
+        (glass_layered_ ||
+         (theme_.glass_style && !backdrop_.dwm_corners && !backdrop_.translucent));
+    render_ctx_.glass_corner =
+        !drawn_corner    ? 0.0f
+        : glass_layered_ ? static_cast<float>(glass_layered_corner())
+                         : static_cast<float>(std::lround(kGlassCornerDips * dpi_scale_));
+    Color tint = theme_.glass_style ? theme_.glass.tint : theme_.background;
+    if (!theme_.glass_style && has_skin_ && painter_ && painter_->style().background) {
+        tint = *painter_->style().background;  // a skin's own alpha is its tint
+    }
+    if (theme_.glass_style || tint.a == 255) {
+        tint.a = static_cast<uint8_t>(std::lround(backdrop_.tint_alpha * 255.0f));
+    }
+    render_ctx_.backdrop_tint = tint;
+}
+
+void CandidateWindow::fall_back_to_opaque() {
+    if (!glass_window_ || !backdrop_.translucent) return;
+    glass_failed_ = true;
+    if (apply_glass_backdrop() && d2d_renderer_) {
+        d2d_renderer_->finalize();
+        delete d2d_renderer_;
+        d2d_renderer_ = nullptr;
+        if (backend_ == RenderBackend::D2D) init_d2d_renderer();
+    }
+}
+
+void CandidateWindow::refresh_system_appearance() {
+    if (!hwnd_ || !config_) return;
+    refresh_backdrop_facts();
+    // "Follow system", high contrast: the theme again. A change of window kind (a skin's backdrop
+    // coming or going) waits for the next update, which makes the window again.
+    set_theme(build_theme_from_config(*config_));
+    if (glass_window_ && apply_glass_backdrop() && d2d_renderer_) {
+        d2d_renderer_->finalize();
+        delete d2d_renderer_;
+        d2d_renderer_ = nullptr;
+        if (backend_ == RenderBackend::D2D) init_d2d_renderer();
+    }
 }
 
 bool CandidateWindow::skin_images_active() const {
@@ -268,13 +498,22 @@ bool CandidateWindow::skin_corners() const {
 }
 
 int CandidateWindow::box_corner_radius() const {
+    if (glass_window_) {
+        if (glass_layered_) return backdrop_.square ? 0 : glass_layered_corner();
+        if (backdrop_.square || (backdrop_.translucent && !backdrop_.dwm_corners)) return 0;
+        return static_cast<int>(std::lround(kGlassCornerDips * dpi_scale_));
+    }
     const int corner = (std::max)(0, window_corner_);
     // The window region takes the corner ellipse's size, half of it is the radius.
     return layered_ ? corner : corner / 2;
 }
 
 bool CandidateWindow::refresh_window_mode() {
-    if (!hwnd_ || !config_ || wants_layered() == layered_) return false;
+    if (!hwnd_ || !config_ ||
+        (wants_layered() == layered_ && wants_glass_window() == glass_window_ &&
+         wants_glass_layered() == glass_layered_)) {
+        return false;
+    }
     const HWND owner = GetWindow(hwnd_, GW_OWNER);
     const Config* config = config_;
     const bool had_caret = has_last_caret_rect_;
@@ -305,7 +544,13 @@ bool CandidateWindow::create(HWND owner, const Config& config) {
 
     config_ = &config;
     select_skin();
+    if (!facts_override_) refresh_backdrop_facts();
+    env_tint_percent_ = glass_tint_from_environment();
+    theme_ = build_theme_from_config(config);  // the backdrop plan below needs it
     layered_ = wants_layered();
+    glass_window_ = wants_glass_window();
+    backdrop_ = {};
+    glass_layered_ = glass_window_ && planned_backdrop().layered;
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = WndProc;
@@ -315,19 +560,20 @@ bool CandidateWindow::create(HWND owner, const Config& config) {
     RegisterClassExW(&wc);
     ScopedDpiAwarenessContext dpi_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-                                (layered_ ? WS_EX_LAYERED : 0),
+                                (per_pixel_window() ? WS_EX_LAYERED : 0),
                             L"ZhiyiIMECandidateWindow", L"", WS_POPUP, 0, 0, 300, 30,
                             owner, nullptr, GetModuleHandle(nullptr), this);
     if (hwnd_) {
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-        theme_ = build_theme_from_config(config);
         render_ctx_.high_contrast = high_contrast_enabled();
         render_theme_ = theme_for_rendering(theme_, render_ctx_.high_contrast);
-        if (config.render_backend != "gdi") set_render_backend(RenderBackend::D2D);
         dpi_scale_ = dpi_to_scale(effective_dpi());
         if (dpi_scale_ <= 0.0f) {
             dpi_scale_ = 1.0f;
         }
+        // Before the renderer: a translucent box needs a per-pixel-alpha one.
+        apply_glass_backdrop();
+        if (config.render_backend != "gdi") set_render_backend(RenderBackend::D2D);
         refresh_preedit_cursor_width();
         init_gdi_renderer();
     }
@@ -397,11 +643,14 @@ void CandidateWindow::init_gdi_renderer() {
 void CandidateWindow::init_d2d_renderer() {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     d2d_renderer_ = new D2DRenderer();
-    if (!d2d_renderer_->initialize(render_theme_, effective_dpi(), layered_)) {
+    const bool translucent = glass_window_ && backdrop_.translucent;
+    if (!d2d_renderer_->initialize(render_theme_, effective_dpi(),
+                                   per_pixel_window() || translucent)) {
         delete d2d_renderer_;
         d2d_renderer_ = nullptr;
         backend_ = RenderBackend::GDI;
         if (layered_) layered_failed_ = true;
+        if (translucent) fall_back_to_opaque();  // GDI cannot draw over the backdrop
     }
 }
 
@@ -420,8 +669,29 @@ void CandidateWindow::paint(HDC hdc, const RECT& rect) {
         }
     } guard{offscreen_ ? nullptr : render_ctx_.painter};
     if (guard.painter) guard.painter->begin_box(dpi_scale_);
-    if (backend_ == RenderBackend::D2D && d2d_renderer_) {
-        HRESULT hr = d2d_renderer_->render(hdc, rect, render_ctx_);
+    sync_glass_context();
+    // Over the backdrop the box is drawn with alpha into a 32-bit surface and copied with it:
+    // the window's surface keeps the alpha where the frame is extended over it, and a window
+    // DC target would lose it.
+    HDC target = hdc;
+    RECT target_rect = rect;
+    // (The layered glass window is drawn into that surface already: present_glass_layered.)
+    const bool through_surface = render_ctx_.translucent && !offscreen_ && !glass_layered_ &&
+                                 backend_ == RenderBackend::D2D && d2d_renderer_;
+    if (through_surface) {
+        const SIZE size = {rect.right - rect.left, rect.bottom - rect.top};
+        if (ensure_glass_surface(hdc, size)) {
+            target = glass_dc_;
+            target_rect = {0, 0, size.cx, size.cy};
+        }
+    }
+    if (backend_ == RenderBackend::D2D && d2d_renderer_ && (!through_surface || target != hdc)) {
+        HRESULT hr = d2d_renderer_->render(target, target_rect, render_ctx_);
+        if (SUCCEEDED(hr) && through_surface) {
+            GdiFlush();
+            BitBlt(hdc, rect.left, rect.top, target_rect.right, target_rect.bottom, target, 0, 0,
+                   SRCCOPY);
+        }
         if (SUCCEEDED(hr)) {
             guard.drawn = true;
             return;
@@ -435,8 +705,13 @@ void CandidateWindow::paint(HDC hdc, const RECT& rect) {
         if (hr == D2DERR_RECREATE_TARGET) {
             init_d2d_renderer();
             if (d2d_renderer_) {
-                hr = d2d_renderer_->render(hdc, rect, render_ctx_);
+                hr = d2d_renderer_->render(target, target_rect, render_ctx_);
                 if (SUCCEEDED(hr)) {
+                    if (through_surface) {
+                        GdiFlush();
+                        BitBlt(hdc, rect.left, rect.top, target_rect.right, target_rect.bottom,
+                               target, 0, 0, SRCCOPY);
+                    }
                     guard.drawn = true;
                     return;
                 }
@@ -448,12 +723,179 @@ void CandidateWindow::paint(HDC hdc, const RECT& rect) {
         backend_ = RenderBackend::GDI;
         if (layered_) layered_failed_ = true;
     }
+    // GDI has no alpha: over the backdrop its box would be see-through.
+    if (glass_window_ && backdrop_.translucent) {
+        fall_back_to_opaque();
+        sync_glass_context();
+    }
     render_ctx_.painter = nullptr;
     if (gdi_renderer_)
         gdi_renderer_->render(hdc, rect, render_ctx_);
 }
 
+bool CandidateWindow::ensure_glass_surface(HDC compatible, const SIZE& size) {
+    const SIZE wanted = {(std::max)(1L, size.cx), (std::max)(1L, size.cy)};
+    if (glass_dc_ && wanted.cx == glass_size_.cx && wanted.cy == glass_size_.cy) return true;
+    release_glass_surface();
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = wanted.cx;
+    info.bmiHeader.biHeight = -wanted.cy;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    glass_dc_ = CreateCompatibleDC(compatible);
+    glass_bitmap_ =
+        glass_dc_ ? CreateDIBSection(glass_dc_, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (!glass_bitmap_ || !bits) {
+        release_glass_surface();
+        return false;
+    }
+    glass_old_bitmap_ = SelectObject(glass_dc_, glass_bitmap_);
+    glass_bits_ = bits;
+    glass_size_ = wanted;
+    return true;
+}
+
+void CandidateWindow::release_glass_surface() {
+    if (glass_dc_ && glass_old_bitmap_) SelectObject(glass_dc_, glass_old_bitmap_);
+    if (glass_bitmap_) DeleteObject(glass_bitmap_);
+    if (glass_dc_) DeleteDC(glass_dc_);
+    glass_dc_ = nullptr;
+    glass_bitmap_ = nullptr;
+    glass_old_bitmap_ = nullptr;
+    glass_bits_ = nullptr;
+    glass_size_ = {};
+}
+
+int CandidateWindow::glass_frame_alpha_for_test(int x, int y) const {
+    if (!glass_layered_ || !glass_bits_ || x < 0 || y < 0 || x >= glass_size_.cx ||
+        y >= glass_size_.cy) {
+        return -1;
+    }
+    GdiFlush();
+    const auto* pixels = static_cast<const uint8_t*>(glass_bits_);
+    return pixels[(static_cast<std::size_t>(y) * glass_size_.cx + x) * 4 + 3];
+}
+
+std::vector<uint8_t> CandidateWindow::glass_frame_for_test(SIZE* size) const {
+    if (size) *size = {};
+    if (!glass_layered_ || !glass_bits_) return {};
+    GdiFlush();
+    const auto* pixels = static_cast<const uint8_t*>(glass_bits_);
+    if (size) *size = glass_size_;
+    return std::vector<uint8_t>(
+        pixels, pixels + static_cast<std::size_t>(glass_size_.cx) * glass_size_.cy * 4);
+}
+
+// The plain blur (desktop probe 2026-12-09, technique 4): the box with its per-pixel alpha in a
+// 32-bit DIB, presented with UpdateLayeredWindow; DWM blurs what is behind the window (the
+// accent), the window region keeps the blur inside the rounded box. All in CPU memory, so any
+// GPU drives the monitor and a DPI change only draws again at the new size.
+void CandidateWindow::present_glass_layered(const POINT* position) {
+    if (!glass_layered_ || offscreen_ || !hwnd_ || !render_ctx_.theme) return;
+    if (window_width_ <= 0 || window_height_ <= 0) return;
+    ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
+    SIZE size = {window_width_, window_height_};
+    HDC screen = GetDC(nullptr);
+    const bool surface = ensure_glass_surface(screen, size);
+    if (screen) ReleaseDC(nullptr, screen);
+    if (!surface) {
+        glass_failed_ = true;  // the next update makes the plain glass window, opaque
+        return;
+    }
+    GdiFlush();
+    std::memset(glass_bits_, 0, static_cast<std::size_t>(size.cx) * size.cy * 4);
+    const RECT rect = {0, 0, size.cx, size.cy};
+    paint(glass_dc_, rect);
+    GdiFlush();
+    auto* pixels = static_cast<uint8_t*>(glass_bits_);
+    const std::size_t bytes = static_cast<std::size_t>(size.cx) * size.cy * 4;
+    if (!draws_with_d2d()) {
+        // GDI writes no alpha: the box is opaque, the window region rounds it.
+        for (std::size_t i = 3; i < bytes; i += 4) pixels[i] = 255;
+    } else if (!theme_.glass_style) {
+        // A layered window lets the mouse through where its alpha is 0, and a "glass" skin's
+        // background (or picture) may be clear: the least alpha there (1, black: not visible)
+        // keeps hover, clicks and the paging arrows on the whole box. The region cuts the
+        // corners. (The built-in box always has its tint.)
+        for (std::size_t i = 3; i < bytes; i += 4) {
+            if (pixels[i] == 0) pixels[i] = 1;
+        }
+    }
+    shape_glass_region(size);
+    POINT source = {0, 0};
+    POINT destination = position ? *position : POINT{};
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    if (!UpdateLayeredWindow(hwnd_, nullptr, position ? &destination : nullptr, &size, glass_dc_,
+                             &source, 0, &blend, ULW_ALPHA)) {
+        glass_failed_ = true;  // the next update makes the plain glass window, opaque
+    }
+}
+
+// The layered glass window's region, which keeps DWM's blur inside the box. The built-in box drawn
+// by Direct2D: its own outline, every pixel with alpha row by row (review 2026-12-09: a
+// CreateRoundRectRgn corner cut up to ~13 anti-aliased pixels a corner, alpha up to 168, and left
+// the corner a staircase; no single ellipse size fits D2D's corner at both 96 and 120 DPI). A
+// skin (whose clear background has no outline) and GDI: the rounded rectangle.
+void CandidateWindow::shape_glass_region(const SIZE& size) {
+    const int radius = box_corner_radius();
+    const bool from_alpha = theme_.glass_style && radius > 0 && draws_with_d2d();
+    if (size.cx == glass_region_size_.cx && size.cy == glass_region_size_.cy &&
+        radius == glass_region_radius_ && from_alpha == glass_region_from_alpha_) {
+        return;  // the outline depends on these only
+    }
+    HRGN region = nullptr;
+    if (radius > 0 && !from_alpha) {
+        region = CreateRoundRectRgn(0, 0, size.cx + 1, size.cy + 1, radius * 2, radius * 2);
+        if (!region) return;
+    } else if (from_alpha) {
+        // One span a row (a rounded rectangle), equal rows merged.
+        const auto* pixels = static_cast<const uint8_t*>(glass_bits_);
+        std::vector<RECT> spans;
+        for (int y = 0; y < size.cy; ++y) {
+            const uint8_t* row = pixels + static_cast<std::size_t>(y) * size.cx * 4;
+            int left = 0, right = size.cx;
+            while (left < size.cx && row[left * 4 + 3] == 0) ++left;
+            while (right > left && row[(right - 1) * 4 + 3] == 0) --right;
+            if (left >= right) continue;
+            if (!spans.empty() && spans.back().bottom == y && spans.back().left == left &&
+                spans.back().right == right) {
+                spans.back().bottom = y + 1;
+            } else {
+                spans.push_back({left, y, right, y + 1});
+            }
+        }
+        if (spans.empty()) return;
+        std::vector<uint8_t> data(sizeof(RGNDATAHEADER) + spans.size() * sizeof(RECT));
+        auto* header = reinterpret_cast<RGNDATAHEADER*>(data.data());
+        header->dwSize = sizeof(RGNDATAHEADER);
+        header->iType = RDH_RECTANGLES;
+        header->nCount = static_cast<DWORD>(spans.size());
+        header->nRgnSize = static_cast<DWORD>(spans.size() * sizeof(RECT));
+        header->rcBound = {0, 0, size.cx, size.cy};
+        std::memcpy(data.data() + sizeof(RGNDATAHEADER), spans.data(),
+                    spans.size() * sizeof(RECT));
+        region = ExtCreateRegion(nullptr, static_cast<DWORD>(data.size()),
+                                 reinterpret_cast<const RGNDATA*>(data.data()));
+        if (!region) return;
+    }
+    // Square (high contrast): no region.
+    if (!SetWindowRgn(hwnd_, region, TRUE)) {
+        if (region) DeleteObject(region);
+        return;
+    }
+    glass_region_size_ = size;
+    glass_region_radius_ = radius;
+    glass_region_from_alpha_ = from_alpha;
+}
+
 void CandidateWindow::present_layered(const POINT* position) {
+    if (glass_layered_) {
+        present_glass_layered(position);
+        return;
+    }
     if (!layered_ || offscreen_ || !hwnd_ || !painter_ || !render_ctx_.theme) return;
     if (window_width_ <= 0 || window_height_ <= 0) return;
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
@@ -472,7 +914,7 @@ void CandidateWindow::present_layered(const POINT* position) {
 
 void CandidateWindow::request_redraw(const RECT* rect) {
     if (!hwnd_) return;
-    if (!layered_) {
+    if (!per_pixel_window()) {
         InvalidateRect(hwnd_, rect, FALSE);
     } else if (!redraw_pending_ && !offscreen_) {
         redraw_pending_ = PostMessageW(hwnd_, kRedrawMessage, 0, 0) != FALSE;
@@ -589,7 +1031,14 @@ void CandidateWindow::destroy() {
     if (painter_) painter_->destroy_overlays();
     if (gdi_renderer_) { gdi_renderer_->finalize(); delete gdi_renderer_; gdi_renderer_ = nullptr; }
     if (d2d_renderer_) { d2d_renderer_->finalize(); delete d2d_renderer_; d2d_renderer_ = nullptr; }
+    release_glass_surface();
     if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
+    glass_window_ = false;
+    glass_layered_ = false;
+    glass_region_size_ = {};
+    glass_region_radius_ = 0;
+    glass_region_from_alpha_ = false;
+    backdrop_ = {};
     window_width_ = 0;
     window_height_ = 0;
     window_corner_ = -1;
@@ -610,6 +1059,19 @@ void CandidateWindow::show() {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     const bool was_visible_before_show = IsWindowVisible(hwnd_) != FALSE;
     const bool restored = restore_if_minimized();
+    const bool skin_wants_glass = config_ && config_->skin_applied && config_->skin_glass;
+    if ((glass_window_ || skin_wants_glass) && !was_visible_before_show && !facts_override_) {
+        // Battery saver and remote sessions come and go without WM_SETTINGCHANGE. (A "glass"
+        // skin without the backdrop now gets the glass window again at the next update.)
+        const BackdropFacts before = facts_;
+        refresh_backdrop_facts();
+        if (before.battery_saver != facts_.battery_saver ||
+            before.remote_session != facts_.remote_session ||
+            before.transparency_enabled != facts_.transparency_enabled ||
+            before.composition_enabled != facts_.composition_enabled) {
+            refresh_system_appearance();
+        }
+    }
     const bool skip_redraw = skip_next_show_redraw_ && was_visible_before_show && !restored;
 
     if ((!was_visible_before_show || restored) && has_last_caret_rect_) {
@@ -627,11 +1089,18 @@ void CandidateWindow::show() {
     apply_pending_move();
 
     // A layered window is shown with its content already there.
-    if (layered_ && !skip_redraw) present_layered(nullptr);
+    if (per_pixel_window() && !skip_redraw) present_layered(nullptr);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (!was_visible_before_show && glass_window_ && backdrop_.translucent &&
+        backdrop_.method == BackdropMethod::kSystem) {
+        // The window is never activated, and the system backdrop of an inactive window may turn
+        // solid (NOTES §3): its frame is told it is active (WM_NCACTIVATE below keeps it so).
+        // Painting only: focus and the foreground window do not change.
+        SendMessageW(hwnd_, WM_NCACTIVATE, TRUE, 0);
+    }
     visible_candidate_count_ = static_cast<int>(candidate_rects_.size());
-    const bool redraw = !skip_redraw && !layered_;
+    const bool redraw = !skip_redraw && !per_pixel_window();
     skip_next_show_redraw_ = false;
     if (redraw) {
         RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
@@ -735,6 +1204,7 @@ bool CandidateWindow::get_window_rect(RECT* rect) const {
 void CandidateWindow::set_config(const Config& config) {
     config_ = &config;
     layered_failed_ = false;
+    glass_failed_ = false;
     select_skin();
     if (painter_ && !has_skin_) painter_->hide_overlays();
     refresh_preedit_cursor_width();
@@ -760,7 +1230,15 @@ void CandidateWindow::set_theme(const Theme& t) {
         gdi_renderer_->finalize();
         gdi_renderer_->initialize(hwnd_, render_theme_, effective_dpi());
     }
-    if (hwnd_ && layered_)
+    // Light or dark: DWM's dark mode and border colour follow (the D2D renderer is made again by
+    // set_config, or by refresh_system_appearance when translucency changes).
+    if (glass_window_ && apply_glass_backdrop() && d2d_renderer_) {
+        d2d_renderer_->finalize();
+        delete d2d_renderer_;
+        d2d_renderer_ = nullptr;
+        if (backend_ == RenderBackend::D2D) init_d2d_renderer();
+    }
+    if (hwnd_ && per_pixel_window())
         request_redraw(nullptr);
     else if (hwnd_)
         RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
@@ -881,6 +1359,15 @@ void CandidateWindow::update_window_region(int width, int height, int corner) {
         return;
     if (width == window_width_ && height == window_height_ && corner == window_corner_)
         return;
+    if (corner < 0) {
+        // The glass window where DWM rounds it, or square: no region (with one DWM would not
+        // round the window or draw its border and shadow).
+        SetWindowRgn(hwnd_, nullptr, TRUE);
+        window_width_ = width;
+        window_height_ = height;
+        window_corner_ = corner;
+        return;
+    }
 
     HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1, corner, corner);
     if (region) {
@@ -907,7 +1394,7 @@ void CandidateWindow::move_to_caret(const RECT& caretRect) {
 
     // A layered window keeps its old picture while it moves: on the same monitor it moves
     // together with the new content (the message covers a caller that does not update).
-    if (layered_ && IsWindowVisible(hwnd_) &&
+    if (per_pixel_window() && IsWindowVisible(hwnd_) &&
         MonitorFromRect(&caretRect, MONITOR_DEFAULTTONEAREST) ==
             MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
         if (!pending_move_) {
@@ -961,19 +1448,40 @@ void CandidateWindow::rebuild_render_context(const LayoutConfig& cfg, int window
         kPreeditCursorIdleAccentPercent);
     render_ctx_.page_current = page_current_;
     render_ctx_.page_total = page_total_;
-    render_ctx_.highlighted = page_.candidates.empty() ? -1 : page_.highlighted;
+    render_ctx_.highlighted = page_.candidates.empty() || aux_error_ ? -1 : page_.highlighted;
+    render_ctx_.candidates_greyed = aux_error_ && !page_.candidates.empty();
 
     // Page nav placement depends on layout orientation
     render_ctx_.prev_button_rect = {};
     render_ctx_.next_button_rect = {};
+    render_ctx_.nav_separator_x = 0;
     if (page_total_ > 1 && !candidate_rects_.empty()) {
         auto& last = candidate_rects_.back();
-        const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi());
+        const bool glass = theme_.glass_style;
+        const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi(), glass);
         const int pw = nav.button_width;
         const int nw = nav.button_width;
         int nav_h = last.highlight_rect.bottom - last.highlight_rect.top;
 
-        if (layout_orientation_ == "vertical") {
+        if (glass) {
+            // NOTES §2: 22 x 28 buttons; horizontal after a line beside the last pill, centred on
+            // its row; vertical below the last pill (2 below it, 2 in from its left).
+            const int two = MulDiv(2, static_cast<int>(dpi()), USER_DEFAULT_SCREEN_DPI);
+            int nav_x = 0, nav_y = 0;
+            nav_h = nav.button_height;
+            if (layout_orientation_ == "vertical") {
+                nav_x = last.highlight_rect.left + two;
+                nav_y = last.highlight_rect.bottom + two;
+            } else {
+                render_ctx_.nav_separator_x = last.highlight_rect.right + nav.separator_offset;
+                nav_x = last.highlight_rect.right + nav.leading_gap;
+                nav_y = (last.highlight_rect.top + last.highlight_rect.bottom - nav_h) / 2;
+            }
+            render_ctx_.prev_button_rect = {nav_x, nav_y, nav_x + pw, nav_y + nav_h};
+            render_ctx_.next_button_rect = {nav_x + pw + nav.gap, nav_y,
+                                            nav_x + pw + nav.gap + nw, nav_y + nav_h};
+            render_ctx_.page_indicator_rect = {};
+        } else if (layout_orientation_ == "vertical") {
             // Vertical layout: nav buttons at bottom-left, use text row height (no highlight padding)
             nav_h = last.text_rect.bottom - last.text_rect.top;
             int nav_y = last.text_rect.bottom;
@@ -1070,8 +1578,10 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     update_sparkle(page);
     candidate_rects_.clear();
 
-    // Apply DPI scaling to pixel values (like Weasel's Layout constructor)
-    scaled_cfg_ = config_->layout_config;
+    // Apply DPI scaling to pixel values (like Weasel's Layout constructor). The glass look has
+    // metrics of its own; a skin keeps the configuration's (its geometry is already in it).
+    scaled_cfg_ = theme_.glass_style ? glass_layout_config(config_->layout_config)
+                                     : config_->layout_config;
     float s = dpi_scale_;
     scaled_cfg_.margin_x = (int)(scaled_cfg_.margin_x * s);
     scaled_cfg_.margin_y = (int)(scaled_cfg_.margin_y * s);
@@ -1113,15 +1623,19 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     auto& cfg = scaled_cfg_;
     HDC hdc = GetDC(hwnd_);
     const UINT window_dpi = effective_dpi();
+    GlassLayout glass_layout;
+    glass_layout.enabled = theme_.glass_style;
+    // The padding outside the pills: what the scaled margin leaves beside the pill's padding.
+    glass_layout.edge = (std::max)(0, cfg.margin_x - cfg.hilite_padding_x);
     auto calculate_layout = [&]() {
         if (layout_orientation_ == "horizontal") {
             return calculate_horizontal_layout(
                 hdc, page.candidates, config_->font_name, config_->font_size, cfg, page_total_,
-                window_dpi, letter_labels_);
+                window_dpi, letter_labels_, glass_layout);
         }
         return calculate_vertical_layout(
             hdc, page.candidates, config_->font_name, config_->font_size, cfg, window_dpi,
-            letter_labels_);
+            letter_labels_, glass_layout);
     };
     LayoutResult lr = calculate_layout();
     if (page.extent.known_count > 0 ||
@@ -1254,6 +1768,11 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         const std::string after_focus = preedit_text_.substr(focused_end);
         append_preedit_runs(render_ctx_, hdc, hf, after_focus, PreeditRunKind::Active,
                             preedit_has_syllable_boundaries_, false, text_top, text_height, x);
+        if (aux_suffix_bytes_ != 0 && aux_suffix_bytes_ <= preedit_text_.size() - converted) {
+            mark_preedit_aux_suffix(render_ctx_, hdc, hf, preedit_text_.size() - aux_suffix_bytes_,
+                                    aux_error_ ? PreeditRunKind::AuxError
+                                               : PreeditRunKind::AuxSuffix);
+        }
 
         auto cursor_x = [&](std::size_t cursor) {
             cursor = (std::min)(cursor, preedit_text_.size());
@@ -1401,11 +1920,18 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     visible_candidate_count_ = static_cast<int>(candidate_rects_.size());
     rebuild_render_context(cfg, lr.width);
     // Extend width for page nav buttons if present
+    const int glass_edge = theme_.glass_style ? glass_layout.edge : cfg.margin_x;
     if (page_total_ > 1 && render_ctx_.next_button_rect.right > lr.width)
-        lr.width = render_ctx_.next_button_rect.right + cfg.margin_x;
-    // Vertical layout: extend height for nav buttons row below candidates
+        lr.width = render_ctx_.next_button_rect.right + glass_edge;
+    // Vertical layout: extend height for nav buttons row below candidates. With a skin the row
+    // is content like the candidates: the full bottom padding stays below it, so a picture's
+    // frame drawn in the padding is never covered by the arrows. Without a skin the row may use
+    // the padding, as it always has.
     if (layout_orientation_ == "vertical" && page_total_ > 1 && !candidate_rects_.empty()) {
-        int nav_bottom = render_ctx_.next_button_rect.bottom + cfg.hilite_padding_y;
+        int nav_bottom = render_ctx_.next_button_rect.bottom +
+                         (theme_.glass_style ? glass_edge
+                          : skin_corners()   ? cfg.margin_y
+                                             : cfg.hilite_padding_y);
         if (nav_bottom > lr.height) lr.height = nav_bottom;
     }
     int border = cfg.border_width > 0 ? cfg.border_width : 0;
@@ -1413,8 +1939,9 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         lr.width += border * 2;
         lr.height += border * 2;
     }
-    if (layered_ && !offscreen_) {
-        // Position, size and picture change in one call; no window region.
+    if (per_pixel_window() && !offscreen_) {
+        // Position, size and picture change in one call. A skin's layered window has no region;
+        // the layered glass window's region keeps DWM's blur inside the rounded box.
         POINT target = {};
         const POINT* position = nullptr;
         if ((IsWindowVisible(hwnd_) || pending_move_) && has_last_caret_rect_ &&
@@ -1422,9 +1949,13 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             position = &target;
         }
         pending_move_ = false;
+        if (glass_layered_) {
+            sync_glass_context();  // the region comes with the frame (shape_glass_region)
+        } else {
+            window_corner_ = cfg.round_corner_ex;
+        }
         window_width_ = lr.width;
         window_height_ = lr.height;
-        window_corner_ = cfg.round_corner_ex;
         present_layered(position);
         sync_overlays();
         return;
@@ -1449,8 +1980,15 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         window_corner_ = cfg.round_corner_ex;
         return;
     }
-    update_window_region(lr.width, lr.height,
-                         skin_corners() ? cfg.round_corner_ex * 2 : cfg.round_corner_ex);
+    if (glass_window_) {
+        // A region only where the glass box's corners are drawn (opaque, no DWM rounding).
+        sync_glass_context();
+        const int radius = static_cast<int>(render_ctx_.glass_corner);
+        update_window_region(lr.width, lr.height, radius > 0 ? radius * 2 : -1);
+    } else {
+        update_window_region(lr.width, lr.height,
+                             skin_corners() ? cfg.round_corner_ex * 2 : cfg.round_corner_ex);
+    }
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
     sync_overlays();
 }
@@ -1464,9 +2002,9 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     switch (msg) {
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC hdc = BeginPaint(hwnd, &ps); RECT rc; GetClientRect(hwnd, &rc);
-        if (self && !self->layered_) self->paint(hdc, rc);
+        if (self && !self->per_pixel_window()) self->paint(hdc, rc);
         EndPaint(hwnd, &ps);
-        if (self && self->layered_) self->present_layered(nullptr);
+        if (self && self->per_pixel_window()) self->present_layered(nullptr);
         return 0;
     }
     case kRedrawMessage:
@@ -1627,8 +2165,33 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
         }
         return 0;
+    case WM_NCACTIVATE:
+        // See show(): the system backdrop stays as on an active window.
+        if (self && self->glass_window_ && self->backdrop_.translucent &&
+            self->backdrop_.method == BackdropMethod::kSystem) {
+            return DefWindowProcW(hwnd, msg, TRUE, lp);
+        }
+        break;
+    case WM_DWMCOMPOSITIONCHANGED:
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+        if (self && (self->glass_window_ || (self->config_ && self->config_->skin_applied &&
+                                             self->config_->skin_glass))) {
+            self->refresh_system_appearance();
+            self->update_content(self->page_);
+        }
+        break;
     case WM_SETTINGCHANGE:
         if (self) {
+            // "ImmersiveColorSet": the app mode or transparency effects changed; high contrast
+            // and power settings come as other names. Every change is read again (cheap).
+            // A "glass" skin drawn without the backdrop (transparency was off) reads the facts
+            // too, so that update_content below can make it the glass window again.
+            if (self->glass_window_ ||
+                (self->config_ && (self->config_->theme_follow_system ||
+                                   (self->config_->skin_applied && self->config_->skin_glass)))) {
+                self->refresh_system_appearance();
+            }
             self->refresh_preedit_cursor_width();
             self->update_content(self->page_);
             self->sync_overlays();

@@ -1,0 +1,31 @@
+/* The learning page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+/* The preview: the sample candidates as the vertical candidate window shows them. */
+.lp-preview {
+  margin: 2px 16px 12px; padding: 10px 14px 12px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--divider);
+  background: color-mix(in srgb, var(--card-bg) 60%, transparent);
+}
+.lp-preview-head { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+.lp-query { color: var(--accent); font-size: 13px; letter-spacing: 0.02em; }
+.lp-cands { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.lp-cands li { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 14px; }
+.lp-num { width: 14px; flex: none; color: var(--text-2); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.lp-word { flex: none; color: var(--text); }
+.lp-gloss { min-width: 0; color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-preview.off .lp-word { color: var(--text-2); }
+.lp-preview-off { margin-top: 6px; font-size: 12px; color: var(--text-2); }
+
+/* The packs card: the tabs and the buttons on top, one row per pack. */
+.lp-bar .row-text { min-width: 0; }
+.lp-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.lp-tabs .chip { white-space: nowrap; }
+.lp-status { padding: 0 16px 8px; font-size: 12.5px; color: var(--text-2); }
+.lp-status[hidden] { display: none; }
+.lp-native { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-2); }
+.lp-pack .row-desc { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.lp-state { font-variant-numeric: tabular-nums; }
+.lp-note { color: var(--text-2); }
+.lp-note.good { color: var(--ok); }
+.lp-pack .progress { margin-top: 6px; max-width: 320px; }

@@ -15,8 +15,63 @@ add_executable(cxxime-settings WIN32
     editor_my_words.cc
     editor_phrase_panel.cc
     editor_advanced_panel.cc
-    editor_plugins.cc
-    editor_skin.cc
+    aux_code_data.cc
+    aux_code_data.h
+    basic_services.cc
+    basic_services.h
+    basic_view_model.cc
+    basic_view_model.h
+    punctuation_table.cc
+    punctuation_table.h
+    editor_schemes.cc
+    editor_scheme_manager.cc
+    scheme_choices.cc
+    scheme_choices.h
+    scheme_dialogs.h
+    scheme_manager.cc
+    scheme_manager.h
+    settings_pages.h
+    settings_service.cc
+    settings_service.h
+    settings_view_model.cc
+    settings_view_model.h
+    system_look.cc
+    system_look.h
+    dev_hooks.cc
+    dev_hooks.h
+    web_api.cc
+    web_api.h
+    web_api_basic.cc
+    web_api_data.cc
+    web_api_data_pages.cc
+    data_pages.h
+    data_services.cc
+    data_services.h
+    dictionary_page.cc
+    dictionary_page.h
+    learning_page.cc
+    learning_page.h
+    web_api_lists.cc
+    lists_service.cc
+    lists_service.h
+    lists_view_model.cc
+    lists_view_model.h
+    web_api_models.cc
+    models_install.cc
+    models_install.h
+    models_services.cc
+    models_services.h
+    web_api_pages.h
+    web_bridge.cc
+    web_bridge.h
+    web_file_dialog.cc
+    web_file_dialog.h
+    web_host.cc
+    web_host.h
+    window_state.cc
+    window_state.h
+    editor_models_panel.cc
+    editor_skin_panel.cc
     editor_punctuation.cc
     editor_gpu.cc
     data_move.cc
@@ -36,6 +91,7 @@ add_executable(cxxime-settings WIN32
     key_capture.h
     switch_keys.cc
     switch_keys.h
+    settings_theme.h
     settings.manifest
     settings.rc
 )
@@ -66,6 +122,32 @@ target_link_libraries(cxxime-settings PRIVATE
     miniz
     comctl32.lib
     imm32.lib
+)
+
+# The WebView2 settings window (web_host.cc; user 2026-12-09). Microsoft's SDK (third_party/webview2,
+# BSD-3) with its loader linked in statically, so no WebView2Loader.dll ships. Only the x64 loader
+# is kept: the x86 build (build-package-x86) builds the TSF modules only, and a 32-bit settings
+# program, if ever built, has the Win32 window alone (main.cc).
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    target_include_directories(cxxime-settings PRIVATE ${CMAKE_SOURCE_DIR}/third_party/webview2/include)
+    target_link_directories(cxxime-settings PRIVATE ${CMAKE_SOURCE_DIR}/third_party/webview2/x64)
+    target_link_libraries(cxxime-settings PRIVATE dwmapi.lib shcore.lib version.lib)
+else()
+    target_compile_definitions(cxxime-settings PRIVATE ZHIYI_SETTINGS_NO_WEBVIEW2)
+endif()
+# A development build also finds the page in the source folder (web_host.cc web_folder()), so an
+# edited page shows without building; installed builds use <exe folder>\settings-web only.
+# It also has the test hooks of dev_hooks.h (the DevTools port for dev/settings_web/cdp.py, test
+# mode); a production build has neither.
+if(NOT CXXIME_PRODUCTION_BUILD)
+    target_compile_definitions(cxxime-settings PRIVATE
+        CXXIME_SETTINGS_WEB_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web"
+        CXXIME_SETTINGS_DEV_HOOKS=1)
+endif()
+# The page next to the program, as installed (scripts/package.py copies the same folder).
+add_custom_command(TARGET cxxime-settings POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/web
+            $<TARGET_FILE_DIR:cxxime-settings>/settings-web
 )
 
 set_target_properties(cxxime-settings PROPERTIES OUTPUT_NAME "zhiyi-settings")

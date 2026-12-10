@@ -1,0 +1,31 @@
+/* The fuzzy page: the ten pairs as check boxes, initials and finals in a row each. */
+.fz-row { grid-template-columns: 96px minmax(0, 1fr); align-items: start; }
+.fz-row .row-title { padding-top: 7px; color: var(--text-2); font-weight: 600; font-size: 13px; }
+.fz-row .row-ctl { justify-self: stretch; justify-content: flex-start; }
+.fz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 4px 8px; width: 100%; }
+.fz-box {
+  display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px;
+  border-radius: var(--radius-ctl); border: 1px solid transparent; background: transparent;
+  font: inherit; font-size: 13.5px; color: var(--text); cursor: pointer; text-align: left;
+  transition: background var(--t-fast);
+}
+.fz-box:hover { background: var(--nav-hover); }
+.fz-check {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 5px;
+  border: 1px solid var(--control-border); border-bottom-color: var(--control-border-bottom);
+  background: var(--control-bg); box-shadow: var(--control-shadow);
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.fz-check svg { width: 12px; height: 12px; fill: none; stroke: var(--on-accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.fz-box[aria-checked="true"] .fz-check { background: var(--accent); border-color: transparent; }
+.fz-box[aria-checked="true"] .fz-check svg { opacity: 1; }
+.fz-text { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (max-width: 480px) {
+  .fz-row { grid-template-columns: 1fr; }
+  .fz-row .row-title { padding-top: 0; }
+}
+@media (forced-colors: active) {
+  .fz-check { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; }
+  .fz-box[aria-checked="true"] .fz-check { background: Highlight; }
+  .fz-check svg { stroke: HighlightText; }
+}

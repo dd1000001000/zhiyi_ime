@@ -174,9 +174,38 @@ std::uint32_t big_endian32(const unsigned char* p) {
 enum class ImageProblem { kNone, kNotImage, kBroken, kJpegKind, kJpegColor };
 
 struct ImageHeader {
-    std::uint32_t width = 0, height = 0;
+    std::uint32_t width = 0, height = 0;  // as stored
     bool jpeg = false;
+    int orientation = 1;  // EXIF, 1..8
 };
+
+// The Orientation tag (0x0112) of IFD0 in TIFF-structured EXIF data; 1 when there is none or it
+// cannot be read.
+int exif_orientation(const unsigned char* tiff, std::size_t size) {
+    if (size < 8) return 1;
+    const bool little = tiff[0] == 'I' && tiff[1] == 'I';
+    if (!little && !(tiff[0] == 'M' && tiff[1] == 'M')) return 1;
+    const auto u16 = [&](std::size_t at) -> std::uint32_t {
+        return little ? tiff[at] | (tiff[at + 1] << 8) : (tiff[at] << 8) | tiff[at + 1];
+    };
+    const auto u32 = [&](std::size_t at) -> std::uint32_t {
+        return little ? u16(at) | (u16(at + 2) << 16) : (u16(at) << 16) | u16(at + 2);
+    };
+    if (u16(2) != 42) return 1;
+    const std::uint32_t ifd = u32(4);
+    if (ifd < 8 || ifd > size - 2) return 1;
+    const std::uint32_t entries = u16(ifd);
+    for (std::uint32_t i = 0; i < entries; ++i) {
+        const std::size_t entry = ifd + 2 + static_cast<std::size_t>(i) * 12;
+        if (entry + 12 > size) break;
+        if (u16(entry) != 0x0112) continue;
+        // SHORT, at least one value, in the entry itself.
+        if (u16(entry + 2) != 3 || u32(entry + 4) < 1) return 1;
+        const std::uint32_t value = u16(entry + 8);
+        return value >= 1 && value <= 8 ? static_cast<int>(value) : 1;
+    }
+    return 1;
+}
 
 ImageProblem read_jpeg_header(const File& file, ImageHeader* header) {
     std::uint64_t position = 2;  // after SOI
@@ -197,6 +226,14 @@ ImageProblem read_jpeg_header(const File& file, ImageHeader* header) {
         if (!file.read_at(position, length_bytes, 2)) return ImageProblem::kBroken;
         const std::uint32_t length = (length_bytes[0] << 8) | length_bytes[1];
         if (length < 2) return ImageProblem::kBroken;
+        if (marker == 0xE1 && header->orientation == 1 && length >= 2 + 6 + 8) {
+            // APP1: "Exif\0\0", then TIFF data (only its first IFD is needed).
+            std::vector<unsigned char> app1(length - 2);
+            if (file.read_at(position + 2, app1.data(), static_cast<DWORD>(app1.size())) &&
+                std::memcmp(app1.data(), "Exif\0\0", 6) == 0) {
+                header->orientation = exif_orientation(app1.data() + 6, app1.size() - 6);
+            }
+        }
         const bool frame = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 &&
                            marker != 0xCC;
         if (frame) {
@@ -234,7 +271,27 @@ ImageProblem read_image_header(const File& file, ImageHeader* header) {
     }
     header->width = big_endian32(png + 16);
     header->height = big_endian32(png + 20);
-    return header->width && header->height ? ImageProblem::kNone : ImageProblem::kBroken;
+    if (!header->width || !header->height) return ImageProblem::kBroken;
+    // An eXIf chunk (before the pixel data) may turn the picture; the rest is not read here.
+    std::uint64_t position = sizeof(png);
+    for (int chunks = 0; chunks < 256 && position + 8 <= file.size(); ++chunks) {
+        unsigned char chunk[8] = {};
+        if (!file.read_at(position, chunk, 8)) break;
+        const std::uint32_t length = big_endian32(chunk);
+        if (std::memcmp(chunk + 4, "IDAT", 4) == 0 || std::memcmp(chunk + 4, "IEND", 4) == 0 ||
+            length > file.size() - position) {
+            break;
+        }
+        if (std::memcmp(chunk + 4, "eXIf", 4) == 0 && length >= 8 && length <= 65536) {
+            std::vector<unsigned char> tiff(length);
+            if (file.read_at(position + 8, tiff.data(), length)) {
+                header->orientation = exif_orientation(tiff.data(), tiff.size());
+            }
+            break;
+        }
+        position += 12ull + length;
+    }
+    return ImageProblem::kNone;
 }
 
 // ---- paths inside the package ----
@@ -279,8 +336,6 @@ bool safe_image_path(const std::string& path) {
 }
 
 // ---- merging (objects deep-merge, scalars and arrays replace, null removes) ----
-//
-// Inside "layouts", which is applied after the dark variant, a null is kept until then.
 
 // Where each merged value came from: merged JSON pointer -> pointer into skin.json.
 using Origins = std::map<std::string, std::string>;
@@ -410,6 +465,15 @@ SkinPoint outer_pivot(SkinPoint anchor) {
     return SkinPoint::kCenter;
 }
 
+// The colors that paint text or a background: a fully transparent one of these is never right.
+bool visible_color_key(const std::string& key) {
+    static const char* const kKeys[] = {
+        "background", "text", "label", "comment", "preedit_text", "preedit_active_background",
+        "highlight_background", "highlight_text", "highlight_label", "highlight_comment",
+        "hover_background", "placeholder_text"};
+    return std::find(std::begin(kKeys), std::end(kKeys), key) != std::end(kKeys);
+}
+
 bool windows_font_installed(const std::string& family) {
     const std::wstring name = to_wide(family);
     if (name.empty() || name.size() >= LF_FACESIZE || name[0] == L'@') return false;
@@ -439,7 +503,7 @@ public:
 
     Diagnostics diagnostics;
 
-    void parse(const json& document, SkinPackage* light, SkinPackage* dark);
+    void parse(const json& document, SkinPackage* result);
     std::string image_signature(const std::string& id) const;
 
 private:
@@ -603,11 +667,27 @@ const Parser::Image& Parser::load_image(const std::string& path) {
     if (header.width > kSkinMaxImageSide || header.height > kSkinMaxImageSide) {
         return fail("图片超过 2048×2048", "the image is larger than 2048x2048");
     }
+    if (options_.verify_images) {
+        // The whole file: a cut-off or damaged picture is an error here, not a blank at draw time.
+        std::vector<unsigned char> bytes(static_cast<std::size_t>(handle.size()));
+        if (!bytes.empty() && !handle.read_at(0, bytes.data(), static_cast<DWORD>(bytes.size()))) {
+            return fail("无法读取图片文件", "the image file cannot be read");
+        }
+        const SkinImageCheck check = check_skin_image(bytes.data(), bytes.size(), header.jpeg);
+        if (!check.ok) {
+            result.zh = "图片文件损坏或不完整（" + path + "）：" + check.zh;
+            result.en = "the image file is damaged or incomplete (" + path + "): " + check.en;
+            return result;
+        }
+    }
     result.ok = true;
     result.image.path = path;
     result.image.file = file;
-    result.image.width = static_cast<int>(header.width);
-    result.image.height = static_cast<int>(header.height);
+    // The size as shown: orientations 5..8 turn the picture by a quarter.
+    const bool turned = header.orientation >= 5;
+    result.image.width = static_cast<int>(turned ? header.height : header.width);
+    result.image.height = static_cast<int>(turned ? header.width : header.height);
+    result.image.orientation = header.orientation;
     result.image.jpeg = header.jpeg;
     result.image.file_size = handle.size();
     result.image.write_time = handle.write_time();
@@ -935,6 +1015,18 @@ void Parser::candidate(const json& merged, const Origins& origins, bool vertical
             if (colors[field.key].is_string() &&
                 parse_skin_color(colors[field.key].get<std::string>(), &color)) {
                 result->colors.*field.member = color;
+                // "#RRGGBB00" is fully transparent: usually #AARRGGBB written in Android's order
+                // ("#80FF0000" is half-transparent red there, but invisible here). The word
+                // "transparent" is the way to ask for it.
+                if (color.a == 0 && colors[field.key].get<std::string>() != "transparent" &&
+                    visible_color_key(field.key)) {
+                    diagnostics.warning(
+                        source.at(std::string("/colors/") + field.key),
+                        "这个颜色完全透明（透明度 00），看不到；透明度写在最后（#RRGGBBAA，不是 Android 的 "
+                        "#AARRGGBB）。想要透明请写 transparent",
+                        "this color is fully transparent (alpha 00) and cannot be seen; the alpha comes "
+                        "last (#RRGGBBAA, not Android's #AARRGGBB). Write transparent if that is meant");
+                }
             } else {
                 diagnostics.error(source.at(std::string("/colors/") + field.key),
                                   "应为 #RGB、#RRGGBB、#RRGGBBAA 或 transparent",
@@ -966,6 +1058,14 @@ void Parser::candidate(const json& merged, const Origins& origins, bool vertical
             slice(value, path, source, background.image, &background.slice) &&
             opacity(value, path, source, &background.opacity)) {
             result->background_image = background;
+            if (!value.contains("slice")) {
+                diagnostics.warning(
+                    source.at(path),
+                    "没有 slice：整张图会被拉伸铺满候选框（四个角也会变形）；九宫格要写 \"slice\": [上, 右, 下, 左]（图片像素）",
+                    "no slice: the whole picture is stretched over the box (the corners are "
+                    "distorted too); a nine-slice needs \"slice\": [top, right, bottom, left] in "
+                    "image pixels");
+            }
             if (!result->colors.background || result->colors.background->a < 128) {
                 diagnostics.warning(
                     source.at(path),
@@ -1020,11 +1120,15 @@ void Parser::candidate(const json& merged, const Origins& origins, bool vertical
     }
 }
 
-void Parser::parse(const json& document, SkinPackage* light, SkinPackage* dark) {
+void Parser::parse(const json& document, SkinPackage* result) {
     const auto unknown = [this](const json& object, const char* table, const std::string& at) {
         const std::vector<std::string>& known = skin_key_table().at(table);
         for (const auto& [key, value] : object.items()) {
-            if (std::find(known.begin(), known.end(), key) == known.end()) {
+            if (at.empty() && key == "variants") {
+                // Skins are one look; dark variants were dropped from the format.
+                diagnostics.warning("/variants", "variants 已不再支持，已忽略",
+                                    "variants is no longer supported and is ignored");
+            } else if (std::find(known.begin(), known.end(), key) == known.end()) {
                 diagnostics.warning(at + "/" + escape_pointer(key), "不认识的键，已忽略",
                                     "unknown key, ignored");
             }
@@ -1055,6 +1159,15 @@ void Parser::parse(const json& document, SkinPackage* light, SkinPackage* dark) 
             return;
         }
         *result = document[key].get<std::string>();
+        if (result->find('\0') != std::string::npos) {
+            // A NUL ends the text for every C string the name passes through.
+            if (std::strcmp(key, "name") == 0) {
+                diagnostics.error(pointer, "不能含有空字符（U+0000）", "must not contain a NUL character (U+0000)");
+                return;
+            }
+            diagnostics.warning(pointer, "含有空字符（U+0000），已去掉", "contains a NUL character (U+0000), removed");
+            result->erase(std::remove(result->begin(), result->end(), '\0'), result->end());
+        }
         if (code_points(*result) <= limit) return;
         const std::string zh = "最多 " + std::to_string(limit) + " 个字符";
         const std::string en = "at most " + std::to_string(limit) + " characters";
@@ -1100,6 +1213,13 @@ void Parser::parse(const json& document, SkinPackage* light, SkinPackage* dark) 
         }
     };
     base_theme(document, "", &package.base);
+    if (document.contains("glass") && !document["glass"].is_null()) {
+        if (document["glass"].is_boolean()) {
+            package.glass = document["glass"].get<bool>();
+        } else {
+            diagnostics.error("/glass", "应为 true 或 false", "must be true or false");
+        }
+    }
 
     // The object `key` of `object`, or null when absent.
     const auto fragment = [this](const json& object, const char* key,
@@ -1109,64 +1229,42 @@ void Parser::parse(const json& document, SkinPackage* light, SkinPackage* dark) 
         return &object[key];
     };
     const json* root_candidate = fragment(document, "candidate", "");
-    const json* dark_variant = nullptr;
-    const json* dark_candidate = nullptr;
-    std::string dark_base = package.base;
-    if (const json* variants = fragment(document, "variants", "")) {
-        unknown(*variants, "variants", "/variants");
-        dark_variant = fragment(*variants, "dark", "/variants");
-        if (dark_variant) {
-            unknown(*dark_variant, "variant", "/variants/dark");
-            base_theme(*dark_variant, "/variants/dark", &dark_base);
-            dark_candidate = fragment(*dark_variant, "candidate", "/variants/dark");
-        }
+
+    // Root candidate, then candidate.layouts.<orientation>.
+    SkinPackage& out = *result;
+    out = package;
+    json merged = json::object();
+    Origins origins;
+    const Resolve same = [](const std::string& pointer) { return pointer; };
+    if (root_candidate) {
+        merge_into(merged, *root_candidate, "", "/candidate", same, origins);
     }
-    package.has_dark_variant = dark_variant != nullptr;
+    json layouts = json::object();
+    if (merged.contains("layouts") &&
+        object_at(merged["layouts"], origin_of(origins, "/layouts", "/candidate"))) {
+        layouts = merged["layouts"];
+        const Source source{origins};
+        unknown_keys(layouts, "layouts", "/layouts", source);
+    }
+    merged.erase("layouts");
+    const Origins before_layout = origins;
+    erase_origins(origins, "/layouts");
+    const Resolve resolve = [&before_layout](const std::string& pointer) {
+        return origin_of(before_layout, pointer, "/candidate");
+    };
 
-    // Root candidate, then the dark variant's, then candidate.layouts.<orientation>.
-    for (const bool dark_appearance : {false, true}) {
-        SkinPackage& out = dark_appearance ? *dark : *light;
-        out = package;
-        out.dark = dark_appearance;
-        if (dark_appearance) out.base = dark_base;
-
-        json merged = json::object();
-        Origins origins;
-        const Resolve same = [](const std::string& pointer) { return pointer; };
-        if (root_candidate) {
-            merge_into(merged, *root_candidate, "", "/candidate", same, origins);
-        }
-        if (dark_appearance && dark_candidate) {
-            merge_into(merged, *dark_candidate, "", "/variants/dark/candidate", same, origins);
-        }
-        json layouts = json::object();
-        if (merged.contains("layouts") &&
-            object_at(merged["layouts"], origin_of(origins, "/layouts", "/candidate"))) {
-            layouts = merged["layouts"];
-            const Source source{origins};
-            unknown_keys(layouts, "layouts", "/layouts", source);
-        }
-        merged.erase("layouts");
-        const Origins before_layout = origins;
-        erase_origins(origins, "/layouts");
-        const Resolve resolve = [&before_layout](const std::string& pointer) {
-            return origin_of(before_layout, pointer, "/candidate");
-        };
-
-        for (const bool vertical : {false, true}) {
-            const char* orientation = vertical ? "vertical" : "horizontal";
-            json with_layout = merged;
-            Origins layout_origins = origins;
-            if (layouts.contains(orientation) && !layouts[orientation].is_null()) {
-                const std::string at = std::string("/layouts/") + orientation;
-                if (object_at(layouts[orientation], resolve(at))) {
-                    merge_into(with_layout, layouts[orientation], "", at, resolve,
-                               layout_origins);
-                }
+    for (const bool vertical : {false, true}) {
+        const char* orientation = vertical ? "vertical" : "horizontal";
+        json with_layout = merged;
+        Origins layout_origins = origins;
+        if (layouts.contains(orientation) && !layouts[orientation].is_null()) {
+            const std::string at = std::string("/layouts/") + orientation;
+            if (object_at(layouts[orientation], resolve(at))) {
+                merge_into(with_layout, layouts[orientation], "", at, resolve, layout_origins);
             }
-            candidate(with_layout, layout_origins, vertical,
-                      vertical ? &out.vertical : &out.horizontal);
         }
+        candidate(with_layout, layout_origins, vertical,
+                  vertical ? &out.vertical : &out.horizontal);
     }
     image_limits();
 }
@@ -1280,27 +1378,6 @@ std::string with_separator(std::string folder) {
     return folder;
 }
 
-bool write_file_atomically(const std::string& path, const std::string& contents) {
-    const std::wstring target = to_wide(path);
-    if (target.empty()) return false;
-    const std::wstring temporary = target + L".tmp";
-    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    const bool succeeded = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()),
-                                     &written, nullptr) &&
-                           written == contents.size() && FlushFileBuffers(file);
-    CloseHandle(file);
-    // A reader may hold the target open for a moment.
-    for (int attempt = 0; succeeded && attempt < 5; ++attempt) {
-        if (MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-        Sleep(10);
-    }
-    DeleteFileW(temporary.c_str());
-    return false;
-}
-
 std::string read_small_file(const std::string& path) {
     File file;
     if (file.open(to_wide(path)) != OpenResult::kOk || file.size() > 256 * 1024) return {};
@@ -1328,6 +1405,27 @@ void read_diagnostic_list(const json& object, const char* key, bool error,
 }
 
 }  // namespace
+
+bool write_file_atomically(const std::string& path, const std::string& contents) {
+    const std::wstring target = to_wide(path);
+    if (target.empty()) return false;
+    const std::wstring temporary = target + L".tmp";
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const bool succeeded = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()),
+                                     &written, nullptr) &&
+                           written == contents.size() && FlushFileBuffers(file);
+    CloseHandle(file);
+    // A reader may hold the target open for a moment.
+    for (int attempt = 0; succeeded && attempt < 5; ++attempt) {
+        if (MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+        Sleep(10);
+    }
+    DeleteFileW(temporary.c_str());
+    return false;
+}
 
 SkinColor skin_flatten(const SkinColor& over, const SkinColor& under) {
     const auto channel = [&over](std::uint8_t top, std::uint8_t bottom) {
@@ -1369,9 +1467,7 @@ const std::map<std::string, std::vector<std::string>>& skin_key_table() {
         std::map<std::string, std::vector<std::string>> keys = {
             {"root",
              {"$schema", "schema_version", "name", "name_en", "version", "author", "description",
-              "license", "base", "candidate", "variants"}},
-            {"variants", {"dark"}},
-            {"variant", {"base", "candidate"}},
+              "license", "base", "glass", "candidate"}},
             {"candidate",
              {"font", "colors", "geometry", "background_image", "highlight_image", "preedit_icon",
               "shadow", "decorations", "layouts"}},
@@ -1451,18 +1547,13 @@ SkinLoadResult load_skin_folder(const std::string& folder, const SkinLoadOptions
                 "a skin folder name may only use a-z, 0-9 and . _ - (starting with a letter or "
                 "digit, at most 64 characters)");
         } else if (read_document(full + L"\\skin.json", &document, &parser.diagnostics)) {
-            auto light = std::make_shared<SkinPackage>();
-            auto dark = std::make_shared<SkinPackage>();
-            parser.parse(document, light.get(), dark.get());
+            auto package = std::make_shared<SkinPackage>();
+            parser.parse(document, package.get());
             if (!parser.diagnostics.failed()) {
-                const std::string signature = parser.image_signature(id);
-                for (const auto& package : {light, dark}) {
-                    package->id = id;
-                    package->folder = to_utf8(full) + "\\";
-                    package->image_signature = signature;
-                }
-                result.light = std::move(light);
-                result.dark = std::move(dark);
+                package->id = id;
+                package->folder = to_utf8(full) + "\\";
+                package->image_signature = parser.image_signature(id);
+                result.package = std::move(package);
             }
         }
         result.diagnostics = parser.diagnostics.take();

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
+#include <unordered_set>
 
 #include <windows.h>
 
@@ -16,6 +18,7 @@
 #include <cxxime/query_trace.h>
 #include <cxxime/topk_collector.h>
 #include <cxxime/user_lexicon.h>
+#include <cxxime/utf8_path.h>
 
 #include "binary_format.h"
 #include "wubi_prefix_index.h"
@@ -33,6 +36,34 @@ static bool contains_text(const std::vector<Candidate>& items, const std::string
         if (c.text == text) return true;
     return false;
 }
+
+// The texts a lookup's collector holds, for its dedup: the linear scan for the usual few, a hash set
+// of the same texts for a large collector (the aux calls take 1025, each entry checked against all).
+// The set follows the collector (a text it drops may be taken again), so both dedup the same way.
+class CollectorTexts {
+public:
+    static constexpr std::size_t kLinearMax = 128;
+    explicit CollectorTexts(std::size_t capacity) : hashed_(capacity > kLinearMax) {}
+    bool contains(const TopKCollector& collector, const std::string& text) const {
+        return hashed_ ? texts_.count(text) != 0 : contains_text(collector.items(), text);
+    }
+    void offer(TopKCollector& collector, Candidate&& candidate) {
+        if (!hashed_) {
+            collector.offer(std::move(candidate));
+            return;
+        }
+        std::string text = candidate.text;
+        std::string evicted;
+        bool replaced = false;
+        if (!collector.offer(std::move(candidate), &evicted, &replaced)) return;
+        if (replaced) texts_.erase(evicted);
+        texts_.insert(std::move(text));
+    }
+
+private:
+    bool hashed_;
+    std::unordered_set<std::string> texts_;
+};
 
 static void merge_candidate_by_score(std::vector<Candidate>& items, Candidate candidate) {
     for (auto& item : items) {
@@ -450,8 +481,8 @@ bool Dict::create_test_dict(const std::string& path,
 
     // Write file (a loaded dictionary is mapped: move it aside rather than truncate it)
     MappedFile::rename_away(path);
-    HANDLE hFile = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE hFile = CreateFileW(utf8_to_wide_path(path).c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);  // UTF-8 path (#55)
     if (hFile == INVALID_HANDLE_VALUE)
         return false;
 
@@ -717,7 +748,8 @@ bool Dict::has_prefix(const std::vector<uint32_t>& query_ids, QueryTrace* trace)
 }
 
 std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_ids, int limit,
-                                            QueryTrace* trace, const QueryBudget* budget) {
+                                            QueryTrace* trace, const QueryBudget* budget,
+                                            bool exact_only) {
     std::vector<Candidate> results;
     if (query_ids.empty() || id_index_.empty())
         return results;
@@ -749,7 +781,8 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
         topk_cap = (size_t)budget->max_results_before_merge;
     TopKCollector collector(topk_cap);
 
-    // Dedup via linear scan on collector items (bounded by topk_cap, typically ≤128)
+    // Dedup by text over the collector's items (CollectorTexts: linear up to 128, hashed above)
+    CollectorTexts collected(topk_cap);
     bool deadline_hit = false;
 
     // First pass: exact matches
@@ -799,20 +832,20 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
             ++exact_count;
             continue;
         }
-        if (!contains_text(collector.items(), c.text)) {
+        if (!collected.contains(collector, c.text)) {
             if (collector.full() && trace) {
                 trace->truncated = true;
                 trace->topk_truncated = true;
             }
-            collector.offer(std::move(c));
+            collected.offer(collector, std::move(c));
         }
         ++pos;
         ++exact_count;
     }
 
-    // Second pass: prefix matches (skip if deadline already hit)
+    // Second pass: prefix matches (skip if deadline already hit, or the caller wants none)
     uint32_t prefix_count = 0;
-    if (!deadline_hit) {
+    if (!deadline_hit && !exact_only) {
         // Check the deadline before starting the prefix scan.
         if (budget && budget->deadline.enabled && budget->deadline.expired()) {
             deadline_hit = true;
@@ -822,7 +855,7 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
             }
         }
     }
-    if (!deadline_hit) {
+    if (!deadline_hit && !exact_only) {
         auto ids_prefix = [&](const IdEntry& e) {
             if (e.count < query_ids.size()) return false;
             for (size_t k = 0; k < query_ids.size(); ++k)
@@ -854,26 +887,27 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
                 ++prefix_count;
                 continue;
             }
-            if (!contains_text(collector.items(), c.text)) {
+            if (!collected.contains(collector, c.text)) {
                 if (collector.full() && trace) {
                     trace->truncated = true;
                     trace->topk_truncated = true;
                 }
-                collector.offer(std::move(c));
+                collected.offer(collector, std::move(c));
             }
             ++pos;
             ++prefix_count;
         }
     }
 
-    // The user's word lists: their exact matches with the same boost, then the longer words.
+    // The user's word lists: their exact matches with the same boost, then (unless exact_only) the
+    // longer words.
     if (!deadline_hit) {
         if (const auto extension = std::atomic_load(&extension_)) {
             for (const ExtensionLexicon::Word* word :
-                 extension->match_ids(query_ids.data(), query_ids.size(), false,
+                 extension->match_ids(query_ids.data(), query_ids.size(), exact_only,
                                       (std::min)(kMaxExtensionScan, topk_cap))) {
                 if (filter_disabled && is_system_entry_disabled(word->text)) continue;
-                if (contains_text(collector.items(), word->text)) continue;
+                if (collected.contains(collector, word->text)) continue;
                 Candidate c;
                 c.text = word->text;
                 c.syllables = word->code;
@@ -881,7 +915,7 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
                 c.source_frequency = word->frequency;
                 c.frequency = word->frequency +
                               (word->id_count == query_ids.size() ? kExactSpanCollectionBoost : 0);
-                collector.offer(std::move(c));
+                collected.offer(collector, std::move(c));
             }
         }
     }
@@ -889,6 +923,7 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
     if (trace) {
         trace->exact_scan_count += exact_count;
         trace->prefix_scan_count += prefix_count;
+        trace->prefix_entry_scan_count += prefix_count;
     }
 
     results = collector.finish();

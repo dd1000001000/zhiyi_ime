@@ -79,7 +79,7 @@ as the recommendation model's.
   the IME also never reads the text of password fields or other fields marked private. Some programs
   let the IME be used in such a field: when the program marks it as password or private, what is typed
   there is not recorded either and not sent to plugins; next words come from the built-in model only,
-  from the word just committed, which is not kept.
+  from the word just committed, which is not kept (with a next-words plugin chosen there are none).
 - Identity information such as user name, computer name, IP address or hardware serial numbers,
   and full file paths.
 
@@ -99,18 +99,23 @@ feedback" settings control. It does not go through the IME and does not contain 
 
 ## Model plugins (experimental, off by default; not part of this program)
 
-"Settings > Advanced > Experimental: your own models" lets a program you installed (a plugin, see
-[model-plugins.en.md](model-plugins.en.md)) suggest next words or choose among candidates. A plugin
-runs only when the switch is on, the plugin is chosen and you confirmed it in the dialog.
+"Settings > Models" lets a program you installed (a plugin, see
+[model-plugins.en.md](model-plugins.en.md)) suggest next words or choose among candidates or composed
+sentences. A plugin
+replaces the built-in model for the scenario it is chosen for: that scenario does not go through the built-in model, and when the plugin gives no answer the default order is shown (no next words for next words). A plugin
+runs only after you choose it for a scenario under Settings > Models and confirm it in the dialog.
 
 A plugin receives:
 
 - **For word choice**: **every code, pinyin and candidate list** typed with it (the candidates include
-  words you added and words of imported word lists), and the text before the caret.
+  words you added and words of imported word lists), and the text before the caret. Typing English
+  words counts as word choice too: the letters you typed and the dictionary words offered for them.
+- **For sentence composition**: **every run of pinyin and the whole sentences the input method's default composer (no model) built
+  for it** (up to 16), and the text before the caret; the plugin may write sentences of its own, and Zhiyi shows only those that read as the typed pinyin.
 - **For next words**: after each commit, the text before the caret and the language (Chinese or
   English).
 - The text before the caret is at most as long as set (32 characters by default, 256 at most, or
-  "None"); for word choice also no more than `laya.context_chars` (128 by default), and one reading of
+  "None"); for word choice and composition also no more than `laya.context_chars` (128 by default; for English completion `laya.english_context_chars`, 192 by default), and one reading of
   the box carries about 510 bytes at most (some 170 Chinese characters). It is read from
   the input box, so it may contain text not typed with Zhiyi, and it **includes what you have just
   committed** (picked candidates, the text of custom phrases); **it is read even when the
@@ -118,7 +123,8 @@ A plugin receives:
 
 A plugin does **not** receive program names, window titles, your settings, lexicon files or records,
 and it is not told which candidate you picked (though committed text is part of the text before the
-caret it gets later). Nothing is sent from a field the program marks as password or private.
+caret it gets later). Nothing is sent from a field the program marks as password or private; there a scenario with a plugin has no model
+either (default order for word choice and composition, no next words).
 Programs opened before Zhiyi was updated still use the old input method component: **they mark
 password fields only once reopened**.
 
@@ -128,42 +134,62 @@ anything for them. Only run plugins you trust.
 
 The files Zhiyi itself writes for plugins stay on this computer and hold nothing you typed:
 `%LOCALAPPDATA%\zhiyi\plugin_consent.json` (the plugins, commands and times you confirmed; a
-confirmation holds on this computer only: its hash includes Windows' machine identifier) and
-`plugin_status.json` (state, request counts and timings). `plugin.log` in a plugin's folder is what the
-plugin itself wrote to its error output (about 1 MB at most); what is in it is up to the plugin. With a
+confirmation holds on this computer only: its hash includes a digest of the whole plugin folder and
+Windows' machine identifier) and `plugin_status.json` (state, request counts and timings). `plugin.log` in
+the plugin's data folder `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\` is what the plugin itself wrote to its
+error output (about 1 MB at most); what is in it is up to the plugin. Files a plugin keeps for itself belong
+in that folder too. With a
 chosen data folder these files are in the matching places under `<data folder>\zhiyi`.
 
 ## Offline translation (not part of this program)
 
-With offline translation on (Settings > Learning), candidates the language pack lacks and up to 32
+With the Zhiyi translation model chosen in the Translation row of Settings > Models, candidates the language pack lacks and up to 32
 characters before the caret are given to the translation model running on this computer
 (llama.cpp's `llama-server.exe`, listening on 127.0.0.1 only with a random key). The text is only
 processed in this computer's memory and video memory, **never sent over the network**; translations
 are remembered in memory only, not written to a file. The model and its runtime are downloaded from
-GitHub only on "Download" or "Update".
+GitHub or its ModelScope mirror only on "Download" or "Update" (see "Update check" below).
 
 ## Voice input (not part of this program)
 
-Only after voice input is turned on in Settings > Voice input and the voice key is pressed does the
+Only after a speech model is chosen in the Voice row of Settings > Models (not "Not used") and the voice key is pressed does the
 background service open the microphone; it closes it as soon as the key is pressed again, stop is
 clicked, Esc is pressed or the input box is left (the microphone icon on the taskbar shows exactly
 this time). The recording is turned into text in memory, **never saved and never sent anywhere**,
-and the text is not written to any log. The voice model is downloaded from GitHub only when
-"Download" or "Update" is clicked.
+and the text is not written to any log. The voice model is downloaded from GitHub or its ModelScope
+mirror only when it is chosen or "Download" or "Update" is clicked. With a voice plugin chosen in the Voice row, the recording is
+handed to that plugin after a second confirmation (see "Model plugins" below); a plugin that declares
+`cloud` sends it over the network.
 
 ## Update check (not part of this program)
 
 "Tell me when a new version is available" in Settings > Updates (on by default, setting
-`update.notify`) downloads the version information of the latest release (`latest.json`) from
-GitHub when Settings opens; "Check for updates" downloads it too. This is a plain file download:
-**no IME data or records are sent**; GitHub sees only the visitor's IP address and the program
-version (User-Agent). The installer is downloaded only after "Update now", and is started only
-after its signature and SHA-256 are verified.
+`update.notify`) downloads the version information of the latest release (`latest.json`) when
+Settings opens; "Check for updates" downloads it too. This is a plain file download:
+**no IME data or records are sent**. The installer is downloaded only after "Update now", and is
+started only after its signature and SHA-256 are verified.
+
+Download sources (from 1.8.0): the version information, the installer, the models and the
+language packs are on GitHub Releases and on a
+[mirror](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files) at ModelScope
+(Alibaba Cloud). Wherever you are, every check asks **both at once** and uses the first valid
+answer; downloads start from that host (or from the host that finished this session's last
+download) and move to the other one when a connection keeps
+failing, a file is missing or the download is too slow. There is no setting for it, and nothing
+guesses your location from your IP address or region. So every check contacts both GitHub and
+ModelScope, and both see the visitor's IP address, the program version (User-Agent) and the paths
+asked for (from which they can tell which components are installed, such as the translation model
+or a voice model); no cookies and nothing else are sent. Every file is checked against the signed
+manifest and its SHA-256 whichever host sent it: the mirror is only another place to fetch from
+and cannot change the content.
 
 Language packs in Settings > Learning work the same way: the pack list (`glossary.json`) is
 downloaded when Settings opens (with the reminder above on) and on "Check" or "Check all", a pack
 file on "Download" or "Update to vN", and both are used only after their signature and SHA-256
 are verified. Translations are looked up on this computer; nothing you type is sent.
+
+The auxiliary-code shape data comes with the installer and is never downloaded; picking
+characters by auxiliary code happens on this computer.
 
 ## Backups (not part of this program)
 

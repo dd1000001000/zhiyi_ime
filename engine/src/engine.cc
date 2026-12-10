@@ -9,10 +9,14 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <windows.h>
 
+#include <cxxime/aux_code.h>
 #include <cxxime/commit_learning.h>
+#include <cxxime/context_budget.h>
 #include <cxxime/custom_phrases.h>
 #include <cxxime/input_limits.h>
 #include <cxxime/english_candidates.h>
@@ -25,6 +29,8 @@
 #include <cxxime/output_composer.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_scheme.h>
+#include <cxxime/shuangpin_pack.h>
+#include <cxxime/plugin_sentences.h>
 #include <cxxime/punctuation.h>
 #include <cxxime/symbol_table.h>
 #include <cxxime/wubi_input_policy.h>
@@ -32,6 +38,9 @@
 #include <cxxime/wubi_translator.h>
 
 #include "candidate_placement.h"
+#include "english_sentence_lane.h"
+#include "later_pages.h"
+#include "pinyin_query_key.h"
 
 namespace cxxime {
 
@@ -158,6 +167,15 @@ static bool is_ascii_symbol(char ch) {
     return ch >= 0x21 && ch <= 0x7e && !std::isalnum(static_cast<unsigned char>(ch));
 }
 
+// F1: whether the aux codes of the configured scheme can be used now (AuxCodeTable::shared() is
+// set by the server's loader; it never loads).
+static bool aux_data_ready(const Config* config) {
+    AuxScheme scheme = AuxScheme::kComponents;
+    if (!config || !parse_aux_scheme(config->advanced.aux_code_scheme, &scheme)) return false;
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    return table && table->ready_for(config->advanced.aux_code_scheme);  // F8: the table of this scheme
+}
+
 // Static member for global query ID generation
 std::atomic<uint64_t> Engine::next_query_id_{0};
 
@@ -200,11 +218,21 @@ bool Engine::initialize(const std::string& dict_path, const std::string& config_
     if (scheme.kind == PinyinSchemeKind::kFullPinyin) {
         const auto& shuangpin = resolve_shuangpin_scheme(config.shuangpin_scheme);
         const std::size_t separator = sp_path.find_last_of("\\/");
-        shuangpin_resources = PinyinResourceSet::create(
-            shuangpin.id, shuangpin.kind,
-            separator == std::string::npos
-                ? std::string(shuangpin.spelling_filename)
-                : sp_path.substr(0, separator + 1) + shuangpin.spelling_filename);
+        const std::string folder =
+            separator == std::string::npos ? std::string() : sp_path.substr(0, separator + 1);
+        if (shuangpin.id == normalize_shuangpin_scheme_ref(config.shuangpin_scheme)) {
+            shuangpin_resources = PinyinResourceSet::create(shuangpin.id, shuangpin.kind,
+                                                            folder + shuangpin.spelling_filename);
+        }
+        // F8: no table next to the dictionary (or an imported scheme): the pack, compiled
+        // (<folder>schemes/shuangpin/<id>; imported ones in the user's data folder).
+        std::vector<std::string> syllabary;
+        if (!shuangpin_resources && read_syllabary_file(sp_path, &syllabary)) {
+            SchemeRoots roots = default_shuangpin_roots();
+            roots.builtin = folder + "schemes/shuangpin";
+            shuangpin_resources =
+                load_shuangpin_pack(config.shuangpin_scheme, roots, syllabary).resources;
+        }
     }
     return initialize(EngineRuntimeState::create(
         std::move(config), std::move(dict), nullptr, std::move(pinyin_resources), nullptr,
@@ -226,10 +254,57 @@ bool Engine::apply_runtime_state(std::shared_ptr<const EngineRuntimeState> runti
     if (!runtime) {
         return false;
     }
+    // A settings change must not end, without a word, a composition the client still shows (plugin
+    // switched, model unloaded, page size...): the pipeline is rebuilt for the new settings and the
+    // composition is typed into it again, converted parts included, its first page translated anew (the
+    // pages after the change are the pages of the new settings). It is kept only when the keys still
+    // mean what they meant: the same input mode, pinyin style and spelling scheme. Otherwise it ends
+    // (the server tells the client with a candidate revision).
+    std::optional<CompositionState> kept;
+    bool kept_english = false;
+    if (context_.is_composing() && !context_.composition_origin() && !ascii_composer_.is_temporary_ascii()) {
+        const CompositionScheme scheme = context_.composition().active().scheme;
+        kept_english = english_composing_ && scheme == CompositionScheme::kInlineAscii;
+        if (kept_english || scheme == scheme_for_mode(mode_)) kept = context_.composition();
+    }
+    const InputMode kept_mode = mode_;
+    const PinyinStyle kept_style = pinyin_style_;
+    const PinyinResourceSet* kept_resources = active_pinyin_resources();
+    const std::string kept_scheme = kept_resources ? kept_resources->scheme_id() : std::string();
     auto previous_runtime = std::move(runtime_);
     runtime_ = std::move(runtime);
     init_per_session(runtime_->config());
     rebuild_pipeline(mode_, true);
+    // F1: the aux code of a kept composition goes when the keys no longer mean what they meant
+    // (switch off, another scheme, lead key or match mode); the pinyin stays.
+    if (kept && previous_runtime) {
+        const Config::AdvancedConfig& before = previous_runtime->config().advanced;
+        const Config::AdvancedConfig& now = runtime_->config().advanced;
+        if (!now.aux_code || before.aux_code_scheme != now.aux_code_scheme ||
+            before.aux_code_key != now.aux_code_key || before.aux_code_match != now.aux_code_match) {
+            kept->clear_aux();
+        }
+    }
+    if (kept && mode_ == kept_mode && pinyin_style_ == kept_style) {
+        if (kept_english) {
+            if (english_word_mode_ && runtime_->config().english.completion_in_ascii &&
+                ascii_composer_.is_ascii_mode() &&
+                context_.start_composition(CompositionScheme::kInlineAscii, kept->active().input,
+                                           kept->active().cursor)) {
+                refresh_english_candidates();
+            }
+        } else {
+            const PinyinResourceSet* resources = active_pinyin_resources();
+            const bool same_scheme = mode_ == InputMode::WUBI ||
+                                     (resources && kept_resources && resources->scheme_id() == kept_scheme &&
+                                      resources->kind() == kept_resources->kind());
+            if (same_scheme) {
+                TranslationResult translated =
+                    translate_composition(*kept, 0, 0, QueryDeadline::from_now(query_deadline_ms_));
+                if (translated.usable()) context_.replace_composition(std::move(*kept), std::move(translated));
+            }
+        }
+    }
     return true;
 }
 
@@ -263,17 +338,67 @@ std::string tail_chars(const std::string& text, std::size_t max_chars) {
     return text.substr(begin);
 }
 
-// Appends, keeping a bounded tail (bytes); LayaRerank trims to config.laya.context_chars.
-void append_bounded(std::string& history, const std::string& text) {
-    history += text;
-    constexpr size_t kMaxHistoryBytes = 1024;
-    if (history.size() > kMaxHistoryBytes) {
-        size_t cut = history.size() - kMaxHistoryBytes / 2;
-        while (cut < history.size() && (static_cast<unsigned char>(history[cut]) & 0xC0) == 0x80) {
-            ++cut;  // do not split a UTF-8 sequence
-        }
-        history.erase(0, cut);
+// F4 (context_budget.h, design 3.3): the history keeps the last kMaxContextChars (1024) characters (code
+// points), the most any role's number asks for. It is cut back to them only once it holds more than 1280, so
+// a commit does not copy the whole history every time.
+constexpr std::size_t kHistoryKeepChars = static_cast<std::size_t>(kMaxContextChars);
+constexpr std::size_t kHistoryCutChars = kHistoryKeepChars + kHistoryKeepChars / 4;  // 1280
+// And by bytes: 1280 characters of valid UTF-8 are never more than 1280 * 4 bytes, 1024 never more than 4096.
+// Only stray continuation bytes (malformed text from a box) are no character and would pass the character
+// limits without end; these caps bound them.
+constexpr std::size_t kHistoryCutBytes = kHistoryCutChars * 4;   // 5120
+constexpr std::size_t kHistoryKeepBytes = kHistoryKeepChars * 4;  // 4096
+
+// `text` has more than `limit` characters (counted from its end, stopping there).
+bool more_chars_than(const std::string& text, std::size_t limit) {
+    std::size_t chars = 0;
+    for (std::size_t i = text.size(); i-- > 0;) {
+        if ((static_cast<unsigned char>(text[i]) & 0xC0) != 0x80 && ++chars > limit) return true;
     }
+    return false;
+}
+
+// What the history keeps of `text`: its last 1024 characters, and of them at most the last 4096 bytes. The
+// byte cut moves past at most the three continuation bytes of the character it lands in (that character
+// goes whole); stray bytes beyond them are no character and are cut as bytes.
+std::string history_tail(const std::string& text) {
+    std::string kept = tail_chars(text, kHistoryKeepChars);
+    if (kept.size() > kHistoryKeepBytes) {
+        std::size_t begin = kept.size() - kHistoryKeepBytes;
+        for (int skipped = 0; skipped < 3 && (static_cast<unsigned char>(kept[begin]) & 0xC0) == 0x80; ++skipped) {
+            ++begin;
+        }
+        kept.erase(0, begin);
+    }
+    return kept;
+}
+
+// Appends, keeping the last 1024 characters once there are more than 1280 (or more than 1280 * 4 bytes).
+// Each role takes its own number of them (role_chars), the built-in models at most their caps (LayaRerank,
+// normalize_context).
+void append_bounded(std::string& history, const std::string& text) {
+    if (text.size() > kHistoryCutBytes || more_chars_than(text, kHistoryCutChars)) {
+        history = history_tail(text);  // a long text read from the input box: no full copy
+        return;
+    }
+    history += text;
+    if (history.size() > kHistoryCutBytes || more_chars_than(history, kHistoryCutChars)) {
+        history = history_tail(history);
+    }
+}
+
+// F4: how much of the history laya_context(state), and so continuation_key, carries: the most the built-in
+// models read (word choice and English 512, composition 640: approx_builtin_cap) and the number of a chosen
+// rank / compose plugin (up to 1024). 640 by default. What lies further back reaches nobody, so the key
+// need not copy it on every key.
+std::size_t composition_context_chars(const Config& config) {
+    int chars = (std::max)({approx_builtin_cap(ContextRole::kRank), approx_builtin_cap(ContextRole::kRank, true),
+                            approx_builtin_cap(ContextRole::kCompose)});
+    if (plugin_chosen(config, ModelScenario::kRank)) chars = (std::max)(chars, role_chars(config, ContextRole::kRank));
+    if (plugin_chosen(config, ModelScenario::kCompose)) {
+        chars = (std::max)(chars, role_chars(config, ContextRole::kCompose));
+    }
+    return static_cast<std::size_t>((std::min)(chars, kMaxContextChars));
 }
 
 // Shuangpin: what the Laya model reads for `input`, the full pinyin of the first candidate
@@ -295,6 +420,14 @@ std::string shuangpin_model_pinyin(const std::string& input, const TranslationRe
     return {};
 }
 
+// Whether `text` is exactly one code point (a character a dictionary lists under one syllable).
+bool is_one_character(const std::string& text) {
+    if (text.empty()) return false;
+    const unsigned char lead = static_cast<unsigned char>(text[0]);
+    const std::size_t length = lead < 0x80 ? 1 : lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 0;
+    return length != 0 && length == text.size();
+}
+
 // For a long input the composer offers the context model up to 8 sentences to choose among
 // (pinyin_translator.cc kWideSentenceSyllables); the page shows the first kShownSentences of
 // them, after reranking, and the rest go to the end, behind the words for part of the input
@@ -314,6 +447,122 @@ void move_extra_sentences_back(const std::string& input, TranslationResult& resu
         }
     }
     for (auto& entry : extra) result.entries.push_back(std::move(entry));
+}
+
+// F1 auxiliary codes (aux_code.h, translation_result.h AuxConstraint) for a pinyin composition:
+// the aux state (the lead key, or uppercase letters right after the code: Engine::
+// translate_literal_letters). The table is AuxCodeTable::shared() taken once for the translation;
+// off when it is not ready. (Shuangpin direct append was dropped, user 2026-12-08.)
+AuxConstraint make_aux_constraint(const Config& config, const CompositionState& state) {
+    AuxConstraint aux;
+    const bool active = state.active().aux_active;
+    if (!config.advanced.aux_code || state.active().scheme != CompositionScheme::kPinyin || !active) {
+        return aux;
+    }
+    AuxScheme scheme = AuxScheme::kComponents;
+    AuxMatchMode mode = AuxMatchMode::kLast;
+    if (!parse_aux_scheme(config.advanced.aux_code_scheme, &scheme)) return aux;
+    parse_aux_match_mode(config.advanced.aux_code_match, &mode);
+    std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    if (!table || !table->ready_for(config.advanced.aux_code_scheme)) return aux;  // F8: this scheme's table
+    aux.active = active;
+    aux.table = std::move(table);
+    aux.scheme = scheme;
+    aux.mode = mode;
+    if (active) aux.aux = state.active().aux;
+    return aux;
+}
+
+// User 2026-12-08: uppercase letters typed while composing (Shift+letter) are literal letters.
+bool is_uppercase_letter(char ch) { return ch >= 'A' && ch <= 'Z'; }
+
+bool has_uppercase_letter(const std::string& input) {
+    return std::any_of(input.begin(), input.end(), is_uppercase_letter);
+}
+
+// Aux codes on: the uppercase letters at the end of a pinyin input, right after the code, are
+// first an aux code. The aux state of the part before them (the letters lowercased) in *aux_state
+// and where the letters start; false when they are not read as one (Engine::
+// translate_literal_letters, Engine::typed_aux_code).
+bool uppercase_aux_state(const Config& config, const CompositionState& state, CompositionState* aux_state,
+                         std::size_t* first_letter) {
+    const std::string& input = state.active().input;
+    const std::size_t first =
+        static_cast<std::size_t>(std::find_if(input.begin(), input.end(), is_uppercase_letter) - input.begin());
+    if (first == 0 || first >= input.size() || state.active().aux_active) return false;
+    if (!std::all_of(input.begin() + static_cast<std::ptrdiff_t>(first), input.end(), is_uppercase_letter)) {
+        return false;
+    }
+    AuxScheme scheme = AuxScheme::kComponents;
+    if (state.active().scheme != CompositionScheme::kPinyin || !config.advanced.aux_code ||
+        !parse_aux_scheme(config.advanced.aux_code_scheme, &scheme)) {
+        return false;
+    }
+    *aux_state = state;
+    bool built = aux_state->set_active_input(input.substr(0, first), first) &&
+                 aux_state->enter_aux(config.advanced.aux_code_key.empty() ? '`' : config.advanced.aux_code_key[0]);
+    for (std::size_t i = first; built && i < input.size(); ++i) {
+        built = aux_state->append_aux(static_cast<char>(input[i] - 'A' + 'a'), aux_code_max_length(scheme));
+    }
+    if (!built || !make_aux_constraint(config, *aux_state).active) return false;
+    *first_letter = first;
+    return true;
+}
+
+// F1: the aux code in effect for a composition, whichever way it was typed (user 2026-12-09: the
+// two look and behave the same): the lead key's aux state, or the uppercase letters right after the
+// code (uppercase_aux_state, which translate_literal_letters translates). Inactive when none is.
+// `typed_begin` (optional): where the uppercase letters start in the active input; the input's size
+// otherwise (the lead key's letters are not in it). The one test paging (Engine::paging_aux_state,
+// translate_later_page's lead block) and the presentation (Engine::typed_aux_input_bytes) use.
+AuxConstraint effective_aux_constraint(const Config& config, const CompositionState& state,
+                                       std::size_t* typed_begin = nullptr) {
+    if (typed_begin) *typed_begin = state.active().input.size();
+    if (state.active().aux_active) return make_aux_constraint(config, state);
+    if (!has_uppercase_letter(state.active().input)) return {};
+    CompositionState aux_state;
+    std::size_t first = 0;
+    if (!uppercase_aux_state(config, state, &aux_state, &first)) return {};
+    if (typed_begin) *typed_begin = first;
+    return make_aux_constraint(config, aux_state);
+}
+
+std::size_t consumed_input(const CandidateEntry& entry) {
+    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    return action ? action->consumed_input_bytes : 0;
+}
+
+// A literal letter or the sentence with them: never learned, but the model's context
+// (Candidate::literal_letters; designer's decision 2026-12-08).
+CandidateEntry literal_letters_entry(std::string text, std::size_t consumed) {
+    Candidate candidate;
+    candidate.text = std::move(text);
+    candidate.source = CandidateSource::kPhrase;
+    candidate.origin = CandidateOrigin::kComposed;
+    candidate.literal_letters = true;
+    return make_text_candidate_entry(std::move(candidate), consumed);
+}
+
+// Whether `text` is in the matching block of `aux` (an empty code: every text).
+bool aux_matches(const AuxConstraint& aux, const std::string& text) {
+    return aux.aux.empty() || (aux.table && aux.table->match(text, aux.aux, aux.scheme, aux.mode).matched);
+}
+
+// Nothing matched (neither pinyin nor an English word): the typed text itself is offered. Only for a
+// completed query: a failed or degraded one keeps the engine's retry and retention behaviour.
+bool typed_text_due(const CompositionState& state, const std::string& input, const TranslationResult& result) {
+    return result.entries.empty() && input.size() >= 2 && state.converted_segments().empty() &&
+           result.status == TranslationStatus::kSuccess && result.extent.complete &&
+           std::all_of(input.begin(), input.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+}
+
+CandidateEntry typed_text_entry(const std::string& input) {
+    Candidate raw;
+    raw.text = input;
+    raw.source = CandidateSource::kEnglish;
+    raw.code = input;
+    raw.input_code = input;
+    return make_text_candidate_entry(std::move(raw), input.size(), input);
 }
 
 }  // namespace
@@ -338,6 +587,13 @@ void Engine::set_private_input(bool on) {
         clear_laya_context();
         plugin_work_.reset();
         plugin_work_key_.clear();
+        plugin_shown_key_.clear();
+        plugin_shown_text_.clear();
+        compose_work_.reset();
+        compose_work_key_.clear();
+        compose_shown_key_.clear();
+        compose_shown_order_.clear();
+        compose_generated_.clear();
     }
 }
 
@@ -347,7 +603,7 @@ void Engine::set_text_before_caret(const std::string& text) {
         return;
     }
     laya_history_.clear();
-    append_bounded(laya_history_, text);
+    append_bounded(laya_history_, text);  // F4: its last 1024 characters, no longer 512 bytes
     laya_history_read_ = true;
     laya_history_time_ = std::chrono::steady_clock::now();
 }
@@ -369,15 +625,26 @@ void Engine::remember_commit(const std::string& text) {
 }
 
 std::string Engine::laya_context(const CompositionState& state) const {
-    std::string context = live_laya_history();
+    // F4: only the part of the history a model or a plugin reads (composition_context_chars), not all of
+    // it: continuation_key copies this on every key.
+    const std::size_t chars = runtime_ ? composition_context_chars(runtime_->config()) : kHistoryKeepChars;
+    std::string context = tail_chars(live_laya_history(), chars);
     for (const auto& segment : state.converted_segments()) context += segment.text;
     return context;
 }
 
 std::string Engine::continuation_key(const CompositionState& state) const {
-    return laya_context(state) + '\x1f' + state.active().input + '\x1f' +
-           std::to_string(static_cast<int>(state.active().scheme)) + '\x1f' +
-           std::to_string(static_cast<int>(pinyin_style_));
+    std::string key = laya_context(state) + '\x1f' + state.active().input + '\x1f' +
+                      std::to_string(static_cast<int>(state.active().scheme)) + '\x1f' +
+                      std::to_string(static_cast<int>(pinyin_style_));
+    if (state.active().aux_active && runtime_) {
+        // F1 aux state: the list depends on the code, its scheme, the match mode and the table.
+        const Config::AdvancedConfig& advanced = runtime_->config().advanced;
+        const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+        key += std::string("\x1f" "aux") + '\x1f' + state.active().aux + '\x1f' + advanced.aux_code_scheme +
+               '\x1f' + advanced.aux_code_match + '\x1f' + std::to_string(table ? table->version() : 0);
+    }
+    return key;
 }
 
 std::string Engine::continuation_key() const {
@@ -388,6 +655,12 @@ bool Engine::refresh_continuation(const std::string& key) {
     if (!translator_ || !context_.is_composing() || key.empty() || key != continuation_key() ||
         context_.page_index() != 0 || context_.page_offset() != 0 || context_.highlighted() > 0) {
         return false;
+    }
+    if (english_composing_ && context_.composition().active().scheme == CompositionScheme::kInlineAscii) {
+        // English word completion: a rank plugin's answer for the typed word came in
+        // (rank_english_with_plugin); the list is built again with it.
+        refresh_english_candidates();
+        return true;
     }
     TranslationResult translated =
         translate_current_composition(QueryDeadline::from_now(query_deadline_ms_));
@@ -506,6 +779,13 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
 
     // Create the per-query deadline.
     QueryDeadline per_query_deadline = QueryDeadline::from_now(query_deadline_ms_);
+    if (paging_deadline_passed_ && per_query_deadline.enabled) {
+        per_query_deadline.expires_at = QueryDeadline::Clock::now() - std::chrono::milliseconds(1);
+    }
+    if (!event.is_key_up) {
+        paging_stats_.key_builds = 0;
+        paging_stats_.key_cuts = 0;
+    }
 
     // Let AsciiComposer track modifier key state and update ascii_mode when needed.
     const bool modifier_binding_applied =
@@ -664,6 +944,18 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
         learning_keys && !picking_by_ctrl_digit_ && !event.is_key_up && !event.is_alt() &&
         !event.is_shift() && digit_index >= 0 && (digit_picks || event.is_ctrl()) &&
         (context_.is_composing() || handled_shortcut_key_ == event.keycode);
+    // F1 error state (no candidate matches the aux code): neither the number nor Ctrl+number picks
+    // a candidate or types its translation; eaten, the key-up too. The literal sentence's own pick key
+    // (user 2026-12-08: the number, Ctrl+number with digits_type_translation) still picks it.
+    const bool literal_pick = digit_index >= 0 && !event.is_shift() && !event.is_alt() &&
+                              digit_index == context_.aux_error_literal_index();
+    if (learning_keys && !event.is_key_up && !event.is_alt() && !event.is_shift() &&
+        digit_index >= 0 && context_.aux_error() &&
+        !(literal_pick && (picking_by_ctrl_digit_ || event.is_ctrl() == swapped_keys))) {
+        record_total_us(trace_, total_start, trace_enabled_);
+        handled_shortcut_key_ = event.keycode;
+        return ProcessResult::ACCEPTED;
+    }
     if (learning_digit && swapped_keys && event.is_ctrl()) {
         record_total_us(trace_, total_start, trace_enabled_);
         if (handled_shortcut_key_ == event.keycode) {
@@ -741,6 +1033,14 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     if (event.is_key_up && modifier_binding_applied && context_.is_composing()) {
         record_total_us(trace_, total_start, trace_enabled_);
         return ProcessResult::ACCEPTED;
+    }
+
+    // F1: the aux codes' table taken away (both switches off on the server) or without the scheme:
+    // the lead key and the letters become text, nothing typed is lost (design §3.4).
+    if (!event.is_key_up && context_.aux_active() && !aux_data_ready(config)) {
+        context_.enter_inline_ascii(true);
+        context_.clear_translation();
+        context_.reset_pagination();
     }
 
     // Enter always submits the exact active preedit without changing the persistent mode.
@@ -897,6 +1197,17 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                                     processor_ && processor_->accepts_code_key(event, context_);
     std::optional<ProcessResult> routed_result;
 
+    // F1 aux state: the numeric keypad is eaten (it would turn the composition into inline ASCII);
+    // in the error state every digit and symbol is too (nothing to commit), page keys aside.
+    // (The error state also comes from uppercase letters read as an aux code, outside the aux state.)
+    if (!event.is_key_up && normalized &&
+        ((context_.aux_active() && is_numpad_text_key(event.keycode)) ||
+         (context_.aux_error() && is_ascii_digit_or_symbol(*normalized) && !literal_pick &&
+          page_key(event, context_) == PageKey::kNone))) {
+        record_total_us(trace_, total_start, trace_enabled_);
+        return ProcessResult::ACCEPTED;
+    }
+
     if (context_.composition_scheme() != CompositionScheme::kSymbol &&
         context_.composition_scheme() != CompositionScheme::kInlineAscii &&
         context_.composition_scheme() != CompositionScheme::kUvMode &&
@@ -992,7 +1303,6 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     CandidateNavigationOutcome navigation_outcome = previous_page_applied
                                                         ? CandidateNavigationOutcome::kMovedPrevious
                                                         : CandidateNavigationOutcome::kNone;
-    uint32_t continuation_effort = 0;
     if (trace_enabled_) {
         t1 = std::chrono::steady_clock::now();
         trace_.processor_us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
@@ -1041,9 +1351,15 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                                 context_.commit_source() == CommitSource::kRawCodePreserveCase;
         const bool refresh_candidates =
             !candidate_action_applied && (input_changed || next_page_requested);
+        // Pinyin and Wubi PageDown: translate_later_page past the deadline too (issue #57 §3.2b): a page seq
+        // holds is shown, a pool to build counts as cut, so the next PageDown builds it without the deadline.
+        const bool later_paging =
+            refresh_candidates && next_page_requested && !input_changed && !append_raw &&
+            (context_.composition_scheme() == CompositionScheme::kPinyin ||
+             context_.composition_scheme() == CompositionScheme::kWubi);
         if (refresh_candidates) {
             // Skip translate if deadline already expired (e.g. slow ascii_composer/processor)
-            if (per_query_deadline.enabled && per_query_deadline.expired()) {
+            if (per_query_deadline.enabled && per_query_deadline.expired() && !later_paging) {
                 if (trace_enabled_) {
                     trace_.deadline_exceeded = true;
                     trace_.truncated = true;
@@ -1060,27 +1376,19 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                 const int visible_count = context_.selectable_candidate_count();
                 const int target_offset = context_.page_offset() + visible_count;
                 const CandidateExtent current_extent = context_.translation().extent;
-                const bool anchored_continuation =
-                    context_.composition_scheme() != CompositionScheme::kSymbol &&
-                    context_.composition_scheme() != CompositionScheme::kUvMode;
+                // Pinyin and Wubi: the paging seq (issue #57 §3.2b); symbols and U/V mode page their
+                // own fixed lists. The seq decides where pinyin and Wubi end: a first page that says it is
+                // the end may leave out what the pool holds (nv: rare characters; §3.2b.4 item 7).
+                const bool paged = later_paging;
                 if (visible_count > 0 &&
-                    candidate_extent_may_continue(current_extent, target_offset)) {
-                    continuation_effort = !current_extent.complete
-                                              ? context_.begin_candidate_continuation()
-                                              : 0;
-                    bool sequence_invalidated = false;
+                    (paged || candidate_extent_may_continue(current_extent, target_offset))) {
                     TranslationResult translated =
-                        anchored_continuation
-                            ? translate_after_visible_anchor(per_query_deadline, visible_count,
-                                                             target_offset, continuation_effort,
-                                                             &sequence_invalidated)
+                        paged
+                            ? translate_later_page(per_query_deadline, visible_count, target_offset)
                             : translate_composition(context_.composition(),
                                                     context_.page_index() + 1, target_offset,
                                                     per_query_deadline);
-                    if (sequence_invalidated && translated.usable()) {
-                        context_.replace_candidate_sequence(std::move(translated));
-                        navigation_outcome = CandidateNavigationOutcome::kSequenceReset;
-                    } else if (translated.usable() && !translated.entries.empty()) {
+                    if (translated.usable() && !translated.entries.empty()) {
                         if (context_.apply_next_page(std::move(translated), visible_count)) {
                             navigation_outcome = CandidateNavigationOutcome::kMovedNext;
                         }
@@ -1113,7 +1421,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                 static_cast<uint32_t>(context_.translation().extent.state);
             trace_.candidate_extent_complete = context_.translation().extent.complete ? 1u : 0u;
             trace_.navigation_outcome = navigation_outcome;
-            trace_.continuation_effort = continuation_effort;
+            trace_.continuation_effort = paging_stats_.key_builds > 0 ? context_.paging_state().pool_effort : 0;
             trace_.page_index = context_.page_index();
         }
 
@@ -1156,6 +1464,8 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
 }
 
 void Engine::commit_with_punctuation(Context& context, const std::string& output) {
+    // F1 error state: no candidate to commit (the key is eaten before it gets here).
+    if (context.aux_error()) return;
     const int selectable_count = context.selectable_candidate_count();
     if (context.is_composing() && selectable_count > 0) {
         int index = context.highlighted();
@@ -1219,12 +1529,20 @@ bool Engine::handle_punctuation(const KeyEvent& event, Context& context,
 // still commits the code); any other value commits the candidate and then itself. A `literal`
 // key (the numeric keypad) always joins.
 ProcessResult Engine::type_into_composition(char ch, bool literal, const OutputOptions& opts) {
+    // F1 error state: nothing is committed or joined (eaten before it gets here).
+    if (context_.aux_error()) return ProcessResult::ACCEPTED;
     std::string value = literal ? std::string(1, ch) : key_value(ch, opts, context_, false);
     const bool english = is_ascii_text(value);
     const bool has_candidates = context_.candidate_count() > 0;
     if (literal || (english && joins_code(ch, opts)) || (!has_candidates && !opts.full_shape)) {
         if (!english) value.assign(1, ch);
-        if (context_.composition().raw_input_size() + value.size() <= kMaxInputCodeLength) {
+        // F1: the lead key and the letters join as text too; with them the text's 256 bytes count.
+        const CompositionState& state = context_.composition();
+        const std::size_t aux_text = state.aux_suffix().size();
+        std::size_t text_size = state.active().input.size() + aux_text + value.size();
+        for (const auto& segment : state.converted_segments()) text_size += segment.text.size();
+        if (state.raw_input_size() + aux_text + value.size() <= kMaxInputCodeLength &&
+            (aux_text == 0 || text_size < kCandidateTextCapacity)) {
             context_.enter_inline_ascii(true);
             for (const char c : value) context_.insert_preedit(c);
             context_.clear_translation();
@@ -1278,6 +1596,24 @@ const Context& Engine::context() const {
 
 Context& Engine::context() {
     return context_;
+}
+
+std::string Engine::typed_aux_code() const {
+    if (!runtime_) return {};
+    const CompositionState& state = context_.composition();
+    std::size_t typed_begin = 0;
+    if (!effective_aux_constraint(runtime_->config(), state, &typed_begin).active) return {};
+    // The lead key's letters (lowercase), or the uppercase letters as typed.
+    return state.active().aux_active ? state.active().aux : state.active().input.substr(typed_begin);
+}
+
+std::size_t Engine::typed_aux_input_bytes() const {
+    if (!runtime_) return 0;
+    const CompositionState& state = context_.composition();
+    if (state.active().aux_active) return 0;  // its letters follow the input (CompositionState::aux_suffix)
+    std::size_t typed_begin = 0;
+    if (!effective_aux_constraint(runtime_->config(), state, &typed_begin).active) return 0;
+    return state.active().input.size() - typed_begin;
 }
 
 bool Engine::select_candidate(int index) {
@@ -1383,8 +1719,144 @@ void Engine::reset_composition_state() {
     plugin_work_key_.clear();
     plugin_shown_key_.clear();
     plugin_shown_text_.clear();
+    compose_work_.reset();
+    compose_work_key_.clear();
+    compose_shown_key_.clear();
+    compose_shown_order_.clear();
+    compose_generated_.clear();
     context_.reset();
     ascii_composer_.finish_temporary_ascii();
+}
+
+// ---- The model scenarios a first page passes through (model_provider.h) ----
+// Each stage is a thin adaptor over code that already existed: the built-in stages call LayaRerank
+// where translate_composition used to, the plugin stages forward to rank_with_plugin /
+// compose_with_plugin. They keep no state (a plugin's pending question and shown choice stay members of
+// the Engine) and are called in the order translate_composition lists them.
+
+// 选词, the built-in model: THE model pass over the first laya_candidate_count() entries. The name is
+// historic: the pass judges the words when this scenario is the model's (options.score_words), the
+// sentences when 组句 is (score_sentences); the engine calls it when either is.
+class Engine::BuiltinRankStage : public PageStage {
+public:
+    ModelProviderInfo info(const Engine&) const override { return builtin_provider_info(ModelScenario::kRank); }
+    // laya.enable, and no rank plugin chosen (a chosen plugin replaces the model, even while it cannot answer).
+    bool active(const Engine& engine, CompositionScheme) const override {
+        return engine.runtime_ && engine.runtime_->config().laya.enable &&
+               !plugin_chosen(engine.runtime_->config(), ModelScenario::kRank);
+    }
+    void apply(PageStageCall& call, TranslationResult& result) const override {
+        const Engine& engine = call.engine;
+        LayaRerank::instance().apply(
+            engine.runtime_->config(), engine.laya_context(call.state), call.request.input, result,
+            shuangpin_model_pinyin(call.request.input, result, engine.shuangpin_input()), *call.options);
+    }
+};
+
+// 组句, the built-in model: the lattice scorer before the translator; after it the head's own sentence
+// (laya.model_sentences) when the model composes, and the sentences beyond the shown ones moved back
+// (always: it does not depend on a model).
+class Engine::BuiltinComposeStage : public PageStage {
+public:
+    ModelProviderInfo info(const Engine&) const override {
+        return builtin_provider_info(ModelScenario::kCompose);
+    }
+    bool active(const Engine& engine, CompositionScheme) const override {
+        return engine.runtime_ && engine.runtime_->config().laya.enable &&
+               !plugin_chosen(engine.runtime_->config(), ModelScenario::kCompose);
+    }
+    std::unique_ptr<SpanScorer> lattice_scorer(const Engine& engine, const std::string& context) const override {
+        // The scheme's erhua key (F8 §6.5): a shuangpin scheme's r initial key, r in full pinyin.
+        const PinyinResourceSet* pinyin = engine.active_pinyin_resources();
+        return LayaRerank::instance().span_scorer(engine.runtime_->config(), context,
+                                                  pinyin ? pinyin->erhua_key() : 'r');
+    }
+    void apply(PageStageCall& call, TranslationResult& result) const override {
+        // The lattice the model scored, or the sentences a decoder-composing model wrote (prepare_sentences).
+        if (call.builtin_compose && call.span_scorer &&
+            (call.span_scorer->scored() || !call.span_scorer->lattice())) {
+            LayaRerank::instance().promote_model_sentence(call.engine.runtime_->config(), call.request.input,
+                                                          result, *call.span_scorer, call.spells_exactly);
+        }
+        move_extra_sentences_back(call.request.input, result);
+    }
+};
+
+// 组句 by a plugin: the order of the page's sentences, and the sentences it writes itself.
+class Engine::PluginComposeStage : public PageStage {
+public:
+    ModelProviderInfo info(const Engine& engine) const override {
+        return plugin_provider_info(ModelScenario::kCompose,
+                                    engine.runtime_ ? engine.runtime_->config().plugins.compose : std::string());
+    }
+    // Pinyin only: the composer makes the sentences. Chosen by the settings, then usable by the host.
+    bool active(const Engine& engine, CompositionScheme scheme) const override {
+        return scheme == CompositionScheme::kPinyin && engine.runtime_ &&
+               plugin_chosen(engine.runtime_->config(), ModelScenario::kCompose) && engine.plugin_composer_ &&
+               !engine.private_input_ && engine.plugin_composer_->active();
+    }
+    void apply(PageStageCall& call, TranslationResult& result) const override {
+        call.engine.compose_with_plugin(call.state, call.first_page, result, call.spells_exactly, &call.request.aux);
+    }
+    std::shared_ptr<const PluginRankQuery> take_work(Engine& engine, std::string* key) const override {
+        return engine.take_plugin_compose_work(key);
+    }
+};
+
+// 选词 by a plugin: the word to put first (pinyin and Wubi).
+class Engine::PluginRankStage : public PageStage {
+public:
+    ModelProviderInfo info(const Engine& engine) const override {
+        return plugin_provider_info(ModelScenario::kRank,
+                                    engine.runtime_ ? engine.runtime_->config().plugins.rank : std::string());
+    }
+    bool active(const Engine& engine, CompositionScheme) const override {
+        return engine.runtime_ && plugin_chosen(engine.runtime_->config(), ModelScenario::kRank) &&
+               engine.plugin_ranker_ && !engine.private_input_ && engine.plugin_ranker_->active();
+    }
+    void apply(PageStageCall& call, TranslationResult& result) const override {
+        call.engine.rank_with_plugin(call.state, call.first_page, result, call.spells_exactly);
+    }
+    std::shared_ptr<const PluginRankQuery> take_work(Engine& engine, std::string* key) const override {
+        return engine.take_plugin_rank_work(key);
+    }
+};
+
+const Engine::PageStages& Engine::page_stages() {
+    static const BuiltinRankStage builtin_rank;
+    static const BuiltinComposeStage builtin_compose;
+    static const PluginComposeStage plugin_compose;
+    static const PluginRankStage plugin_rank;
+    static const PageStages stages{&builtin_rank, &builtin_compose, &plugin_compose, &plugin_rank};
+    return stages;
+}
+
+ModelProviderInfo Engine::stage_info(ModelScenario scenario, bool plugin) const {
+    const PageStages& stages = page_stages();
+    switch (scenario) {
+        case ModelScenario::kRank: return (plugin ? stages.plugin_rank : stages.builtin_rank)->info(*this);
+        case ModelScenario::kCompose: return (plugin ? stages.plugin_compose : stages.builtin_compose)->info(*this);
+        case ModelScenario::kNext: break;
+    }
+    return builtin_provider_info(ModelScenario::kNext);
+}
+
+bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme scheme) const {
+    const PageStages& stages = page_stages();
+    switch (scenario) {
+        case ModelScenario::kRank: return (plugin ? stages.plugin_rank : stages.builtin_rank)->active(*this, scheme);
+        case ModelScenario::kCompose:
+            return (plugin ? stages.plugin_compose : stages.builtin_compose)->active(*this, scheme);
+        case ModelScenario::kNext: break;
+    }
+    return false;
+}
+
+ModelProviderInfo Engine::serving_provider(ModelScenario scenario, CompositionScheme) const {
+    // The settings choose, the host's state does not: a chosen plugin serves the scenario (with the
+    // default page when it cannot answer now), the built-in model never takes over from it.
+    const bool plugin = scenario != ModelScenario::kNext && runtime_ && plugin_chosen(runtime_->config(), scenario);
+    return stage_info(scenario, plugin);
 }
 
 TranslationResult Engine::translate_current_composition(const QueryDeadline& deadline) {
@@ -1392,14 +1864,145 @@ TranslationResult Engine::translate_current_composition(const QueryDeadline& dea
                                  context_.page_offset(), deadline);
 }
 
+std::string Engine::literal_letters_sentence(CompositionScheme scheme, const std::string& text,
+                                             const QueryDeadline& deadline) {
+    std::string sentence;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        if (is_uppercase_letter(text[at])) {
+            sentence.push_back(text[at++]);
+            continue;
+        }
+        std::size_t end = at;
+        while (end < text.size() && !is_uppercase_letter(text[end])) ++end;
+        const std::string part = text.substr(at, end - at);
+        at = end;
+        // The translator alone (no model): the first candidate covering the part, else the part as typed.
+        TranslationRequest request;
+        request.scheme = scheme;
+        request.input = part;
+        request.page_size = runtime_->config().page_size;
+        request.policy = translation_policy_;
+        QueryBudget budget = make_budget(static_cast<int>(part.size()), request.page_size);
+        budget.deadline = deadline;
+        request.budget = &budget;
+        scratch_.reset_for_query();
+        request.scratch = &scratch_;
+        const TranslationResult result = translator_ ? translator_->translate(request) : TranslationResult{};
+        const auto covering = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& entry) {
+            return consumed_input(entry) == part.size();
+        });
+        sentence += covering != result.entries.end() ? covering->candidate.text : part;
+    }
+    return sentence;
+}
+
+TranslationResult Engine::translate_literal_letters(const CompositionState& state, int page_index, int page_offset,
+                                                    const QueryDeadline& deadline, int candidate_limit, int paging,
+                                                    uint32_t paging_effort, bool later_pages) {
+    const std::string& input = state.active().input;
+    // Its parts are translated as inputs of their own: no long-pinyin page fill for them.
+    struct PartGuard {
+        bool& flag;
+        bool saved;
+        ~PartGuard() { flag = saved; }
+    } part_guard{literal_letters_part_, literal_letters_part_};
+    literal_letters_part_ = true;
+    const std::size_t first_letter = static_cast<std::size_t>(
+        std::find_if(input.begin(), input.end(), is_uppercase_letter) - input.begin());
+    const bool first_page = page_index == 0 && page_offset == 0 && paging == 0;
+    const int page_size = candidate_limit > 0 ? candidate_limit : runtime_->config().page_size;
+
+    // The input starts with a letter: it offers that letter alone.
+    if (first_letter == 0) {
+        TranslationResult result;
+        result.page_index = page_index;
+        result.page_offset = page_offset;
+        result.page_size = page_size;
+        if (first_page) result.entries.push_back(literal_letters_entry(input.substr(0, 1), 1));
+        result.highlighted = result.entries.empty() ? -1 : 0;
+        result.extent.state = CandidateExtentState::kExhausted;
+        result.extent.complete = true;
+        result.extent.known_count = page_offset + static_cast<int>(result.entries.size());
+        return result;
+    }
+
+    // Aux codes on: the uppercase letters at the end, right after the code, are first an aux code
+    // (the aux state of the part before them); page 1 ends with the literal sentence.
+    {
+        CompositionState aux_state;
+        std::size_t aux_first = 0;
+        if (uppercase_aux_state(runtime_->config(), state, &aux_state, &aux_first)) {
+            TranslationResult result = translate_composition(aux_state, page_index, page_offset, deadline,
+                                                             candidate_limit, paging, paging_effort, later_pages);
+            // The aux state's candidates spell the whole pinyin: here they take the letters too.
+            const auto take_all = [&](std::vector<CandidateEntry>& entries) {
+                for (CandidateEntry& entry : entries) {
+                    if (auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+                        action && action->consumed_input_bytes == first_letter) {
+                        action->consumed_input_bytes = input.size();
+                    }
+                }
+            };
+            take_all(result.entries);
+            take_all(result.set_aside);
+            result.segment_pages = false;
+            if (first_page && result.usable()) {
+                std::string sentence = literal_letters_sentence(state.active().scheme, input, deadline);
+                if (static_cast<int>(result.entries.size()) >= page_size) {
+                    result.set_aside.insert(result.set_aside.begin(), std::move(result.entries.back()));
+                    result.entries.pop_back();
+                }
+                result.entries.push_back(literal_letters_entry(std::move(sentence), input.size()));
+            }
+            return result;
+        }
+    }
+
+    // Literal letters: the first part's list, the whole input converted first.
+    CompositionState part = state;
+    if (!part.set_active_input(input.substr(0, first_letter), (std::min)(state.active().cursor, first_letter))) {
+        return TranslationResult{};
+    }
+    TranslationResult result = translate_composition(part, page_index, page_offset, deadline, candidate_limit,
+                                                     paging, paging_effort, later_pages);
+    result.segment_pages = false;
+    if (first_page && result.usable()) {
+        const auto covering = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& entry) {
+            return consumed_input(entry) == first_letter;
+        });
+        std::string sentence = covering != result.entries.end() ? covering->candidate.text
+                                                                : literal_letters_sentence(state.active().scheme,
+                                                                                           input.substr(0, first_letter),
+                                                                                           deadline);
+        sentence += literal_letters_sentence(state.active().scheme, input.substr(first_letter), deadline);
+        if (static_cast<int>(result.entries.size()) >= page_size) {
+            result.set_aside.insert(result.set_aside.begin(), std::move(result.entries.back()));
+            result.entries.pop_back();
+        }
+        result.entries.insert(result.entries.begin(), literal_letters_entry(std::move(sentence), input.size()));
+        result.highlighted = 0;
+        result.aux_error = false;
+    }
+    return result;
+}
+
 TranslationResult Engine::translate_composition(const CompositionState& state,
                                                 int page_index,
                                                 int page_offset,
                                                 const QueryDeadline& deadline,
                                                 int candidate_limit,
-                                                uint32_t continuation_effort) {
+                                                int paging,
+                                                uint32_t paging_effort,
+                                                bool later_pages) {
+    ++paging_stats_.queries;
     if (state.active().scheme == CompositionScheme::kUvMode) {
         return translate_uv_mode(state.active().input, page_index, page_offset, candidate_limit);
+    }
+    if ((state.active().scheme == CompositionScheme::kPinyin || state.active().scheme == CompositionScheme::kWubi) &&
+        !state.active().aux_active && has_uppercase_letter(state.active().input)) {
+        return translate_literal_letters(state, page_index, page_offset, deadline, candidate_limit, paging,
+                                         paging_effort, later_pages);
     }
     if (state.active().scheme == CompositionScheme::kSymbol) {
         TranslationRequest request;
@@ -1417,7 +2020,11 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     QueryBudget effective_budget =
         make_budget(static_cast<int>(state.active().input.size()),
                     candidate_limit > 0 ? candidate_limit : runtime_->config().page_size);
-    effective_budget = scale_query_budget(effective_budget, continuation_effort);
+    // F1 auxiliary codes: the aux state (lead key typed); off otherwise.
+    const AuxConstraint aux = make_aux_constraint(runtime_->config(), state);
+    // The aux state's plain list pool (translator.h AuxPool) takes only the deadline from the
+    // budget: its scans are its own, the same for every page and the paging pool.
+    const bool aux_on = aux.active && aux.table;
     effective_budget.deadline = deadline;
     TranslationRequest request;
     request.scheme = state.active().scheme;
@@ -1425,6 +2032,14 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     request.page_index = page_index;
     request.page_offset = page_offset;
     request.page_size = candidate_limit > 0 ? candidate_limit : runtime_->config().page_size;
+    // Issue #57 §3.2b: the paging pool of `paging` whole-input entries (later_pages.h) for the pages
+    // after the first: the translator's order, no model, plugin or emoji.
+    const bool paging_pool = paging > 0;
+    if (paging_pool) {
+        request.paging = paging;
+        request.paging_effort = paging_effort;
+        request.page_size = paging;
+    }
     // Laya looks at laya_candidate_count() candidates (2 * page_size by default): the first
     // pinyin or Wubi page fetches that many and keeps page_size after reranking. (Later pages re-query from the start with a longer limit,
     // rerank the same way and skip the candidates already shown.)
@@ -1433,15 +2048,23 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // candidates of a code judged by the context, no pinyin for the model to read).
     const bool laya_page = (request.scheme == CompositionScheme::kPinyin ||
                             request.scheme == CompositionScheme::kWubi) &&
-                           page_index == 0 && page_offset == 0;
-    // Both fetch 2 * page_size candidates for the model to compare, as the next page's query
-    // (translate_after_visible_anchor) does. Wubi's auto-commit is unchanged: a unique
+                           page_index == 0 && page_offset == 0 && !paging_pool;
+    // Both fetch 2 * page_size candidates for the model to compare. Wubi's auto-commit is unchanged: a unique
     // four-key code is one candidate however many are fetched.
     const bool first_page = laya_page && candidate_limit <= 0;
-    const bool laya_first_page = first_page && runtime_->config().laya.enable;
-    // A rank plugin (plugin_rank.h) compares as many, with or without the model.
-    const bool plugin_on = laya_page && plugin_ranker_ && !private_input_ && plugin_ranker_->active();
-    const bool wide_page = laya_first_page || (plugin_on && first_page);
+    // The stages a page passes through, in order (model_provider.h): built-in rank, built-in compose,
+    // plugin compose, plugin rank.
+    const PageStages& stages = page_stages();
+    // Who serves each scenario (the three are independent): the built-in model judges words when no rank
+    // plugin is chosen, sentences when no compose plugin is chosen; both only with laya.enable.
+    const bool builtin_rank = stages.builtin_rank->active(*this, request.scheme);
+    const bool builtin_compose = stages.builtin_compose->active(*this, request.scheme);
+    const bool laya_first_page = first_page && (builtin_rank || builtin_compose);
+    // A rank plugin (plugin_rank.h) compares as many, with or without the model; so does a compose
+    // plugin (pinyin only: the composer makes the sentences).
+    const bool plugin_on = laya_page && stages.plugin_rank->active(*this, request.scheme);
+    const bool compose_on = laya_page && stages.plugin_compose->active(*this, request.scheme);
+    const bool wide_page = laya_first_page || ((plugin_on || compose_on) && first_page);
     if (wide_page) {
         request.page_size = (std::max)(page_size, runtime_->config().laya_candidate_count());
     }
@@ -1452,19 +2075,61 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         }
         plugin_work_.reset();
         plugin_work_key_.clear();
+        if (!compose_on) {  // with a plugin, compose_with_plugin decides what stays
+            compose_shown_key_.clear();
+            compose_shown_order_.clear();
+            compose_generated_.clear();
+        }
+        compose_work_.reset();
+        compose_work_key_.clear();
     }
     request.policy = translation_policy_;
     request.trace = trace_enabled_ ? &trace_ : nullptr;
     request.budget = &effective_budget;
     request.scratch = &scratch_;
-    // Long pinyin: the model's continuation head scores the composer's lattice (laya.continuation).
+    request.aux = aux;
+    // Issue #57: the later pages of long pinyin also list the first syllable's characters.
+    request.first_syllable_chars = later_pages;
+    // Long pinyin: the model's continuation head scores the composer's lattice (laya.continuation);
+    // only when the model composes. With a compose plugin chosen the translator composes as with
+    // laya.enable off: the plugin gets those sentences as its hints.
     std::unique_ptr<SpanScorer> span_scorer;
-    if (laya_first_page && request.scheme == CompositionScheme::kPinyin) {
-        span_scorer = LayaRerank::instance().span_scorer(runtime_->config(), laya_context(state));
-        request.span_scorer = span_scorer.get();
+    if (first_page && builtin_compose && request.scheme == CompositionScheme::kPinyin) {
+        span_scorer = stages.builtin_compose->lattice_scorer(*this, laya_context(state));
+        // A model that writes whole sentences itself (lattice() false) does not score the lattice: below, after
+        // the translation, it reads the page's syllables instead.
+        request.span_scorer = span_scorer && span_scorer->lattice() ? span_scorer.get() : nullptr;
     }
     TranslationResult result = translator_->translate(request);
     request.span_scorer = nullptr;
+    // Issue #57: the later pages list the input's parts for plain long pinyin only (not in the F1
+    // aux state).
+    if (aux_on || request.scheme != CompositionScheme::kPinyin) {
+        result.segment_pages = false;
+    }
+    // User, 2026-12-08: the extension words past the first few and the rare characters (the translator
+    // lists them last) are not ranked by the model or a plugin; they come back after what the stages
+    // ranked, so they only take the room the page has left (a short first page fills with them).
+    std::vector<CandidateEntry> trailing;
+    std::unordered_set<std::string> trailing_ids;
+    if (laya_page && !aux_on && request.scheme == CompositionScheme::kPinyin) {
+        trailing = take_trailing_entries(result.entries, request.input.size());
+    }
+    // F1 aux state: the models below see the matching block only; the tail waits and comes back
+    // after them, in its order.
+    std::vector<CandidateEntry> aux_tail;
+    if (aux_on && laya_page) {
+        const auto block = result.entries.begin() +
+                           (std::clamp)(result.aux_block_size, 0, static_cast<int>(result.entries.size()));
+        aux_tail.assign(std::make_move_iterator(block), std::make_move_iterator(result.entries.end()));
+        result.entries.erase(block, result.entries.end());
+    }
+    // Not in the F1 aux state (the lattice scorer is off there too: its sentences would not keep to the aux code).
+    if (span_scorer && !span_scorer->lattice() && !aux_on) {
+        LayaRerank::instance().prepare_sentences(runtime_->config(), request.input,
+                                                 shuangpin_model_pinyin(request.input, result, shuangpin_input()),
+                                                 result, *span_scorer);
+    }
     if (span_scorer) {
         if (auto work = LayaRerank::instance().take_continuation_work(*span_scorer)) {
             continuation_work_ = std::move(work);
@@ -1473,6 +2138,24 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     }
     if (runtime_->config().wubi_code_hint) {
         add_wubi_code_hints(state.active().input, result);
+    }
+    if (paging_pool) {
+        // What a page does with the translator's list whatever the model: the sentences past the shown
+        // ones go back (the block's and the tail's apart in the F1 aux state).
+        if (aux_on) {
+            const auto split = result.entries.begin() +
+                               (std::clamp)(result.aux_block_size, 0, static_cast<int>(result.entries.size()));
+            TranslationResult block;
+            TranslationResult tail;
+            block.entries.assign(std::make_move_iterator(result.entries.begin()), std::make_move_iterator(split));
+            tail.entries.assign(std::make_move_iterator(split), std::make_move_iterator(result.entries.end()));
+            move_extra_sentences_back(request.input, block);
+            move_extra_sentences_back(request.input, tail);
+            result.entries = std::move(block.entries);
+            for (CandidateEntry& entry : tail.entries) result.entries.push_back(std::move(entry));
+        } else {
+            move_extra_sentences_back(request.input, result);
+        }
     }
     // Laya: reorder the first page by context, choosing among the laya_candidate_count()
     // candidates fetched above (so the pick may come from what would have been page 2). Later
@@ -1500,23 +2183,52 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                         spells_exactly(entry.candidate));
             }
         }
-        std::vector<std::pair<std::string, double>> builtin_scores;  // for a rank plugin
-        if (plugin_on) options.scores = &builtin_scores;
-        LayaRerank::instance().apply(
-            runtime_->config(), laya_context(state), request.input, result,
-            shuangpin_model_pinyin(request.input, result, shuangpin_input()), options);
+        options.score_words = builtin_rank;
+        options.score_sentences = builtin_compose;
+        PageStageCall call{*this, state, request, first_page, laya_page, &options,
+                           span_scorer.get(), spells_exactly, builtin_rank, builtin_compose};
+        // The one model pass, over what the model serves (words, sentences or both). Not for the
+        // later pages of long pinyin (issue #57): they list the parts by the dictionary's order.
+        if ((builtin_rank || builtin_compose) && !later_pages) stages.builtin_rank->apply(call, result);
         // Long pinyin: the continuation head's own sentence first when it clearly beats the pick
-        // (laya.model_sentences).
-        if (span_scorer && span_scorer->scored()) {
-            LayaRerank::instance().promote_model_sentence(runtime_->config(), request.input, result,
-                                                          *span_scorer, spells_exactly);
+        // (laya.model_sentences, only when the model composes); the sentences beyond the shown ones go
+        // back (always: the composer's own structure).
+        stages.builtin_compose->apply(call, result);
+        // A plugin's say comes last, before the candidates at fixed places: the sentences' order
+        // when a sentence leads the page, else the word to put first.
+        // The following pages only continue what the first page showed, and only while the plugin is
+        // still chosen and usable (a switched setting, a crash, a private box end it at once).
+        if (compose_on && (first_page || !compose_shown_key_.empty())) {
+            stages.plugin_compose->apply(call, result);
         }
-        move_extra_sentences_back(request.input, result);
-        // A rank plugin's say comes last, before the candidates at fixed places.
-        if (first_page ? plugin_on : !plugin_shown_key_.empty()) {
-            rank_with_plugin(state, first_page, result, spells_exactly, builtin_scores);
+        if (plugin_on && (first_page || !plugin_shown_key_.empty())) {
+            stages.plugin_rank->apply(call, result);
+        }
+        result.plugin_ordered = (compose_on && !compose_shown_key_.empty()) || (plugin_on && !plugin_shown_key_.empty());
+        if (aux_on) {
+            // The block holds matches only (a stage's own sentence that does not match goes); the
+            // tail's sentences past the shown ones go back as the block's did.
+            result.entries.erase(std::remove_if(result.entries.begin(), result.entries.end(),
+                                                [&](const CandidateEntry& entry) {
+                                                    return !aux_matches(aux, entry.candidate.text);
+                                                }),
+                                 result.entries.end());
+            result.aux_block_size = static_cast<int>(result.entries.size());
+            TranslationResult tail;
+            tail.entries = std::move(aux_tail);
+            move_extra_sentences_back(request.input, tail);
+            for (CandidateEntry& entry : tail.entries) result.entries.push_back(std::move(entry));
+        }
+        for (CandidateEntry& entry : trailing) {
+            trailing_ids.insert(paging_identity(entry));
+            const bool listed = std::any_of(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& other) {
+                return same_candidate_entry_identity(other, entry);
+            });
+            if (!listed) result.entries.push_back(std::move(entry));
         }
         if (wide_page && static_cast<int>(result.entries.size()) > page_size) {
+            // Issue #57: what the page does not keep, for the next pages (TranslationResult::set_aside).
+            result.set_aside.assign(result.entries.begin() + page_size, result.entries.end());
             result.entries.resize(page_size);
             result.page_size = page_size;
             result.extent = make_candidate_extent(result.extent.known_count, page_size,
@@ -1526,9 +2238,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     const bool pinyin_page = request.scheme == CompositionScheme::kPinyin;
     if ((pinyin_page || request.scheme == CompositionScheme::kWubi) && page_index == 0 &&
         page_offset == 0) {
-        // The next page's query (translate_after_visible_anchor) asks for more than a page and
-        // continues after the last candidate shown: it keeps that many (issue #21).
-        const int limit = candidate_limit > 0 ? candidate_limit : page_size;
+        // The page keeps a page (or the limit asked for); the paging pool all it has.
+        const int limit = paging_pool ? 0 : candidate_limit > 0 ? candidate_limit : page_size;
         // Candidates at fixed places (candidate_placement.h), after the ranking: custom phrases
         // and the date and time, an English word; emoji follow their words before, so they never
         // move one.
@@ -1539,35 +2250,130 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             if (english_candidate(request.input, result, &english.entry, &english.slot)) {
                 requests.push_back(std::move(english));
             }
-            add_emoji_candidates(limit, result);
+            if (!aux_on && !paging_pool) add_emoji_candidates(limit, result);
         }
-        place_slot_requests(std::move(requests), result.entries, limit);
+        // F2 中英混输 (english_sentence_lane.h): the English lane's sentence goes in last, below every request
+        // (in the F1 aux state into the block or the tail like the others); not on the later pages (they keep
+        // what the first page set aside).
+        std::optional<EnglishLaneEntries> english_lane;
+        if (pinyin_page && first_page && !later_pages) {
+            english_lane = english_lane_for_page(request.input, runtime_->config(), active_pinyin_resources(),
+                                                 runtime_->pinyin_dict(), translation_policy_.allow_partial_selection,
+                                                 result, requests);
+        }
+        if (aux_on) {
+            // F1: the block and the tail place their own: a request that matches takes its slot in
+            // the block, one that does not its slot in the tail (an English word after the tail's
+            // first word). Emoji follow their words as on the usual list (the page's words, as many):
+            // a tail word's stay after it, a block word's lead the tail (they match only while no
+            // letter follows the lead key, and then stay after their word).
+            const int block_size =
+                (std::clamp)(result.aux_block_size, 0, static_cast<int>(result.entries.size()));
+            const int translated = static_cast<int>(result.entries.size());
+            TranslationResult block;
+            std::vector<CandidateEntry> tail;
+            if (pinyin_page) {
+                std::vector<std::string> words;
+                words.reserve(result.entries.size());
+                for (const CandidateEntry& entry : result.entries) words.push_back(entry.candidate.text);
+                // The block takes no follower (none matches a code), but with the lead key alone (every
+                // text matches) they stay after their words.
+                if (!paging_pool) add_emoji_candidates(0, result, aux.aux.empty() ? 0 : block_size);
+                // An entry that is not the next of `words` is an emoji of the word before it (an
+                // emoji never has a listed text).
+                std::vector<CandidateEntry> emoji;
+                std::size_t word = 0;
+                for (CandidateEntry& entry : result.entries) {
+                    const bool is_word = word < words.size() && entry.candidate.text == words[word];
+                    if (is_word) ++word;
+                    if (static_cast<int>(word) > block_size) {
+                        tail.push_back(std::move(entry));
+                    } else if (is_word || aux_matches(aux, entry.candidate.text)) {
+                        block.entries.push_back(std::move(entry));
+                    } else {
+                        emoji.push_back(std::move(entry));
+                    }
+                }
+                tail.insert(tail.begin(), std::make_move_iterator(emoji.begin()), std::make_move_iterator(emoji.end()));
+            } else {
+                const auto split = result.entries.begin() + block_size;
+                block.entries.assign(std::make_move_iterator(result.entries.begin()), std::make_move_iterator(split));
+                tail.assign(std::make_move_iterator(split), std::make_move_iterator(result.entries.end()));
+            }
+            // F2: the English sentence is one more request (aux orders, it does not filter): it leads the
+            // block when its text matches, else it takes its slot in the tail (F2 design §4.3, F1 part).
+            std::string lane_text;
+            if (english_lane && english_lane->first) {
+                lane_text = english_lane->first->candidate.text;
+                requests.push_back(english_lane_request(*english_lane));
+            }
+            std::vector<SlotRequest> block_requests;
+            std::vector<SlotRequest> tail_requests;
+            for (SlotRequest& slot_request : requests) {
+                (aux_matches(aux, slot_request.entry.candidate.text) ? block_requests : tail_requests)
+                    .push_back(std::move(slot_request));
+            }
+            place_slot_requests(std::move(block_requests), block.entries, 0);
+            place_slot_requests(std::move(tail_requests), tail, 0);
+            keep_followers_with_their_word(block.entries, lane_text);
+            keep_followers_with_their_word(tail, lane_text);
+            result.entries = std::move(block.entries);
+            for (CandidateEntry& entry : tail) result.entries.push_back(std::move(entry));
+            // Cut to the page only now; the extent counts what was cut (the translator's count and
+            // what was put in), so the next page's prefix query brings it (design §4.1 step 4).
+            const int placed = static_cast<int>(result.entries.size());
+            int known = (std::max)(result.extent.known_count + placed - translated, placed);
+            // The lane's entries the page does not show wait for the next pages (the pool has none).
+            if (english_lane) known += set_aside_english_lane(std::move(english_lane->later), lane_text, limit, result);
+            if (limit > 0 && placed > limit) {
+                result.entries.resize(static_cast<std::size_t>(limit));
+            }
+            result.extent = make_candidate_extent(known, static_cast<int>(result.entries.size()),
+                                                  !result.extent.complete);
+        } else if (english_lane) {
+            // As before F2 (design §4.3: the page without the lane, one entry put in): the typed text a page
+            // that reads nothing offers stays, after the sentence.
+            if (requests.empty() && typed_text_due(state, request.input, result)) {
+                result.entries.push_back(typed_text_entry(request.input));
+                result.extent = make_candidate_extent(1, 1, false);
+            }
+            place_with_english_lane(std::move(requests), std::move(*english_lane), limit, result);
+        } else {
+            place_slot_requests(std::move(requests), result.entries, limit);
+        }
         if (result.highlighted < 0 && !result.entries.empty()) result.highlighted = 0;
     }
-    if (pinyin_page && page_index == 0 && page_offset == 0) {
-        // Nothing matched (neither pinyin nor an English word): offer the typed text itself.
+    if (pinyin_page && page_index == 0 && page_offset == 0 && !paging_pool) {
+        // Nothing matched (neither pinyin nor an English word): offer the typed text itself (typed_text_due).
         const std::string& input = request.input;
-        // Only for a completed query: a failed or degraded one keeps the engine's retry and
-        // retention behaviour.
-        if (result.entries.empty() && input.size() >= 2 && state.converted_segments().empty() &&
-            result.status == TranslationStatus::kSuccess && result.extent.complete &&
-            std::all_of(input.begin(), input.end(), [](char c) { return c >= 'a' && c <= 'z'; })) {
-            Candidate raw;
-            raw.text = input;
-            raw.source = CandidateSource::kEnglish;
-            raw.code = input;
-            raw.input_code = input;
-            result.entries.push_back(make_text_candidate_entry(std::move(raw), input.size(), input));
+        if (!aux_on && typed_text_due(state, input, result)) {
+            result.entries.push_back(typed_text_entry(input));
             result.highlighted = 0;
             result.extent = make_candidate_extent(1, 1, false);
         }
+    }
+    if (aux_on) {
+        // F1: the matching block first (it is: identity), how many; none while the list is not
+        // empty is the error state: nothing highlighted, Space, digits and punctuation commit nothing.
+        const std::size_t matched = aux_partition(
+            result.entries, aux.table.get(), aux.aux, aux.scheme, aux.mode,
+            [](const CandidateEntry& entry) -> const std::string& { return entry.candidate.text; });
+        result.aux_block_size = static_cast<int>(matched);
+        result.aux_error = matched == 0 && !result.entries.empty();
+        result.highlighted = result.aux_error || result.entries.empty() ? -1 : 0;
+    }
+    // Issue #57 (2026-12-08 sweep): a short first page of long pinyin (C) fills with what its later pages add,
+    // after the model and the plugins ranked it.
+    if (pinyin_page && first_page && !aux_on && !literal_letters_part_ && result.segment_pages &&
+        runtime_->config().advanced.later_page_segments && result.usable() &&
+        static_cast<int>(result.entries.size()) < page_size) {
+        fill_short_long_pinyin_page(state, deadline, trailing_ids, result);
     }
     return result;
 }
 
 void Engine::rank_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
-                              const std::function<bool(const Candidate&)>& spells_exactly,
-                              const std::vector<std::pair<std::string, double>>& builtin) {
+                              const std::function<bool(const Candidate&)>& spells_exactly) {
     const Config& config = runtime_->config();
     const std::string& input = state.active().input;
     const std::vector<std::size_t> compared = plugin_rank_entries(
@@ -1589,21 +2395,14 @@ void Engine::rank_with_plugin(const CompositionState& state, bool first_page, Tr
     const std::string previous = plugin_shown_key_ == key ? plugin_shown_text_ : std::string();
     plugin_shown_key_.clear();
     plugin_shown_text_.clear();
+    // A composed sentence leads the page: the compose plugin's business, not a word's.
+    const std::size_t lead = plugin_lead_entry(result, input);
+    if (lead < result.entries.size() && result.entries[lead].candidate.origin == CandidateOrigin::kComposed) {
+        return;
+    }
     if (compared.size() < 2) return;
 
-    auto query = std::make_shared<PluginRankQuery>();
-    const bool wubi = state.active().scheme == CompositionScheme::kWubi;
-    query->scheme = wubi ? "wubi" : "pinyin";
-    query->input = input;
-    if (!wubi) query->pinyin = shuangpin_model_pinyin(input, result, true);
-    // Never more than the built-in model reads.
-    const int chars = (std::max)(0, (std::min)(config.plugins.context_chars, config.laya.context_chars));
-    query->context = tail_chars(laya_context(state), static_cast<std::size_t>(chars));
-    for (const std::size_t i : compared) {
-        const Candidate& candidate = result.entries[i].candidate;
-        query->candidates.push_back({candidate.text, candidate.origin == CandidateOrigin::kComposed});
-    }
-
+    std::shared_ptr<PluginRankQuery> query = make_plugin_query(state, result, compared, ContextRole::kRank);
     const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
     if (!answer) {
         plugin_work_ = std::move(query);
@@ -1619,20 +2418,226 @@ void Engine::rank_with_plugin(const CompositionState& state, bool first_page, Tr
         return;
     }
     if (answer->scores.size() != compared.size()) return;
-    std::vector<std::optional<double>> scores(compared.size());
     std::vector<bool> exact(compared.size(), false);
     for (std::size_t k = 0; k < compared.size(); ++k) {
-        const Candidate& candidate = result.entries[compared[k]].candidate;
-        const auto found = std::find_if(builtin.begin(), builtin.end(),
-                                        [&](const auto& scored) { return scored.first == candidate.text; });
-        if (found != builtin.end()) scores[k] = found->second;
-        exact[k] = spells_exactly && spells_exactly(candidate);
+        exact[k] = spells_exactly && spells_exactly(result.entries[compared[k]].candidate);
     }
-    const std::optional<std::size_t> pick = pick_plugin_candidate(*answer, scores, exact);
+    const std::optional<std::size_t> pick = pick_plugin_candidate(*answer, exact);
     if (!pick) return;
     plugin_shown_key_ = key;
     plugin_shown_text_ = result.entries[compared[*pick]].candidate.text;
     put_plugin_pick_first(result, compared, compared[*pick]);
+}
+
+std::shared_ptr<PluginRankQuery> Engine::make_plugin_query(const CompositionState& state,
+                                                           const TranslationResult& result,
+                                                           const std::vector<std::size_t>& compared,
+                                                           ContextRole role) const {
+    const Config& config = runtime_->config();
+    const std::string& input = state.active().input;
+    auto query = std::make_shared<PluginRankQuery>();
+    const bool wubi = state.active().scheme == CompositionScheme::kWubi;
+    query->scheme = wubi ? "wubi" : "pinyin";
+    query->input = input;
+    if (!wubi) query->pinyin = shuangpin_model_pinyin(input, result, true);
+    // F4 (U-a): exactly the role's number, context.rank or context.compose (0-1024), even past what the
+    // built-in model reads (min(number, 512 / 640)).
+    const int chars = role_chars(config, role);
+    query->context = tail_chars(laya_context(state), static_cast<std::size_t>(chars));
+    for (const std::size_t i : compared) {
+        const Candidate& candidate = result.entries[i].candidate;
+        query->candidates.push_back({candidate.text, candidate.origin == CandidateOrigin::kComposed});
+    }
+    return query;
+}
+
+void Engine::compose_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
+                                 const std::function<bool(const Candidate&)>& spells_exactly,
+                                 const AuxConstraint* aux) {
+    constexpr std::size_t kMaxInputBytes = 128;
+    const std::string& input = state.active().input;
+    const std::string key = continuation_key(state);
+    const bool generates = plugin_composer_->generates();
+
+    // Entries put back after the sentences the page has (the hints): the sentences the plugin wrote that
+    // an earlier answer for this very key showed. `block` becomes the entries the plugin orders.
+    auto put_back = [&](std::vector<std::size_t>* block, const std::vector<CandidateEntry>& generated) {
+        for (const CandidateEntry& entry : generated) {
+            if (block->empty() || block->size() >= kPluginMaxSentences) break;
+            const bool present = std::any_of(result.entries.begin(), result.entries.end(),
+                                             [&](const CandidateEntry& e) {
+                                                 return e.candidate.text == entry.candidate.text;
+                                             });
+            if (present) continue;
+            const std::size_t at = block->back() + 1;
+            result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(at), entry);
+            block->push_back(at);
+        }
+    };
+
+    if (!first_page) {
+        // The following pages continue after the first page as it was shown: its sentences in
+        // its order, in the slots the sentences have here; the ones the plugin wrote come back too.
+        std::vector<std::size_t> compared = plugin_compose_entries(result, input);
+        if (key != compose_shown_key_ || compared.size() < (compose_generated_.empty() ? 2u : 1u) ||
+            plugin_lead_entry(result, input) != compared.front()) {
+            return;
+        }
+        const std::size_t before = compared.size();
+        put_back(&compared, compose_generated_);
+        result.extent.known_count += static_cast<int>(compared.size() - before);
+        put_plugin_order(result, compared, plugin_order_by_texts(result, compared, compose_shown_order_));
+        move_extra_sentences_back(input, result);
+        return;
+    }
+    // What the plugin ordered for this very input and context, kept below while a changed page (a
+    // continuation refresh) waits for its new answer.
+    const std::vector<std::string> previous =
+        compose_shown_key_ == key ? compose_shown_order_ : std::vector<std::string>();
+    const std::vector<CandidateEntry> previous_generated =
+        compose_shown_key_ == key ? compose_generated_ : std::vector<CandidateEntry>();
+    compose_shown_key_.clear();
+    compose_shown_order_.clear();
+    compose_generated_.clear();
+    std::vector<std::size_t> compared = plugin_compose_entries(result, input);
+    // A scoring plugin needs two sentences to choose between, a generator one to start from.
+    if (compared.size() < (generates ? 1u : 2u) || input.size() > kMaxInputBytes) return;
+    // Only a page led by a composed sentence: when a dictionary word covers the whole input first,
+    // choosing it is the rank plugin's business.
+    if (plugin_lead_entry(result, input) != compared.front()) return;
+
+    // The page as it now is, the composer's sentences as the plugin saw them: `block` is what the
+    // plugin orders, its slots in page order. Remembers the order shown and what the plugin wrote.
+    auto texts_of = [&](const std::vector<std::size_t>& block) {
+        std::vector<std::string> texts;
+        for (const std::size_t i : block) texts.push_back(result.entries[i].candidate.text);
+        return texts;
+    };
+    auto remember = [&](std::vector<std::string> order, std::vector<CandidateEntry> generated) {
+        compose_shown_key_ = key;
+        compose_shown_order_ = std::move(order);
+        compose_generated_ = std::move(generated);
+    };
+    std::shared_ptr<PluginRankQuery> query = make_plugin_query(state, result, compared, ContextRole::kCompose);
+    const std::optional<PluginRankAnswer> answer = plugin_composer_->cached(*query);
+    if (!answer) {
+        compose_work_ = std::move(query);
+        compose_work_key_ = key;
+        if (!previous.empty()) {
+            std::vector<std::size_t> block = compared;
+            put_back(&block, previous_generated);
+            bool named = false;
+            for (const std::string& text : previous) {
+                named = named || std::any_of(block.begin(), block.end(), [&](std::size_t i) {
+                            return result.entries[i].candidate.text == text;
+                        });
+            }
+            if (named) {
+                put_plugin_order(result, block, plugin_order_by_texts(result, block, previous));
+                std::vector<std::string> order = texts_of(block);
+                result.extent.known_count += static_cast<int>(block.size() - compared.size());
+                move_extra_sentences_back(input, result);
+                std::vector<CandidateEntry> kept;
+                for (const CandidateEntry& entry : previous_generated) {
+                    if (std::any_of(block.begin(), block.end(), [&](std::size_t i) {
+                            return result.entries[i].candidate.text == entry.candidate.text;
+                        })) {
+                        kept.push_back(entry);
+                    }
+                }
+                remember(std::move(order), std::move(kept));
+            }
+        }
+        return;
+    }
+
+    // The hints' scores: the answer's when it has one per hint, else none (ignored, not an error).
+    const std::size_t hints = compared.size();
+    std::vector<std::optional<double>> hint_scores(hints);
+    if (answer->scores.size() == hints) hint_scores = answer->scores;
+
+    // The sentences the plugin wrote (compose answers only): kept when they read as the typed pinyin, are
+    // not on the page yet (one that is a hint lends it its score when it has none), at most as many as
+    // the block has room for.
+    std::vector<CandidateEntry> proposals;
+    std::vector<double> proposal_scores;
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    if (!answer->sentences.empty() && resources) {
+        // Read as typed, apostrophes included: the syllable graph takes them as the user's syllable
+        // splits (xi'an is 西安, not 先), and the initials style reads as the translator does.
+        const std::string& typed = input;
+        PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
+        policy.initials_only =
+            pinyin_style_ == PinyinStyle::kInitials && resources->kind() != PinyinSchemeKind::kShuangpin;
+        Dict& dict = runtime_->pinyin_dict();
+        std::unordered_map<std::string, std::unordered_set<std::string>> reads_by_syllable;
+        const CharReads char_reads = [&](const std::string& character, const std::string& syllable) {
+            auto found = reads_by_syllable.find(syllable);
+            if (found == reads_by_syllable.end()) {
+                std::unordered_set<std::string> characters;
+                for (const Candidate& c : dict.lookup_by_syllables({syllable}, 4096)) {
+                    if (is_one_character(c.text)) characters.insert(c.text);
+                }
+                found = reads_by_syllable.emplace(syllable, std::move(characters)).first;
+            }
+            return found->second.count(character) != 0;
+        };
+        const std::vector<ReadSentence> read = read_plugin_sentences(
+            *resources, policy, char_reads, typed, answer->sentences);
+        const CandidateEntry& lead = result.entries[compared.front()];
+        const std::size_t room = hints < kPluginMaxSentences ? kPluginMaxSentences - hints : 0;
+        for (const ReadSentence& sentence : read) {
+            const auto hint = std::find_if(compared.begin(), compared.end(), [&](std::size_t i) {
+                return result.entries[i].candidate.text == sentence.text;
+            });
+            if (hint != compared.end()) {
+                std::optional<double>& own = hint_scores[static_cast<std::size_t>(hint - compared.begin())];
+                if (!own || std::isnan(*own)) own = sentence.score;
+                continue;
+            }
+            const bool on_page = std::any_of(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& e) {
+                return e.candidate.text == sentence.text;
+            });
+            // F1 aux state: a sentence that does not end with a matching character is not offered
+            // (and takes no room from one that does).
+            if (aux && aux->active && !aux_matches(*aux, sentence.text)) continue;
+            if (on_page || proposals.size() >= room) continue;
+            Candidate candidate;
+            candidate.text = sentence.text;
+            candidate.origin = CandidateOrigin::kComposed;
+            candidate.source = CandidateSource::kPinyin;
+            candidate.syllables = sentence.syllables;
+            candidate.code = lead.candidate.code;
+            candidate.input_code = lead.candidate.input_code;
+            candidate.frequency = lead.candidate.frequency;
+            candidate.composed_score = -1;
+            candidate.source_frequency = 0;
+            proposals.push_back(make_text_candidate_entry(std::move(candidate), input.size(), lead.candidate.input_code));
+            proposal_scores.push_back(sentence.score);
+        }
+    }
+    if (hint_scores.size() != hints) return;
+
+    std::vector<bool> exact;
+    if (spells_exactly) {
+        for (const std::size_t i : compared) exact.push_back(spells_exactly(result.entries[i].candidate));
+        for (const CandidateEntry& entry : proposals) exact.push_back(spells_exactly(entry.candidate));
+    }
+    const std::vector<std::size_t> order = order_plugin_sentences(hint_scores, hints, proposal_scores, exact);
+    if (order.empty()) return;  // no opinion: the page as the composer made it
+
+    // The new sentences go right after the last hint; the plugin's order then takes the slots they form.
+    std::vector<std::size_t> block = compared;
+    std::size_t at = compared.back() + 1;
+    for (const CandidateEntry& entry : proposals) {
+        result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(at), entry);
+        block.push_back(at++);
+    }
+    put_plugin_order(result, block, order);
+    std::vector<std::string> shown = texts_of(block);
+    result.extent.known_count += static_cast<int>(proposals.size());
+    move_extra_sentences_back(input, result);
+    remember(std::move(shown), std::move(proposals));
 }
 
 bool Engine::english_candidate(const std::string& input, const TranslationResult& result,
@@ -1670,47 +2675,57 @@ bool Engine::english_candidate(const std::string& input, const TranslationResult
     return true;
 }
 
-void Engine::add_emoji_candidates(int limit, TranslationResult& result) const {
-    const SymbolTable* symbols = runtime_->symbol_table();
-    if (!runtime_->config().emoji_candidates || !symbols) return;
-    // A few, so the page stays mostly words: at most two after a word and three a page.
-    constexpr int kEmojiPerWord = 2;
-    constexpr int kEmojiPerPage = 3;
-    // The words of the first page (the next page's query, translate_after_visible_anchor,
-    // sees the same ones and so the same emoji).
-    const int page_size = runtime_->config().page_size;
-    int added = 0;
-    std::size_t index = 0;
-    for (int word = 0; word < page_size && index < result.entries.size() && added < kEmojiPerPage;
-         ++word) {
-        const CandidateEntry& entry = result.entries[index++];
+std::function<std::vector<CandidateEntry>(const CandidateEntry&)> Engine::followers_of(
+    std::unordered_set<std::string>& taken) const {
+    const SymbolTable* symbols = runtime_ ? runtime_->symbol_table() : nullptr;
+    if (!runtime_ || !runtime_->config().emoji_candidates || !symbols) return {};
+    return [symbols, &taken](const CandidateEntry& entry) {
+        std::vector<CandidateEntry> out;
         const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-        const std::vector<std::string>* emoji =
-            action && entry.candidate.source == CandidateSource::kPinyin
-                ? symbols->emoji_for(entry.candidate.text)
-                : nullptr;
-        if (!emoji) continue;
-        const std::size_t consumed = action->consumed_input_bytes;
-        int after_word = 0;
-        for (const std::string& text : *emoji) {
-            if (after_word == kEmojiPerWord || added == kEmojiPerPage) break;
-            if (std::any_of(result.entries.begin(), result.entries.end(),
-                            [&](const CandidateEntry& e) { return e.candidate.text == text; }))
-                continue;
+        if (!action || entry.candidate.source != CandidateSource::kPinyin) return out;
+        const std::vector<std::string>* texts = symbols->emoji_for(entry.candidate.text);
+        if (!texts) return out;
+        for (const std::string& text : *texts) {
+            if (!taken.insert(text).second) continue;
             // A symbol: it consumes what its word does and committing it learns nothing.
             Candidate c;
             c.text = text;
             c.source = CandidateSource::kSymbol;
-            result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(index),
-                                  make_text_candidate_entry(std::move(c), consumed));
-            ++index;
-            ++after_word;
-            ++added;
+            out.push_back(make_text_candidate_entry(std::move(c), action->consumed_input_bytes));
         }
+        return out;
+    };
+}
+
+void Engine::add_emoji_candidates(int limit, TranslationResult& result, int block) const {
+    // Issue #59 (user, 2026-12-08): no limit per word, at most page_size / 2 followers a page; what a page has
+    // no room for opens the next page (lay_out_followers; translate_later_page lays out the later pages').
+    std::unordered_set<std::string> taken;
+    for (const CandidateEntry& entry : result.entries) taken.insert(entry.candidate.text);
+    const auto followers = followers_of(taken);
+    if (!followers) return;
+    FollowerLayout layout;
+    layout.page_size = (std::max)(1, runtime_->config().page_size);
+    std::vector<std::uint8_t> in_block;
+    if (block > 0) {
+        in_block.assign(result.entries.size(), 0);
+        for (int i = 0; i < block && i < static_cast<int>(in_block.size()); ++i) in_block[static_cast<std::size_t>(i)] = 1;
     }
-    // Words pushed out reappear on the next page, as after English words.
-    if (limit > 0 && static_cast<int>(result.entries.size()) > limit)
+    const std::size_t translated = result.entries.size();
+    result.entries = lay_out_followers(std::move(result.entries), layout, followers, false,
+                                       block > 0 ? &in_block : nullptr);
+    const bool any = result.entries.size() != translated || !layout.pending.empty();
+    // Words pushed out (and followers left for the next page) come on the next page, as after English words.
+    bool more = !layout.pending.empty();
+    if (limit > 0 && static_cast<int>(result.entries.size()) > limit) {
         result.entries.resize(static_cast<size_t>(limit));
+        more = true;
+    }
+    if (any && more) {
+        const int kept = static_cast<int>(result.entries.size());
+        result.extent = make_candidate_extent((std::max)(result.extent.known_count, kept + 1), kept,
+                                              !result.extent.complete);
+    }
 }
 
 namespace {
@@ -1734,9 +2749,44 @@ char english_letter(const KeyEvent& event) {
 
 }  // namespace
 
+bool Engine::rank_english_with_plugin(const CompositionState& state, const std::string& typed,
+                                      std::vector<EnglishWord>& words) {
+    // The words the built-in model would compare (LayaRerank::apply_english): at least two, and typed
+    // letters. The privacy and host gates are the rank stage's (chosen, a ranker the session may use,
+    // not a private box, the host usable).
+    if (words.size() < 2 || typed.empty() ||
+        !page_stages().plugin_rank->active(*this, state.active().scheme)) {
+        return false;
+    }
+    const Config& config = runtime_->config();
+    auto query = std::make_shared<PluginRankQuery>();
+    query->scheme = "english";
+    query->input = typed;
+    // F4 (D1): exactly context.rank, as for Chinese; the 1.5 times is the built-in English model's alone.
+    const int chars = role_chars(config, ContextRole::kRank);
+    query->context = tail_chars(laya_context(state), static_cast<std::size_t>(chars));
+    for (const EnglishWord& word : words) query->candidates.push_back({word.text, false});
+    const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
+    if (!answer) {
+        // No answer yet: the dictionary order stays, and the question waits for the refresh path.
+        plugin_work_ = std::move(query);
+        plugin_work_key_ = continuation_key(state);
+        return false;
+    }
+    const std::vector<std::size_t> order = order_plugin_english(*answer, words.size());
+    if (order.empty()) return false;  // no opinion
+    std::vector<EnglishWord> ordered;
+    ordered.reserve(words.size());
+    for (const std::size_t i : order) ordered.push_back(std::move(words[i]));
+    words = std::move(ordered);
+    return true;
+}
+
 void Engine::refresh_english_candidates() {
     const std::string typed = context_.composition().active().input;
     const auto& ec = runtime_->config().english;
+    plugin_work_.reset();  // a question of an earlier word is not asked
+    plugin_work_key_.clear();
     // Two pages at least, as many as the model compares in pinyin (laya_candidate_count).
     const int count = (std::max)(2 * (std::max)(1, runtime_->config().page_size),
                                  runtime_->config().laya_candidate_count());
@@ -1778,8 +2828,18 @@ void Engine::refresh_english_candidates() {
                 ++it;
             }
         }
-        bool recommended = LayaRerank::instance().apply_english(
-            runtime_->config(), laya_context(context_.composition()), typed, words);
+        // Who orders the completions: the rank plugin when the settings choose one (it replaces the
+        // built-in model: no answer, no consent, a private box all leave the dictionary order, and the
+        // model is not asked), else the built-in model.
+        const bool plugin_serves = plugin_chosen(runtime_->config(), ModelScenario::kRank);
+        bool plugin_ranked = false;
+        bool recommended = false;
+        if (plugin_serves) {
+            recommended = plugin_ranked = rank_english_with_plugin(context_.composition(), typed, words);
+        } else {
+            recommended = LayaRerank::instance().apply_english(
+                runtime_->config(), laya_context(context_.composition()), typed, words);
+        }
         if (!recommended && !words.empty() && words.front().corrected)
             recommended = true;  // only corrections: the best one is the recommendation
         if (!later_corrections.empty()) {
@@ -1796,10 +2856,13 @@ void Engine::refresh_english_candidates() {
             if (pick != words.end()) {
                 std::rotate(words.begin(), pick, pick + 1);
                 recommended = true;
+                plugin_ranked = false;  // the learned pick, not the plugin's, is the recommendation
             }
         }
-        if (recommended && !words.empty() && words.front().text == typed)
+        if (recommended && !words.empty() && words.front().text == typed) {
             entries.front().candidate.recommended = true;  // the pick is what was typed
+            entries.front().candidate.plugin_ranked = plugin_ranked;
+        }
         int corrections = 0;
         for (size_t i = 0; i < words.size(); ++i) {
             const auto& w = words[i];
@@ -1808,6 +2871,7 @@ void Engine::refresh_english_candidates() {
             if (w.corrected && corrections >= ec.correction_count) continue;
             entries.push_back(make_english_entry(w.text, typed, w.score));
             entries.back().candidate.recommended = recommended && i == 0;
+            entries.back().candidate.plugin_ranked = plugin_ranked && i == 0;
             if (w.corrected) {
                 ++corrections;
                 english_corrections_shown_.push_back(w.text);
@@ -1993,8 +3057,11 @@ std::optional<ProcessResult> Engine::process_english_key(const KeyEvent& event, 
         context_.cycle_highlight(event.is_shift());
         return ProcessResult::ACCEPTED;
     }
-    // PageUp / PageDown and the page keys (shortcuts.page_up / page_down), as in Chinese mode.
-    if (const PageKey page = page_key(event, context_); page != PageKey::kNone) {
+    // PageUp / PageDown, as in Chinese mode. The character page keys (shortcuts.page_up /
+    // page_down: - = , . [ ]) type through below as other punctuation does (issue #57:
+    // "well-known", "x=1", "Hello, world").
+    if (const PageKey page = page_key(event, context_);
+        page != PageKey::kNone && (event.keycode == VK_PRIOR || event.keycode == VK_NEXT)) {
         if (page == PageKey::kNext) {
             context_.request_next_page();
         } else {
@@ -2030,81 +3097,629 @@ std::optional<ProcessResult> Engine::process_english_key(const KeyEvent& event, 
     return ProcessResult::ACCEPTED;  // other non-text keys are ignored while a word is open
 }
 
-TranslationResult Engine::translate_after_visible_anchor(const QueryDeadline& deadline,
-                                                         int visible_count, int target_offset,
-                                                         uint32_t continuation_effort,
-                                                         bool* sequence_invalidated) {
-    if (sequence_invalidated) {
-        *sequence_invalidated = false;
+namespace {
+
+// The first page as the later pages start from it: its entries, what its model or plugin set aside and
+// how many the window showed.
+uint64_t paging_lead_key(const Context& context, int visible_count) {
+    uint64_t hash = 14695981039346656037ull;
+    const auto mix = [&hash](const std::string& text) {
+        for (const unsigned char c : text) {
+            hash ^= c;
+            hash *= 1099511628211ull;
+        }
+        hash ^= 0xffu;
+        hash *= 1099511628211ull;
+    };
+    const TranslationResult& first = context.first_page_translation();
+    for (const CandidateEntry& entry : first.entries) mix(paging_identity(entry));
+    mix("|");
+    for (const CandidateEntry& entry : first.set_aside) mix(paging_identity(entry));
+    mix(std::to_string(context.first_page_shown(visible_count)));
+    return hash;
+}
+
+// A text choice for a part of the input (not the whole of it).
+bool reads_part(const CandidateEntry& entry, std::size_t input_bytes) {
+    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    return action && action->consumed_input_bytes < input_bytes;
+}
+
+}  // namespace
+
+bool Engine::page_plugin_applied() const {
+    const CompositionScheme scheme = context_.composition_scheme();
+    const std::string key = continuation_key(context_.composition());
+    const PageStages& stages = page_stages();
+    return (!compose_shown_key_.empty() && compose_shown_key_ == key && stages.plugin_compose->active(*this, scheme)) ||
+           (!plugin_shown_key_.empty() && plugin_shown_key_ == key && stages.plugin_rank->active(*this, scheme));
+}
+
+bool Engine::paging_later_segments() const {
+    return runtime_ && runtime_->config().advanced.later_page_segments &&
+           context_.first_page_translation().segment_pages &&
+           context_.composition_scheme() == CompositionScheme::kPinyin;
+}
+
+bool Engine::paging_aux_state() const {
+    if (!runtime_) return false;
+    // Both ways of typing the code (user 2026-12-09): "shiR" pages like "shi`r" (its aux_error and block
+    // carry on to the later pages).
+    const AuxConstraint aux = effective_aux_constraint(runtime_->config(), context_.composition());
+    return aux.active && aux.table;
+}
+
+bool Engine::paging_state_current(int visible_count, int target_offset) const {
+    const PagingState& state = context_.paging_state();
+    const ActiveSegment& active = context_.composition().active();
+    if (!state.built || state.revision != context_.composition().revision() || state.input != active.input ||
+        state.arranged != paging_later_segments() || (state.arranged && state.caret != active.cursor) ||
+        state.aux != paging_aux_state() || state.lead_key != paging_lead_key(context_, visible_count)) {
+        return false;
     }
+    const int off = target_offset - state.seq_base;
+    return off >= 0 && off <= static_cast<int>(state.seq.size());
+}
+
+bool Engine::build_paging_pool(const QueryDeadline& deadline, bool with_deadline, int size, uint32_t effort,
+                               bool later_pages, TranslationResult& pool) {
+    const QueryDeadline none;
+    with_deadline = with_deadline && deadline.enabled;
+    ++paging_stats_.builds;
+    ++paging_stats_.key_builds;
+    bool cut = false;
+    if (with_deadline && deadline.expired()) {
+        cut = true;  // the PageDown came past its deadline: not even started
+        pool = TranslationResult{};
+    } else {
+        pool = translate_composition(context_.composition(), 0, 0, with_deadline ? deadline : none, 0, size, effort,
+                                     later_pages);
+        if (with_deadline && paging_cut_builds_ > 0) {
+            --paging_cut_builds_;
+            cut = true;
+        }
+        if (with_deadline && deadline.expired() &&
+            (!pool.usable() || pool.status != TranslationStatus::kSuccess || !pool.extent.complete)) {
+            cut = true;
+        }
+    }
+    if (cut) {
+        // Not used: what a cut pool holds says nothing of the pool (T0 holds for complete scans only).
+        ++paging_stats_.cuts;
+        ++paging_stats_.key_cuts;
+        ++context_.paging_state().cuts;
+        if (trace_enabled_) trace_.deadline_exceeded = true;
+        return false;
+    }
+    return pool.usable();
+}
+
+void Engine::commit_paging_pool(const TranslationResult& pool, int size, uint32_t effort, bool grows) {
+    PagingState& state = context_.paging_state();
+    const bool more = pool.extent.state == CandidateExtentState::kHasMore;
+    state.pool_size = size;
+    state.pool_effort = effort;
+    state.pool_scan_cut = !pool.extent.complete;
+    // Wubi's pool grows while it holds less than there is: up to kPagingPoolMost, a cut scan up to
+    // kPagingMostEffort (next_paging_pool). Pinyin's (and F1's) is all there is when built.
+    const bool larger = more && size < kPagingPoolMost;
+    const bool harder = state.pool_scan_cut && effort < kPagingMostEffort;
+    state.pool_complete = !grows || (!larger && !harder);
+    if (state.pool_complete && more) ++paging_stats_.capped;
+    if (state.aux) state.aux_error = pool.aux_error;
+}
+
+TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, int visible_count,
+                                               int target_offset) {
     TranslationResult unavailable;
     unavailable.status = TranslationStatus::kFailed;
     unavailable.extent.state = CandidateExtentState::kIndeterminate;
     unavailable.extent.complete = false;
-    const CandidateEntry* anchor = context_.candidate_entry(visible_count - 1);
-    if (!anchor) {
+    // The page shown has candidates and the input is the one they were for (process_key turns pages
+    // only while it is unchanged). The next page is a slice of Context::paging_state's seq (issue #57
+    // §3.2b; later_pages.h has the design).
+    if (!runtime_ || visible_count <= 0 || !context_.candidate_entry(visible_count - 1)) {
         return unavailable;
     }
+    const int page_size = (std::max)(1, runtime_->config().page_size);
+    const std::string& input = context_.composition().active().input;
+    const std::size_t caret = context_.composition().active().cursor;
+    const bool later = paging_later_segments();
+    const bool aux = paging_aux_state();
+    // Only Wubi's pool grows (its snapshot's work grows with the size); pinyin's is the whole table at once.
+    const bool grows = context_.composition_scheme() == CompositionScheme::kWubi;
+    PagingState& state = context_.paging_state();
+    const auto with_deadline = [&] { return state.cuts < kPagingDeadlineTries; };
 
-    const int prefix_limit = target_offset + runtime_->config().page_size + 1;
-    TranslationResult prefix = translate_composition(context_.composition(), 0, 0, deadline,
-                                                     prefix_limit, continuation_effort);
-    if (!prefix.usable()) {
-        return unavailable;
-    }
-    const auto anchor_position = std::find_if(
-        prefix.entries.begin(), prefix.entries.end(),
-        [&](const CandidateEntry& entry) { return same_candidate_entry_identity(entry, *anchor); });
-    if (anchor_position == prefix.entries.end()) {
-        if (!prefix.extent.complete) {
+    if (!paging_state_current(visible_count, target_offset)) {
+        // A new seq, from the first page and the pool (long pinyin's also when the caret moved). Cuts of a
+        // pool for this very page count on.
+        const uint64_t lead_key = paging_lead_key(context_, visible_count);
+        const bool same = !state.built && state.revision == context_.composition().revision() &&
+                          state.input == input && state.arranged == later && state.aux == aux &&
+                          state.lead_key == lead_key;
+        const int cuts = same ? state.cuts : 0;
+        state = PagingState{};
+        state.revision = context_.composition().revision();
+        state.input = input;
+        state.lead_key = lead_key;
+        state.arranged = later;
+        state.caret = caret;
+        state.aux = aux;
+        state.cuts = cuts;
+        const int size = grows ? kPagingPool0 : kPagingPoolAll;
+        TranslationResult pool;
+        if (!build_paging_pool(deadline, with_deadline(), size, 0, later, pool)) {
             return unavailable;
         }
-        if (sequence_invalidated) {
-            *sequence_invalidated = true;
+        state.built = true;
+        state.seq_base = target_offset;
+        commit_paging_pool(pool, size, 0, grows);
+        PagingAdmission admission(state, input.size());
+        for (const CandidateEntry& entry : context_.published_candidates(visible_count)) admission.see(entry);
+        const TranslationResult& first_page = context_.first_page_translation();
+        const std::size_t shown = static_cast<std::size_t>(
+            (std::clamp)(context_.first_page_shown(visible_count), 0, static_cast<int>(first_page.entries.size())));
+        if (!later) {
+            // Lead: what the first page's window had no room for, then what its model or plugin set aside.
+            PagingSource lead;
+            lead.wholes_by_pool = true;
+            lead.entries.assign(first_page.entries.begin() + static_cast<std::ptrdiff_t>(shown),
+                                first_page.entries.end());
+            lead.entries.insert(lead.entries.end(), first_page.set_aside.begin(), first_page.set_aside.end());
+            if (aux) {
+                const AuxConstraint constraint =
+                    effective_aux_constraint(runtime_->config(), context_.composition());
+                const auto block = std::stable_partition(lead.entries.begin(), lead.entries.end(),
+                                                         [&](const CandidateEntry& entry) {
+                                                             return aux_matches(constraint, entry.candidate.text);
+                                                         });
+                lead.aux_block = static_cast<int>(block - lead.entries.begin());
+            }
+            if (first_page.plugin_ordered && !page_plugin_applied() && !first_page.set_aside.empty()) {
+                // The plugin that ordered the first page went away (off, gone, a private box): what it set
+                // aside comes in the translator's order.
+                std::unordered_map<std::string, std::size_t> at;
+                for (std::size_t i = 0; i < pool.entries.size(); ++i) at.emplace(paging_identity(pool.entries[i]), i);
+                const auto rank = [&](const CandidateEntry& entry) {
+                    const auto found = at.find(paging_identity(entry));
+                    return found == at.end() ? pool.entries.size() : found->second;
+                };
+                const auto aside = lead.entries.end() - static_cast<std::ptrdiff_t>(first_page.set_aside.size());
+                std::stable_sort(aside, lead.entries.end(), [&](const CandidateEntry& a, const CandidateEntry& b) {
+                    return rank(a) < rank(b);
+                });
+            }
+            PagingSource listed;
+            listed.aux_block = pool.aux_block_size;
+            listed.entries = std::move(pool.entries);
+            std::vector<PagingSource> sources;
+            sources.push_back(std::move(lead));
+            sources.push_back(std::move(listed));
+            order_later_pages(std::move(sources), admission, aux, state.seq, state.in_block);
+        } else {
+            // Long pinyin (C): the parts to pick one by one (arrange_long_pinyin_pages) for the caret where it is.
+            state.seq = arrange_long_pinyin_pages(std::move(pool.entries), input, caret, first_page, shown, admission,
+                                                  &state.late_begin);
+            state.in_block.assign(state.seq.size(), 0);
         }
-        prefix.page_index = 0;
-        prefix.page_offset = 0;
-        prefix.page_size = runtime_->config().page_size;
-        if (static_cast<int>(prefix.entries.size()) > runtime_->config().page_size) {
-            prefix.entries.resize(runtime_->config().page_size);
+        // Issue #59: the followers of its words (pinyin's; the pool has none, Wubi's growth brings none).
+        if (context_.composition_scheme() == CompositionScheme::kPinyin) {
+            lay_out_paging_followers(visible_count, page_size);
         }
-        const bool prefix_incomplete = !prefix.extent.complete;
-        prefix.extent = make_candidate_extent(
-            prefix.extent.known_count, static_cast<int>(prefix.entries.size()), prefix_incomplete);
-        prefix.highlighted = prefix.entries.empty() ? -1 : 0;
-        return prefix;
     }
 
-    const int anchor_end = static_cast<int>(anchor_position - prefix.entries.begin()) + 1;
-    std::vector<CandidateEntry> remaining;
-    remaining.reserve(prefix.entries.size() - static_cast<std::size_t>(anchor_end));
-    for (auto entry = prefix.entries.begin() + anchor_end; entry != prefix.entries.end(); ++entry) {
-        if (!context_.candidate_was_published(*entry, visible_count)) {
-            remaining.push_back(std::move(*entry));
+    // Wubi: grow the pool (next_paging_pool) while it is not complete and less than a page is left. Its new
+    // entries go at the end of seq (the snapshot only grows: they follow the ones seq has). A growth cut by
+    // the deadline: no short page in the middle; the next PageDown goes on from here.
+    const auto left = [&] {
+        return static_cast<int>(state.seq.size()) - (target_offset - state.seq_base);
+    };
+    while (!state.pool_complete && left() < page_size) {
+        const PagingPoolStep step = next_paging_pool(state.pool_size, state.pool_effort, state.pool_scan_cut);
+        TranslationResult pool;
+        if (!build_paging_pool(deadline, with_deadline(), step.size, step.effort, later, pool)) {
+            return unavailable;
+        }
+        PagingAdmission admission(state, input.size());
+        for (std::size_t i = 0; i < pool.entries.size(); ++i) {
+            CandidateEntry& entry = pool.entries[i];
+            if (reads_part(entry, input.size()) || !admission.admit(entry)) continue;
+            state.seq.push_back(std::move(entry));
+            state.in_block.push_back(aux && static_cast<int>(i) < pool.aux_block_size ? 1 : 0);
+        }
+        commit_paging_pool(pool, step.size, step.effort, grows);
+    }
+    if (trace_enabled_ && deadline.expired()) {
+        trace_.deadline_exceeded = true;
+    }
+
+    const int off = target_offset - state.seq_base;
+    const int available = (std::max)(0, left());
+    TranslationResult page;
+    page.page_index = context_.page_index() + 1;
+    page.page_offset = target_offset;
+    page.page_size = page_size;
+    const int count = (std::min)(page_size, available);
+    const int known = state.seq_base + static_cast<int>(state.seq.size()) + (state.pool_complete ? 0 : 1);
+    page.extent = make_candidate_extent(known, target_offset + count, !state.pool_complete);
+    if (count == 0) return page;  // the end
+    page.entries.assign(state.seq.begin() + off, state.seq.begin() + off + count);
+    if (aux) {
+        int block = 0;
+        while (block < count && state.in_block[static_cast<std::size_t>(off + block)]) ++block;
+        page.aux_block_size = block;
+        page.aux_error = state.aux_error;
+        page.highlighted = state.aux_error ? -1 : 0;
+    } else {
+        page.highlighted = 0;
+    }
+    return page;
+}
+
+std::vector<CandidateEntry> Engine::arrange_long_pinyin_pages(std::vector<CandidateEntry> pool,
+                                                              const std::string& input, std::size_t caret,
+                                                              const TranslationResult& first_page, std::size_t shown,
+                                                              PagingAdmission& admission, std::size_t* late) const {
+    // The parts to pick one by one (arrange_later_pages over the pool) for the caret where it is. What the first
+    // page set aside: its parts the pool lacks open the parts (the pool holds the translator's, T4), its
+    // whole-input entries the pool lacks (a sentence only the model wrote) go last.
+    std::vector<CandidateEntry> seq;
+    if (late) *late = 0;
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    LaterPagesInput arrange;
+    arrange.input_bytes = input.size();
+    arrange.caret = caret;
+    arrange.page_size = (std::max)(1, runtime_ ? runtime_->config().page_size : 7);
+    arrange.first_page = &first_page.entries;
+    arrange.first_page_shown = static_cast<int>(shown);
+    // Its parts the pool does not hold (the model or a plugin wrote them) open the second page's block.
+    arrange.set_aside = &first_page.set_aside;
+    if (resources) {
+        arrange.spells_exactly = [resources, &input](const CandidateEntry& entry) {
+            const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+            const std::size_t consumed = action ? action->consumed_input_bytes : input.size();
+            return resources->matches_without_fuzzy(input.substr(0, consumed), entry.candidate.syllables);
+        };
+    }
+    arrange.sentence_prefix = [this, &input](const CandidateEntry& sentence) {
+        return sentence_prefix_entry(input, sentence);
+    };
+    // The extension words past the input's first few and the rare characters are not arranged: they
+    // come last (user, 2026-12-08), after the sentences only the model wrote.
+    std::vector<CandidateEntry> trailing = take_trailing_entries(
+        pool, input.size(), admission.extension_words(),
+        [&admission](const CandidateEntry& entry) { return admission.seen(entry); });
+    std::size_t late_at = 0;
+    std::vector<CandidateEntry> arranged = arrange_later_pages(std::move(pool), arrange, &late_at);
+    for (std::size_t i = 0; i < arranged.size(); ++i) {
+        if (!admission.admit(arranged[i])) continue;
+        if (late && i < late_at) ++*late;
+        seq.push_back(std::move(arranged[i]));
+    }
+    for (const CandidateEntry& entry : first_page.set_aside) {
+        if (reads_part(entry, input.size()) || is_extension_word(entry, input.size()) || is_rare_entry(entry) ||
+            !admission.admit(entry)) {
+            continue;
+        }
+        seq.push_back(entry);
+    }
+    std::stable_sort(trailing.begin(), trailing.end(), [&](const CandidateEntry& a, const CandidateEntry& b) {
+        const bool ra = is_rare_entry(a);
+        const bool rb = is_rare_entry(b);
+        if (ra != rb) return rb;
+        if (!ra) return a.candidate.frequency > b.candidate.frequency;
+        return !reads_part(a, input.size()) && reads_part(b, input.size());
+    });
+    for (CandidateEntry& entry : trailing) {
+        if (!admission.admit(entry)) continue;
+        seq.push_back(std::move(entry));
+    }
+    return seq;
+}
+
+void Engine::fill_short_long_pinyin_page(const CompositionState& state, const QueryDeadline& deadline,
+                                         const std::unordered_set<std::string>& trailing, TranslationResult& result) {
+    const int page_size = (std::max)(1, runtime_->config().page_size);
+    if (static_cast<int>(result.entries.size()) >= page_size) return;
+    const std::string& input = state.active().input;
+    // The pool the later pages arrange (as build_paging_pool builds it); the first page's trace stays its own.
+    const QueryTrace trace = trace_;
+    const PagingStats stats = paging_stats_;
+    TranslationResult pool = translate_composition(state, 0, 0, deadline, 0, kPagingPoolAll, 0, true);
+    trace_ = trace;
+    paging_stats_ = stats;
+    if (!pool.usable() || (deadline.enabled && (deadline.expired() || pool.status != TranslationStatus::kSuccess ||
+                                                !pool.extent.complete))) {
+        return;
+    }
+    std::unordered_set<std::string> in_pool;
+    for (const CandidateEntry& entry : pool.entries) in_pool.insert(paging_identity(entry));
+    // The page without its trailing entries the pool holds (and their followers): they come again, in the later
+    // pages' order, after what those pages add.
+    TranslationResult page;
+    page.entries.reserve(result.entries.size());
+    page.set_aside = result.set_aside;
+    bool dropped_word = false;
+    for (const CandidateEntry& entry : result.entries) {
+        if (is_follower(entry)) {
+            if (!dropped_word) page.entries.push_back(entry);
+            continue;
+        }
+        const std::string id = paging_identity(entry);
+        dropped_word = trailing.count(id) != 0 && in_pool.count(id) != 0;
+        if (!dropped_word) page.entries.push_back(entry);
+    }
+    PagingState scratch;
+    PagingAdmission admission(scratch, input.size());
+    for (const CandidateEntry& entry : page.entries) admission.see(entry);
+    std::vector<CandidateEntry> seq = arrange_long_pinyin_pages(std::move(pool.entries), input, state.active().cursor,
+                                                                page, page.entries.size(), admission);
+    // Only when the later pages add something the page did not hold (else the page stays as it is).
+    std::unordered_set<std::string> held;
+    for (const CandidateEntry& entry : result.entries) held.insert(paging_identity(entry));
+    const bool adds = std::any_of(seq.begin(), seq.end(), [&](const CandidateEntry& entry) {
+        return held.count(paging_identity(entry)) == 0;
+    });
+    if (!adds) return;
+    const std::size_t room = static_cast<std::size_t>(page_size) - (std::min)(page.entries.size(),
+                                                                             static_cast<std::size_t>(page_size));
+    const std::size_t taken = (std::min)(room, seq.size());
+    for (std::size_t i = 0; i < taken; ++i) page.entries.push_back(std::move(seq[i]));
+    const int count = static_cast<int>(page.entries.size());
+    result.entries = std::move(page.entries);
+    result.extent = make_candidate_extent(count + static_cast<int>(seq.size() - taken), count, !result.extent.complete);
+    if (result.highlighted < 0 && !result.entries.empty() && !result.aux_error) result.highlighted = 0;
+}
+
+void Engine::lay_out_paging_followers(int visible_count, int page_size) {
+    PagingState& state = context_.paging_state();
+    const std::vector<CandidateEntry> shown = context_.published_candidates(visible_count);
+    std::unordered_set<std::string> taken;
+    for (const CandidateEntry& entry : shown) taken.insert(entry.candidate.text);
+    // seq's own followers (the first page's that its window had no room for) are laid out again with the rest.
+    std::vector<CandidateEntry> entries;
+    std::vector<std::uint8_t> in_block;
+    std::size_t late = 0;
+    entries.reserve(state.seq.size());
+    for (std::size_t i = 0; i < state.seq.size(); ++i) {
+        if (i == state.late_begin) late = entries.size();
+        if (is_follower(state.seq[i])) continue;
+        taken.insert(state.seq[i].candidate.text);
+        entries.push_back(std::move(state.seq[i]));
+        in_block.push_back(i < state.in_block.size() ? state.in_block[i] : 0);
+    }
+    if (state.late_begin >= state.seq.size()) late = entries.size();
+    const auto followers = followers_of(taken);
+    FollowerLayout layout;
+    layout.page_size = page_size;  // seq_base is a page's start
+    if (state.aux) {
+        const AuxConstraint aux = effective_aux_constraint(runtime_->config(), context_.composition());
+        layout.block_takes_followers = aux.aux.empty();
+    }
+    if (followers) {
+        // First what the pages shown left: their words' followers they did not show, in order.
+        for (const CandidateEntry& entry : shown) {
+            if (is_follower(entry)) continue;
+            for (CandidateEntry& follower : followers(entry)) layout.pending.push_back(std::move(follower));
         }
     }
-    const int available_after_anchor = static_cast<int>(remaining.size());
-    const int next_count = (std::min)(runtime_->config().page_size, available_after_anchor);
-    TranslationResult next;
-    next.status = prefix.status;
-    next.page_index = context_.page_index() + 1;
-    next.page_offset = target_offset;
-    next.page_size = runtime_->config().page_size;
-    next.entries.assign(std::make_move_iterator(remaining.begin()),
-                        std::make_move_iterator(remaining.begin() + next_count));
-    if (!next.entries.empty()) {
-        next.highlighted = 0;
+    // Pinyin's seq holds the whole pool (complete when built): the followers left after its last entry fill
+    // the pages.
+    state.seq = lay_out_followers(std::move(entries), layout, followers, true, &in_block,
+                                  state.arranged ? &late : nullptr);
+    state.in_block = std::move(in_block);
+    if (state.arranged) state.late_begin = late;
+}
+
+std::string Engine::candidate_kinds() const {
+    std::string kinds;
+    const std::size_t whole = context_.composition().active().input.size();
+    const int count = context_.selectable_candidate_count();
+    for (int i = 0; i < count; ++i) {
+        const CandidateEntry* entry = context_.candidate_entry(i);
+        if (!entry) break;
+        const CandidateSource source = entry->candidate.source;
+        if (source == CandidateSource::kSymbol) {
+            kinds += 'e';
+        } else if (source != CandidateSource::kPinyin) {
+            kinds += 'o';
+        } else if (is_rare_entry(*entry)) {
+            kinds += 'R';
+        } else if (reads_part(*entry, whole)) {
+            kinds += 'P';
+        } else {
+            kinds += is_extension_word(*entry, whole) ? 'X' : 'W';
+        }
     }
-    const int unmaterialized_known =
-        (std::max)(0, prefix.extent.known_count - static_cast<int>(prefix.entries.size()));
-    const int known_count = target_offset + available_after_anchor + unmaterialized_known;
-    const bool prefix_incomplete = !prefix.extent.complete;
-    next.extent = make_candidate_extent(known_count, target_offset + next_count, prefix_incomplete);
-    if (next.extent.state == CandidateExtentState::kIndeterminate &&
-        next.status == TranslationStatus::kSuccess) {
-        next.status = TranslationStatus::kStableDegraded;
+    return kinds;
+}
+
+int Engine::paging_late_begin() const {
+    const PagingState& state = context_.paging_state();
+    if (!state.built || !state.arranged) return -1;
+    return state.seq_base + static_cast<int>(state.late_begin);
+}
+
+int Engine::unshown_paging_entries(std::vector<CandidateEntry>* entries) {
+    const CompositionScheme scheme = context_.composition_scheme();
+    if (!runtime_ || (scheme != CompositionScheme::kPinyin && scheme != CompositionScheme::kWubi)) return 0;
+    const int visible = context_.selectable_candidate_count();
+    const std::string& input = context_.composition().active().input;
+    const QueryDeadline none;
+    // The pool as translate_later_page builds it: pinyin's at once, Wubi's grown until complete.
+    const bool grows = scheme == CompositionScheme::kWubi;
+    PagingPoolStep step{grows ? kPagingPool0 : kPagingPoolAll, 0};
+    TranslationResult pool;
+    for (;;) {
+        pool = translate_composition(context_.composition(), 0, 0, none, 0, step.size, step.effort,
+                                     paging_later_segments());
+        if (!pool.usable()) return 0;
+        const bool more = pool.extent.state == CandidateExtentState::kHasMore && step.size < kPagingPoolMost;
+        const bool harder = !pool.extent.complete && step.effort < kPagingMostEffort;
+        if (!grows || (!more && !harder)) break;
+        step = next_paging_pool(step.size, step.effort, !pool.extent.complete);
     }
-    return next;
+    PagingState scratch;
+    PagingAdmission shown(scratch, input.size());
+    for (const CandidateEntry& entry : context_.published_candidates(visible)) shown.see(entry);
+    int unshown = 0;
+    if (entries) entries->clear();
+    for (const CandidateEntry& entry : pool.entries) {
+        if (!shown.admit(entry)) continue;
+        ++unshown;
+        if (entries) entries->push_back(entry);
+    }
+    if (scheme == CompositionScheme::kPinyin && paging_later_segments() && !paging_aux_state()) {
+        // Long pinyin (C): what its later pages add that the pool lacks (the first sentence without its last
+        // word, a part a model or plugin wrote), arranged as translate_later_page does.
+        std::unordered_set<std::string> in_pool;
+        for (const CandidateEntry& entry : pool.entries) in_pool.insert(paging_identity(entry));
+        const TranslationResult& first_page = context_.first_page_translation();
+        const std::size_t first_shown = static_cast<std::size_t>(
+            (std::clamp)(context_.first_page_shown(visible), 0, static_cast<int>(first_page.entries.size())));
+        PagingState arranged_state;
+        PagingAdmission arranged(arranged_state, input.size());
+        for (const CandidateEntry& entry : context_.published_candidates(visible)) arranged.see(entry);
+        const std::vector<CandidateEntry> seq =
+            arrange_long_pinyin_pages(std::move(pool.entries), input, context_.composition().active().cursor,
+                                      first_page, first_shown, arranged);
+        for (const CandidateEntry& entry : seq) {
+            if (in_pool.count(paging_identity(entry)) != 0 || !shown.admit(entry)) continue;
+            ++unshown;
+            if (entries) entries->push_back(entry);
+        }
+    }
+    return unshown;
+}
+
+std::vector<std::string> Engine::listed_extension_words() {
+    std::vector<std::string> words;
+    const CompositionScheme scheme = context_.composition_scheme();
+    if (!runtime_ || !translator_ || !context_.is_composing() ||
+        (scheme != CompositionScheme::kPinyin && scheme != CompositionScheme::kWubi)) {
+        return words;
+    }
+    const std::string& input = context_.composition().active().input;
+    std::unordered_set<std::string> seen;
+    // The limits the pages before issue #57 asked for (a page of 7 and one more, page after page), then longer.
+    std::vector<int> limits;
+    for (int limit = 8; limit <= 421; limit += 7) limits.push_back(limit);
+    for (int limit = 800; limit <= kPagingPoolMost; limit *= 2) limits.push_back(limit);
+    for (const int limit : limits) {
+        for (uint32_t effort = 0; effort <= kPagingMostEffort; ++effort) {
+            QueryBudget budget = scale_query_budget(make_budget(static_cast<int>(input.size()), limit), effort);
+            TranslationRequest request;
+            request.scheme = scheme;
+            request.input = input;
+            request.page_size = limit;
+            request.policy = translation_policy_;
+            request.budget = &budget;
+            const TranslationResult list = translator_->translate(request);
+            for (const CandidateEntry& entry : list.entries) {
+                if (is_extension_word(entry, input.size()) && seen.insert(entry.candidate.text).second) {
+                    words.push_back(entry.candidate.text);
+                }
+            }
+        }
+    }
+    return words;
+}
+
+std::optional<CandidateEntry> Engine::sentence_prefix_entry(const std::string& input,
+                                                            const CandidateEntry& sentence) const {
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    if (!resources || !runtime_ || sentence.candidate.syllables.empty()) return std::nullopt;
+    // The characters and their syllables.
+    std::vector<std::string> characters;
+    const std::string& text = sentence.candidate.text;
+    for (std::size_t at = 0; at < text.size();) {
+        std::size_t end = at + 1;
+        while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) ++end;
+        characters.push_back(text.substr(at, end - at));
+        at = end;
+    }
+    std::vector<std::string> syllables;
+    for (std::size_t at = 0;;) {
+        const std::size_t colon = sentence.candidate.syllables.find(':', at);
+        syllables.push_back(sentence.candidate.syllables.substr(at, colon == std::string::npos ? std::string::npos : colon - at));
+        if (colon == std::string::npos) break;
+        at = colon + 1;
+    }
+    const std::size_t count = characters.size();
+    if (count < 3 || syllables.size() != count) return std::nullopt;
+
+    // The last word: the longest dictionary word (4 to 2 syllables) the sentence ends with, else the
+    // last character.
+    std::size_t last = 1;
+    Dict& dict = runtime_->pinyin_dict();
+    for (std::size_t k = (std::min)(static_cast<std::size_t>(4), count - 2); k >= 2 && last == 1; --k) {
+        const std::vector<std::string> tail(syllables.end() - static_cast<std::ptrdiff_t>(k), syllables.end());
+        std::string word;
+        for (std::size_t i = count - k; i < count; ++i) word += characters[i];
+        for (const Candidate& candidate : dict.lookup_by_syllables(tail, 64)) {
+            if (candidate.text == word) {
+                last = k;
+                break;
+            }
+        }
+    }
+    const std::size_t kept = count - last;
+
+    // Where the kept syllables end in the input: a path of the syllable graph spelling them, the rest
+    // of the sentence's syllables spelling the rest of the input.
+    const SyllableGraph graph = resources->syllable_graph(input, runtime_->pinyin_query_policy());
+    const auto reach = [&](std::vector<std::size_t> positions, std::size_t from, std::size_t to) {
+        for (std::size_t i = from; i < to && !positions.empty(); ++i) {
+            std::vector<std::size_t> next;
+            for (const std::size_t position : positions) {
+                const auto edges = graph.find(position);
+                if (edges == graph.end()) continue;
+                for (const auto& [end, spelled] : edges->second) {
+                    // A syllable typed in part only at the end of the input.
+                    for (const SyllableEdge& edge : spelled) {
+                        if (edge.syllable != syllables[i]) continue;
+                        if (edge.type == kCompletionSpelling && end != input.size()) continue;
+                        if (std::find(next.begin(), next.end(), end) == next.end()) next.push_back(end);
+                        break;
+                    }
+                }
+            }
+            positions = std::move(next);
+        }
+        return positions;
+    };
+    std::vector<std::size_t> ends = reach({0}, 0, kept);
+    std::sort(ends.begin(), ends.end());
+    std::size_t consumed = 0;
+    for (const std::size_t end : ends) {
+        if (end == 0 || end >= input.size()) continue;
+        const std::vector<std::size_t> whole = reach({end}, kept, count);
+        if (std::find(whole.begin(), whole.end(), input.size()) != whole.end()) {
+            consumed = end;
+            break;
+        }
+    }
+    if (consumed == 0) return std::nullopt;
+
+    Candidate candidate;
+    for (std::size_t i = 0; i < kept; ++i) candidate.text += characters[i];
+    std::string joined;
+    for (std::size_t i = 0; i < kept; ++i) {
+        if (i) joined += ':';
+        joined += syllables[i];
+    }
+    candidate.syllables = joined;
+    candidate.source = CandidateSource::kPinyin;
+    candidate.origin = CandidateOrigin::kComposed;
+    candidate.frequency = sentence.candidate.frequency;
+    std::string code = input.substr(0, consumed);
+    code.erase(std::remove(code.begin(), code.end(), '\''), code.end());
+    candidate.code = code;
+    const std::string input_code =
+        shuangpin_input() ? canonical_pinyin_key(std::vector<std::string>(syllables.begin(), syllables.begin() + static_cast<std::ptrdiff_t>(kept)))
+                          : std::string();
+    return make_text_candidate_entry(std::move(candidate), consumed, input_code);
 }
 
 bool Engine::finalize_selection(const CandidateEntry& entry) {
@@ -2114,7 +3729,8 @@ bool Engine::finalize_selection(const CandidateEntry& entry) {
     }
     // `entry` may be an element of the context's candidate list, which committing frees:
     // read what is needed from it first.
-    const bool is_phrase = entry.candidate.source == CandidateSource::kPhrase;
+    // A custom phrase is nobody's context; literal letters (你好W) are (only not learned).
+    const bool is_phrase = entry.candidate.source == CandidateSource::kPhrase && !entry.candidate.literal_letters;
     if (!context_.commit_entry(entry)) {
         return false;
     }
@@ -2456,6 +4072,11 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
         const bool shuangpin = resources && resources->kind() == PinyinSchemeKind::kShuangpin;
         auto pinyin_processor = std::make_unique<PinyinProcessor>();
         pinyin_processor->set_shuangpin_enabled(shuangpin);
+        AuxScheme aux_scheme = AuxScheme::kComponents;
+        const bool aux_scheme_valid = parse_aux_scheme(config.advanced.aux_code_scheme, &aux_scheme);
+        pinyin_processor->set_aux_key_policy(config.advanced.aux_code && aux_scheme_valid,
+                                             aux_lead_vk(config.advanced.aux_code_key), aux_scheme,
+                                             config.advanced.aux_code_scheme);
         processor_ = std::move(pinyin_processor);
         auto pinyin_trans = std::make_unique<PinyinTranslator>();
         pinyin_trans->set_dict(&pinyin_dict);

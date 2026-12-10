@@ -3,6 +3,7 @@
 #ifndef CXXIME_TSF_EDIT_TARGET_H_
 #define CXXIME_TSF_EDIT_TARGET_H_
 
+#include <cstddef>
 #include <cstdint>
 
 #include <windows.h>
@@ -65,6 +66,56 @@ private:
     bool valid_ = false;
 };
 
+// Where a caret rectangle came from, best first. User decision A5 (2026-12-06): use the
+// application's real caret whenever any source reports it; guess only when none does. The
+// guesses (caret_source_is_guess) are not the application's caret, and the candidate
+// window's skin decorations are not drawn next to them (kUiCaretGuessed).
+enum class CaretSource : uint8_t {
+    kTextExt = 0,       // TSF GetTextExt of the caret range (selection or composition)
+    kCompositionText,   // TSF GetTextExt of the whole composed text
+    kNativeCaret,       // the Win32 caret of a child window of the foreground window
+    kRemembered,        // the last real caret of the same edit target
+    kForegroundCaret,   // the foreground thread's system caret (GetGUIThreadInfo), any window
+    // Guess: where the program asked IMM for the candidate window. Ahead of a caret with no
+    // height (issue #24: Age of Empires II DE answers its window's bottom-right corner).
+    kImmCandidateForm,
+    kTextExtNoHeight,   // TSF GetTextExt with no height: real, but only after the above
+    kRememberedGuess,   // guess: the last caret of the same target, itself a guess
+    kViewport,          // guess: projected from an earlier caret or the view's edge
+    kViewOrigin,        // guess: near the top-left of the context view
+    kWindowOrigin,      // guess: near the top-left of the foreground window
+    kCount,
+};
+
+constexpr std::size_t kCaretSourceCount = static_cast<std::size_t>(CaretSource::kCount);
+
+bool caret_source_is_guess(CaretSource source);
+const char* caret_source_name(CaretSource source);
+
+// What each caret source returned; a source not tried, or with no answer, stays unset.
+struct CaretSourceResults {
+    bool found[kCaretSourceCount] = {};
+    RECT rect[kCaretSourceCount] = {};
+
+    void set(CaretSource source, const RECT& value);
+    bool has(CaretSource source) const;
+};
+
+struct CaretChoice {
+    bool found = false;
+    CaretSource source = CaretSource::kCount;
+    RECT rect = {};
+    bool guessed = false;
+};
+
+// The first source in CaretSource order with a usable rectangle (a nonzero origin, not
+// inverted); found is false when none has one.
+CaretChoice choose_caret_source(const CaretSourceResults& results);
+// Across several places asked in order (the selection's end, the composition's end and start):
+// the first real caret, else the first guess; `index` gets its position (count: none).
+CaretChoice choose_first_real_caret(const CaretChoice* choices, std::size_t count,
+                                    std::size_t* index = nullptr);
+
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped);
 bool text_rect_is_placeholder(const RECT& view_rect, const RECT& text_rect);
@@ -86,6 +137,16 @@ bool imm_candidate_caret_rect(HWND hwnd, RECT* rect, TextExtRectTrace* trace = n
 // that thread's focus window when given.
 bool foreground_caret_rect(HWND foreground, RECT* rect, HWND* focus = nullptr,
                            TextExtRectTrace* trace = nullptr);
+// The guard on a Win32 caret taken without a TSF answer to check it against (QQLive, 58220eb):
+// TSF-only framework hosts report a fake caret elsewhere in the same top-level window, so only a
+// caret on the context view window or one of its descendants counts, and neither may be a
+// top-level window.
+bool trusted_context_caret_window(HWND context_window, HWND caret_window);
+// foreground_caret_rect held to trusted_context_caret_window against `context_window` (the
+// context view's window): TextService::_resolve_caret_rect's source outside an edit session.
+// `focus` is given even when the caret is refused.
+bool context_foreground_caret_rect(HWND foreground, HWND context_window, RECT* rect,
+                                   HWND* focus = nullptr);
 
 } // namespace cxxime_tsf
 

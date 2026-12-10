@@ -355,11 +355,12 @@ void apply_locked(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
     }
     std::sort(withheld.begin(), withheld.end());
     withheld.erase(std::unique(withheld.begin(), withheld.end()), withheld.end());
-    CXXIME_LOG(L"word lists: applying pinyin=%zu wubi=%zu english=%zu withheld=%zu",
-               words.pinyin.size(), words.wubi.size(), words.english.size(), withheld.size());
+    CXXIME_LOG(L"word lists: applying pinyin=%zu wubi=%zu english=%zu listed=%zu withheld=%zu",
+               words.pinyin.size(), words.wubi.size(), words.english.size(), words.listed_english.size(),
+               withheld.size());
     if (pinyin) pinyin->set_extension(std::move(words.pinyin), withheld);
     if (wubi) wubi->set_extension(std::move(words.wubi), withheld);
-    cxxime::EnglishLexicon::set_extension(std::move(words.english));
+    cxxime::EnglishLexicon::set_extension(std::move(words.english), std::move(words.listed_english));
 }
 
 // What was learned of these words (picks, sentences), in both dictionaries.
@@ -455,7 +456,7 @@ cxxime::ResolvedWordList load_mine(const std::vector<cxxime::WordListInfo>& list
 bool store_mine(std::vector<cxxime::WordListInfo>* lists, const std::string& id,
                 cxxime::ResolvedWordList list, std::vector<std::string>* emptied) {
     auto it = std::find_if(lists->begin(), lists->end(), [&](const auto& l) { return l.id == id; });
-    if (list.entries.empty()) {
+    if (list.entries.empty() && list.existing_english.empty()) {
         if (it != lists->end()) {
             lists->erase(it);
             emptied->push_back(id);
@@ -470,7 +471,7 @@ bool store_mine(std::vector<cxxime::WordListInfo>* lists, const std::string& id,
         list.stats.wubi += e.wubi.empty() ? 0 : 1;
         list.stats.guessed += e.guessed_reading ? 1 : 0;
     }
-    list.stats.read = list.stats.added = list.entries.size();
+    list.stats.read = list.stats.added = list.entries.size() + list.existing_english.size();
     if (!ensure_directory() || !cxxime::write_word_list(list_path(id), list)) return false;
     if (it == lists->end()) {
         cxxime::WordListInfo info;
@@ -628,10 +629,18 @@ void merge_word_lists_backup(SessionManager* sessions, const std::string& conten
             cxxime::ResolvedWordList mine = load_mine(lists, info.id);
             std::unordered_set<std::string> keys;
             for (const auto& e : mine.entries) keys.insert(cxxime::my_word_key(e, mine.language));
+            for (const auto& e : mine.existing_english) keys.insert(cxxime::my_word_key(e, mine.language));
             std::size_t added = 0;
             for (auto& e : theirs.entries) {
                 if (keys.insert(cxxime::my_word_key(e, mine.language)).second) {
                     mine.entries.push_back(std::move(e));
+                    ++added;
+                }
+            }
+            for (auto& e : theirs.existing_english) {
+                if (mine.language == cxxime::WordListLanguage::kEnglish &&
+                    keys.insert(cxxime::my_word_key(e, mine.language)).second) {
+                    mine.existing_english.push_back(std::move(e));
                     ++added;
                 }
             }
@@ -739,7 +748,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             result.succeeded = true;
             break;
         }
-        if (list.entries.empty()) {
+        if (list.entries.empty() && list.existing_english.empty()) {
             result.error_code = cxxime::kWordListErrorNothingNew;
             break;
         }
@@ -852,7 +861,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             result.succeeded = true;
             break;
         }
-        if (resolved.chinese.empty() && resolved.english.empty()) {
+        if (resolved.chinese.empty() && resolved.english.empty() && resolved.english_existing.empty()) {
             result.error_code = cxxime::kWordListErrorNothingNew;
             break;
         }
@@ -862,8 +871,9 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             for (auto& e : resolved.chinese) mine_zh.entries.push_back(std::move(e));
             stored = store_mine(&lists, cxxime::kMyChineseWordListId, std::move(mine_zh), &emptied);
         }
-        if (stored && !resolved.english.empty()) {
+        if (stored && (!resolved.english.empty() || !resolved.english_existing.empty())) {
             for (auto& e : resolved.english) mine_en.entries.push_back(std::move(e));
+            for (auto& e : resolved.english_existing) mine_en.existing_english.push_back(std::move(e));
             stored = store_mine(&lists, cxxime::kMyEnglishWordListId, std::move(mine_en), &emptied);
         }
         if (!stored || !save_index(lists)) {
@@ -881,12 +891,14 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         std::size_t matched = 0;
         for (const char* id : {cxxime::kMyChineseWordListId, cxxime::kMyEnglishWordListId}) {
             const cxxime::ResolvedWordList mine = load_mine(lists, id);
-            for (auto e = mine.entries.rbegin(); e != mine.entries.rend(); ++e) {
-                if (!word_matches(*e, request.query)) continue;
-                if (matched >= request.offset && result.my_words.size() < request.limit) {
-                    result.my_words.push_back(word_info(*e, mine.language));
+            for (const auto* words : {&mine.entries, &mine.existing_english}) {
+                for (auto e = words->rbegin(); e != words->rend(); ++e) {
+                    if (!word_matches(*e, request.query)) continue;
+                    if (matched >= request.offset && result.my_words.size() < request.limit) {
+                        result.my_words.push_back(word_info(*e, mine.language));
+                    }
+                    ++matched;
                 }
-                ++matched;
             }
         }
         result.total = matched;
@@ -948,18 +960,20 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         for (cxxime::ResolvedWordList* mine : {&mine_zh, &mine_en}) {
             const bool english = mine->language == cxxime::WordListLanguage::kEnglish;
             std::size_t& removed = english ? removed_en : removed_zh;
-            auto& entries = mine->entries;
-            const auto end = std::remove_if(entries.begin(), entries.end(), [&](const cxxime::WordListEntry& e) {
-                const bool gone = std::any_of(request.words.begin(), request.words.end(), [&](const auto& w) {
-                    return w.language == (english ? "en" : "zh") && same_word(e, w, mine->language);
-                });
-                if (gone) {
-                    ++removed;
-                    if (!english) removed_texts.insert(e.text);
-                }
-                return gone;
-            });
-            entries.erase(end, entries.end());
+            for (auto* entries : {&mine->entries, &mine->existing_english}) {
+                const auto end =
+                    std::remove_if(entries->begin(), entries->end(), [&](const cxxime::WordListEntry& e) {
+                        const bool gone = std::any_of(request.words.begin(), request.words.end(), [&](const auto& w) {
+                            return w.language == (english ? "en" : "zh") && same_word(e, w, mine->language);
+                        });
+                        if (gone) {
+                            ++removed;
+                            if (!english) removed_texts.insert(e.text);
+                        }
+                        return gone;
+                    });
+                entries->erase(end, entries->end());
+            }
         }
         if (removed_zh + removed_en == 0) {
             result.error_code = ERROR_NOT_FOUND;

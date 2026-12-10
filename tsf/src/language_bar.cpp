@@ -22,24 +22,28 @@
 
 namespace {
 
+// The taskbar theme is read at most this often, except when the registry said it changed.
+constexpr auto kThemeReadInterval = std::chrono::milliseconds(1500);
+
+// Which of the three states, whatever the theme (an icon change between states).
 UINT mode_icon_id(bool chinese_mode, bool caps_lock) {
-    return caps_lock ? IDI_ICON_C : (chinese_mode ? IDI_ICON_ZH : IDI_ICON_EN);
+    return cxxime_tsf::indicator_icon_id(cxxime_tsf::IndicatorTheme::kLight, chinese_mode,
+                                         caps_lock);
 }
 
 }  // namespace
 
-CLangBarItemButton::CLangBarItemButton(TfClientId tid, REFGUID guid)
-    : _clientId(tid), _guid(guid), _chinese_mode(true), _pSink(nullptr) {
+CLangBarItemButton::CLangBarItemButton(TfClientId tid, REFGUID guid,
+                                       cxxime_tsf::IndicatorIconHooks hooks)
+    : _clientId(tid), _guid(guid), _chinese_mode(true), _hooks(std::move(hooks)),
+      _pSink(nullptr) {
     DllAddRef();
-    int cx = GetSystemMetrics(SM_CXSMICON);
-    int cy = GetSystemMetrics(SM_CYSMICON);
-    _hIconZh = cxxime_tsf::load_resource_icon(IDI_ICON_ZH, cx, cy);
-    _hIconEn = cxxime_tsf::load_resource_icon(IDI_ICON_EN, cx, cy);
-    _hIconCaps = cxxime_tsf::load_resource_icon(IDI_ICON_C, cx, cy);
-    if (!_hIconZh || !_hIconEn || !_hIconCaps) {
-        CXXIME_LOG(L"ModeButton icons load failed: zh=%d, en=%d, caps=%d",
-                   _hIconZh ? 1 : 0, _hIconEn ? 1 : 0, _hIconCaps ? 1 : 0);
-    }
+    if (!_hooks.read_theme) _hooks.read_theme = cxxime_tsf::read_indicator_theme;
+    if (!_hooks.load_icon) _hooks.load_icon = cxxime_tsf::load_resource_icon;
+    if (!_hooks.now) _hooks.now = [] { return std::chrono::steady_clock::now(); };
+    // The icons are loaded when the taskbar first asks for one of them (GetIcon).
+    _icon_cx = GetSystemMetrics(SM_CXSMICON);
+    _icon_cy = GetSystemMetrics(SM_CYSMICON);
 }
 
 CLangBarItemButton::~CLangBarItemButton() {
@@ -47,19 +51,50 @@ CLangBarItemButton::~CLangBarItemButton() {
         _pSink->Release();
         _pSink = nullptr;
     }
-    if (_hIconZh) {
-        DestroyIcon(_hIconZh);
-        _hIconZh = nullptr;
+    for (auto& [id, icon] : _icons) {
+        if (icon) DestroyIcon(icon);
     }
-    if (_hIconEn) {
-        DestroyIcon(_hIconEn);
-        _hIconEn = nullptr;
-    }
-    if (_hIconCaps) {
-        DestroyIcon(_hIconCaps);
-        _hIconCaps = nullptr;
-    }
+    _icons.clear();
     DllRelease();
+}
+
+cxxime_tsf::IndicatorTheme CLangBarItemButton::_current_theme() {
+    if (!_theme) {
+        _theme = _hooks.read_theme(std::nullopt);
+        _last_theme_read = _hooks.now();
+    }
+    return *_theme;
+}
+
+HICON CLangBarItemButton::_icon(UINT icon_id) {
+    auto it = _icons.find(icon_id);
+    if (it == _icons.end()) {
+        it = _icons.emplace(icon_id, _hooks.load_icon(icon_id, _icon_cx, _icon_cy)).first;
+        if (!it->second) {
+            CXXIME_LOG(L"ModeButton icon load failed: iconId=%u", icon_id);
+        }
+    }
+    return it->second;
+}
+
+void CLangBarItemButton::refresh_theme(bool force_read) {
+    const auto now = _hooks.now();
+    if (!force_read && _last_theme_read && now - *_last_theme_read < kThemeReadInterval) {
+        return;
+    }
+    _last_theme_read = now;
+    const cxxime_tsf::IndicatorTheme theme = _hooks.read_theme(_theme);
+    _theme = theme;
+    // Nothing to replace before the taskbar took an icon; it gets this theme's when it asks.
+    if (!_shown_theme || *_shown_theme == theme) {
+        return;
+    }
+    if (_pSink) {
+        _shown_theme = theme;
+        const HRESULT hr = _pSink->OnUpdate(TF_LBI_ICON);
+        CXXIME_LOG(L"ModeButton theme=%s OnUpdate hr=0x%08x",
+                   cxxime_tsf::indicator_theme_name(theme), hr);
+    }
 }
 
 // IUnknown
@@ -136,7 +171,8 @@ STDMETHODIMP CLangBarItemButton::GetTooltipString(BSTR* pbstrToolTip) {
         return E_INVALIDARG;
     // Every state at a glance, e.g. "知意 - 中文 · 全拼 · 半角 · 中文标点".
     const std::wstring tip = std::wstring(_menu_chinese ? L"知意 - " : L"Zhiyi - ") +
-                             cxxime::ime_status_summary(_status, _menu_chinese);
+                             cxxime::ime_status_summary(_status, _menu_chinese,
+                                                        imported_scheme_name());
     *pbstrToolTip = SysAllocString(tip.c_str());
     return S_OK;
 }
@@ -153,6 +189,7 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
         HMENU hMenu = CreatePopupMenu();
         if (!hMenu) return E_FAIL;
 
+        const std::wstring imported_name = imported_scheme_name();
         for (const cxxime::ImeMenuItem& item : cxxime::kImeMenuItems) {
             if (item.starts_group) {
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -162,7 +199,7 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
                 flags |= MF_CHECKED;
             }
             AppendMenuW(hMenu, flags, static_cast<UINT>(item.command),
-                        cxxime::ime_menu_item_label(item, _menu_chinese, _status).c_str());
+                        cxxime::ime_menu_item_label(item, _menu_chinese, _status, imported_name).c_str());
         }
 
         // Get foreground window for TrackPopupMenuEx
@@ -182,6 +219,7 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
     if (!pMenu) return E_INVALIDARG;
 
+    const std::wstring imported_name = imported_scheme_name();
     for (const cxxime::ImeMenuItem& item : cxxime::kImeMenuItems) {
         if (item.starts_group) {
             pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr,
@@ -190,7 +228,8 @@ STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
         DWORD flags = cxxime::ime_menu_command_checked(item.command, _status)
                           ? TF_LBMENUF_CHECKED
                           : 0;
-        const std::wstring label = cxxime::ime_menu_item_label(item, _menu_chinese, _status);
+        const std::wstring label =
+            cxxime::ime_menu_item_label(item, _menu_chinese, _status, imported_name);
         pMenu->AddMenuItem(static_cast<UINT>(item.command), flags, nullptr, nullptr,
                            label.c_str(), static_cast<ULONG>(label.size()), nullptr);
     }
@@ -208,8 +247,19 @@ STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
 
 STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
     if (!phIcon) return E_INVALIDARG;
-    UINT iconId = mode_icon_id(_chinese_mode, _caps_lock);
-    HICON source = _caps_lock ? _hIconCaps : (_chinese_mode ? _hIconZh : _hIconEn);
+    const cxxime_tsf::IndicatorTheme theme = _current_theme();
+    _shown_theme = theme;
+    UINT iconId = cxxime_tsf::indicator_icon_id(theme, _chinese_mode, _caps_lock);
+    HICON source = _fallback_ids.count(iconId) ? nullptr : _icon(iconId);
+    const UINT lightId = cxxime_tsf::light_indicator_icon_id(iconId);
+    if (!source && lightId != iconId) {
+        // A damaged resource DLL: the light icon, as before #56. Logged and tried once.
+        if (_fallback_ids.insert(iconId).second) {
+            CXXIME_LOG(L"ModeButton icon %u missing, using %u", iconId, lightId);
+        }
+        iconId = lightId;
+        source = _icon(iconId);
+    }
     *phIcon = source ? CopyIcon(source) : nullptr;
     if (!*phIcon) {
         CXXIME_LOG(L"ModeButton GetIcon failed: chinese=%d, caps=%d, iconId=%u",
@@ -287,6 +337,18 @@ void CLangBarItemButton::set_toggle_chinese_callback(ToggleChineseCallback cb) {
 
 void CLangBarItemButton::set_menu_command_callback(MenuCommandCallback cb) {
     _menu_command_cb = std::move(cb);
+}
+
+void CLangBarItemButton::set_scheme_name_callback(SchemeNameCallback cb) {
+    _scheme_name_cb = std::move(cb);
+}
+
+std::wstring CLangBarItemButton::imported_scheme_name() const {
+    if (_status.shuangpin_scheme() != cxxime::kImportedShuangpinSchemeIndex || !_scheme_name_cb) return {};
+    std::wstring chinese, english;
+    if (!_scheme_name_cb(&chinese, &english)) return {};
+    if (_menu_chinese) return chinese.empty() ? english : chinese;
+    return english.empty() ? chinese : english;
 }
 
 void CLangBarItemButton::set_menu_language(bool chinese) {

@@ -15,6 +15,8 @@
 
 #include "editor_app_internal.h"
 #include "glossary_packs.h"
+#include "models_choice.h"
+#include "models_util.h"
 
 namespace cxxime {
 namespace settings {
@@ -28,6 +30,7 @@ enum ControlId {
     kPackTabFirstId = 1510,  // .. 1511
     kCheckAllPacksId = 1515,
     kImportPacksId = 1516,
+    // 1517 was the link to the Models page's translator card (F4; 2026-12-08: the translation row is the way).
     kPackActionFirstId = 1520,  // .. 1526, one per row
     kPackRemoveFirstId = 1540,  // .. 1546
 };
@@ -166,6 +169,8 @@ void EditorApp::create_learning_panel(HWND panel) {
     hDigitsTranslation_ = make_check(kDigitsTranslationId, tr("learning.digits_translation"), x0, y,
                                      client.right - x0 * 2, panel);
     y += kRowH;
+    // 2026-12-08 (user): this page keeps only the learning-mode settings; the translation model and whether
+    // it runs are the Models page's translation row.
     y = card_end(panel, y - S(4));
 
     // Language packs: two tabs (Chinese -> other, English -> other) over one list of 7 rows.
@@ -212,7 +217,6 @@ void EditorApp::create_learning_panel(HWND panel) {
     }
     y = card_end(panel, y + row_height * kRows - S(6));
     show_pack_tab(pack_tab_);
-    create_translator_card(panel, y);
 }
 
 void EditorApp::show_pack_tab(int tab) {
@@ -370,16 +374,20 @@ void EditorApp::fill_target_combo(HWND combo, const std::string& source,
     SendMessageW(combo, CB_SETITEMDATA, 0, 1);
     int selection = 0;
     const std::vector<std::string>& targets = glossary_targets(source);
+    // F3 11.3: with a translation plugin chosen, the targets its manifest lists can be chosen too.
+    std::vector<std::string> plugin_targets;
+    const bool plugin = models_translate_targets(config_, source, &plugin_targets);
     for (size_t i = 0; i < targets.size(); ++i) {
         const auto found = std::find_if(packs_.begin(), packs_.end(), [&](const PackState& p) {
             return p.source == source && p.target == targets[i];
         });
         const bool installed = found != packs_.end() && found->installed;
+        const bool usable = models::target_offered(installed, plugin, plugin_targets, targets[i]);
         std::wstring text = language_name(targets[i]);
-        if (!installed) text += tr("learning.not_downloaded");
+        if (!installed) text += tr(usable ? "learning.by_plugin" : "learning.not_downloaded");
         combo_add(combo, text.c_str());
-        SendMessageW(combo, CB_SETITEMDATA, i + 1, installed ? 1 : 0);
-        if (installed && targets[i] == selected) selection = static_cast<int>(i) + 1;
+        SendMessageW(combo, CB_SETITEMDATA, i + 1, usable ? 1 : 0);
+        if (usable && targets[i] == selected) selection = static_cast<int>(i) + 1;
     }
     combo_set_index(combo, selection);
     (combo == hChineseTarget_ ? last_chinese_target_ : last_english_target_) = selection;

@@ -59,7 +59,7 @@
 
 上文推荐的选词模型、词语 n-gram 和离线翻译模型都是知意自己训练的，放在单独的仓库
 [zhiyi_models](https://github.com/dd1000001000/zhiyi_models)：各版模型的结构、训练数据、评测结果和下载都在那里。输入法现在带的是选词和联想模型
-zhen-feather-1127（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E28M)）和词语 n-gram ng1017；学习模式的离线翻译用翻译模型 V5（设置里显示为 v5），在设置的“学习”页下载。
+zhen-feather-1206（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)）和词语 n-gram ng1017；学习模式的离线翻译用翻译模型 V5（设置里显示为 v5），在设置的“模型”页“翻译”一行下载。
 
 ## 安装说明
 
@@ -69,7 +69,7 @@ zhen-feather-1127（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-f
 
 1. 从 [Releases](https://github.com/dd1000001000/zhiyi_ime/releases/latest) 下载最新的
    `zhiyi-v版本号-setup.exe`，双击运行并按提示安装（需要管理员权限）。GitHub 下载慢或打不开时，可以到魔搭社区的
-   [知意输入法离线包](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files) 下载：`installers/` 里是每一版的安装包，还有翻译模型、语音模型和语言包的离线包
+   [知意输入法离线包](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files) 下载：`installers/windows/` 里是每一版的 Windows 安装包，还有翻译模型、语音模型和语言包的离线包
    （在设置里点“从文件导入…”装上，见 [离线包](docs/offline-packages.md)）。
 2. 安装完成后按 `Win + 空格` 切换到“知意输入法”。也可以在“设置 > 时间和语言 > 语言和区域”中
    把它设为默认输入法。
@@ -110,4 +110,4 @@ zhen-feather-1127（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-f
 [zhiyi-glossary](https://github.com/dd1000001000/zhiyi-glossary)。
 
 知意输入法按 [GPL-3.0-only](LICENSE) 发布。知意自己训练的模型（各版上文推荐模型、离线翻译模型 v2、v3、v4）的权重按 [Apache-2.0](data/licenses/Apache-2.0.txt) 发布（2026-10-20 前为 GPL-3.0-only）；词语 n-gram ng1017 随其底座按 [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt) 发布；语音模型（SenseVoice-Small、Qwen3-ASR-0.6B、Silero VAD）和 llama.cpp 运行库不是知意训练的，保持各自的许可，许可证随下载附带。各组件的完整声明见 [NOTICE](NOTICE) 和
-[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。开发与构建说明见 [docs/development.md](docs/development.md)。
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。开发与构建说明见 [docs/development.md](docs/development.md)；1.8.0 起安装包由 GitHub Actions 构建，自己构建和验证安装包见 [docs/build-installer.md](docs/build-installer.md)。

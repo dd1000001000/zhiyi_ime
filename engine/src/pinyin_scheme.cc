@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include <cxxime/scheme_package.h>
+
 namespace cxxime {
 namespace {
 
@@ -54,8 +56,23 @@ const PinyinSchemeDescriptor& resolve_shuangpin_scheme(std::string_view id) {
 }
 
 uint32_t shuangpin_scheme_index(std::string_view id) {
+    SchemeRef ref;
+    if (parse_scheme_ref(id, &ref) && ref.custom) return kCustomShuangpinSchemeIndex;
     const PinyinSchemeDescriptor& scheme = resolve_shuangpin_scheme(id);
     return static_cast<uint32_t>(&scheme - &kBuiltInPinyinSchemes[1]);
+}
+
+std::string normalize_shuangpin_scheme_ref(std::string_view value) {
+    SchemeRef ref;
+    if (parse_scheme_ref(value, &ref)) {
+        // An imported scheme, or a bare id this version does not know (kept as written, F8 §4.6:
+        // the server falls back to Xiaohe and Settings shows a "not found" row). A built-in id of
+        // another kind (full_pinyin) is not a shuangpin scheme.
+        const PinyinSchemeDescriptor* known = ref.custom ? nullptr : find_pinyin_scheme(ref.id);
+        if (!known) return scheme_ref_string(ref);
+        if (known->kind == PinyinSchemeKind::kShuangpin) return known->id;
+    }
+    return resolve_shuangpin_scheme(value).id;
 }
 
 } // namespace cxxime

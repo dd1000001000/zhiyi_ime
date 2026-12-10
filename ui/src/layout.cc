@@ -10,11 +10,17 @@
 
 namespace cxxime {
 
-PageNavigationMetrics candidate_page_navigation_metrics(UINT dpi) {
+PageNavigationMetrics candidate_page_navigation_metrics(UINT dpi, bool glass) {
     const UINT effective_dpi = dpi == 0 ? USER_DEFAULT_SCREEN_DPI : dpi;
-    return {(std::max)(1, MulDiv(16, effective_dpi, USER_DEFAULT_SCREEN_DPI)),
-            (std::max)(1, MulDiv(2, effective_dpi, USER_DEFAULT_SCREEN_DPI)),
-            (std::max)(1, MulDiv(4, effective_dpi, USER_DEFAULT_SCREEN_DPI))};
+    const auto px = [&](int dips) {
+        return (std::max)(1, MulDiv(dips, effective_dpi, USER_DEFAULT_SCREEN_DPI));
+    };
+    if (glass) {
+        // NOTES §2: 22 x 28 buttons 2 apart; the line 2 + 4 after the last pill, the first
+        // button 5 after the line.
+        return {px(22), px(2), px(11), px(28), px(6)};
+    }
+    return {px(16), px(2), px(4)};
 }
 
 int calculate_auto_candidate_window_max_width(int work_area_width, float dpi_scale) {
@@ -40,10 +46,13 @@ static std::wstring to_wstr(const std::string& s) {
 
 class LayoutFont {
 public:
-    LayoutFont(const std::string& font_name, int font_size, UINT dpi) {
+    LayoutFont(const std::string& font_name, int font_size, UINT dpi)
+        : LayoutFont(font_name, static_cast<float>(font_size), dpi) {}
+    // A fractional size: the glass look's labels and annotations (80% and 74%).
+    LayoutFont(const std::string& font_name, float font_size, UINT dpi) {
         const std::wstring wfont = to_wstr(font_name);
         handle_ = CreateFontW(
-            -MulDiv(font_size, dpi, 72),
+            -static_cast<int>(font_size * static_cast<float>(dpi) / 72.0f + 0.5f),
             0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
             DEFAULT_PITCH | FF_DONTCARE,
@@ -171,10 +180,16 @@ static std::string truncate_middle(HDC hdc, const std::string& text, HFONT hf,
 LayoutResult calculate_horizontal_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
-    const LayoutConfig& cfg, int page_total, UINT dpi, bool letter_labels) {
+    const LayoutConfig& cfg, int page_total, UINT dpi, bool letter_labels,
+    const GlassLayout& glass) {
     LayoutResult result;
     LayoutFont font(font_name, font_size, dpi);
     const HFONT hf = font.get();
+    // The glass look measures labels and annotations in their own smaller fonts.
+    LayoutFont label_font(font_name, font_size * kGlassLabelScale, dpi);
+    LayoutFont annotation_font(font_name, font_size * kGlassAnnotationScale, dpi);
+    const HFONT lf = glass.enabled ? label_font.get() : hf;
+    const HFONT af = glass.enabled ? annotation_font.get() : hf;
     if (candidates.empty()) {
         result.width = cfg.min_width;
         result.row_height = get_font_height(hdc, hf);
@@ -189,10 +204,12 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
     int max_w = cfg.max_width > 0 ? cfg.max_width : 600;
     int nav_extra = 0;
     if (page_total > 1) {
-        const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi);
+        const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi, glass.enabled);
         const int nav_buttons_width = nav.button_width * 2 + nav.gap;
         int nav_overlap = cfg.hilite_padding_x + nav.leading_gap - cfg.candidate_spacing;
-        nav_extra = nav_buttons_width + (std::max)(0, nav_overlap);
+        // Glass: the buttons follow the last pill, and the edge follows them.
+        nav_extra = glass.enabled ? nav.leading_gap + nav_buttons_width
+                                  : nav_buttons_width + (std::max)(0, nav_overlap);
         max_w = (std::max)(1, max_w - nav_extra);
     }
     int min_w = (std::max)(0, cfg.min_width - nav_extra);
@@ -204,10 +221,10 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
 
     for (int i = 0; i < (int)candidates.size(); ++i) {
         std::wstring label = candidate_label(i, letter_labels);
-        SIZE lsz = measure_wstr(hdc, hf, label);
+        SIZE lsz = measure_wstr(hdc, lf, label);
         std::string comment = format_comment(candidates[i]);
         SIZE text_size = measure_wstr(hdc, hf, to_wstr(candidates[i].text));
-        SIZE comment_size = measure_wstr(hdc, hf, to_wstr(comment));
+        SIZE comment_size = measure_wstr(hdc, af, to_wstr(comment));
 
         const int mark_w = candidates[i].recommended ? recommendation_mark_width(rh) : 0;
         int label_w = lsz.cx, text_w = text_size.cx + comment_size.cx + text_slack + mark_w;
@@ -249,7 +266,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
                          - (cr.text_rect.left - cr.label_rect.left) - cfg.candidate_spacing;
         int comment_width = cr.comment.empty()
                                 ? 0
-                                : measure_wstr(hdc, hf, to_wstr(cr.comment)).cx;
+                                : measure_wstr(hdc, af, to_wstr(cr.comment)).cx;
         int main_text_width = (std::max)(0, text_avail - comment_width - text_slack);
         std::string truncated = truncate_middle(hdc, cr.text, hf, main_text_width);
         if (truncated != cr.text) {
@@ -274,6 +291,10 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
                                static_cast<int>(result.rects.back().mark_rect.right)) +
                     cfg.candidate_spacing;
     result.width = content_w + cfg.margin_x;
+    if (glass.enabled && !result.rects.empty()) {
+        // The window ends `edge` after the last pill (its padding is in the highlight).
+        result.width = result.rects.back().highlight_rect.right + glass.edge;
+    }
     if (result.width > max_w) result.width = max_w;
     if (result.width < min_w) result.width = min_w;
     // Add back nav space for window sizing
@@ -287,10 +308,14 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
 LayoutResult calculate_vertical_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
-    const LayoutConfig& cfg, UINT dpi, bool letter_labels) {
+    const LayoutConfig& cfg, UINT dpi, bool letter_labels, const GlassLayout& glass) {
     LayoutResult result;
     LayoutFont font(font_name, font_size, dpi);
     const HFONT hf = font.get();
+    LayoutFont label_font(font_name, font_size * kGlassLabelScale, dpi);
+    LayoutFont annotation_font(font_name, font_size * kGlassAnnotationScale, dpi);
+    const HFONT lf = glass.enabled ? label_font.get() : hf;
+    const HFONT af = glass.enabled ? annotation_font.get() : hf;
     if (candidates.empty()) {
         result.width = cfg.min_width;
         result.row_height = get_font_height(hdc, hf);
@@ -316,10 +341,10 @@ LayoutResult calculate_vertical_layout(HDC hdc,
     int widest_label = 0, widest_text = 0;
     for (int i = 0; i < (int)candidates.size(); ++i) {
         std::wstring label = candidate_label(i, letter_labels);
-        int lw = measure_wstr(hdc, hf, label).cx;
+        int lw = measure_wstr(hdc, lf, label).cx;
         std::string comment = format_comment(candidates[i]);
         int tw = measure_wstr(hdc, hf, to_wstr(candidates[i].text)).cx +
-                 measure_wstr(hdc, hf, to_wstr(comment)).cx + text_slack +
+                 measure_wstr(hdc, af, to_wstr(comment)).cx + text_slack +
                  (candidates[i].recommended ? recommendation_mark_width(rh) : 0);
         if (lw > widest_label) widest_label = lw;
         if (tw > widest_text) widest_text = tw;
@@ -367,7 +392,7 @@ LayoutResult calculate_vertical_layout(HDC hdc,
         cr.text_rect = {text_x, y, text_right, y + rh};
         if (!cr.comment.empty()) {
             int comment_width =
-                measure_wstr(hdc, hf, to_wstr(cr.comment)).cx;
+                measure_wstr(hdc, af, to_wstr(cr.comment)).cx;
             cr.comment_rect = {text_x + text_width, y,
                                text_x + text_width + comment_width + text_slack, y + rh};
         }
@@ -401,7 +426,7 @@ LayoutResult calculate_vertical_layout(HDC hdc,
         auto& cr = result.rects[0];
         int comment_width = cr.comment.empty()
                                 ? 0
-                                : measure_wstr(hdc, hf, to_wstr(cr.comment)).cx;
+                                : measure_wstr(hdc, af, to_wstr(cr.comment)).cx;
         int main_text_width = (std::max)(0, widest_text - comment_width - text_slack);
         std::string truncated = truncate_middle(hdc, cr.text, hf, main_text_width);
         if (truncated != cr.text) {
@@ -419,7 +444,7 @@ LayoutResult calculate_vertical_layout(HDC hdc,
     // empty strip on the right of short words (#51). The preedit and the page buttons widen
     // the window on their own.
     result.width = (widest_gloss > 0 ? gloss_x + widest_gloss : text_x + widest_text) +
-                   cfg.hilite_padding_x + cfg.margin_x;
+                   cfg.hilite_padding_x + (glass.enabled ? glass.edge : cfg.margin_x);
     if (cfg.max_width > 0 && result.width > cfg.max_width) result.width = cfg.max_width;
     if (!result.rects.empty())
         y -= cfg.row_spacing;

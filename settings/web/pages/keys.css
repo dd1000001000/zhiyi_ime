@@ -1,0 +1,45 @@
+/* The keys page: the key boxes (a box captures the next key; the arrow picks a tapped modifier's side). */
+.kbox-row .row-ctl { flex-wrap: nowrap; }
+.kbox-wrap { display: inline-flex; }
+.kbox {
+  position: relative; display: inline-flex; align-items: center; width: 220px; height: 32px; padding: 0 12px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--control-border); border-bottom-color: var(--control-border-bottom);
+  background: var(--control-bg); box-shadow: var(--control-shadow);
+  font-size: 13px; cursor: pointer; user-select: none;
+  transition: background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
+}
+.kbox:hover { background: var(--control-bg-hover); }
+.kbox-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kbox.capturing { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.kbox.capturing .kbox-text { color: var(--text-2); }
+.kbox.capturing::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; margin-left: 8px; flex: none;
+  background: var(--accent); animation: kbox-pulse 1.2s ease-in-out infinite;
+}
+@keyframes kbox-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.kbox-arrow {
+  display: none; width: 24px; height: 24px; margin-right: -6px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-2); place-items: center; cursor: pointer;
+}
+.kbox.has-arrow .kbox-arrow { display: grid; }
+.kbox-arrow:hover { background: var(--nav-hover); color: var(--text); }
+.kbox-arrow svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.kbox-mode { min-width: 128px; }
+.kbox-note { display: block; margin-top: 3px; font-size: 12px; line-height: 1.45; }
+.kbox-note:empty { display: none; }
+.kbox-note.info { color: var(--text-2); }
+.kbox-note.warning { color: var(--warn); }
+.kbox-note.error { color: #c42b1c; }
+html.dark .kbox-note.error { color: #ff9a8f; }
+@container (max-width: 700px) {
+  .kbox-row { grid-template-columns: 1fr; }
+  .kbox-row .row-ctl { justify-self: start; justify-content: flex-start; flex-wrap: wrap; }
+}
+@container (max-width: 480px) {
+  .kbox { width: 200px; }
+}
+@media (forced-colors: active) {
+  .kbox { border: 1px solid CanvasText; }
+  .kbox.capturing { outline: 2px solid Highlight; }
+}

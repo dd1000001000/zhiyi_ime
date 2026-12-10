@@ -16,6 +16,7 @@ namespace cxxime {
 
 class Dict;
 struct QueryDeadline;
+struct AuxConstraint;
 
 enum class CompositionPathKind : uint8_t {
     kNormal,
@@ -26,6 +27,10 @@ struct CompositionPath {
     const std::vector<uint32_t>* ids = nullptr;
     const std::vector<std::string>* syllables = nullptr;
     const std::string* input_code = nullptr;
+    // The letters each syllable takes of the typed input, separators after it included
+    // (SegmentedPath::input_lengths); null or another size = unknown. A joint the typist marked
+    // with an apostrophe ("ni'anzhao") is no ambiguous joint (pinyin_composer.cc).
+    const std::vector<uint16_t>* input_lengths = nullptr;
     CompositionPathKind kind = CompositionPathKind::kNormal;
     uint16_t rank = 0;
 };
@@ -50,6 +55,22 @@ struct CompositionLimits {
     double sentence_cutoff = 0.1;
     // The best sentence of another syllable path (xian'e / xia'ne) within this distance of the best.
     double path_cutoff = 0.45;
+    // User 2026-12-09 ("nianzhao": 你按照 never offered): when the leading path's homophones
+    // fill max_sentences (年找 年照 年招 年赵 念找), the best sentence of up to this many other
+    // paths within path_cutoff still comes, after them; 0 = only while there is room.
+    uint32_t max_path_sentences = 3;
+    // ... and only within this much of the best (thousandths of ln; composer scores): those
+    // also go right after the best sentence. 11513 = ln(1e6) - ln(10): a reading that needs one
+    // word more than the best and pays a joint for it (手肘模糊哦的 for "shouzhoumohuode", 16.6
+    // behind) stays out, while 你按照 (4.3), 你安排一下 (6.6), 我去西安出差 (8.7) and 财大一呢
+    // (10.6) come. path_cutoff alone (relative) let a long input's junk readings in.
+    int64_t path_margin = 11513;
+    // ... and only while the best sentence has at most this many syllables: on a long input every
+    // other reading is one more path for the model to compose in the background (a 52-letter
+    // input read 71 paths instead of 61), and there the model, not the page, finds the reading.
+    // 2026-12-09: the user's examples and the e2e test are the same at 8, the model's time on
+    // 52-80 letter inputs is back to the level before max_path_sentences.
+    uint32_t max_path_sentence_syllables = 8;
 };
 
 struct CompositionStats {
@@ -148,6 +169,10 @@ public:
     }
     // Sequential models: the paths kept at every character.
     virtual size_t beam_width() const { return 16; }
+
+    // False: the model writes whole sentences itself (zhen-feather-1206, its decoder): the translator composes
+    // without it, and LayaRerank::prepare_sentences reads the page's syllables after the translation.
+    virtual bool lattice() const { return true; }
 };
 
 // A dictionary word spanning the slots [start, end) of a path, for sequential_compose.
@@ -167,7 +192,8 @@ struct SequentialPath {
 // Sequential models: a beam search a character at a time over `slots` slots. At every slot the
 // model is asked once for the paths kept (scorer.step); a path inside a word takes the word's
 // next character, a path at a word boundary starts every word of edges_by_start[slot] (none at
-// an ambiguous joint), and the best beam_width() paths by score go on. The model's time moves
+// a slot ambiguous_joint marks; PinyinComposer passes none: its edges carry the joint penalty
+// instead), and the best beam_width() paths by score go on. The model's time moves
 // the deadline back (as the composer does for prepare). Returns the complete paths, best first,
 // at most max_results; empty when the model fails, no word covers the slots, or the deadline
 // passes (deadline_hit).
@@ -186,7 +212,15 @@ public:
                                    const std::vector<CompositionPath>& paths,
                                    size_t requested_candidates, const QueryDeadline& deadline,
                                    const CompositionLimits& limits, CompositionStats& stats,
-                                   SpanScorer* scorer = nullptr) const;
+                                   SpanScorer* scorer = nullptr,
+                                   const AuxConstraint* aux = nullptr) const;
+
+    // F1 auxiliary codes (translation_result.h AuxConstraint, with letters typed): a span ending at
+    // the last syllable takes only the words whose last character matches them, looked up among
+    // kAuxSpanCandidates homophones before the per-span count and the frequency ratio apply (the
+    // ratio to the most common match), so every sentence ends with a matching character; the
+    // model's beam (scorer) sees only those words at the last syllable.
+    static constexpr uint32_t kAuxSpanCandidates = 64;
 
 private:
     const Dict& dict_;

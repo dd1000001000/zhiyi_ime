@@ -97,10 +97,23 @@ void fill_process_response_fields(const ProcessKeyResult& result,
         focused_start = result.converted_prefix_bytes;
         focused_end = result.preedit.size();
     }
+    constexpr uint32_t kAuxSuffix =
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxSuffix);
+    constexpr uint32_t kAuxError =
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
     constexpr uint32_t kKnownPreeditPresentationFlags =
         cxxime::preedit_presentation_flag(
             cxxime::PreeditPresentationFlag::SyllableBoundaries) |
-        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels);
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels) |
+        kAuxSuffix | kAuxError;
+    // The aux suffix (flag and length together, AuxError only with it) lies in the active text.
+    const bool aux_suffix = (result.preedit_presentation_flags & kAuxSuffix) != 0;
+    const bool aux_valid =
+        aux_suffix == (result.aux_suffix_bytes != 0) &&
+        ((result.preedit_presentation_flags & kAuxError) == 0 || aux_suffix) &&
+        result.converted_prefix_bytes <= result.preedit.size() &&
+        result.aux_suffix_bytes <= result.preedit.size() - result.converted_prefix_bytes &&
+        is_valid_utf8_offset(result.preedit, result.preedit.size() - result.aux_suffix_bytes);
     if (result.converted_prefix_bytes > result.preedit_cursor ||
         focused_start > focused_end || focused_start < result.converted_prefix_bytes ||
         focused_end > result.preedit.size() ||
@@ -110,6 +123,7 @@ void fill_process_response_fields(const ProcessKeyResult& result,
         !is_valid_utf8_offset(result.preedit, focused_start) ||
         !is_valid_utf8_offset(result.preedit, focused_end) ||
         (result.preedit_presentation_flags & ~kKnownPreeditPresentationFlags) != 0 ||
+        !aux_valid ||
         !response_copy_field(response->preedit, sizeof(response->preedit), result.preedit)) {
         response->status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
         return;
@@ -120,6 +134,7 @@ void fill_process_response_fields(const ProcessKeyResult& result,
     response->focused_preedit_start_bytes = static_cast<uint32_t>(focused_start);
     response->focused_preedit_end_bytes = static_cast<uint32_t>(focused_end);
     response->preedit_presentation_flags = result.preedit_presentation_flags;
+    response->aux_suffix_bytes = static_cast<uint32_t>(result.aux_suffix_bytes);
     const cxxime::CandidatePresentationPage& page = result.presentation;
     response->candidate_count =
         static_cast<uint32_t>((std::min)(page.items.size(), cxxime::kCandidateCapacity));

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// "Data location" on the General page (docs/settings-guide.md): every file the input method
+// "Data location" on the Dictionary page (docs/settings-guide.md): every file the input method
 // writes (user data, caches, downloaded models) can live in a folder the user picks instead of
 // drive C. The choice is in the registry (data_path.h); the data goes to <folder>\zhiyi\, the
 // machine-specific part to <folder>\zhiyi\local\.

@@ -1,0 +1,11 @@
+/* The about page: the name card and the links. */
+.about-hero { padding: 18px 20px; }
+.about-hero .row-title { display: flex; align-items: center; gap: 14px; }
+.about-mark { width: 48px; height: 48px; border-radius: 13px; flex: none; font-size: 26px; }
+.about-name { font: 600 20px/1.25 var(--font-display); }
+.about-hero .row-desc { margin: 6px 0 0 62px; display: grid; gap: 2px; }
+.about-version { font-variant-numeric: tabular-nums; }
+.about-link { overflow-wrap: anywhere; text-align: left; }
+@container (max-width: 480px) {
+  .about-hero .row-desc { margin-left: 0; }
+}

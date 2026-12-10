@@ -1,8 +1,9 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 // Win32 native controls settings editor.
 //
-// Modified by Zhiyi IME Contributors: reduced to four pages (General, Keys, Dictionary, About)
-// with translated strings (i18n.h).
+// Modified by Zhiyi IME Contributors: fourteen pages (General, Skin, Fuzzy pinyin, Keys, Dictionary,
+// Word lists, Phrases, Voice, Learning, Custom models, Advanced, Privacy, Updates, About) with
+// translated strings (i18n.h).
 
 #ifndef CXXIME_SETTINGS_EDITOR_APP_H_
 #define CXXIME_SETTINGS_EDITOR_APP_H_
@@ -25,15 +26,40 @@
 #include <cxxime/word_list_control.h>
 
 #include "i18n.h"
+#include "scheme_choices.h"
+#include "scheme_dialogs.h"
 
 namespace cxxime {
 namespace settings {
 
+// The pages, in the order of the list on the left (also the tab order of their creation). The IPC
+// enum SettingsPanel (settings_route.h) is mapped to these in editor_app.cc.
+enum Panel {
+    kGeneralPanel,
+    kSkinPanel,
+    kFuzzyPanel,
+    kKeysPanel,
+    kDictionaryPanel,
+    kWordListPanel,
+    kPhrasePanel,
+    // 2026-12-08 (user): no Voice page; voice input is the Models page's voice row.
+    kLearningPanel,
+    kModelsPanel,
+    kAdvancedPanel,
+    kPrivacyPanel,
+    kUpdatePanel,
+    kAboutPanel,
+    kPanelCount
+};
+
 class EditorApp {
 public:
+    // initialPage (settings_pages.h), when not -1, wins over initialPanel: the WebView2 window's
+    // "open in the old settings" names a page the IME's routes do not have.
     static int run(HINSTANCE hInst,
                    float dpiScale = 1.0f,
-                   cxxime::SettingsPanel initialPanel = cxxime::SettingsPanel::kInput);
+                   cxxime::SettingsPanel initialPanel = cxxime::SettingsPanel::kInput,
+                   int initialPage = -1);
 
 private:
     // Window and pages
@@ -63,10 +89,33 @@ private:
     // Custom phrases (editor_phrase_panel.cc): phrases.ini, read when the page is shown and
     // written at once on each change; the switches are settings.
     void create_phrase_panel(HWND panel);
-    // Advanced (editor_advanced_panel.cc): U mode and V mode.
+    // Advanced (editor_advanced_panel.cc): U mode, V mode, the aux codes card and the custom
+    // punctuation card.
     void create_advanced_panel(HWND panel);
     void populate_advanced();
     void read_advanced();
+    // Aux codes (editor_advanced_panel.cc, aux_code_data.h, docs/aux-code.md): the switches and
+    // the user's tables (the built-in shape data comes with the installer).
+    int create_aux_code_card(HWND panel, int top);  // returns the top of the next card
+    void show_aux_code_state();
+    void open_aux_code_folder();
+    bool handle_aux_code_command(int control_id, int notification);
+    // Input schemes on the General page (editor_schemes.cc, F8 §5.1, §5.3): the shuangpin scheme,
+    // the aux-code switch and scheme, both listed by id (scheme_choices.h), and the .zip import.
+    int create_scheme_rows(HWND panel, int x0, int labels, int y, int shuangpin_combo_id);
+    void fill_scheme_combos(const std::string& shuangpin, const std::string& aux);
+    std::string chosen_shuangpin_scheme() const;
+    std::string chosen_aux_scheme() const;
+    void import_scheme_pack();
+    bool handle_scheme_command(int control_id, int notification);
+    // The aux scheme's data line under its row (F8 §5.1): a built-in scheme's data comes with the
+    // program; an imported scheme shows its own state (aux_code_data.h: status_line).
+    void show_aux_scheme_status();
+    // "Manage..." (editor_scheme_manager.cc, scheme_manager.h, F8 §5.2): the schemes of both kinds,
+    // export, delete, re-check, key map / code table, open folder; opens on `kind`'s tab. The dialog
+    // itself is scheme_dialogs.h's (the WebView2 window opens it too).
+    void run_scheme_manager(SchemeKind kind);
+    SchemePageHost scheme_page_host();  // editor_schemes.cc
     // Custom punctuation (editor_punctuation.cc, issue #43): the Advanced page's second card,
     // which opens the table of keys.
     int create_punctuation_card(HWND panel, int top);
@@ -74,18 +123,6 @@ private:
     void run_punctuation_table();
     static LRESULT CALLBACK punctuation_table_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
     bool handle_punctuation_command(int control_id, int notification);
-    // Model plugins (editor_plugins.cc, experimental): the Advanced page's third card.
-    int create_plugins_card(HWND panel, int top);
-    void populate_plugins();
-    void fill_plugin_combos();
-    void read_plugins();
-    void update_plugin_controls();
-    void show_plugin_status();
-    bool confirm_plugin(const std::string& id, bool* granted);
-    bool confirm_chosen_plugins();
-    void restart_plugins();
-    void apply_plugin_choice(int control_id);
-    bool handle_plugin_command(int control_id, int notification);
     void rebuild_phrase_panel();
     void populate_phrase_switches();
     void read_phrase_switches();
@@ -110,13 +147,49 @@ private:
     void show_panel(int idx);
     void release_fonts();
 
-    // Skin (editor_skin.cc): the row under Appearance on the General page.
-    int create_skin_row(HWND panel, int x, int y);
-    void fill_skin_combo(const std::string& selected);
-    std::string chosen_skin() const;
-    void show_skin_status();
-    void open_skin_folder();
+    // Skin page (editor_skin_panel.cc, docs/skins.md): the list of looks for the candidate window
+    // (the two built-in ones, then the user's skins) and what to do with them. A choice is applied
+    // at once (patch_user_config), not with Apply.
+    void create_skin_panel(HWND panel);
+    void populate_skin();      // the list again from the folders, and from config_ (skin, theme)
+    void read_skin();          // nothing to read: the choice lives in config_ (kept in step)
+    void show_skin_status();   // what is wrong with the chosen row, or the last result
     bool handle_skin_command(int control_id, int notification);
+    bool handle_skin_item(UINT message, LPARAM lparam);  // WM_MEASUREITEM / WM_DRAWITEM of the list
+    // Writes skin and theme to the server and into config_ / loaded_config_ (so that Apply does not
+    // undo it); false, with a message, when the server did not take them. `theme` "" = unchanged.
+    bool patch_skin_selection(const std::string& skin, const std::string& theme);
+    void use_chosen_skin();
+    void import_chosen_skin();
+    void rename_chosen_skin();
+    void delete_chosen_skin();
+    void open_skin_folder();
+    // The card under the skin list: font size, layout and candidates per page
+    // (editor_general_panel.cc keeps their ids). Returns the top of the next card.
+    int create_box_card(HWND panel, int top);
+
+    // Custom models page (editor_models_panel.cc, docs/model-plugins.md): which plugin, if any,
+    // chooses words, composes sentences and suggests the next word; the installed plugins.
+    // The page is made when create_controls() reaches kModelsPanel (hPanels_[kModelsPanel]).
+    void create_models_panel();
+    void models_populate();                         // fill the lists from disk and config_; idempotent
+    void models_read_controls(cxxime::Config& config);  // plugins.* and context.* of `config` from the page
+    void models_context_applied();                  // F4: saved: the "context" boxes' numbers are committed
+    // The built-in models' state changed (downloaded, removed, an update found): the translation and voice
+    // rows' items say it again.
+    void models_builtin_shown();
+    // 2026-12-08: what the translation / voice row shows (models::kRowOff, kRowTranslator, kRowSenseVoice,
+    // kRowQwen or a plugin id), and setting it from the cards' own work (a download turns its model on, a
+    // failed test or a removal turns it off). The setter does nothing for a value the row does not list.
+    std::string models_row(int row) const;
+    void models_set_row(int row, const std::string& value);
+    // The remote version a check found for a built-in model (row value), for the row's item ("" = unknown).
+    void models_remote_version(const std::string& value, const std::wstring& version);
+    void models_laya_changed(bool enabled);         // the General page's "context recommendation" box was clicked
+    bool handle_models_command(WORD id, WORD code);  // WM_COMMAND of ids 6900..6999
+    bool handle_models_notify(NMHDR* header, LRESULT* result);  // WM_NOTIFY of the page's controls
+    void on_models_import_done(WPARAM wparam, LPARAM lparam);   // WM_APP + 93 and 110..119
+    UINT models_message_ = 0;  // the message number on_models_import_done() was called for
 
     // Config <-> controls
     bool load_config();
@@ -131,7 +204,7 @@ private:
 
     bool handle_command(int control_id, int notification);
     bool handle_about_notify(LPARAM notification);
-    // Light or dark window (editor_theme.cc), following the IME theme.
+    // Light or dark window (editor_theme.cc), as ui.settings_theme says (not the candidate box's).
     void apply_ui_theme(bool dark, bool force = false);
     LRESULT control_colors(UINT message, HDC dc, HWND control);
     bool on_page(HWND control) const;  // on a settings page (a card), not the window itself
@@ -182,7 +255,9 @@ private:
     void choose_data_folder(bool to_default);
     bool handle_data_message(UINT message, WPARAM wparam, LPARAM lparam);
     // Offline translation (editor_translator.cc)
-    void create_translator_card(HWND panel, int y);
+    // 2026-12-08: under the Models page's translation row (create_models_panel), from x to x + width; returns
+    // the y below.
+    int create_translator_controls(HWND panel, int x, int y, int width);
     void populate_translator();
     void fill_translator_devices();
     void read_translator(cxxime::Config& config);
@@ -197,7 +272,10 @@ private:
     bool handle_learning_item(UINT message, LPARAM lparam);  // WM_MEASUREITEM / WM_DRAWITEM
     static LRESULT CALLBACK pack_list_proc(HWND, UINT, WPARAM, LPARAM);
     // Voice input (editor_voice_panel.cc)
-    void create_voice_panel(HWND panel);
+    // 2026-12-08: under the Models page's voice row: the built-in model's state and downloads, the device,
+    // the language, numbers, the voice key and how to use it; from x to x + width, returns the y below. The
+    // caller calls show_voice_state() after it.
+    int create_voice_controls(HWND panel, int x, int y, int width);
     void populate_voice();
     void read_voice(cxxime::Config& config);
     void show_voice_key();
@@ -237,22 +315,23 @@ private:
     SIZE pending_size_ = {};  // the size Windows suggested for it
     void apply_dpi(UINT dpi, const RECT& suggested, bool keep_position);
     cxxime::SettingsPanel initial_panel_ = cxxime::SettingsPanel::kInput;
-    static constexpr int kPanelCount = 12;
+    int initial_page_ = -1;
     HWND hPanels_[kPanelCount] = {};
 
     // General
     HWND hFullPinyin_ = nullptr, hInitials_ = nullptr, hWubi_ = nullptr, hShuangpin_ = nullptr;
     HWND hShuangpinScheme_ = nullptr;
-    HWND hLight_ = nullptr, hDark_ = nullptr;
+    // The settings window's own look: follow the system, light, dark (ui.settings_theme).
+    HWND hSettingsSystem_ = nullptr, hSettingsLight_ = nullptr, hSettingsDark_ = nullptr;
+    std::string chosen_settings_theme() const;  // the radio buttons' value
     HWND hFontSmall_ = nullptr, hFontMedium_ = nullptr, hFontLarge_ = nullptr;
     HWND hVertical_ = nullptr, hHorizontal_ = nullptr;  // candidate layout
-    HWND hSkin_ = nullptr, hSkinStatus_ = nullptr;      // skin
-    std::vector<std::string> skin_ids_;                 // the skin list's items; "" = none
     HWND hPageSize_ = nullptr;
     HWND hLanguage_ = nullptr;
     HWND hEnglishWords_ = nullptr;    // english.word_mode
     HWND hEnglishLetters_ = nullptr;  // !english.word_mode
     HWND hEnglishCorrection_ = nullptr;
+    HWND hEnglishMixed_ = nullptr;    // english.mixed_in_sentence (F2 中英混输)
     HWND hAutoSpace_ = nullptr;  // engine.auto_space
     HWND hEmoji_ = nullptr;      // engine.emoji_candidates
     HWND hAutostart_ = nullptr;  // startup.autostart
@@ -292,17 +371,16 @@ private:
     HWND hPhraseWeek_ = nullptr;
     HWND hUMode_ = nullptr;  // advanced.u_mode
     HWND hVMode_ = nullptr;  // advanced.v_mode
+    // Aux codes: advanced.aux_code, _scheme, _key, _match, _direct, _show; the user's tables.
+    HWND hAuxCode_ = nullptr, hAuxScheme_ = nullptr, hAuxKey_ = nullptr, hAuxMatch_ = nullptr;
+    HWND hAuxShow_ = nullptr;
+    HWND hAuxUserStatus_ = nullptr;
+    HWND hAuxSchemeStatus_ = nullptr;  // the General page's data line
+    // The scheme dropdowns' items in combo order (editor_schemes.cc).
+    std::vector<schemes::Choice> shuangpin_choices_, aux_choices_;
     // data/punctuation.json, and how many keys the custom punctuation (punctuation in config_) sets.
     std::shared_ptr<PunctMapping> punctuation_defaults_;
     HWND hPunctChanged_ = nullptr;
-
-    // Model plugins
-    HWND hPlugins_ = nullptr;  // plugins.enable
-    HWND hPluginNext_ = nullptr, hPluginRank_ = nullptr, hPluginContext_ = nullptr;
-    HWND hPluginStatus_ = nullptr;
-    std::vector<std::string> plugin_next_ids_, plugin_rank_ids_;  // the lists' items; "" = built-in
-    std::string plugin_next_choice_, plugin_rank_choice_;         // accepted in the lists
-    std::vector<int> plugin_context_values_;
 
     // Learning
     struct PackState {
@@ -333,7 +411,7 @@ private:
     std::vector<PackState> packs_;    // zh -> 7 targets, then en -> 7 targets
     int pack_tab_ = 0;
     int last_chinese_target_ = 0, last_english_target_ = 0;  // combo indexes
-    HWND hTranslator_ = nullptr, hTranslatorDevice_ = nullptr, hTranslatorStatus_ = nullptr;
+    HWND hTranslatorDevice_ = nullptr, hTranslatorStatus_ = nullptr;
     HWND hTranslatorAction_ = nullptr, hTranslatorRemove_ = nullptr, hTranslatorHint_ = nullptr;
     HWND hTranslatorImport_ = nullptr;
     std::vector<GpuAdapter> mt_choices_;  // list_translator_gpus() once installed, then the CPU
@@ -346,21 +424,23 @@ private:
     bool mt_importing_ = false;  // kDownloading copies an offline package in
 
     // Voice input
-    HWND hVoiceEnable_ = nullptr, hVoiceKeyText_ = nullptr, hVoiceStatus_ = nullptr;
+    HWND hVoiceKeyText_ = nullptr, hVoiceStatus_ = nullptr;
     HWND hVoiceAction_ = nullptr, hVoiceRemove_ = nullptr, hVoiceImport_ = nullptr;
     HWND hVoiceDevice_ = nullptr, hVoiceLanguage_ = nullptr, hVoiceItn_ = nullptr;
     HWND hVoiceDeviceHint_ = nullptr;
-    HWND hVoiceModel_ = nullptr, hVoiceModelHint_ = nullptr;  // voice.model, and what the model is
+    HWND hVoiceModelHint_ = nullptr;  // what the model is (or which plugin recognizes)
     std::vector<GpuAdapter> voice_choices_;  // the device combo's items after the CPU
     bool voice_device_warning_ = false;      // the hint says the card is slower than the CPU
     double voice_cpu_ms_ = 0;                // the CPU's time, when it was timed alone
     enum class VoiceBusy { kNone, kChecking, kDownloading, kTesting } voice_busy_ = VoiceBusy::kNone;
     bool voice_remote_known_ = false;
     update::VoiceManifest voice_remote_;
+    bool voice_remote_qwen_ = false;  // the model voice_remote_ is for
     std::uint64_t voice_done_mb_ = 0, voice_total_mb_ = 0;
     std::shared_ptr<std::atomic<bool>> voice_cancel_;
     std::wstring voice_note_;  // the last result (failed, cancelled)
     bool voice_importing_ = false;  // kDownloading copies an offline package in
+    bool voice_installing_qwen_ = false;  // the model kDownloading installs (the row may change meanwhile)
 
     // Privacy
     HWND hExperience_ = nullptr;

@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -19,9 +20,11 @@
 #include <cxxime/composition_presentation.h>
 #include <cxxime/config.h>
 #include <cxxime/context.h>
+#include <cxxime/context_budget.h>
 #include <cxxime/dict.h>
 #include <cxxime/engine_runtime.h>
 #include <cxxime/ipc_protocol.h>
+#include <cxxime/model_provider.h>
 #include <cxxime/output_options.h>
 #include <cxxime/plugin_rank.h>
 #include <cxxime/processor.h>
@@ -35,16 +38,18 @@
 namespace cxxime {
 
 class SymbolTable;
+struct EnglishWord;
 struct SlotRequest;
 struct SymbolCategory;
 struct ContinuationWork;
+class PagingAdmission;
 
 // Which position the user picked (for the experience log): no text.
 struct CandidatePick {
     int index = 0;                     // 0-based position in the candidate list
     bool recommended = false;          // the Laya recommendation was picked
     bool had_recommendation = false;   // the list had a recommendation
-    bool plugin = false;               // the list's recommendation was a rank plugin's
+    bool plugin = false;               // the list's recommendation was a rank or compose plugin's
 };
 
 class Engine {
@@ -64,8 +69,22 @@ public:
                               int visible_candidate_count = 0);
     const Context& context() const;
     Context& context();
+    // F1 aux codes: the aux letters of the current composition as the user typed them, for the
+    // candidate hints (user 2026-12-09: 是(R), 是(r), 时间(MR)): after the lead key, lowercase (the
+    // aux state); or the uppercase letters right after the code that translate_literal_letters
+    // reads as an aux code ("shiR" -> "R"). Empty when no aux code is in effect (aux codes off,
+    // no table for the scheme, an uppercase letter in the middle, more letters than the scheme
+    // takes, Wubi, ...).
+    std::string typed_aux_code() const;
+    // F1 aux codes typed as uppercase letters right after the code ("shiR"): how many bytes at the
+    // end of the active input they are. User 2026-12-09: they look like the lead key's letters, the
+    // aux suffix of the preedit (accent colour; error colour and the list greyed when nothing
+    // matches; derive_composition_presentation's aux_letter_bytes). 0 otherwise, also in the lead
+    // key's aux state (its letters are not in the input: CompositionState::aux_suffix).
+    std::size_t typed_aux_input_bytes() const;
     bool select_candidate(int index);
-    // The trailing text the Laya model gets as context (at most `max_chars` characters).
+    // The trailing text the Laya model gets as context (at most `max_chars` characters). F4: the engine
+    // keeps the last 1024 characters (code points; cut back once past 1280), so any role's number fits.
     std::string laya_context(std::size_t max_chars) const;
     // The text before the caret, read from the input box when a composition starts: it
     // replaces the context remembered from earlier commits.
@@ -76,12 +95,23 @@ public:
     // translation): it becomes context like a commit.
     void note_committed_text(const std::string& text) { remember_commit(text); }
     // A password or other private input box (kContextPrivate): nothing typed there is kept as
-    // the model's context or given to a rank plugin.
+    // the model's context or given to a rank or compose plugin.
     void set_private_input(bool on);
     bool private_input() const { return private_input_; }
-    // Word choice by a model plugin (plugin_rank.h), for the first pages of pinyin and Wubi;
-    // nullptr (the default) = none. Not owned.
+    // Word choice by a model plugin (plugin_rank.h), for the first pages of pinyin and Wubi and for
+    // the completions of an English word being typed (query scheme "english"); used only while the
+    // settings choose it (plugins.enable and plugins.rank, model_provider.h), and then INSTEAD of the
+    // built-in model: no answer = the translator's own order (English: the dictionary / frequency
+    // order, and the built-in English model is not asked either). nullptr (the default) = none. Not
+    // owned.
     void set_plugin_ranker(PluginRanker* ranker) { plugin_ranker_ = ranker; }
+    // Sentence composition by a model plugin (plugin_rank.h), for the first pages of pinyin whose
+    // first candidate is a composed sentence; used only while the settings choose it (plugins.compose),
+    // and then INSTEAD of the built-in model (the composer's sentences are its hints, and a plugin
+    // that generates may write sentences of its own, checked against the typed pinyin).
+    // nullptr (the default) = none. Not owned. A second instance of the same interface: its queries
+    // hold sentences only.
+    void set_plugin_composer(PluginRanker* composer) { plugin_composer_ = composer; }
     // What the last first page still needs from the plugin, once, and the composition it is for
     // (continuation_key()); nullptr when nothing.
     std::shared_ptr<const PluginRankQuery> take_plugin_rank_work(std::string* key) {
@@ -91,6 +121,26 @@ public:
         plugin_work_key_.clear();
         return work;
     }
+    // The same for the composition plugin's question.
+    std::shared_ptr<const PluginRankQuery> take_plugin_compose_work(std::string* key) {
+        auto work = std::move(compose_work_);
+        compose_work_.reset();
+        if (key) *key = std::move(compose_work_key_);
+        compose_work_key_.clear();
+        return work;
+    }
+    // The model scenarios the engine serves (model_provider.h): word choice and sentence composition,
+    // each by its built-in stage and by a plugin's. stage_info / stage_active describe one stage (the
+    // plugin's `active` is what the settings, the host and the privacy rule say right now; the
+    // built-in's: laya.enable and no plugin chosen for the scenario); serving_provider is the one the
+    // settings choose: the plugin when plugin_chosen (even while it cannot answer), else the built-in
+    // model. Next words (kNext) are served by the server, not here: stage_info and serving_provider
+    // answer with the built-in model for it, stage_active false.
+    ModelProviderInfo stage_info(ModelScenario scenario, bool plugin) const;
+    bool stage_active(ModelScenario scenario, bool plugin,
+                      CompositionScheme scheme = CompositionScheme::kPinyin) const;
+    ModelProviderInfo serving_provider(ModelScenario scenario,
+                                       CompositionScheme scheme = CompositionScheme::kPinyin) const;
     // The last candidate pick, once (empty when nothing was picked since the last call).
     std::optional<CandidatePick> take_candidate_pick() {
         auto pick = last_pick_;
@@ -183,6 +233,42 @@ public:
     void set_query_deadline_ms(uint32_t deadline_ms) { query_deadline_ms_ = deadline_ms; }
     uint32_t query_deadline_ms() const { return query_deadline_ms_; }
 
+    // Issue #57 §3.2b (engine/src/later_pages.h): what the pages after the first cost, counted (not
+    // timed): paging pools built and cut by the deadline (all keys so far, and the last key's; a PageDown
+    // whose deadline had passed before it was handled counts a build cut without building it), pools
+    // left with more whole-input entries than they hold (capped: Wubi at kPagingPoolMost), and every
+    // translator query.
+    struct PagingStats {
+        int builds = 0;
+        int cuts = 0;
+        int capped = 0;
+        int queries = 0;
+        int key_builds = 0;
+        int key_cuts = 0;
+    };
+    const PagingStats& paging_stats() const { return paging_stats_; }
+    // Tests: the next `cut_builds` pool builds with a deadline count as cut by it; `deadline_passed`:
+    // every key's deadline has passed before it is handled (the deadline must be on).
+    void set_paging_test_hooks(int cut_builds, bool deadline_passed) {
+        paging_cut_builds_ = cut_builds;
+        paging_deadline_passed_ = deadline_passed;
+    }
+    // Diagnostics (laya_smoke): each entry of the page shown: P a part of the input, W the whole of
+    // it (X an extension word), R a rare character (either), e an emoji or symbol, o anything else.
+    std::string candidate_kinds() const;
+    // Diagnostics: the page offset from which long pinyin's later pages read the whole input only (the
+    // sentences past the first few); -1 when not on such pages.
+    int paging_late_begin() const;
+    // Diagnostics: how many entries a complete paging pool holds that the pages shown so far did not show
+    // (`entries`, if given: those entries, in the pool's order). Builds a pool; changes no page. Long pinyin's
+    // later pages (C) count the entries they add that the pool lacks too (the first sentence without its last
+    // word, a part a model or plugin wrote), after the pool's.
+    int unshown_paging_entries(std::vector<CandidateEntry>* entries = nullptr);
+    // Diagnostics: the extension words (later_pages.h is_extension_word) the translator's ordinary lists
+    // of the input hold, limit 8 to 421 by 7 and 800 to 12800, scan effort 0 to 5 (what the pages before
+    // issue #57 could show).
+    std::vector<std::string> listed_extension_words();
+
     // Mode switching
     void switch_mode(InputMode mode);
     InputMode mode() const { return mode_; }
@@ -224,12 +310,62 @@ private:
                                             int page_offset,
                                             const QueryDeadline& deadline,
                                             int candidate_limit = 0,
-                                            uint32_t continuation_effort = 0);
-    TranslationResult translate_after_visible_anchor(const QueryDeadline& deadline,
-                                                     int visible_count,
-                                                     int target_offset,
-                                                     uint32_t continuation_effort,
-                                                     bool* sequence_invalidated);
+                                            int paging = 0,
+                                            uint32_t paging_effort = 0,
+                                            bool later_pages = false);
+    // User 2026-12-08: a pinyin or Wubi input with uppercase letters (Shift+letter while composing).
+    // Each uppercase letter is a literal one-letter segment: the list is the first part's (before
+    // the first letter), with the whole input converted, letters kept, first; an input starting
+    // with a letter offers that letter alone. With aux codes on, uppercase letters at the end right
+    // after the code are first an aux code (the aux state's list) and page 1 ends with the literal
+    // sentence. Same arguments as translate_composition, which calls it.
+    TranslationResult translate_literal_letters(const CompositionState& state, int page_index, int page_offset,
+                                                const QueryDeadline& deadline, int candidate_limit, int paging,
+                                                uint32_t paging_effort, bool later_pages);
+    // The literal sentence of `text` (lowercase parts converted by the translator, the first
+    // covering candidate each, uppercase letters as they are).
+    std::string literal_letters_sentence(CompositionScheme scheme, const std::string& text,
+                                         const QueryDeadline& deadline);
+    // Issue #57 §3.2b: the page after the page shown, from Context::paging_state (later_pages.h). Pinyin
+    // and Wubi PageDown come here past the deadline too: a page seq holds is shown, a pool to build is
+    // counted as cut (so the next PageDown builds it without the deadline).
+    TranslationResult translate_later_page(const QueryDeadline& deadline, int visible_count, int target_offset);
+    // A paging pool of `size` whole-input entries (TranslationRequest::paging); false when the deadline
+    // (or a test hook) cut it, or it failed. `with_deadline` false: built without the deadline.
+    bool build_paging_pool(const QueryDeadline& deadline, bool with_deadline, int size, uint32_t effort,
+                           bool later_pages, TranslationResult& pool);
+    // The pool's size, effort and whether it is complete (PagingState), from a pool built. Only Wubi's
+    // pool `grows`; pinyin's (and F1's) is complete when built.
+    void commit_paging_pool(const TranslationResult& pool, int size, uint32_t effort, bool grows);
+    // Long pinyin's later pages (C), the F1 aux state, and whether Context::paging_state is for the
+    // composition, first page shown and (C) caret, and holds target_offset.
+    bool paging_later_segments() const;
+    // Whether a plugin that ordered the first page still applies (chosen, usable, not a private box).
+    bool page_plugin_applied() const;
+    // Whether an aux code is in effect, typed either way (the lead key's aux state, or uppercase
+    // letters right after the code): the later pages keep its block and its error state.
+    bool paging_aux_state() const;
+    bool paging_state_current(int visible_count, int target_offset) const;
+    // Issue #57: the first page's sentence without its last word (a dictionary word of 2 to 4
+    // syllables, else its last character), as a part of `input` to pick; none for a sentence of
+    // fewer than 3 characters or whose syllables `input` does not spell.
+    std::optional<CandidateEntry> sentence_prefix_entry(const std::string& input,
+                                                        const CandidateEntry& sentence) const;
+    // Long pinyin's later pages (C) for `input` and the caret: from the pool's entries (`pool`, built with
+    // later_pages), after `first_page` (the window showed its first `shown`): arrange_later_pages, then the
+    // whole-input entries it set aside that the pool lacks, then the extension words past the first few and the
+    // rare characters; each as `admission` admits it (the pages shown seen already). `late` (if given): how many
+    // come before the sentences past the first few.
+    std::vector<CandidateEntry> arrange_long_pinyin_pages(std::vector<CandidateEntry> pool, const std::string& input,
+                                                          std::size_t caret, const TranslationResult& first_page,
+                                                          std::size_t shown, PagingAdmission& admission,
+                                                          std::size_t* late = nullptr) const;
+    // Issue #57 (2026-12-08 sweep): a first page of long pinyin (C) short of a page fills, after the model and the
+    // plugins ranked it, with what its later pages would show first (a part such as the first sentence without its
+    // last word), before the extension words past the first few and the rare characters (`trailing`: their
+    // identities); unchanged when those pages add nothing, or the pool is cut by the deadline.
+    void fill_short_long_pinyin_page(const CompositionState& state, const QueryDeadline& deadline,
+                                     const std::unordered_set<std::string>& trailing, TranslationResult& result);
     bool dispatch_candidate_selection(int index, const QueryDeadline& deadline);
     bool finalize_selection(const CandidateEntry& entry);
     bool replace_active_input(const ReplaceActiveInputAction& action,
@@ -250,12 +386,36 @@ private:
     void remember_commit(const std::string& text);
     // A rank plugin's say in `result` (after the built-in ranking, plugin_rank.h): on the first
     // page of a composition its cached answer, or the work to get it; on the longer queries of
-    // the following pages, the choice the first page showed. `builtin`: the built-in model's
-    // scores by text.
+    // the following pages, the choice the first page showed.
     void rank_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
-                          const std::function<bool(const Candidate&)>& spells_exactly,
-                          const std::vector<std::pair<std::string, double>>& builtin);
+                          const std::function<bool(const Candidate&)>& spells_exactly);
+    // A compose plugin's say in `result`, in the same places (the sentences of the page, and the
+    // validated sentences the plugin wrote itself, in the order of its scores).
+    // `aux` (F1 aux state): the plugin's own sentences that do not match are left out.
+    void compose_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
+                             const std::function<bool(const Candidate&)>& spells_exactly,
+                             const AuxConstraint* aux = nullptr);
+    // What a plugin is asked about the entries `compared` of `result` (plugin_rank.h). `role` (kRank or
+    // kCompose) says whose number of characters before the caret it gets (F4: role_chars, exactly that many).
+    std::shared_ptr<PluginRankQuery> make_plugin_query(const CompositionState& state,
+                                                       const TranslationResult& result,
+                                                       const std::vector<std::size_t>& compared,
+                                                       ContextRole role) const;
+    // The four stages a first page passes through, in call order (model_provider.h); stateless, so
+    // they are shared by all engines. The nested classes are defined in engine.cc.
+    class BuiltinRankStage;
+    class BuiltinComposeStage;
+    class PluginComposeStage;
+    class PluginRankStage;
+    struct PageStages {
+        const PageStage* builtin_rank;
+        const PageStage* builtin_compose;
+        const PageStage* plugin_compose;
+        const PageStage* plugin_rank;
+    };
+    static const PageStages& page_stages();
     PluginRanker* plugin_ranker_ = nullptr;
+    PluginRanker* plugin_composer_ = nullptr;
     bool private_input_ = false;
     std::shared_ptr<const PluginRankQuery> plugin_work_;
     std::string plugin_work_key_;
@@ -263,6 +423,15 @@ private:
     // and text).
     std::string plugin_shown_key_;
     std::string plugin_shown_text_;
+    // The same for the compose plugin: the sentences of the first page as it showed them, best
+    // first (texts), so that the following pages keep that order.
+    std::shared_ptr<const PluginRankQuery> compose_work_;
+    std::string compose_work_key_;
+    std::string compose_shown_key_;
+    std::vector<std::string> compose_shown_order_;
+    // The sentences the compose plugin wrote that the first page showed (validated, in no order), valid
+    // for compose_shown_key_: the following pages and a refresh waiting for its answer put them back.
+    std::vector<CandidateEntry> compose_generated_;
     // The date and time custom phrases are filled with: taken once for an input, so paging
     // through its candidates finds the same texts.
     std::tm phrase_time(const std::string& input);
@@ -289,14 +458,31 @@ private:
     // config.english.mixed_in_chinese, position_in_pinyin); false when there is none.
     bool english_candidate(const std::string& input, const TranslationResult& result,
                            CandidateEntry* entry, int* slot) const;
-    // Emoji after the words of the first pinyin page they stand for (config.emoji_candidates);
-    // `limit` candidates are kept.
-    void add_emoji_candidates(int limit, TranslationResult& result) const;
+    // Issue #59 followers (config.emoji_candidates): a word's symbols and emoji (SymbolTable::emoji_for)
+    // after it on the first pinyin page, no limit per word, at most page_size / 2 a page; those the page
+    // has no room for open the next page (later_pages.h lay_out_followers; the later pages lay out theirs
+    // in seq, lay_out_paging_followers). The first `block` entries are F1's matching block (no follower
+    // inside it). `limit` candidates are kept (0: all).
+    void add_emoji_candidates(int limit, TranslationResult& result, int block = 0) const;
+    // A word's followers as entries (source kSymbol, consuming what the word does), each text once: a text
+    // in `taken` is left out, one given is added to it. Empty (no function) when the switch is off.
+    std::function<std::vector<CandidateEntry>(const CandidateEntry&)> followers_of(
+        std::unordered_set<std::string>& taken) const;
+    // The followers of a pinyin paging seq just built (Context::paging_state): its own taken out and laid
+    // out again over its entries, the pages from seq_base on, the followers the pages shown left first.
+    void lay_out_paging_followers(int visible_count, int page_size);
     // English (ASCII) mode word completion (config.english.completion_in_ascii): letters build
     // a word, candidates = the typed text + completions, two pages at least; 1-9 (0 the tenth)
     // select, Space commits the highlighted candidate plus a space, Enter commits the typed text.
     std::optional<ProcessResult> process_english_key(const KeyEvent& event, const OutputOptions& opts);
     void refresh_english_candidates();
+    // A rank plugin's say over the completions of an English word being typed (the words the built-in
+    // model would reorder, LayaRerank::apply_english): reorders `words` by the cached answer (scored
+    // ones first by score, the others after them in their order) and returns true; without an answer
+    // it notes the question for the refresh path (take_plugin_rank_work) and returns false. Asks
+    // nothing in a private box or when the stage is not usable. Only called when the plugin is chosen.
+    bool rank_english_with_plugin(const CompositionState& state, const std::string& typed,
+                                  std::vector<EnglishWord>& words);
     // The page of english_entries_ starting at `offset`.
     TranslationResult english_page(int offset, int page_index) const;
     // Turns the page a candidate move or a page key asked for.
@@ -350,12 +536,19 @@ private:
 
     // Query trace (explicit ownership, not thread_local - see TraceContext constraints)
     QueryTrace trace_;
+    PagingStats paging_stats_;
+    int paging_cut_builds_ = 0;
+    // translate_literal_letters is translating a part of the input (no long-pinyin page fill there).
+    bool literal_letters_part_ = false;
+    bool paging_deadline_passed_ = false;
     bool trace_enabled_ = true;
     static std::atomic<uint64_t> next_query_id_;
 
     // Query budget (scan limits only); deadline is per-query via QueryDeadline.
     QueryBudget budget_;
-    uint32_t query_deadline_ms_ = 30;  // default 30ms deadline
+    // User 2026-12-09: the 30 ms deadline only cut pages short (empty or partial pages on a busy
+    // machine) and bought nothing; 500 ms stays only as a safety net against a key that hangs.
+    uint32_t query_deadline_ms_ = 500;
     bool sentence_composition_enabled_ = true;
 
     // Per-engine reusable scratch buffer for translate() queries

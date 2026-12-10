@@ -15,10 +15,14 @@
 #include <cxxime/diagnostics_config.h>
 #include <cxxime/logging.h>
 
+#include "taskbar_theme_watcher.h"
 #include "tsf_log_writer.h"
 
 namespace cxxime_tsf {
 namespace {
+
+// Guarded by g_coordinator_mutex.
+ConfigCoordinatorTestHooks g_test_hooks;
 
 struct Subscriber {
     HWND window = nullptr;
@@ -27,12 +31,22 @@ struct Subscriber {
 
 class ConfigCoordinator {
 public:
-    ConfigCoordinator() {
+    explicit ConfigCoordinator(const ConfigCoordinatorTestHooks& hooks)
+        : control_pipe_name_(hooks.control_pipe_name),
+          theme_source_factory_(hooks.theme_change_source) {
         auto config = std::make_shared<cxxime::Config>();
         snapshot_.config = std::move(config);
     }
 
-    ~ConfigCoordinator() { client_.stop(); }
+    // Runs outside the loader lock (the last unsubscribe) and outside mutex_, which a running
+    // theme callback may be waiting for.
+    ~ConfigCoordinator() {
+        if (theme_source_) {
+            theme_source_->stop();
+            theme_source_.reset();
+        }
+        client_.stop();
+    }
 
     ConfigSnapshot subscribe(HWND window, std::uint32_t id) {
         bool start_client = false;
@@ -47,7 +61,9 @@ public:
             client_.start(
                 [this](cxxime::ConfigGeneration generation, const std::string& config_json) {
                     apply_snapshot(generation, config_json);
-                });
+                },
+                control_pipe_name_);
+            start_theme_watch();
         }
         return snapshot;
     }
@@ -71,6 +87,31 @@ public:
     void patch(const std::string& merge_patch_json) { client_.patch_user_config(merge_patch_json); }
 
 private:
+    // Issue #56: one registry watch per process tells every thread's message window.
+    void start_theme_watch() {
+        theme_source_ =
+            theme_source_factory_ ? theme_source_factory_() : make_taskbar_theme_watcher();
+        if (theme_source_ && !theme_source_->start([this]() { post_theme_changed(); })) {
+            // Nothing half-armed stays for the life of the process; the focus callbacks and the
+            // state poll still refresh the icon.
+            theme_source_->stop();
+            theme_source_.reset();
+            CXXIME_LOG(L"%s", L"theme_watch event=unavailable");
+        }
+    }
+
+    void post_theme_changed() {
+        std::vector<Subscriber> subscribers;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            subscribers = subscribers_;
+        }
+        for (const auto& subscriber : subscribers) {
+            PostMessageW(subscriber.window, WM_CXXIME_THEME_CHANGED,
+                         static_cast<WPARAM>(subscriber.id), 0);
+        }
+    }
+
     void apply_snapshot(cxxime::ConfigGeneration generation, const std::string& config_json) {
         auto config = std::make_shared<cxxime::Config>();
         if (!config->load_runtime_json(config_json)) {
@@ -105,6 +146,9 @@ private:
     mutable std::mutex mutex_;
     ConfigSnapshot snapshot_;
     std::vector<Subscriber> subscribers_;
+    std::wstring control_pipe_name_;  // empty: the real one
+    std::function<std::unique_ptr<ThemeChangeSource>()> theme_source_factory_;
+    std::unique_ptr<ThemeChangeSource> theme_source_;
     cxxime::ControlClient client_;
 };
 
@@ -124,7 +168,7 @@ std::uint32_t allocate_config_subscription_id() {
 ConfigSnapshot subscribe_config_updates(HWND window, std::uint32_t subscription_id) {
     std::lock_guard<std::mutex> lock(g_coordinator_mutex);
     if (!g_coordinator) {
-        g_coordinator = new ConfigCoordinator();
+        g_coordinator = new ConfigCoordinator(g_test_hooks);
     }
     return g_coordinator->subscribe(window, subscription_id);
 }
@@ -149,6 +193,11 @@ void shutdown_tsf_log_writer_if_no_config_subscribers() {
     if (!g_coordinator) {
         shutdown_tsf_log_writer();
     }
+}
+
+void set_config_coordinator_test_hooks(ConfigCoordinatorTestHooks hooks) {
+    std::lock_guard<std::mutex> lock(g_coordinator_mutex);
+    g_test_hooks = std::move(hooks);
 }
 
 ConfigSnapshot current_config_snapshot() {

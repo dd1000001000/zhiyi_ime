@@ -1,0 +1,29 @@
+/* The skin page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+/* The list: a preview of the candidate box, the name with its tags, the author / problem line. */
+.skin-list { padding: 8px 8px 0; }
+.skin-list .list { border-radius: 0; }
+.skin-list .list-body { max-height: 340px; }
+.skin-list .list-row { min-height: 60px; padding: 6px 10px; border-radius: 8px; border-bottom: 0; margin: 2px 0; }
+.skin-list .list-cell { display: flex; align-items: center; gap: 14px; overflow: visible; white-space: normal; }
+.skin-swatch {
+  flex: none; display: inline-flex; flex-direction: column; gap: 2px; width: 92px; padding: 5px;
+  border-radius: 6px; border: 1px solid var(--sw-border, var(--divider)); background: var(--sw-bg, #fff);
+  font-size: 11px; line-height: 1.35; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.skin-swatch .sw-hl { padding: 1px 6px; border-radius: 4px; background: var(--sw-hl-bg, #1363d8); color: var(--sw-hl-text, #fff); white-space: nowrap; overflow: hidden; }
+.skin-swatch .sw-text { padding: 1px 6px; color: var(--sw-text, #222); white-space: nowrap; overflow: hidden; }
+.skin-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.skin-line { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.skin-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.skin-tag { height: 20px; font-size: 11.5px; }
+.skin-tag.use { background: var(--accent-soft); color: var(--accent); }
+.skin-tag.error { background: color-mix(in srgb, #c42b1c 14%, transparent); color: #c42b1c; }
+html.dark .skin-tag.error { color: #ff9a8f; }
+.skin-detail { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skin-detail.error { color: #c42b1c; }
+html.dark .skin-detail.error { color: #ff9a8f; }
+.skin-status { padding: 10px 16px 2px; font-size: 12.5px; color: var(--text-2); min-height: 20px; white-space: pre-wrap; line-height: 1.5; }
+@media (max-width: 620px) {
+  .skin-swatch { width: 72px; }
+}

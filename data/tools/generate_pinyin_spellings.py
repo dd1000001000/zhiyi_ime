@@ -5,6 +5,9 @@ Applies configurable regex rules to expand a syllabary into a Script
 (map<input_str, list[Spelling]>), supporting abbreviation, fuzzy matching,
 derivation, transformation, erasion, and transliteration.
 
+Full pinyin only: the shuangpin tables are compiled from the scheme packs (F8,
+data/schemes/shuangpin/<id>/scheme.json) by zhiyi-scheme (prepare_dictionary_bundle.py).
+
 Usage:
     from generate_pinyin_spellings import SpellingAlgebra, Script, parse_rules_from_json
     script = Script()
@@ -28,23 +31,10 @@ K_ABBREV_PENALTY = -0.6931471805599453   # log(0.5)
 K_FUZZY_PENALTY = -0.6931471805599453    # log(0.5)
 
 _SCHEME_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
-_SUPPORTED_SHUANGPIN_ALPHABET = frozenset("abcdefghijklmnopqrstuvwxyz;")
 _ROOT_FIELDS = {"scheme_id", "speller"}
 _FULL_PINYIN_FIELDS = {"type", "algebra", "fuzzy_groups"}
 # The part of a syllable a fuzzy pair changes: one fuzzy step per part.
 _FUZZY_GROUP_PARTS = {"initial", "final", "syllable"}
-_SHUANGPIN_FIELDS = {
-    "type",
-    "alphabet",
-    "initials",
-    "finals",
-    "zero_initials",
-    "final_aliases_by_initial",
-    "passthrough_syllables",
-    "ignored_syllables",
-    "expected_collisions",
-    "fuzzy_groups",
-}
 
 
 @dataclass
@@ -375,8 +365,6 @@ def validate_schema(schema):
             isinstance(definition, str) for definition in definitions
         ):
             raise ValueError("speller.algebra must be a string array")
-    elif speller_type == "shuangpin":
-        _require_exact_fields(speller, _SHUANGPIN_FIELDS, "speller")
     else:
         raise ValueError(f"unsupported speller.type: {speller_type}")
     # Fuzzy pinyin pairs (the same for every scheme, so one setting covers all of them).
@@ -441,215 +429,6 @@ def parse_rules_simple(rules_list):
     return rules
 
 
-def _mapping_values(mapping, key, field_name):
-    value = mapping.get(key)
-    if isinstance(value, str):
-        values = [value]
-    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-        values = value
-    else:
-        raise ValueError(f"{field_name}.{key} must be a string or string array")
-    if not values or any(not item for item in values):
-        raise ValueError(f"{field_name}.{key} must not be empty")
-    if len(values) != len(set(values)):
-        raise ValueError(f"{field_name}.{key} contains duplicate codes")
-    return values
-
-
-def _shuangpin_encoder(schema, usage=None):
-    validate_schema(schema)
-    speller = schema.get("speller")
-    if speller["type"] != "shuangpin":
-        raise ValueError("schema must contain a shuangpin speller")
-
-    alphabet = speller.get("alphabet")
-    initials = speller.get("initials")
-    finals = speller.get("finals")
-    zero_initials = speller.get("zero_initials")
-    aliases = speller.get("final_aliases_by_initial", {})
-    passthrough_syllables = speller["passthrough_syllables"]
-    ignored_syllables = speller["ignored_syllables"]
-    if not isinstance(alphabet, str) or not alphabet:
-        raise ValueError("speller.alphabet must be a non-empty string")
-    if len(alphabet) != len(set(alphabet)):
-        raise ValueError("speller.alphabet must not contain duplicate characters")
-    unsupported_characters = sorted(set(alphabet) - _SUPPORTED_SHUANGPIN_ALPHABET)
-    if unsupported_characters:
-        raise ValueError(
-            "speller.alphabet contains characters unsupported by the input processor: "
-            f"{unsupported_characters}"
-        )
-    if not all(isinstance(value, dict) for value in (initials, finals, zero_initials, aliases)):
-        raise ValueError("shuangpin mapping fields must be objects")
-    if not isinstance(passthrough_syllables, list) or not all(
-        isinstance(item, str) and item for item in passthrough_syllables
-    ):
-        raise ValueError("speller.passthrough_syllables must be a string array")
-    if not isinstance(ignored_syllables, list) or not all(
-        isinstance(item, str) and item for item in ignored_syllables
-    ):
-        raise ValueError("speller.ignored_syllables must be a string array")
-
-    initial_names = sorted(initials, key=len, reverse=True)
-    passthrough_set = set(passthrough_syllables)
-    ignored_set = set(ignored_syllables)
-
-    def record(field, key):
-        if usage is not None:
-            usage.setdefault(field, set()).add(key)
-
-    def validate_codes(codes, syllable):
-        for code in codes:
-            if any(character not in alphabet for character in code):
-                raise ValueError(f"{syllable}: code contains a character outside alphabet: {code}")
-            if code.startswith(";"):
-                raise ValueError(f"{syllable}: code cannot start with semicolon")
-            if len(code) > 2:
-                raise ValueError(f"{syllable}: shuangpin code is longer than two keys: {code}")
-        return codes
-
-
-    def encode(syllable):
-        if syllable in ignored_set:
-            record("ignored_syllables", syllable)
-            return []
-        if syllable in passthrough_set:
-            record("passthrough_syllables", syllable)
-            return validate_codes([syllable], syllable)
-        if syllable in zero_initials:
-            record("zero_initials", syllable)
-            return validate_codes(
-                _mapping_values(zero_initials, syllable, "speller.zero_initials"),
-                syllable,
-            )
-
-        initial = next((name for name in initial_names if syllable.startswith(name)), None)
-        if initial is None:
-            raise ValueError(f"{syllable}: no shuangpin initial mapping")
-        source_final = syllable[len(initial):]
-        initial_aliases = aliases.get(initial, {})
-        if not isinstance(initial_aliases, dict):
-            raise ValueError(f"speller.final_aliases_by_initial.{initial} must be an object")
-        # An alias is one final or a list of them: "u": ["u", "v"] after j/q/x/y types ju with
-        # the u key or the ü key (issue #49), each a normal code.
-        if source_final in initial_aliases:
-            alias_finals = _mapping_values(
-                initial_aliases, source_final,
-                f"speller.final_aliases_by_initial.{initial}")
-            record("final_aliases_by_initial", f"{initial}:{source_final}")
-        else:
-            alias_finals = [source_final]
-        initial_key = initials[initial]
-        if not isinstance(initial_key, str) or len(initial_key) != 1:
-            raise ValueError(f"speller.initials.{initial} must be one key")
-        record("initials", initial)
-        codes = []
-        for final in alias_finals:
-            record("finals", final)
-            for key in _mapping_values(finals, final, "speller.finals"):
-                if initial_key + key not in codes:
-                    codes.append(initial_key + key)
-        return validate_codes(codes, syllable)
-
-    return encode
-
-
-def build_shuangpin_script(syllabary, schema, strict=True):
-    """Build a spelling script from an explicit, build-time Shuangpin table.
-
-    strict: every mapping must be used and the declared collisions must be exactly the actual
-    ones. The bundle build passes False: its dictionary lacks some syllables the schemes map
-    ("ue", passthrough letters), so unused mappings and collisions among missing syllables are
-    only reported; an undeclared collision is still an error.
-    """
-    usage = {}
-    encode = _shuangpin_encoder(schema, usage)
-    speller = schema["speller"]
-    script = Script()
-    normal_by_code = {}
-    for syllable in sorted(syllabary):
-        codes = encode(syllable)
-        for code in codes:
-            script.merge(code, K_NORMAL, 0.0, [Spelling(syllable)])
-            normal_by_code.setdefault(code, set()).add(syllable)
-
-    declared_keys = {
-        "initials": set(speller["initials"]),
-        "finals": set(speller["finals"]),
-        "zero_initials": set(speller["zero_initials"]),
-        "passthrough_syllables": set(speller["passthrough_syllables"]),
-        "ignored_syllables": set(speller["ignored_syllables"]),
-        "final_aliases_by_initial": {
-            f"{initial}:{source_final}"
-            for initial, final_aliases in speller.get("final_aliases_by_initial", {}).items()
-            for source_final in final_aliases
-        },
-    }
-    unreachable = {
-        field: sorted(keys - usage.get(field, set()))
-        for field, keys in declared_keys.items()
-        if keys - usage.get(field, set())
-    }
-    if unreachable:
-        if strict:
-            raise ValueError(f"unreachable shuangpin mappings: {unreachable}")
-        print(f"  Note: shuangpin mappings unused by this dictionary: {unreachable}",
-              file=sys.stderr)
-
-    declared_collisions = speller["expected_collisions"]
-    if not isinstance(declared_collisions, dict):
-        raise ValueError("speller.expected_collisions must be an object")
-    actual_collisions = {
-        code: sorted(syllables)
-        for code, syllables in normal_by_code.items()
-        if len(syllables) > 1
-    }
-    expected_collisions = {}
-    for code, syllables in declared_collisions.items():
-        if not isinstance(syllables, list) or not all(
-            isinstance(syllable, str) and syllable for syllable in syllables
-        ):
-            raise ValueError(f"speller.expected_collisions.{code} must be a string array")
-        expected_collisions[code] = sorted(set(syllables))
-        if not strict:  # only the syllables this dictionary has
-            present = sorted(set(syllables) & set(syllabary))
-            if len(present) > 1:
-                expected_collisions[code] = present
-            else:
-                del expected_collisions[code]
-    if actual_collisions != expected_collisions:
-        raise ValueError(
-            "shuangpin collisions differ from declaration: "
-            f"actual={actual_collisions}, expected={expected_collisions}"
-        )
-
-    # Fuzzy pinyin pairs: a syllable's fuzzy alias ("li" for "ni") typed as shuangpin also
-    # reaches the syllable, tagged with the pair's bit as in full pinyin.
-    for group in speller["fuzzy_groups"]:
-        rules = parse_rules_simple(group["rules"])
-        if len(rules) != len(group["rules"]) or any(
-            rule.rule_type() != K_FUZZY for rule in rules
-        ):
-            raise ValueError(f"fuzzy group rules must be fuzz rules: {group['rules']}")
-        for syllable in sorted(syllabary):
-            for rule in rules:
-                alias, applied = rule.apply(syllable)
-                if not applied or not alias or alias == syllable:
-                    continue
-                passthrough = speller["passthrough_syllables"]
-                if syllable in passthrough and alias not in passthrough:
-                    continue  # a letter typed as itself ("f"): its alias ("h") has no code
-                for code in encode(alias):
-                    script.merge(
-                        code,
-                        K_FUZZY,
-                        rule.credibility_delta(),
-                        [Spelling(syllable)],
-                        group["bit"],
-                    )
-    return script
-
-
 def load_schema(json_path):
     with open(json_path, "r", encoding="utf-8") as source:
         schema = json.load(source)
@@ -684,26 +463,12 @@ if __name__ == "__main__":
         conn.close()
         print(f"Loaded {len(syllabary)} unique syllables")
 
-        schema = load_schema(schema_path)
-        if schema["speller"]["type"] == "shuangpin":
-            script = build_shuangpin_script(syllabary, schema, strict=False)
-            normal_codes = {
-                input_code
-                for input_code, spellings in script.items()
-                if any(spelling.type == K_NORMAL for spelling in spellings)
-            }
-            collision_count = len(schema["speller"]["expected_collisions"])
-            print(
-                f"Loaded Shuangpin scheme {schema['scheme_id']}: "
-                f"{len(normal_codes)} normal codes, {collision_count} declared collisions"
-            )
-        else:
-            script = Script()
-            for s in sorted(syllabary):
-                script.add_syllable(s)
-            rules = parse_rules_from_json(schema_path)
-            print(f"Loaded {len(rules)} rules from {schema_path}")
-            SpellingAlgebra(rules).apply(script)
+        script = Script()
+        for s in sorted(syllabary):
+            script.add_syllable(s)
+        rules = parse_rules_from_json(schema_path)
+        print(f"Loaded {len(rules)} rules from {schema_path}")
+        SpellingAlgebra(rules).apply(script)
 
         # Write spellings table to SQLite
         conn = sqlite3.connect(db_path)

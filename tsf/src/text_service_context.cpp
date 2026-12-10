@@ -11,7 +11,7 @@ bool TextService::_context_belongs_to_foreground(ITfContext* context) const {
     if (!context)
         return false;
 
-    HWND foreground = GetForegroundWindow();
+    HWND foreground = _foreground_window();
     if (!foreground)
         return false;
 

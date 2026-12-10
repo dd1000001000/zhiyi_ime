@@ -1,0 +1,45 @@
+/* The models page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+/* A row's model list and its context box side by side; they wrap under the title when narrow. */
+.row .row-ctl .num { flex: none; }
+.models-grow { flex: 1; }
+.warn-text { color: var(--warn); }
+.models-restart { color: var(--warn); }
+.models-fallback:empty, .models-note:empty, .models-status:empty { display: none; }
+.models-fallback { padding-top: 0; }
+.models-status { display: grid; gap: 2px; padding-top: 10px; overflow-wrap: anywhere; }
+.models-note { padding-top: 0; overflow-wrap: anywhere; }
+
+/* The panels under the translation and voice rows */
+.sub-panel .model-head .row-ctl { display: flex; gap: 8px; flex: none; }
+.sub-panel .model-meta .progress { margin-top: 6px; max-width: 320px; }
+.sub-panel .model-state span:last-child { overflow-wrap: anywhere; }
+.sub-panel .sub-links .btn { margin-left: auto; }
+.keycaps .keycap-plus { color: var(--text-3); }
+
+/* Installed models */
+.models-table-wrap { overflow-x: auto; }
+.models-table tbody tr { cursor: default; outline: none; }
+.models-table tbody tr:hover td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.models-table tbody tr.sel td { background: var(--accent-soft); }
+.models-table tbody tr:focus-visible td { box-shadow: inset 0 0 0 0 transparent; background: var(--accent-soft); }
+.models-table tbody tr:focus-visible td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.models-table td:first-child { min-width: 160px; }
+.models-table .name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.models-mark { flex: none; }
+.models-plug {
+  width: 20px; height: 20px; border-radius: 6px; flex: none;
+  display: grid; place-items: center; background: var(--seg-bg); color: var(--text-2);
+}
+.models-plug svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.models-dot { box-shadow: none; }
+.models-table .badge { white-space: nowrap; }  /* "组句 · 联想" on one line (the badge is one line high) */
+.models-unused { color: var(--text-3); font-size: 12.5px; }
+.models-progress .progress-row { padding: 0 16px 10px; }
+.toolbar [hidden] { display: none; }
+
+@media (max-width: 759px) {
+  .models-table th:nth-child(2), .models-table td:nth-child(2) { display: none; }
+  .sub-panel .model-head { flex-wrap: wrap; }
+  .sub-panel .model-head .row-ctl { width: 100%; justify-content: flex-end; }
+}

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 
 #include <cxxime/config.h>
+#include <cxxime/context_budget.h>
 
 #include <algorithm>
 #include <cmath>
@@ -8,20 +9,34 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <utility>
 
 #include <json.hpp>
 
 #include <cxxime/input_limits.h>
 #include <cxxime/logging.h>
+#include <cxxime/model_provider.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/punctuation.h>
+#include <cxxime/scheme_package.h>
+#include <cxxime/utf8_path.h>
 
 namespace cxxime {
 
+// A number outside the range of int (3000000000, 1e30) saturates at INT_MIN / INT_MAX instead of
+// being converted undefined; a fraction is cut (64.9 gives 64), as get<int> did.
 template <typename Json>
 static void load_int(Json& obj, const char* key, int& val) {
-    if (obj.contains(key) && obj[key].is_number()) val = obj[key].get<int>();
+    if (!obj.contains(key) || !obj[key].is_number()) return;
+    const double number = obj[key].template get<double>();
+    if (number >= 2147483647.0) {
+        val = (std::numeric_limits<int>::max)();
+    } else if (number <= -2147483648.0) {
+        val = (std::numeric_limits<int>::min)();
+    } else {
+        val = static_cast<int>(number);
+    }
 }
 
 template <typename Json>
@@ -284,6 +299,74 @@ static int default_preedit_active_back_color(const Config::SchemeColors& colors,
     return colors.back_color;
 }
 
+// True when the file's schema.version ("major.minor") is older than major.minor, or when the file has no
+// readable version (files from before versions were written). Compared as numbers: "1.10" is after "1.2".
+static bool config_schema_before(const nlohmann::json& j, int major, int minor) {
+    if (!j.contains("schema") || !j["schema"].is_object()) return true;
+    const auto& schema = j["schema"];
+    if (!schema.contains("version") || !schema["version"].is_string()) return true;
+    const std::string version = schema["version"].get<std::string>();
+    int parts[2] = {0, 0};
+    size_t pos = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (pos >= version.size() || version[pos] < '0' || version[pos] > '9') return true;
+        long value = 0;
+        while (pos < version.size() && version[pos] >= '0' && version[pos] <= '9') {
+            if (value < 100000) value = value * 10 + (version[pos] - '0');
+            ++pos;
+        }
+        parts[i] = static_cast<int>(value);
+        if (i == 0) {
+            if (pos >= version.size()) break;  // "2": minor 0
+            if (version[pos] != '.') return true;
+            ++pos;
+        }
+    }
+    if (parts[0] != major) return parts[0] < major;
+    return parts[1] < minor;
+}
+
+// F4 (dev/skin_model_plugin_design/v4/F4_context_per_role_design.md §2.3): the numbers a file without a
+// "context" section had in effect, from the old keys merged so far. A role served by a plugin (plugin_chosen,
+// the engine's own rule) gets what the plugin got (min(P, L); next words P); a role served by the built-in
+// model what the model read (L; next words 256). So whoever serves a role today keeps its amount, and P = 0
+// ("send nothing") only turns off the plugins' roles.
+static Config::ContextConfig migrated_context(const Config& config) {
+    const int p = config.legacy_context.plugin_chars;
+    const int l = config.legacy_context.laya_chars;
+    Config::ContextConfig migrated;
+    migrated.rank = plugin_chosen(config, ModelScenario::kRank) ? (std::min)(p, l) : l;
+    migrated.compose = plugin_chosen(config, ModelScenario::kCompose) ? (std::min)(p, l) : l;
+    migrated.next = plugin_chosen(config, ModelScenario::kNext) ? p : 256;
+    migrated.translate = config.legacy_context.translator_chars;
+    return migrated;
+}
+
+// The "context" section, after everything else of the layer was read. A layer without one (an old file, the
+// package's data/default.json) is migrated, unless an earlier layer had the section; a layer with one starts
+// from the migrated numbers (or the earlier section's) and takes the keys it has that are numbers.
+static void apply_context_section(Config& config, nlohmann::json& j) {
+    const bool section = j.contains("context") && j["context"].is_object();
+    if (!section) {
+        if (!config.context_section_loaded) {
+            config.context = migrated_context(config);
+            if (config.plugins.enable && config.legacy_context.plugin_chars < 32 &&
+                (!config.plugins.rank.empty() || !config.plugins.compose.empty() || !config.plugins.next.empty())) {
+                CXXIME_LOG(L"Config: context migrated from plugins.context_chars %d", config.legacy_context.plugin_chars);
+            }
+        }
+    } else {
+        if (!config.context_section_loaded) config.context = migrated_context(config);
+        auto& c = j["context"];
+        load_int(c, "rank", config.context.rank);
+        load_int(c, "compose", config.context.compose);
+        load_int(c, "next", config.context.next);
+        load_int(c, "translate", config.context.translate);
+        config.context_section_loaded = true;
+    }
+    normalize_context(config);
+}
+
 static void apply_config_json(Config& config, nlohmann::json& j) {
     if (j.contains("engine") && j["engine"].is_object()) {
         auto& e = j["engine"];
@@ -306,7 +389,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             config.pinyin_scheme = default_pinyin_scheme().id;
         }
         load_string(e, "shuangpin_scheme", config.shuangpin_scheme);
-        config.shuangpin_scheme = resolve_shuangpin_scheme(config.shuangpin_scheme).id;
+        config.shuangpin_scheme = normalize_shuangpin_scheme_ref(config.shuangpin_scheme);
         load_bool(e, "wubi_auto_commit", config.wubi_auto_commit);
         load_bool(e, "auto_space", config.auto_space);
         load_bool(e, "emoji_candidates", config.emoji_candidates);
@@ -362,7 +445,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_double(l, "english_rank_prior_weight", config.laya.english_rank_prior_weight);
         load_double(l, "sentence_score_weight", config.laya.sentence_score_weight);
         load_int(l, "sentence_min_chars", config.laya.sentence_min_chars);
-        load_int(l, "context_chars", config.laya.context_chars);
+        // F4: a migration input only (legacy_context; the model's amount comes from context.rank).
+        load_int(l, "context_chars", config.legacy_context.laya_chars);
+        config.legacy_context.laya_chars = std::clamp(config.legacy_context.laya_chars, 0, kMaxContextChars);
         load_int(l, "context_memory_seconds", config.laya.context_memory_seconds);
         config.laya.context_memory_seconds = (std::max)(0, config.laya.context_memory_seconds);
         load_int(l, "threads", config.laya.threads);
@@ -370,11 +455,37 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_bool(l, "context_cache", config.laya.context_cache);
         load_bool(l, "next_words", config.laya.next_words);
         load_double(l, "next_min_probability", config.laya.next_min_probability);
+        load_double(l, "next_relative_probability", config.laya.next_relative_probability);
         load_double(l, "next_ngram_weight", config.laya.next_ngram_weight);
         load_int(l, "next_ngram_pool", config.laya.next_ngram_pool);
         load_int(l, "next_beam", config.laya.next_beam);
+        load_int(l, "next_min_chars", config.laya.next_min_chars);
+        load_int(l, "next_max_chars", config.laya.next_max_chars);
+        {  // 联想: out of range -> the default (one log line each)
+            const Config::LayaConfig d;
+            auto& lc = config.laya;
+            if (lc.next_beam < 1 || lc.next_beam > 32) {
+                CXXIME_LOG(L"Config: laya.next_beam %d not in 1..32, using %d", lc.next_beam, d.next_beam);
+                lc.next_beam = d.next_beam;
+            }
+            if (lc.next_max_chars < 1 || lc.next_max_chars > 8) {
+                CXXIME_LOG(L"Config: laya.next_max_chars %d not in 1..8, using %d", lc.next_max_chars,
+                           d.next_max_chars);
+                lc.next_max_chars = d.next_max_chars;
+            }
+            if (lc.next_min_chars < 1 || lc.next_min_chars > lc.next_max_chars) {
+                CXXIME_LOG(L"Config: laya.next_min_chars %d not in 1..%d, using %d", lc.next_min_chars,
+                           lc.next_max_chars, d.next_min_chars);
+                lc.next_min_chars = d.next_min_chars;
+            }
+            if (!(lc.next_relative_probability >= 0.0 && lc.next_relative_probability <= 1.0)) {
+                CXXIME_LOG(L"Config: laya.next_relative_probability %g not in 0..1, using %g",
+                           lc.next_relative_probability, d.next_relative_probability);
+                lc.next_relative_probability = d.next_relative_probability;
+            }
+        }
         load_bool(l, "english", config.laya.english);
-        load_int(l, "english_context_chars", config.laya.english_context_chars);
+        // laya.english_context_chars is no longer read (F4: 1.5 times context.rank, context_budget.h).
         load_bool(l, "continuation", config.laya.continuation);
         load_double(l, "continuation_weight", config.laya.continuation_weight);
         load_int(l, "continuation_min_syllables", config.laya.continuation_min_syllables);
@@ -391,12 +502,30 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.laya.model_sentences = std::clamp(config.laya.model_sentences, 0, 256);
         load_double(l, "model_sentence_ngram_weight", config.laya.model_sentence_ngram_weight);
         load_double(l, "model_sentence_margin", config.laya.model_sentence_margin);
+        load_double(l, "compose_lm_weight", config.laya.compose_lm_weight);
+        load_int(l, "compose_beam", config.laya.compose_beam);
+        config.laya.compose_beam = std::clamp(config.laya.compose_beam, 1, 64);
+        load_int(l, "compose_sentences", config.laya.compose_sentences);
+        config.laya.compose_sentences = std::clamp(config.laya.compose_sentences, 1, 64);
         // The same for the rank prior: 0.4 was the default until schema 1.1, which turned it off.
-        // Applied once: a file saved since then (schema 1.1) keeps what it says.
-        const bool before_rank_prior_off =
-            !(j.contains("schema") && j["schema"].is_object() && j["schema"].value("version", "") == "1.1");
-        if (before_rank_prior_off && config.laya.rank_prior_weight == 0.4)
-            config.laya.rank_prior_weight = Config::LayaConfig{}.rank_prior_weight;
+        // Applied once: a file saved since then (schema 1.1 or later) keeps what it says.
+        const Config::LayaConfig laya_defaults;
+        if (config_schema_before(j, 1, 1) && config.laya.rank_prior_weight == 0.4)
+            config.laya.rank_prior_weight = laya_defaults.rank_prior_weight;
+        // Schema 1.2 (zhen-feather-1206): the model sentences' n-gram weight 3 and margin 12 were 1127's defaults,
+        // written into every saved file without a control for them. A file saved before 1.2 holding exactly those
+        // gets the new defaults; any other value is the user's own and stays. Files saved since keep what they say.
+        if (config_schema_before(j, 1, 2)) {
+            if (l.contains("model_sentence_ngram_weight") && config.laya.model_sentence_ngram_weight == 3.0)
+                config.laya.model_sentence_ngram_weight = laya_defaults.model_sentence_ngram_weight;
+            if (l.contains("model_sentence_margin") && config.laya.model_sentence_margin == 12.0)
+                config.laya.model_sentence_margin = laya_defaults.model_sentence_margin;
+        }
+        // Schema 1.3 (2026-12-08): Chinese 联想 in any mode; its cut-off 0.001 replaces the word-mode 0.01, which every
+        // saved file holds (no control for it). Exactly 0.01 in a file saved before 1.3 -> the new default.
+        if (config_schema_before(j, 1, 3) && l.contains("next_min_probability") &&
+            config.laya.next_min_probability == 0.01)
+            config.laya.next_min_probability = laya_defaults.next_min_probability;
         if (l.contains("english_freq_weight") && l["english_freq_weight"].is_number())
             config.laya.english_freq_weight = l["english_freq_weight"].template get<double>();
         if (l.contains("english_correction_weight") && l["english_correction_weight"].is_number())
@@ -416,6 +545,35 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         auto& adv = j["advanced"];
         load_bool(adv, "u_mode", config.advanced.u_mode);
         load_bool(adv, "v_mode", config.advanced.v_mode);
+        load_bool(adv, "aux_code", config.advanced.aux_code);
+        load_string(adv, "aux_code_scheme", config.advanced.aux_code_scheme);
+        load_string(adv, "aux_code_key", config.advanced.aux_code_key);
+        load_string(adv, "aux_code_match", config.advanced.aux_code_match);
+        load_bool(adv, "aux_code_show", config.advanced.aux_code_show);
+        load_bool(adv, "later_page_segments", config.advanced.later_page_segments);
+        // Any other value is the default (the lead key is never ; ' or \).
+        const Config::AdvancedConfig defaults;
+        // Built-in ids early builds of this branch wrote (wubi2: the first design's two-key Wubi), read as
+        // today's; saved so from then on (user 2026-12-08). An imported pack's id ("custom:...") is its own.
+        static constexpr std::pair<const char*, const char*> kRenamedAuxSchemes[] = {
+            {"wubi86", "wubi"}, {"wubi2", "wubi"}, {"stroke", "strokes"}};
+        for (const auto& [old_id, id] : kRenamedAuxSchemes) {
+            if (config.advanced.aux_code_scheme == old_id) {
+                CXXIME_LOG(L"Config: advanced.aux_code_scheme %S read as %S", old_id, id);
+                config.advanced.aux_code_scheme = id;
+            }
+        }
+        const std::string& scheme = config.advanced.aux_code_scheme;
+        // A built-in scheme, "user", an imported one ("custom:<id>"), or a bare id this version
+        // does not know: kept as written (F8 §4.6; the server treats a missing one as no data and
+        // Settings shows a "not found" row). Only a value that is not an id is the default.
+        SchemeRef aux_ref;
+        if (!parse_scheme_ref(scheme, &aux_ref))
+            config.advanced.aux_code_scheme = defaults.aux_code_scheme;
+        if (config.advanced.aux_code_key != "`" && config.advanced.aux_code_key != "/")
+            config.advanced.aux_code_key = defaults.aux_code_key;
+        if (config.advanced.aux_code_match != "last" && config.advanced.aux_code_match != "any")
+            config.advanced.aux_code_match = defaults.aux_code_match;
     }
 
     if (j.contains("punctuation") && j["punctuation"].is_object() &&
@@ -428,6 +586,17 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_bool(en, "mixed_in_chinese", config.english.mixed_in_chinese);
         load_int(en, "min_input", config.english.min_input);
         load_int(en, "position_in_pinyin", config.english.position_in_pinyin);
+        load_bool(en, "mixed_in_sentence", config.english.mixed_in_sentence);
+        load_double(en, "sentence_weight", config.english.sentence_weight);
+        load_int(en, "sentence_ambiguous_position", config.english.sentence_ambiguous_position);
+        load_double(en, "sentence_progress_margin", config.english.sentence_progress_margin);
+        load_int(en, "sentence_max_paths", config.english.sentence_max_paths);
+        load_int(en, "sentence_deadline_ms", config.english.sentence_deadline_ms);
+        config.english.sentence_weight = (std::clamp)(config.english.sentence_weight, 1e-6, 1.0);
+        config.english.sentence_ambiguous_position = (std::clamp)(config.english.sentence_ambiguous_position, 1, 10);
+        config.english.sentence_progress_margin = (std::clamp)(config.english.sentence_progress_margin, 0.0, 50.0);
+        config.english.sentence_max_paths = (std::clamp)(config.english.sentence_max_paths, 1, 16);
+        config.english.sentence_deadline_ms = (std::clamp)(config.english.sentence_deadline_ms, 1, 200);
         load_bool(en, "completion_in_ascii", config.english.completion_in_ascii);
         load_bool(en, "word_mode", config.english.word_mode);
         load_int(en, "min_score", config.english.min_score);
@@ -443,6 +612,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         if (config.font_size > 72) config.font_size = 72;
         load_string(s, "layout", config.layout);
         load_string(s, "render_backend", config.render_backend);
+        load_string(s, "candidate_backdrop", config.candidate_backdrop);
         load_string(s, "preedit_type", config.preedit_type);
         if (config.preedit_type != "composition" && config.preedit_type != "preview")
             config.preedit_type = "composition";
@@ -476,19 +646,38 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
                     config.layout_config.preedit_highlight_border_width);
     }
 
-    load_string(j, "theme", config.theme);
+    {
+        // "theme": "system" is "follow system" with the fixed theme kept as it was.
+        const std::string fixed_theme = config.theme;
+        load_string(j, "theme", config.theme);
+        if (config.theme == "system") {
+            config.theme = fixed_theme;
+            config.theme_follow_system = true;
+        }
+    }
+    load_bool(j, "theme_follow_system", config.theme_follow_system);
     load_string(j, "skin", config.skin);
     if (j.contains("plugins") && j["plugins"].is_object()) {
         auto& p = j["plugins"];
         load_bool(p, "enable", config.plugins.enable);
         load_string(p, "next", config.plugins.next);
         load_string(p, "rank", config.plugins.rank);
-        load_int(p, "context_chars", config.plugins.context_chars);
-        config.plugins.context_chars = (std::max)(0, (std::min)(config.plugins.context_chars, 256));
+        load_string(p, "compose", config.plugins.compose);
+        load_string(p, "translate", config.plugins.translate);  // F3
+        load_string(p, "voice", config.plugins.voice);
+        // F4: a migration input only (legacy_context); the numbers per role are the "context" section.
+        load_int(p, "context_chars", config.legacy_context.plugin_chars);
+        config.legacy_context.plugin_chars = std::clamp(config.legacy_context.plugin_chars, 0, 256);
         load_int(p, "generation", config.plugins.generation);
     }
     if (j.contains("ui") && j["ui"].is_object()) {
         load_string(j["ui"], "language", config.ui_language);
+        load_string(j["ui"], "settings_theme", config.settings_theme);
+        // User 2026-12-09: "system" (follow Windows' light / dark) is the third choice.
+        if (config.settings_theme != "light" && config.settings_theme != "dark" &&
+            config.settings_theme != "system") {
+            config.settings_theme.clear();
+        }
     }
 
 
@@ -519,7 +708,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         auto& learning = j["learning"];
         load_bool(learning, "translator", config.mt_enable);
         load_string(learning, "translator_device", config.mt_device);
-        load_int(learning, "translator_context_chars", config.mt_context_chars);
+        load_int(learning, "translator_context_chars", config.legacy_context.translator_chars);  // F4: migration input
         load_int(learning, "translator_idle_seconds", config.mt_idle_seconds);
         load_int(learning, "translator_min_gpu_memory_mb", config.mt_min_gpu_memory_mb);
         config.mt_min_gpu_memory_mb = std::clamp(config.mt_min_gpu_memory_mb, 0, 1 << 20);
@@ -528,7 +717,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.mt_pos_min_probability = std::clamp(config.mt_pos_min_probability, 0.0, 1.0);
         config.mt_pos_max_labels = std::clamp(config.mt_pos_max_labels, 0, 5);
         load_bool(learning, "digits_type_translation", config.digits_type_translation);
-        config.mt_context_chars = (std::max)(0, (std::min)(config.mt_context_chars, 256));
+        config.legacy_context.translator_chars = std::clamp(config.legacy_context.translator_chars, 0, 256);
         config.mt_idle_seconds = (std::max)(5, config.mt_idle_seconds);
         if (learning.contains("space_languages") && learning["space_languages"].is_array()) {
             config.translation_space_languages.clear();
@@ -563,6 +752,16 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             config.voice_language = "auto";
         }
     }
+    // Schema 1.4 (2026-12-08): the Models page's voice row is the one switch for voice input ("not used" = off). A
+    // file saved before 1.4 with voice input off and a voice plugin chosen never used that plugin: it is no longer
+    // chosen, so the row reads "not used" and Apply cannot turn it on. plugins.enable only ever goes off with it
+    // (when nothing else is chosen), never on.
+    if (config_schema_before(j, 1, 4) && !config.voice_enable && !config.plugins.voice.empty()) {
+        config.plugins.voice.clear();
+        const Config::PluginsConfig& p = config.plugins;
+        config.plugins.enable = config.plugins.enable && (!p.next.empty() || !p.rank.empty() || !p.compose.empty() ||
+                                                          !p.translate.empty());
+    }
 
     bool switch_keys_loaded = true;
     if (j.contains("shortcuts") && j["shortcuts"].is_object()) {
@@ -589,6 +788,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         CXXIME_LOG(L"Config: invalid or conflicting switch keys, using the defaults");
         reset_switch_keys(config);
     }
+
+    apply_context_section(config, j);
 }
 
 template <typename Json>
@@ -654,17 +855,22 @@ static bool apply_color_schemes(Config& config, Json& schemes) {
 bool Config::load(const std::string& path) {
     if (path.empty()) return true;
 
-    std::ifstream file(path);
-    if (!file.is_open()) return false;
+    // Read once through the wide API (issue #55: a UTF-8 path such as an install folder with
+    // Chinese characters is another file name to the narrow std::ifstream on a GBK system).
+    std::string text;
+    if (!cxxime::read_text_file_utf8(path, &text)) return false;
 
     try {
-        nlohmann::json j = nlohmann::json::parse(file);
+        nlohmann::json j = nlohmann::json::parse(text);
+        if (!j.is_object()) {
+            return false;  // [] / null / "x" / 5: refused as load_json and the server's ConfigStore do
+        }
         apply_config_json(*this, j);
     } catch (const nlohmann::json::exception&) {
         return false;
     }
 
-    cxxime::load_diagnostics_config(path, &diagnostics);
+    cxxime::load_diagnostics_config_json(text, &diagnostics);
     return true;
 }
 
@@ -726,6 +932,8 @@ bool Config::load_runtime_json(const std::string& json_text) {
         apply_config_json(*this, j);
         skin_applied = j.contains("skin_applied") && j["skin_applied"].is_boolean() &&
                        j["skin_applied"].get<bool>();
+        skin_glass = j.contains("skin_glass") && j["skin_glass"].is_boolean() &&
+                     j["skin_glass"].get<bool>();
         if (!j.contains("resolved_color_schemes") ||
             !apply_color_schemes(*this, j["resolved_color_schemes"]) ||
             preset_color_schemes.find(theme) == preset_color_schemes.end()) {
@@ -740,10 +948,10 @@ bool Config::load_runtime_json(const std::string& json_text) {
 }
 
 bool Config::load_themes(const std::string& path) {
-    std::ifstream file(path);
-    if (!file.is_open()) return false;
+    std::string text;
+    if (!cxxime::read_text_file_utf8(path, &text)) return false;
     try {
-        nlohmann::ordered_json j = nlohmann::ordered_json::parse(file);
+        nlohmann::ordered_json j = nlohmann::ordered_json::parse(text);
         if (!j.contains("preset_color_schemes") ||
             !apply_color_schemes(*this, j["preset_color_schemes"])) {
             return false;
@@ -760,7 +968,11 @@ bool Config::load_themes(const std::string& path) {
 static nlohmann::json build_config_json(const Config& config, bool include_diagnostics) {
     nlohmann::json j;
     j["schema"]["name"] = "知意输入法";
-    j["schema"]["version"] = "1.1";  // 1.1: laya.rank_prior_weight no longer 0.4 by default
+    // 1.1: laya.rank_prior_weight no longer 0.4 by default.
+    // 1.2: laya.model_sentence_ngram_weight / model_sentence_margin 3.0 / 12.0 -> 1.0 / 2.0 (zhen-feather-1206).
+    // 1.3: laya.next_min_probability 0.01 -> 0.001 (Chinese 联想 in any mode, 2026-12-08).
+    // 1.4: a voice plugin kept while voice input was off is no longer chosen (the Models page's voice row, 2026-12-08).
+    j["schema"]["version"] = "1.4";
     j["schema"]["description"] = "Zhiyi IME default configuration";
 
     j["engine"]["page_size"] = config.page_size;
@@ -775,7 +987,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
         config.wubi_restart_on_fifth_after_miss;
     j["engine"]["wubi_code_hint"] = config.wubi_code_hint;
     j["engine"]["candidate_learning"] = config.candidate_learning;
-    j["engine"]["shuangpin_scheme"] = resolve_shuangpin_scheme(config.shuangpin_scheme).id;
+    j["engine"]["shuangpin_scheme"] = normalize_shuangpin_scheme_ref(config.shuangpin_scheme);
     j["engine"]["fuzzy_pinyin"] = config.fuzzy_pinyin;
     nlohmann::json groups = nlohmann::json::array();
     for (const auto& [bit, name] : kFuzzyGroupNames) {
@@ -796,18 +1008,19 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["laya"]["english_rank_prior_weight"] = config.laya.english_rank_prior_weight;
     j["laya"]["sentence_score_weight"] = config.laya.sentence_score_weight;
     j["laya"]["sentence_min_chars"] = config.laya.sentence_min_chars;
-    j["laya"]["context_chars"] = config.laya.context_chars;
     j["laya"]["context_memory_seconds"] = config.laya.context_memory_seconds;
     j["laya"]["threads"] = config.laya.threads;
     j["laya"]["cache"] = config.laya.cache;
     j["laya"]["context_cache"] = config.laya.context_cache;
     j["laya"]["next_words"] = config.laya.next_words;
     j["laya"]["next_min_probability"] = config.laya.next_min_probability;
+    j["laya"]["next_relative_probability"] = config.laya.next_relative_probability;
     j["laya"]["next_ngram_weight"] = config.laya.next_ngram_weight;
     j["laya"]["next_ngram_pool"] = config.laya.next_ngram_pool;
     j["laya"]["next_beam"] = config.laya.next_beam;
+    j["laya"]["next_min_chars"] = config.laya.next_min_chars;
+    j["laya"]["next_max_chars"] = config.laya.next_max_chars;
     j["laya"]["english"] = config.laya.english;
-    j["laya"]["english_context_chars"] = config.laya.english_context_chars;
     j["laya"]["continuation"] = config.laya.continuation;
     j["laya"]["continuation_weight"] = config.laya.continuation_weight;
     j["laya"]["continuation_min_syllables"] = config.laya.continuation_min_syllables;
@@ -823,6 +1036,9 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["laya"]["model_sentences"] = config.laya.model_sentences;
     j["laya"]["model_sentence_ngram_weight"] = config.laya.model_sentence_ngram_weight;
     j["laya"]["model_sentence_margin"] = config.laya.model_sentence_margin;
+    j["laya"]["compose_lm_weight"] = config.laya.compose_lm_weight;
+    j["laya"]["compose_beam"] = config.laya.compose_beam;
+    j["laya"]["compose_sentences"] = config.laya.compose_sentences;
     j["laya"]["english_freq_weight"] = config.laya.english_freq_weight;
     j["laya"]["english_correction_weight"] = config.laya.english_correction_weight;
 
@@ -833,6 +1049,12 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
 
     j["advanced"]["u_mode"] = config.advanced.u_mode;
     j["advanced"]["v_mode"] = config.advanced.v_mode;
+    j["advanced"]["aux_code"] = config.advanced.aux_code;
+    j["advanced"]["aux_code_scheme"] = config.advanced.aux_code_scheme;
+    j["advanced"]["aux_code_key"] = config.advanced.aux_code_key;
+    j["advanced"]["aux_code_match"] = config.advanced.aux_code_match;
+    j["advanced"]["aux_code_show"] = config.advanced.aux_code_show;
+    j["advanced"]["later_page_segments"] = config.advanced.later_page_segments;
 
     j["punctuation"]["keys"] = nlohmann::json::array();
     for (const PunctuationKeyConfig& custom : config.punctuation) {
@@ -847,6 +1069,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["english"]["mixed_in_chinese"] = config.english.mixed_in_chinese;
     j["english"]["min_input"] = config.english.min_input;
     j["english"]["position_in_pinyin"] = config.english.position_in_pinyin;
+    j["english"]["mixed_in_sentence"] = config.english.mixed_in_sentence;
     j["english"]["completion_in_ascii"] = config.english.completion_in_ascii;
     j["english"]["word_mode"] = config.english.word_mode;
     j["english"]["min_score"] = config.english.min_score;
@@ -857,6 +1080,9 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["style"]["font_point"] = config.font_size;
     j["style"]["layout"] = config.layout;
     j["style"]["render_backend"] = config.render_backend;
+    if (config.candidate_backdrop != "auto") {
+        j["style"]["candidate_backdrop"] = config.candidate_backdrop;
+    }
     j["style"]["preedit_type"] = config.preedit_type;
 
     j["layout"]["min_width"] = config.layout_config.min_width;
@@ -885,13 +1111,26 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
         config.layout_config.preedit_highlight_border_width;
 
     j["theme"] = config.theme;
+    j["theme_follow_system"] = config.theme_follow_system;
     j["skin"] = config.skin;
     j["plugins"]["enable"] = config.plugins.enable;
     j["plugins"]["next"] = config.plugins.next;
     j["plugins"]["rank"] = config.plugins.rank;
-    j["plugins"]["context_chars"] = config.plugins.context_chars;
+    j["plugins"]["compose"] = config.plugins.compose;
+    j["plugins"]["translate"] = config.plugins.translate;  // F3
+    j["plugins"]["voice"] = config.plugins.voice;
+    // F4: the numbers per role, and the old keys as a mirror for a downgrade: an older version reads
+    // plugins.context_chars for every plugin, so the smallest of the plugin roles (it never sends more
+    // than the user set); learning.translator_context_chars the translator's cap.
+    j["context"]["rank"] = config.context.rank;
+    j["context"]["compose"] = config.context.compose;
+    j["context"]["next"] = config.context.next;
+    j["context"]["translate"] = config.context.translate;
+    j["plugins"]["context_chars"] =
+        std::clamp((std::min)({config.context.rank, config.context.compose, config.context.next}), 0, 256);
     j["plugins"]["generation"] = config.plugins.generation;
     j["ui"]["language"] = config.ui_language;
+    j["ui"]["settings_theme"] = config.settings_theme;
 
 
     if (include_diagnostics) {
@@ -931,7 +1170,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["learning"]["english_target"] = config.english_gloss_target;
     j["learning"]["translator"] = config.mt_enable;
     j["learning"]["translator_device"] = config.mt_device;
-    j["learning"]["translator_context_chars"] = config.mt_context_chars;
+    j["learning"]["translator_context_chars"] = std::clamp(config.context.translate, 0, 256);
     j["learning"]["translator_idle_seconds"] = config.mt_idle_seconds;
     j["learning"]["translator_min_gpu_memory_mb"] = config.mt_min_gpu_memory_mb;
     j["learning"]["translator_pos_min_probability"] = config.mt_pos_min_probability;
@@ -960,6 +1199,7 @@ std::string Config::to_user_json() const {
 std::string Config::to_runtime_json() const {
     nlohmann::json j = build_config_json(*this, true);
     if (skin_applied) j["skin_applied"] = true;
+    if (skin_glass) j["skin_glass"] = true;
     j["resolved_color_schemes"] = nlohmann::json::object();
     for (const auto& [name, colors] : preset_color_schemes) {
         auto& scheme = j["resolved_color_schemes"][name];

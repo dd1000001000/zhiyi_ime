@@ -1,0 +1,9 @@
+# Hand-made fixes of the aux-code data (data/tools/build_aux_data.py, docs/aux-code.md).
+# One fix a line: char<TAB>scheme<TAB>codes
+#   scheme: components (2 letters a-z), wubi (1-4 letters a-y) or strokes (1-8 of h s p n z)
+#   codes:  comma-separated; "+code" or "code" appends the code, "-code" deletes it
+# Lines starting with '#' are comments. Every reviewed problem character is recorded here.
+# Changing this file changes its SHA-256, which is pinned in build_aux_data.py (INPUTS).
+
+# 门: rime-stroke lists s n z before the usual n s z, so its first code (the hint) would be ms.
+门	components	-ms,+ms

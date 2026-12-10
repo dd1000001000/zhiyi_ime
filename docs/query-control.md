@@ -269,7 +269,7 @@ truncated = true 当且仅当以下任一条件成立：
 通过 `Engine::set_query_deadline_ms()` 设置：
 
 ```cpp
-engine.set_query_deadline_ms(30);   // 30ms（默认）
+engine.set_query_deadline_ms(500);  // 500ms（默认）
 engine.set_query_deadline_ms(0);    // 关闭 deadline（调试/离线验证）
 ```
 
@@ -279,7 +279,7 @@ Scan budget 和 TopK 由 `make_budget()` 自动管理，无需手动设置。Dea
 
 | 场景 | Deadline | 说明 |
 |------|----------|------|
-| 生产环境（Server） | 30ms（默认） | `query_deadline_ms_ = 30` |
+| 生产环境（Server） | 500ms（默认） | `query_deadline_ms_ = 500`（用户 2026-12-09：30ms 只会在机器忙时截出空页或残页，改为只防卡死的安全网） |
 | query_bench 工具 | 30ms（默认） | `--deadline-ms` 参数可调 |
 | 单元测试 | 按测试需要设置 | 测试 deadline 超时行为 |
 

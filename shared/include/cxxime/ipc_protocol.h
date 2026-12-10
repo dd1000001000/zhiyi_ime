@@ -5,6 +5,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <string>
 #include <type_traits>
 
 #include <cxxime/candidate.h>
@@ -197,7 +199,9 @@ enum class IPCCommand : uint32_t {
     // style, bit 1 is the value (initials, word completion).
     SET_INPUT_STYLE = 29,
     // The text before the caret, read when a composition starts (UTF-8, search_query then
-    // search_result continuing it). candidate_index: kContextTextRead = the text was read and
+    // search_result continuing it, both cut from the end on character boundaries; since F4 an
+    // older part, the head, after the struct: context_head_offset / context_head_bytes,
+    // cxxime/context_wire.h). candidate_index: kContextTextRead = the text was read and
     // replaces the context; kContextNewInputBox = another input box (an unreadable one clears
     // the context remembered from the previous box).
     SET_CONTEXT = 30,
@@ -213,6 +217,10 @@ enum class IPCCommand : uint32_t {
     VOICE_STATUS = 33,
     // The client drops the session's voice input (its input box lost the focus).
     VOICE_CANCEL = 34,
+    // F8: the names of the shuangpin scheme loaded, for the taskbar menu when ImeStatus says 7
+    // (an imported scheme): commit_text the Chinese short name, preedit the English one (UTF-8,
+    // set_scheme_name_response). An older server answers ERR_UNKNOWN_COMMAND ("custom").
+    GET_SCHEME_NAME = 35,
 };
 
 // IPCResponse::voice_state.
@@ -256,11 +264,24 @@ constexpr uint64_t kClientCapabilityVoiceKey = 1ULL << 4;
 // (IPCResponse::predicting) after a commit and fetches it on UiCommandType::kRefreshCandidates;
 // only its sessions get them (an older client keeps every key as before).
 constexpr uint64_t kClientCapabilityNextWords = 1ULL << 5;
+// Aux codes (辅助码, docs/aux-code.md): the client understands PreeditPresentationFlag::AuxSuffix
+// and AuxError (IPCResponse::aux_suffix_bytes) and commits the typed text, not a candidate, when
+// the codes match nothing. An older client gets neither flag, and the server ignores its
+// select_candidate in that state (its Space would pick a greyed candidate).
+constexpr uint64_t kClientCapabilityAuxCode = 1ULL << 6;
+// F4: the client sends SET_CONTEXT with a head (up to 1024 UTF-16 units read before the caret).
+// Correctness does not depend on it (an older server drops the head); for the log.
+constexpr uint64_t kClientCapabilityLongContext = 1ULL << 7;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,
     // The candidates are labelled a, b, c ... (V mode, whose digits are input; uv_mode.h).
     LetterLabels = 1u << 1,
+    // The last aux_suffix_bytes of the preedit are the aux-code lead key and letters (drawn apart).
+    AuxSuffix = 1u << 2,
+    // The aux codes match no candidate: nothing is highlighted, Space and digits do not commit,
+    // Enter commits the typed text (only with AuxSuffix).
+    AuxError = 1u << 3,
 };
 
 constexpr uint32_t preedit_presentation_flag(PreeditPresentationFlag flag) noexcept {
@@ -322,6 +343,17 @@ struct IPCRequest {
     // Fields after search_result form the 0.5 append-only extension.
     uint64_t client_capabilities = 0;
     uint64_t candidate_revision = 0;
+    // F4: SET_CONTEXT only. The older part of the text before the caret ("head", UTF-8, at most
+    // kMaxContextHeadBytes) travels after this struct in the same message; search_query +
+    // search_result keep the ~510 bytes nearest the caret, as before (cxxime/context_wire.h). An
+    // older server copies only the struct and never sees the head.
+    uint32_t context_head_offset = 0;  // from the start of the payload; 0 = no head
+    uint32_t context_head_bytes = 0;
+    // Fields appended after this point read as 0 in a SET_CONTEXT that carries a head: a client built
+    // before them put its head where they would be, so the server zeroes the request from
+    // context_head_offset on whenever the head starts inside the bytes it copied
+    // (cxxime::request_field_bytes, context_wire.h). A SET_CONTEXT that needs such a field must send
+    // its head after the grown struct.
 };
 
 static_assert(std::is_standard_layout<IPCRequest>::value,
@@ -340,6 +372,11 @@ static_assert(offsetof(IPCRequest, search_result) == 320,
               "IPCRequest::search_result offset changed");
 static_assert(offsetof(IPCRequest, client_capabilities) == IPC_REQUEST_BASELINE_SIZE,
               "IPCRequest 0.5 extension moved into the 0.4 baseline");
+static_assert(offsetof(IPCRequest, context_head_offset) == IPC_REQUEST_BASELINE_SIZE + 16,
+              "IPCRequest F4 head fields must follow candidate_revision");
+static_assert(sizeof(IPCRequest) == IPC_REQUEST_BASELINE_SIZE + 24, "IPCRequest size changed");
+// The longest head a SET_CONTEXT may carry after the struct.
+constexpr uint32_t kMaxContextHeadBytes = 4096;
 
 struct IPCResponse {
     IPCStatus status = IPCStatus::OK;
@@ -384,6 +421,9 @@ struct IPCResponse {
     // Next words: 1 when the candidates are the words that may follow the last commit, with no
     // composition (composing 0): the client shows them at the caret; digits pick one.
     uint32_t predicting = 0;
+    // Aux codes: bytes at the end of preedit that are the lead key and letters (the flag AuxSuffix),
+    // 0 otherwise.
+    uint32_t aux_suffix_bytes = 0;
 };
 
 static_assert(std::is_standard_layout<IPCResponse>::value,
@@ -427,6 +467,23 @@ static_assert(offsetof(IPCResponse, candidate_extent_complete) ==
               "IPCResponse candidate extent completeness extension moved");
 static_assert(offsetof(IPCResponse, candidate_comments) == IPC_RESPONSE_BASELINE_SIZE + 40,
               "IPCResponse candidate comments extension moved");
+static_assert(offsetof(IPCResponse, aux_suffix_bytes) ==
+                  offsetof(IPCResponse, predicting) + sizeof(uint32_t),
+              "IPCResponse aux-code extension must follow predicting");
+
+// GET_SCHEME_NAME: the names into commit_text (Chinese) and preedit (English), each cut on a
+// UTF-8 character boundary to fit with its terminating zero.
+inline void set_scheme_name_response(IPCResponse& response, const std::string& chinese,
+                                     const std::string& english) {
+    const auto put = [](char* out, std::size_t capacity, const std::string& text) {
+        std::size_t n = text.size() < capacity - 1 ? text.size() : capacity - 1;
+        while (n > 0 && n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+        std::memcpy(out, text.data(), n);
+        out[n] = 0;
+    };
+    put(response.commit_text, sizeof(response.commit_text), chinese);
+    put(response.preedit, sizeof(response.preedit), english);
+}
 
 } // namespace cxxime
 

@@ -158,7 +158,8 @@ std::shared_ptr<const EnglishLexicon> EnglishLexicon::builtin() {
     return state.base;
 }
 
-void EnglishLexicon::set_extension(std::vector<std::pair<std::string, int>> words) {
+void EnglishLexicon::set_extension(std::vector<std::pair<std::string, int>> words,
+                                   std::vector<std::pair<std::string, int>> listed) {
     SharedEnglish& state = shared_english();
     std::shared_ptr<const EnglishLexicon> base;
     {
@@ -167,8 +168,27 @@ void EnglishLexicon::set_extension(std::vector<std::pair<std::string, int>> word
     }
     if (!base) return;
     std::shared_ptr<const EnglishLexicon> combined = base;
-    if (!words.empty()) {
+    if (!words.empty() || !listed.empty()) {
         auto lexicon = std::make_shared<EnglishLexicon>(*base);
+        // The user's words the list has (same key, same text): the list's entry is marked (sorted by key
+        // still: the user's own words go in after). One the list no longer has is a word of the user's.
+        for (auto& [text, score] : listed) {
+            std::string key;
+            for (char c : text) {
+                if (c != ' ') key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (key.empty()) continue;
+            bool marked = false;
+            auto it = std::lower_bound(lexicon->entries_.begin(), lexicon->entries_.end(), key,
+                                       [](const Entry& e, const std::string& k) { return e.key < k; });
+            for (; it != lexicon->entries_.end() && it->key == key; ++it) {
+                if (it->imported || it->text != text) continue;
+                it->user_listed = true;
+                it->user_score = (std::max)(it->user_score, score);
+                marked = true;
+            }
+            if (!marked) words.emplace_back(std::move(text), score);
+        }
         for (auto& [text, score] : words) {
             Entry e;
             for (char c : text) {
@@ -249,6 +269,43 @@ bool EnglishLexicon::has_prefix(const std::string& code) const {
     auto it = std::lower_bound(entries_.begin(), entries_.end(), key,
                                [](const Entry& e, const std::string& k) { return e.key < k; });
     return it != entries_.end() && it->key.compare(0, key.size(), key) == 0;
+}
+
+bool EnglishLexicon::sentence_word(const std::string& key, std::string* text, int* score) const {
+    if (key.empty() || !std::all_of(key.begin(), key.end(), [](char c) { return c >= 'a' && c <= 'z'; })) {
+        return false;
+    }
+    auto it = std::lower_bound(entries_.begin(), entries_.end(), key,
+                               [](const Entry& e, const std::string& k) { return e.key < k; });
+    const Entry* best = nullptr;
+    bool best_user = false;
+    int best_score = 0;
+    std::string best_text;
+    for (; it != entries_.end() && it->key == key; ++it) {
+        std::string spelled;
+        const bool user = it->imported || it->user_listed;
+        if (user) {
+            // The user's word: its spaces go (no space inside a sentence), its case stays.
+            for (char c : it->text) {
+                if (c != ' ') spelled += c;
+            }
+        } else if (it->text.find(' ') == std::string::npos) {
+            spelled = it->text;
+        }
+        if (spelled.empty() || to_lower_ascii(spelled) != key) continue;
+        const int entry_score = it->user_listed ? (std::max)(it->score, it->user_score) : it->score;
+        const bool better = !best || (user && !best_user) || (user == best_user && entry_score > best_score);
+        if (better) {
+            best = &*it;
+            best_user = user;
+            best_score = entry_score;
+            best_text = std::move(spelled);
+        }
+    }
+    if (!best) return false;
+    if (text) *text = std::move(best_text);
+    if (score) *score = best_score;
+    return true;
 }
 
 float english_correction_limit(std::size_t length) {

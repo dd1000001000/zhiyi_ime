@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include <windows.h>
 
@@ -13,6 +14,7 @@
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/ipc_server.h>
 
+#include "aux_code_service.h"
 #include "phrase_service.h"
 #include "config_store.h"
 #include "config_write_coordinator.h"
@@ -33,7 +35,8 @@ public:
     void finalize();
 
 private:
-    cxxime::IPCResponse handle_request(const cxxime::IPCRequest& request);
+    // tail: what the request carried after the struct (SET_CONTEXT's head, F4); valid during the call only.
+    cxxime::IPCResponse handle_request(const cxxime::IPCRequest& request, std::string_view tail = {});
     void prepare_user_data_shutdown();
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
@@ -47,6 +50,7 @@ private:
     cxxime::ControlServer control_server_;
     cxxime::DictionaryMonitor dictionary_monitor_;
     PhraseService phrases_;
+    AuxCodeService aux_codes_;  // the aux-code table (F1), read only while a switch uses it
     DiagnosticLogMaintenanceWorker diagnostic_log_maintenance_;
     InputMethodHotkey input_method_hotkey_;
     SystemLifecycleMonitor system_lifecycle_monitor_;

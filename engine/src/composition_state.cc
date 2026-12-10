@@ -51,6 +51,7 @@ bool CompositionState::set_scheme(CompositionScheme scheme) {
     if (active_.scheme == scheme) {
         return true;
     }
+    drop_aux();
     active_.scheme = scheme;
     touch();
     return true;
@@ -62,6 +63,7 @@ bool CompositionState::set_active_input(std::string input, std::size_t cursor) {
         converted_text_size(converted_segments_) + input.size() >= kCandidateTextCapacity) {
         return false;
     }
+    drop_aux();
     if (active_.input != input || active_.cursor != cursor) {
         active_.input = std::move(input);
         active_.cursor = cursor;
@@ -77,6 +79,7 @@ bool CompositionState::insert(char ch) {
             kCandidateTextCapacity) {
         return false;
     }
+    drop_aux();
     active_.input.insert(active_.cursor, 1, ch);
     ++active_.cursor;
     touch();
@@ -84,6 +87,7 @@ bool CompositionState::insert(char ch) {
 }
 
 bool CompositionState::erase_before_cursor() {
+    drop_aux();
     if (active_.cursor == 0) {
         return reopen_last_segment();
     }
@@ -94,8 +98,9 @@ bool CompositionState::erase_before_cursor() {
 }
 
 bool CompositionState::erase_at_cursor() {
+    const bool dropped = clear_aux();
     if (active_.cursor >= active_.input.size()) {
-        return false;
+        return dropped;
     }
     active_.input.erase(active_.cursor, 1);
     touch();
@@ -103,6 +108,7 @@ bool CompositionState::erase_at_cursor() {
 }
 
 bool CompositionState::move_cursor_left() {
+    drop_aux();
     if (active_.cursor == 0) {
         return reopen_last_segment();
     }
@@ -119,8 +125,9 @@ bool CompositionState::move_cursor_right() {
 }
 
 bool CompositionState::move_cursor_home() {
+    const bool dropped = clear_aux();
     if (active_.cursor == 0) {
-        return false;
+        return dropped;
     }
     active_.cursor = 0;
     return true;
@@ -145,6 +152,7 @@ bool CompositionState::confirm_prefix(const TextSelectionAction& action) {
         return false;
     }
 
+    drop_aux();
     ConvertedSegment segment;
     segment.text = action.text;
     segment.raw_input = active_.input.substr(0, action.consumed_input_bytes);
@@ -163,6 +171,7 @@ bool CompositionState::replace_active_input(const ReplaceActiveInputAction& acti
         converted_text_size(converted_segments_) + action.input.size() >= kCandidateTextCapacity) {
         return false;
     }
+    drop_aux();
     active_.scheme = action.scheme;
     active_.input = action.input;
     active_.cursor = action.cursor;
@@ -174,6 +183,7 @@ bool CompositionState::reopen_last_segment() {
     if (converted_segments_.empty() || active_.cursor != 0) {
         return false;
     }
+    drop_aux();
     ConvertedSegment segment = std::move(converted_segments_.back());
     converted_segments_.pop_back();
     active_.input.insert(0, segment.raw_input);
@@ -195,11 +205,14 @@ bool CompositionState::finalize_candidate(const TextSelectionAction& action,
 }
 
 bool CompositionState::finalize_raw(std::string& output) {
+    // The text as typed: in the aux state with the lead key and the letters after the pinyin.
+    const std::string suffix = aux_suffix();
     if (!is_composing() ||
-        converted_text_size(converted_segments_) + active_.input.size() >= kCandidateTextCapacity) {
+        converted_text_size(converted_segments_) + active_.input.size() + suffix.size() >=
+            kCandidateTextCapacity) {
         return false;
     }
-    output = converted_text(converted_segments_) + active_.input;
+    output = converted_text(converted_segments_) + active_.input + suffix;
     cancel();
     return true;
 }
@@ -213,6 +226,88 @@ void CompositionState::cancel() {
         touch();
     }
 }
+
+bool CompositionState::enter_aux(char lead) {
+    if (active_.aux_active || active_.input.empty() || static_cast<unsigned char>(lead) > 0x7f ||
+        lead == '\0' || raw_input_size() + 1 > kMaxInputCodeLength ||
+        converted_text_size(converted_segments_) + active_.input.size() + 1 >= kCandidateTextCapacity) {
+        return false;
+    }
+    active_.cursor = active_.input.size();
+    active_.aux_active = true;
+    active_.aux_lead = lead;
+    active_.aux.clear();
+    touch();
+    return true;
+}
+
+bool CompositionState::append_aux(char letter, std::size_t max_letters) {
+    const std::size_t after = active_.aux.size() + 1;
+    if (!active_.aux_active || letter < 'a' || letter > 'z' || after > max_letters ||
+        raw_input_size() + 1 + after > kMaxInputCodeLength ||
+        converted_text_size(converted_segments_) + active_.input.size() + 1 + after >=
+            kCandidateTextCapacity) {
+        return false;
+    }
+    active_.aux.push_back(letter);
+    touch();
+    return true;
+}
+
+bool CompositionState::erase_aux() {
+    if (!active_.aux_active) {
+        return false;
+    }
+    if (!active_.aux.empty()) {
+        active_.aux.pop_back();
+        touch();
+        return true;
+    }
+    return clear_aux();
+}
+
+bool CompositionState::clear_aux() {
+    if (!active_.aux_active) {
+        return false;
+    }
+    active_.aux_active = false;
+    active_.aux_lead = 0;
+    active_.aux.clear();
+    touch();
+    return true;
+}
+
+std::string CompositionState::aux_suffix() const {
+    if (!active_.aux_active) {
+        return {};
+    }
+    return std::string(1, active_.aux_lead) + active_.aux;
+}
+
+bool CompositionState::aux_fits_as_text() const {
+    if (!active_.aux_active) {
+        return true;
+    }
+    const std::size_t suffix = 1 + active_.aux.size();
+    return raw_input_size() + suffix <= kMaxInputCodeLength &&
+           converted_text_size(converted_segments_) + active_.input.size() + suffix <
+               kCandidateTextCapacity;
+}
+
+bool CompositionState::aux_to_text() {
+    if (!active_.aux_active || !aux_fits_as_text()) {
+        return false;
+    }
+    active_.input += aux_suffix();
+    active_.cursor = active_.input.size();
+    active_.aux_active = false;
+    active_.aux_lead = 0;
+    active_.aux.clear();
+    touch();
+    return true;
+}
+
+void CompositionState::drop_aux() { clear_aux(); }
 
 void CompositionState::touch() { ++revision_; }
 

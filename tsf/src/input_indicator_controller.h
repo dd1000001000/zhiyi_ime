@@ -5,12 +5,15 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 
 #include <windows.h>
 #include <msctf.h>
 
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_protocol.h>
+
+#include "indicator_theme.h"
 
 class CLangBarItemButton;
 
@@ -20,6 +23,7 @@ class InputIndicatorController {
 public:
     using ToggleChineseCallback = std::function<void()>;
     using MenuCommandCallback = std::function<void(cxxime::ImeMenuCommand)>;
+    using SchemeNameCallback = std::function<bool(std::wstring*, std::wstring*)>;
 
     InputIndicatorController();
     ~InputIndicatorController();
@@ -35,7 +39,13 @@ public:
     void shutdown();
     void update_from_status(const cxxime::ImeStatus& status);
     void set_menu_language(bool chinese);
+    // F8: how the button gets the imported shuangpin scheme's name (kept across initialize).
+    void set_scheme_name_callback(SchemeNameCallback callback);
     bool reconcile_host_registration();
+    // Issue #56: the taskbar theme may have changed (see CLangBarItemButton::refresh_theme).
+    void refresh_theme(bool force_read);
+    // How the button reads the theme and loads icons; takes effect at the next initialize.
+    void set_icon_hooks(IndicatorIconHooks hooks);
 
 private:
     enum class RegistrationState {
@@ -46,6 +56,8 @@ private:
 
     ITfThreadMgr* thread_manager_ = nullptr;
     CLangBarItemButton* button_ = nullptr;
+    IndicatorIconHooks icon_hooks_;
+    SchemeNameCallback scheme_name_callback_;
     RegistrationState registration_state_ = RegistrationState::kNotRegistered;
 };
 

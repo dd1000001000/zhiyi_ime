@@ -17,6 +17,7 @@ namespace cxxime {
 
 // Who wins a slot two requests ask for.
 enum class PlacementPriority : int {
+    kEnglishSentence = 0,  // F2 中英混输: the English lane's sentence (english_sentence_lane.h), below all
     kEnglish = 1,
     kBuiltinPhrase = 2,  // rq / sj / xq
     kUserPhrase = 3,     // phrases.ini

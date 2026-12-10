@@ -19,6 +19,11 @@
 // zhen-feather-1127 comes as one file (laya.feather.onnx) with all three: the one graph's context and key modes
 // with the next-word step behind is_step, plus a ctx_tail input (the n-gram table's keys); its tokenizer is a 32k
 // Unigram one.
+// zhen-feather-1206 (laya.feather.onnx too) has no continuation head (no slot_pos input, no char_logits output): its
+// decoder composes (composes_by_decoder): the composition encoder over the whole sequence (is_compose: the decoder's
+// cross keys / values and slot_states, compose_encode), then decoder steps with dec_comp and each hypothesis' slot row
+// (next_step's StepInputs::slot_x; decoder_composer.h runs the search). Its next-word step has a second start vector
+// for Chinese word lists (dec_word, StepInputs::word).
 // A Lite model (zhen-feather-preview-1121, bench export_slim.py) comes as three graphs: the one graph
 // (laya.one.w4.onnx, word choice and composition, plus its encoder's "hidden" output), and the
 // next-word decoder as laya.next.head.w4.onnx (hidden -> cross keys and values, with the memory
@@ -89,6 +94,40 @@ struct ContextKV {
   bool has_cross() const { return !cross_k.empty(); }
 };
 
+// next_step's copies of a context's cross keys and values for N hypotheses, (layers, N, heads, positions, head_dim),
+// and its cross mask, (N, positions): built by a step whose context or N differs from the last one's, else used as
+// they are (StepInputs::tiled). A search's (DecoderComposer, NextWords) for its steps: one thread; the context must
+// stay alive and unchanged while it is used (it is known by its address).
+struct TiledCross {
+  const ContextKV* context = nullptr;
+  int64_t n = 0;
+  size_t size = 0, capacity = 0, mask_size = 0, mask_capacity = 0;  // floats in k / v; bools in mask
+  std::unique_ptr<float[]> k, v;  // not zero-filled: every value is copied over
+  std::unique_ptr<bool[]> mask;
+  int builds = 0;  // how many times they were built (tests)
+};
+
+// zhen-feather-1206's decoder inputs for one step (next_step): the Chinese word-list start vector (dec_word),
+// or a composition step (dec_comp) with each hypothesis' slot row.
+struct StepInputs {
+  bool word = false;                           // dec_word (a graph without it ignores this)
+  const std::vector<float>* slot_x = nullptr;  // composition: (N, slot_width()), one row per hypothesis
+  // Any model: the cross keys, values and mask tiled for N kept across a search's steps (nullptr: tiled for this
+  // step only). The same values either way.
+  TiledCross* tiled = nullptr;
+};
+
+// zhen-feather-1206's composition encoder (is_compose) over one whole composition sequence: the decoder's cross
+// keys / values / mask in `cross` (ids empty) and slot_states, (sequence length, slot width).
+struct ComposeEncoded {
+  ContextKV cross;
+  int64_t length = 0, width = 0;
+  std::vector<float> slot_states;
+  size_t bytes() const {
+    return (cross.cross_k.size() + cross.cross_v.size() + slot_states.size()) * sizeof(float) + cross.cross_mask.size();
+  }
+};
+
 // The KV cache of one reading (decode with the step graphs): the memory's cross-attention keys
 // and values, computed on the first call, and the self-attention keys and values of every path
 // the last call wrote, by its characters. The next call reads them instead of every earlier
@@ -123,7 +162,8 @@ struct RerankerOptions {
 // token table 4 bits, then w8), then with ONNX Runtime's fused attention and rotary operators
 // (about 22% faster a key on the CPU), then the plain one.
 // laya.one.w4.onnx: a Lite model's one graph (its next-word decoder in kNextHeadFile / kNextStepFile).
-// laya.feather.onnx: zhen-feather-1127, word choice, composition and next words in one file (is_step), with ctx_tail.
+// laya.feather.onnx: zhen-feather-1127 / -1206, word choice, composition and next words in one file (is_step), with
+// ctx_tail.
 constexpr size_t kOneGraphFileCount = 6;
 extern const char* const kNextHeadFile;  // "laya.next.head.w4.onnx"
 extern const char* const kNextStepFile;  // "laya.next.step.w4.onnx"
@@ -181,8 +221,8 @@ class Reranker {
   bool has_decoder_cache() const { return decoder_memory_ && decoder_step_; }
 
   bool has_slots() const { return vocab_ != nullptr; }  // a unified model
-  // The model composes: a continuation head (char_logits) or a decoder.
-  bool has_continuation() const { return char_logits_output_ || decoder_ != nullptr; }
+  // The model composes: a continuation head (char_logits), a decoder, or zhen-feather-1206's composition decoder.
+  bool has_continuation() const { return char_logits_output_ || decoder_ != nullptr || compose_decoder_; }
   const UnifiedVocab* vocab() const { return vocab_.get(); }
   const BpeTokenizer& tokenizer() const { return *tok_; }
   const std::string& load_note() const { return load_note_; }  // how the model was loaded (log)
@@ -200,12 +240,22 @@ class Reranker {
   // steps, (decoder layers, N, heads, 1 + step, head_dim) with a masked placeholder first (at
   // step 0 just the placeholder). Writes logits (N x rows: every row of the token table) and the
   // keys and values with this step appended (same layout, 2 + step positions). Thread-safe.
+  // `extra`: zhen-feather-1206's dec_word (feed the same at every step) or composition step (dec_comp, slot_x).
   bool next_step(const ContextKV& context, const std::vector<int64_t>& prev, int64_t step,
                  const std::vector<float>& past_k, const std::vector<float>& past_v, std::vector<float>* logits,
-                 std::vector<float>* present_k, std::vector<float>* present_v) const;
+                 std::vector<float>* present_k, std::vector<float>* present_v, const StepInputs& extra = {}) const;
   int64_t next_layers() const { return next_layers_; }  // the decoder's layers, heads, head width
   int64_t next_heads() const { return next_heads_; }
   int64_t next_head_dim() const { return next_head_dim_; }
+
+  // zhen-feather-1206: composition is the decoder's (is_compose + dec_comp / slot_x), no continuation head.
+  bool composes_by_decoder() const { return compose_decoder_; }
+  bool has_dec_word() const { return dec_word_input_; }
+  int64_t slot_width() const { return slot_width_; }
+  // The composition encoder over `ids` / `unit_ids` (DecoderComposer::sequence); nullptr when the model does not
+  // compose by its decoder or fails. Thread-safe. Defined in reranker_compose.cpp.
+  std::shared_ptr<const ComposeEncoded> compose_encode(const std::vector<int64_t>& ids,
+                                                      const std::vector<int64_t>& unit_ids) const;
 
  private:
   void append_slots(Sequence& seq, const std::vector<Unit>& units) const;
@@ -255,6 +305,11 @@ class Reranker {
   // zhen-feather-1127 (laya.feather.onnx): the table's keys read the context block's last two tokens (ctx_tail, in
   // both modes); context mode takes an empty past and always gives the decoder's cross keys, values and mask.
   bool ctx_tail_ = false;
+  // zhen-feather-1206 (laya.feather.onnx): no continuation head (slot_pos / char_logits); composition by the decoder
+  // (is_compose, dec_comp, slot_x of slot_width_ floats) and the Chinese word-list start vector (dec_word).
+  bool compose_decoder_ = false;
+  bool dec_word_input_ = false;
+  int64_t slot_width_ = 0;
   std::unique_ptr<Ort::Session> next_head_, next_step_;  // Lite's decoder graphs (else in the one graph)
   int64_t next_layers_ = 0, next_heads_ = 0, next_head_dim_ = 0;  // its decoder (dec_past_k's shape)
   mutable std::mutex contexts_mutex_;

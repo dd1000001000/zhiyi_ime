@@ -38,6 +38,24 @@ if(WIN32)
     add_compile_options(/utf-8)
 endif()
 
+# Reproducible Release binaries (RELEASING.md): /Brepro puts a hash of the contents where the PE
+# headers would carry the build time, and /pathmap keeps the source and build folders out of the
+# binaries (__FILE__), so a rebuild of the same commit with the same toolchain is byte-identical.
+if(MSVC)
+    file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}" CXXIME_NATIVE_SOURCE_DIR)
+    file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" CXXIME_NATIVE_BINARY_DIR)
+    add_compile_options(
+        "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Brepro>"
+        # /pathmap only works together with /experimental:deterministic (which also warns about
+        # __DATE__ / __TIME__; the sources use neither).
+        "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/experimental:deterministic>"
+        "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/pathmap:${CXXIME_NATIVE_BINARY_DIR}=build>"
+        "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/pathmap:${CXXIME_NATIVE_SOURCE_DIR}=src>"
+    )
+    add_link_options("$<$<CONFIG:Release>:/Brepro>")
+    string(APPEND CMAKE_STATIC_LINKER_FLAGS_RELEASE " /Brepro")
+endif()
+
 option(CXXIME_BUILD_TESTS "Build tests" ON)
 option(CXXIME_BUILD_TOOLS "Build development tools" ON)
 option(CXXIME_BUILD_HOST_PROBE "Build the IME host diagnostic probe" OFF)
@@ -69,6 +87,7 @@ add_subdirectory(server)
 add_subdirectory(ui)
 add_subdirectory(installer)
 add_subdirectory(update)
+add_subdirectory(data)
 
 # Development tools, tests and the host probe are not in the public repository; they are built
 # when a local copy is present.
@@ -93,6 +112,10 @@ add_subdirectory(tools/topn_index)
 
 # zhiyi-skin, the skin authors' tool, installed with the input method.
 add_subdirectory(tools/zhiyi_skin)
+
+# zhiyi-scheme, the scheme authors' tool (F8), installed with the input method; it also compiles
+# the dictionary bundle's shuangpin tables and the test fixtures from the scheme packs.
+add_subdirectory(tools/zhiyi_scheme)
 
 if(CXXIME_BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/test/CMakeLists.txt")
     add_subdirectory(test)

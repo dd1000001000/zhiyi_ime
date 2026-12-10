@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// Settings pages: General (Chinese input, pinyin style, theme, font size, candidate count, UI
-// language, English spelling correction), Fuzzy pinyin,
+// Settings pages: General (Chinese input, pinyin style, English spelling correction, context
+// recommendation, the Settings window's own theme, UI language, start-up), Fuzzy pinyin,
 // Keys (Chinese/English, style, punctuation and full/half width switch keys), Dictionary
-// (self-learning) and Privacy (user experience improvement program).
+// (self-learning, backup, data location) and Privacy (user experience improvement program).
+// The "candidate box" card (font size, layout, candidates per page) is made here too but shown
+// on the Skin page (editor_skin_panel.cc).
 
 #include "editor_app.h"
 
@@ -24,6 +26,11 @@
 #include "editor_app_internal.h"
 #include "hotkey_check.h"
 #include "key_capture.h"
+#include "models_util.h"
+#include "settings_service.h"
+#include "settings_theme.h"
+#include "settings_view_model.h"
+#include "system_look.h"
 
 namespace cxxime {
 namespace settings {
@@ -35,14 +42,16 @@ enum ControlId {
     kWubiId,
     kShuangpinId,
     kShuangpinSchemeId,
-    kLightId,
-    kDarkId,
+    kSettingsLightId,
+    kSettingsDarkId,
+    kSettingsSystemId,
     kFontSmallId,
     kFontMediumId,
     kFontLargeId,
     kLanguageId,
     kPageSizeId,
     kEnglishCorrectionId,
+    kEnglishMixedId,
     kEnglishWordsId,
     kEnglishLettersId,
     kAutoSpaceId,
@@ -96,15 +105,6 @@ constexpr int kFuzzyGroupRow[] = {0, 1, 2, 3, 0, 1, 2, 4, 5, 3};
 constexpr int kFuzzyGroupCount = 10;
 constexpr int kFuzzyRowCount = 6;
 
-// Shuangpin schemes in the order of cxxime::shuangpin_scheme_index (built_in_pinyin_schemes()
-// after full pinyin).
-const char* const kShuangpinSchemeLabels[] = {
-    "general.shuangpin_microsoft", "general.shuangpin_xiaohe", "general.shuangpin_ziranma",
-    "general.shuangpin_sogou", "general.shuangpin_abc",
-};
-
-constexpr char kLightTheme[] = "moon_light";
-constexpr char kDarkTheme[] = "moon_dark";
 constexpr int kFontSmall = 12;
 constexpr int kFontMedium = 14;
 constexpr int kFontLarge = 17;
@@ -140,7 +140,7 @@ int EditorApp::hint_lines(const wchar_t* text, int x, int width, HWND parent) {
     HDC dc = GetDC(parent);
     HGDIOBJ old_font = SelectObject(dc, hHintFont_);
     RECT measured = {0, 0, width, 0};
-    DrawTextW(dc, text, -1, &measured, DT_WORDBREAK | DT_LEFT | DT_CALCRECT);
+    DrawTextW(dc, text, -1, &measured, DT_WORDBREAK | DT_LEFT | DT_CALCRECT | DT_NOPREFIX);
     TEXTMETRICW metrics = {};
     GetTextMetricsW(dc, &metrics);
     SelectObject(dc, old_font);
@@ -154,8 +154,10 @@ HWND EditorApp::make_hint(const wchar_t* text, int x, int y, int width, HWND par
     GetClientRect(parent, &panel_rect);
     width = (std::min)(width, static_cast<int>(panel_rect.right) - x - S(8));
     ensure_hint_font();
-    // Two lines by default: long hints wrap.
-    HWND control = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT, x, y,
+    // Two lines by default: long hints wrap. SS_NOPREFIX: an '&' in the text (a plugin's error message,
+    // a path, a phrase) is shown as it is, not taken as an accelerator that eats it and underlines the
+    // next letter.
+    HWND control = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, x, y,
                                    width, S(lines * (kFontPt + 6)), parent, nullptr,
                                    GetModuleHandle(nullptr), nullptr);
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(hHintFont_), TRUE);
@@ -166,61 +168,40 @@ HWND EditorApp::make_hint(const wchar_t* text, int x, int y, int width, HWND par
 void EditorApp::create_general_panel(HWND panel) {
     const int x0 = kPanelPadLeft;
     const int labels = label_width({"general.chinese_input", "general.english_input",
-                                    "general.shuangpin_scheme",
-                                    "general.theme", "general.skin", "general.font_size", "general.layout",
-                                    "general.page_size", "general.language", "general.english",
-                                    "general.emoji",
-                                    "general.laya", "general.startup"});
-    int y = card_begin(panel, kPanelPadTop, tr("general.card_input"));
-    RECT panel_client = {};
-    GetClientRect(panel, &panel_client);
-    auto radios = [&](const char* label, std::initializer_list<std::pair<int, const char*>> items,
-                      std::initializer_list<HWND*> handles) {
-        const int x = make_aligned_label(tr(label), x0, labels, y, panel);
-        // S(110) apart when that fits the card; otherwise (long English labels) each as wide as
-        // its text and the button.
-        const int option_width = S(110);
-        bool spaced = x + static_cast<int>(items.size()) * option_width <=
-                      static_cast<int>(panel_client.right) - kPanelPadLeft;
-        for (const auto& item : items) {
-            spaced = spaced && label_width({item.second}) + S(24) <= option_width;
-        }
-        auto handle = handles.begin();
-        int option_x = x;
-        bool first = true;
-        for (const auto& [id, key] : items) {
-            const int width = spaced ? option_width : label_width({key}) + S(24);
-            **handle = make_radio(id, tr(key), option_x, y, width - S(6), panel, first);
-            option_x += width;
-            ++handle;
-            first = false;
-        }
-        y += kRowH;
-        return x;
+                                    "general.shuangpin_scheme", "general.aux_code", "general.english",
+                                    "general.emoji", "general.settings_theme",
+                                    "general.language", "general.startup"});
+    RECT client = {};
+    GetClientRect(panel, &client);
+    const int hint_width = (std::min)(S(480), static_cast<int>(client.right) - x0 - S(8));
+    // A hint under a row, as many lines as its text needs here.
+    const auto hint_under = [&](const char* key, int x, int y) {
+        const int lines = hint_lines(tr(key), x, hint_width, panel);
+        make_hint(tr(key), x, y, hint_width, panel, lines);
+        return y + S(lines * (kFontPt + 6));
     };
 
+    // Card 1: how Chinese and English are typed.
+    int y = card_begin(panel, kPanelPadTop, tr("general.card_input"));
     // The input style at start; the style key cycles them in this order.
-    const int x = radios("general.chinese_input",
-                         {{kFullPinyinId, "general.full_pinyin"},
-                          {kInitialsId, "general.initials"},
-                          {kWubiId, "general.wubi"},
-                          {kShuangpinId, "general.shuangpin"}},
-                         {&hFullPinyin_, &hInitials_, &hWubi_, &hShuangpin_});
+    const int x = radio_row(panel, x0, labels, y, "general.chinese_input",
+                            {{kFullPinyinId, "general.full_pinyin"},
+                             {kInitialsId, "general.initials"},
+                             {kWubiId, "general.wubi"},
+                             {kShuangpinId, "general.shuangpin"}},
+                            {&hFullPinyin_, &hInitials_, &hWubi_, &hShuangpin_});
+    y += kRowH;
     make_hint(tr("general.input_style_hint"), x, y - S(6), S(480), panel, 1);
     y += S(20);
-    const int scheme_x = make_aligned_label(tr("general.shuangpin_scheme"), x0, labels, y, panel);
-    hShuangpinScheme_ = make_combo(kShuangpinSchemeId, scheme_x, y, S(160), panel);
-    for (const char* key : kShuangpinSchemeLabels) {
-        combo_add(hShuangpinScheme_, tr(key));
-    }
-    y += kRowH;
+    // The shuangpin scheme and the aux codes' switch and scheme, by id (editor_schemes.cc, F8 §5.1).
+    y = create_scheme_rows(panel, x0, labels, y, kShuangpinSchemeId);
     // English mode: word suggestions or one letter at a time (english.word_mode; the style key
     // switches it while typing).
-    const int english_input_x =
-        radios("general.english_input",
-               {{kEnglishWordsId, "general.english_words"},
-                {kEnglishLettersId, "general.english_letters"}},
-               {&hEnglishWords_, &hEnglishLetters_});
+    const int english_input_x = radio_row(panel, x0, labels, y, "general.english_input",
+                                          {{kEnglishWordsId, "general.english_words"},
+                                           {kEnglishLettersId, "general.english_letters"}},
+                                          {&hEnglishWords_, &hEnglishLetters_});
+    y += kRowH;
     make_hint(tr("general.english_input_hint"), english_input_x, y - S(6), S(480), panel, 1);
     y += S(20);
     const int english_x = make_aligned_label(tr("general.english"), x0, labels, y, panel);
@@ -233,52 +214,43 @@ void EditorApp::create_general_panel(HWND panel) {
     y += S(20);
     make_hint(tr("general.auto_space_hint"), english_x, y - S(6), S(480), panel, 1);
     y += S(20);
+    // F2 中英混输（整句）: English words typed in lowercase inside a pinyin sentence (english.mixed_in_sentence).
+    hEnglishMixed_ = make_check(kEnglishMixedId, tr("general.english_mixed"), english_x, y, S(300), panel);
+    y += kRowH;
+    make_hint(tr("general.english_mixed_hint"), english_x, y - S(6), S(480), panel, 1);
+    y += S(20);
     const int emoji_x = make_aligned_label(tr("general.emoji"), x0, labels, y, panel);
     hEmoji_ = make_check(kEmojiId, tr("general.emoji_candidates"), emoji_x, y, S(300), panel);
     y += kRowH;
     make_hint(tr("general.emoji_hint"), emoji_x, y - S(6), S(480), panel, 1);
     y += S(20);
-    const int laya_x = make_aligned_label(tr("general.laya"), x0, labels, y, panel);
-    hLaya_ = make_check(kLayaId, tr("general.laya_enable"), laya_x, y, S(440), panel);
-    y += kRowH;
-    make_hint(tr("general.laya_hint"), laya_x, y - S(6), S(480), panel, 1);
-    y += S(20);
-    hExactPinyin_ = make_check(kExactPinyinId, tr("general.exact_pinyin"), laya_x, y, S(440), panel);
-    y += kRowH;
-    make_hint(tr("general.exact_pinyin_hint"), laya_x, y - S(6), S(480), panel, 1);
-    y += S(20);
-    hNextWords_ = make_check(kNextWordsId, tr("general.next_words"), laya_x, y, S(440), panel);
-    y += kRowH;
-    make_hint(tr("general.next_words_hint"), laya_x, y - S(6), S(480), panel, 1);
-    y += S(20);
-    const int startup_x = make_aligned_label(tr("general.startup"), x0, labels, y, panel);
-    hAutostart_ = make_check(kAutostartId, tr("general.autostart"), startup_x, y, S(300), panel);
-    y += kRowH;
-    make_hint(tr("general.autostart_hint"), startup_x, y - S(6), S(480), panel, 1);
-    y = card_end(panel, y + S(14));
+    y = card_end(panel, y);
 
-    y = card_begin(panel, y, tr("general.card_appearance"));
-    radios("general.theme", {{kLightId, "general.light"}, {kDarkId, "general.dark"}},
-           {&hLight_, &hDark_});
-    const int skin_x = make_aligned_label(tr("general.skin"), x0, labels, y, panel);
-    y = create_skin_row(panel, skin_x, y);
-    radios("general.font_size",
-           {{kFontSmallId, "general.small"}, {kFontMediumId, "general.medium"},
-            {kFontLargeId, "general.large"}},
-           {&hFontSmall_, &hFontMedium_, &hFontLarge_});
-    const int layout_x = radios(
-        "general.layout", {{kVerticalId, "general.vertical"}, {kHorizontalId, "general.horizontal"}},
-        {&hVertical_, &hHorizontal_});
-    make_hint(tr("general.layout_hint"), layout_x, y - S(6), S(400), panel, 1);
-    y += S(20);
-
-    const int page_x = make_aligned_label(tr("general.page_size"), x0, labels, y, panel);
-    hPageSize_ = make_combo(kPageSizeId, page_x, y, S(80), panel);
-    for (int count = kMinPageSize; count <= kMaxPageSize; ++count) {
-        combo_add(hPageSize_, std::to_wstring(count).c_str());
-    }
+    // Card 2: what the small model on this computer does with the text before the caret.
+    y = card_begin(panel, y, tr("general.card_recommend"));
+    hLaya_ = make_check(kLayaId, tr("general.laya_enable"), x0, y, client.right - x0 * 2, panel);
     y += kRowH;
+    y = hint_under("general.laya_hint", x0 + S(20), y - S(6)) + S(6);
+    hExactPinyin_ = make_check(kExactPinyinId, tr("general.exact_pinyin"), x0, y,
+                               client.right - x0 * 2, panel);
+    y += kRowH;
+    y = hint_under("general.exact_pinyin_hint", x0 + S(20), y - S(6)) + S(6);
+    hNextWords_ = make_check(kNextWordsId, tr("general.next_words"), x0, y, client.right - x0 * 2,
+                             panel);
+    y += kRowH;
+    y = hint_under("general.next_words_hint", x0 + S(20), y - S(6));
+    y = card_end(panel, y + S(6));
 
+    // Card 3: the Settings window's own look (not the candidate box's), language, start-up.
+    y = card_begin(panel, y, tr("general.card_interface"));
+    // User 2026-12-09: follow the system (the default), light or dark.
+    const int theme_x = radio_row(panel, x0, labels, y, "general.settings_theme",
+                                  {{kSettingsSystemId, "general.follow_system"},
+                                   {kSettingsLightId, "general.light"},
+                                   {kSettingsDarkId, "general.dark"}},
+                                  {&hSettingsSystem_, &hSettingsLight_, &hSettingsDark_});
+    y += kRowH;
+    y = hint_under("general.settings_theme_hint", theme_x, y - S(6)) + S(6);
     const int combo_x = make_aligned_label(tr("general.language"), x0, labels, y, panel);
     hLanguage_ = make_combo(kLanguageId, combo_x, y, S(220), panel);
     combo_add(hLanguage_, tr("general.follow_system"));
@@ -287,8 +259,45 @@ void EditorApp::create_general_panel(HWND panel) {
         combo_add(hLanguage_, language.name.c_str());
     }
     y += kRowH;
-    y = card_end(panel, y - S(6));
-    create_data_card(panel, y);
+    const int startup_x = make_aligned_label(tr("general.startup"), x0, labels, y, panel);
+    hAutostart_ = make_check(kAutostartId, tr("general.autostart"), startup_x, y, S(300), panel);
+    y += kRowH;
+    make_hint(tr("general.autostart_hint"), startup_x, y - S(6), S(480), panel, 1);
+    y += S(20);
+    card_end(panel, y + S(2));
+}
+
+// The card of the Skin page: how big the candidate box's text is, in which direction the
+// candidates run and how many there are on a page. These belong to the box, not to the skin.
+int EditorApp::create_box_card(HWND panel, int top) {
+    const int x0 = kPanelPadLeft;
+    const int labels = label_width({"general.font_size", "general.layout", "general.page_size"});
+    int y = card_begin(panel, top, tr("skin.card_box"));
+    radio_row(panel, x0, labels, y, "general.font_size",
+              {{kFontSmallId, "general.small"}, {kFontMediumId, "general.medium"},
+               {kFontLargeId, "general.large"}},
+              {&hFontSmall_, &hFontMedium_, &hFontLarge_});
+    y += kRowH;
+    const int layout_x = radio_row(panel, x0, labels, y, "general.layout",
+                                   {{kVerticalId, "general.vertical"},
+                                    {kHorizontalId, "general.horizontal"}},
+                                   {&hVertical_, &hHorizontal_});
+    y += kRowH;
+    make_hint(tr("general.layout_hint"), layout_x, y - S(6), S(400), panel, 1);
+    y += S(20);
+    const int page_x = make_aligned_label(tr("general.page_size"), x0, labels, y, panel);
+    hPageSize_ = make_combo(kPageSizeId, page_x, y, S(80), panel);
+    for (int count = kMinPageSize; count <= kMaxPageSize; ++count) {
+        combo_add(hPageSize_, std::to_wstring(count).c_str());
+    }
+    y += kRowH;
+    RECT client = {};
+    GetClientRect(panel, &client);
+    const int width = static_cast<int>(client.right) - x0 * 2;
+    const int lines = hint_lines(tr("skin.box_hint"), x0, width, panel);
+    make_hint(tr("skin.box_hint"), x0, y - S(2), width, panel, lines);
+    y += S(lines * (kFontPt + 6));
+    return card_end(panel, y);
 }
 
 void EditorApp::create_fuzzy_panel(HWND panel) {
@@ -409,7 +418,10 @@ void EditorApp::create_dictionary_panel(HWND panel) {
     y += S(2 * (kFontPt + 6) + 8);
     make_button(kExportBackupId, tr("backup.export"), x0, y, S(120), panel);
     make_button(kImportBackupId, tr("backup.import"), x0 + S(130), y, S(120), panel);
-    card_end(panel, y + S(30));
+    y = card_end(panel, y + S(30));
+
+    // editor_data_folder.cc
+    create_data_card(panel, y);
 }
 
 // Two tiers (cxxime/experience_log.h, docs/privacy.md): input collection needs the
@@ -470,25 +482,27 @@ void EditorApp::delete_experience_log() {
 }
 
 void EditorApp::populate_controls() {
-    const bool wubi = config_.input_mode == 1;
-    set_check(hFullPinyin_, !wubi && config_.pinyin_style == PinyinStyle::kFull);
-    set_check(hInitials_, !wubi && config_.pinyin_style == PinyinStyle::kInitials);
-    set_check(hWubi_, wubi);
-    set_check(hShuangpin_, !wubi && config_.pinyin_style == PinyinStyle::kShuangpin);
-    combo_set_index(hShuangpinScheme_,
-                    static_cast<int>(shuangpin_scheme_index(config_.shuangpin_scheme)));
-    const bool dark = config_.theme == kDarkTheme;
-    set_check(hLight_, !dark);
-    set_check(hDark_, dark);
-    apply_ui_theme(dark);  // also after a change made elsewhere
+    // engine.input_style (settings_view_model.h, as the WebView2 page has it).
+    const std::string style = input_style_of(config_);
+    set_check(hFullPinyin_, style == "full");
+    set_check(hInitials_, style == "initials");
+    set_check(hWubi_, style == "wubi");
+    set_check(hShuangpin_, style == "shuangpin");
+    fill_scheme_combos(config_.shuangpin_scheme, config_.advanced.aux_code_scheme);  // by id (F8)
+    // The window's own look (ui.settings_theme: system, light or dark); the candidate box's theme
+    // is not shown here.
+    const std::string settings_theme = stored_settings_theme(config_.settings_theme);
+    set_check(hSettingsSystem_, settings_theme == kSettingsThemeSystem);
+    set_check(hSettingsLight_, settings_theme == kSettingsThemeLight);
+    set_check(hSettingsDark_, settings_theme == kSettingsThemeDark);
+    apply_ui_theme(settings_theme_is_dark(settings_theme, system_prefers_dark()));  // also after a change made elsewhere
     const int font = config_.font_size;
     set_check(hFontSmall_, font <= kFontSmall);
     set_check(hFontMedium_, font > kFontSmall && font < kFontLarge);
     set_check(hFontLarge_, font >= kFontLarge);
     set_check(hVertical_, config_.layout != "horizontal");
     set_check(hHorizontal_, config_.layout == "horizontal");
-    fill_skin_combo(config_.skin);
-    show_skin_status();
+    populate_skin();
 
     combo_set_index(hPageSize_,
                     std::clamp(config_.page_size, kMinPageSize, kMaxPageSize) - kMinPageSize);
@@ -503,6 +517,7 @@ void EditorApp::populate_controls() {
     set_check(hEnglishWords_, config_.english.word_mode);
     set_check(hEnglishLetters_, !config_.english.word_mode);
     set_check(hEnglishCorrection_, config_.english.correction);
+    set_check(hEnglishMixed_, config_.english.mixed_in_sentence);
     set_check(hAutoSpace_, config_.auto_space);
     set_check(hEmoji_, config_.emoji_candidates);
     set_check(hAutostart_, config_.autostart);
@@ -528,26 +543,29 @@ void EditorApp::populate_controls() {
     populate_voice();
     populate_phrase_switches();
     populate_advanced();
+    models_populate();
     update_enabled_controls();
 }
 
 bool EditorApp::read_controls(bool report_errors) {
     read_phrase_switches();
     read_advanced();
+    read_skin();
     auto& c = config_;
-    c.input_mode = get_check(hWubi_) ? 1 : 0;
-    c.pinyin_style = get_check(hInitials_)     ? PinyinStyle::kInitials
-                     : get_check(hShuangpin_) ? PinyinStyle::kShuangpin
-                                              : PinyinStyle::kFull;
-    const int scheme = std::clamp(combo_index(hShuangpinScheme_), 0,
-                                  static_cast<int>(std::size(kShuangpinSchemeLabels)) - 1);
-    c.shuangpin_scheme = built_in_pinyin_schemes()[1 + static_cast<std::size_t>(scheme)].id;
-    c.theme = get_check(hDark_) ? kDarkTheme : kLightTheme;
+    models_read_controls(c);
+    set_input_style(c, get_check(hWubi_)         ? "wubi"
+                       : get_check(hInitials_)  ? "initials"
+                       : get_check(hShuangpin_) ? "shuangpin"
+                                                : "full");
+    // By id: a scheme not found keeps its row and is written back as it was (F8 §5.1).
+    c.shuangpin_scheme = chosen_shuangpin_scheme();
+    // Only the window's look: theme and skin (the candidate box) belong to the Skin page, which
+    // keeps them in config_ itself.
+    if (hSettingsLight_) c.settings_theme = chosen_settings_theme();
     c.font_size = get_check(hFontSmall_) ? kFontSmall
                   : get_check(hFontLarge_) ? kFontLarge
                                            : kFontMedium;
     c.layout = get_check(hHorizontal_) ? "horizontal" : "vertical";
-    c.skin = chosen_skin();
     c.page_size = std::clamp(combo_index(hPageSize_) + kMinPageSize, kMinPageSize, kMaxPageSize);
     const int language_index = combo_index(hLanguage_);
     c.ui_language = language_index > 0 && language_index <= static_cast<int>(languages_.size())
@@ -555,6 +573,7 @@ bool EditorApp::read_controls(bool report_errors) {
                         : kAutoUiLanguage;
     c.english.word_mode = !get_check(hEnglishLetters_);
     c.english.correction = get_check(hEnglishCorrection_);
+    c.english.mixed_in_sentence = get_check(hEnglishMixed_);
     c.auto_space = get_check(hAutoSpace_);
     c.emoji_candidates = get_check(hEmoji_);
     c.autostart = get_check(hAutostart_);
@@ -585,22 +604,21 @@ bool EditorApp::read_controls(bool report_errors) {
 
     // The boxes refuse repeated keys; the checks below guard the saved file.
     const Config& keys = c;
-    if (!switch_keys_valid(keys)) {
+    const std::string keys_error = switch_keys_error_key(keys);  // settings_service.h
+    if (!keys_error.empty()) {
         if (report_errors) {
-            const char* message = "keys.same";
-            for (const KeyboardShortcut& shortcut :
-                 {keys.ascii_toggle_shortcut, keys.english_style_shortcut,
-                  keys.punct_toggle_shortcut, keys.shape_toggle_shortcut,
-                  keys.voice_input_shortcut}) {
-                if (!shortcut.enabled()) continue;
-                if (!is_valid_input_mode_shortcut(shortcut)) message = "keys.invalid";
-                else if (shortcut == keys.activate_ime_shortcut) message = "keys.conflict";
-            }
-            MessageBoxW(hwnd_, tr(message), tr("window.title"), MB_OK | MB_ICONERROR);
+            MessageBoxW(hwnd_, tr(keys_error.c_str()), tr("window.title"), MB_OK | MB_ICONERROR);
         }
         return false;
     }
     return true;
+}
+
+std::string EditorApp::chosen_settings_theme() const {
+    if (!hSettingsLight_) return stored_settings_theme(config_.settings_theme);
+    return get_check(hSettingsDark_)    ? kSettingsThemeDark
+           : get_check(hSettingsLight_) ? kSettingsThemeLight
+                                        : kSettingsThemeSystem;
 }
 
 void EditorApp::set_switch_key_boxes(const Config& config) {
@@ -665,30 +683,40 @@ void EditorApp::update_enabled_controls() {
     for (HWND group : hFuzzyGroups_) {
         EnableWindow(group, fuzzy);
     }
-    // Grayed out (keeping its check mark) while context recommendation is off.
-    EnableWindow(hExactPinyin_, get_check(hLaya_));
-    EnableWindow(hNextWords_, get_check(hLaya_));
+    // Grayed out (keeping its check mark) while neither the built-in model nor a plugin serves
+    // them (settings_view_model.h: general::enabled, the WebView2 page's rule too).
+    Config shown = config_;
+    shown.laya.enable = get_check(hLaya_);
+    EnableWindow(hExactPinyin_, general::enabled(shown, "laya.exact_pinyin_first"));
+    // F8 §5.1: the aux-code switch is the master switch; "show the code" does nothing without it.
+    if (hAuxShow_ && hAuxCode_) EnableWindow(hAuxShow_, get_check(hAuxCode_));
+    EnableWindow(hNextWords_, general::enabled(shown, "laya.next_words"));
 }
 
 bool EditorApp::handle_command(int control_id, int notification) {
-    if (handle_word_list_command(control_id, notification) ||
+    if (handle_models_command(static_cast<WORD>(control_id), static_cast<WORD>(notification))) {
+        update_enabled_controls();  // the choices of the Custom models page decide two switches here
+        return true;
+    }
+    if (handle_scheme_command(control_id, notification) || handle_word_list_command(control_id, notification) ||
         handle_phrase_command(control_id, notification) ||
         handle_punctuation_command(control_id, notification) ||
-        handle_plugin_command(control_id, notification) ||
         handle_skin_command(control_id, notification)) {
         return true;
     }
     switch (control_id) {
-    case kLightId:
-    case kDarkId:
-        if (notification == BN_CLICKED) {
-            apply_ui_theme(get_check(hDark_));  // shown at once; saved with the others
+    case kSettingsSystemId:
+    case kSettingsLightId:
+    case kSettingsDarkId:
+        if (notification == BN_CLICKED) {  // shown at once; saved with the others
+            apply_ui_theme(settings_theme_is_dark(chosen_settings_theme(), system_prefers_dark()));
         }
         return true;
     case kFuzzyEnabledId:
     case kLayaId:
         if (notification == BN_CLICKED) {
             update_enabled_controls();
+            if (control_id == kLayaId) models_laya_changed(get_check(hLaya_));
         }
         return true;
     case kLanguageId:
@@ -753,6 +781,7 @@ bool EditorApp::handle_command(int control_id, int notification) {
     default:
         return handle_learning_command(control_id, notification) ||
                handle_voice_command(control_id, notification) ||
+               handle_aux_code_command(control_id, notification) ||
                handle_translator_command(control_id, notification) ||
                handle_update_command(control_id, notification);
     }

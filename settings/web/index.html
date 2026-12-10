@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="preload">
+<head>
+<meta charset="utf-8">
+<!-- DESIGN §4.4: only this folder's files; no inline scripts or styles, no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title></title>
+<link rel="stylesheet" href="style.css">
+<!-- Each page's own styles (pages/<id>.css; the shared ones are style.css). -->
+<link rel="stylesheet" href="pages/general.css">
+<link rel="stylesheet" href="pages/skin.css">
+<link rel="stylesheet" href="pages/fuzzy.css">
+<link rel="stylesheet" href="pages/keys.css">
+<link rel="stylesheet" href="pages/dictionary.css">
+<link rel="stylesheet" href="pages/wordlists.css">
+<link rel="stylesheet" href="pages/phrases.css">
+<link rel="stylesheet" href="pages/learning.css">
+<link rel="stylesheet" href="pages/models.css">
+<link rel="stylesheet" href="pages/advanced.css">
+<link rel="stylesheet" href="pages/privacy.css">
+<link rel="stylesheet" href="pages/update.css">
+<link rel="stylesheet" href="pages/about.css">
+<!-- The scheme manager / import sheet the General page opens (pages/schemes.js). -->
+<link rel="stylesheet" href="pages/schemes.css">
+<!-- Light / dark, sidebar and the opaque look before the first paint (from the host's URL). -->
+<script src="boot.js"></script>
+</head>
+<body>
+<div class="window" id="window">
+  <div class="body">
+    <nav class="sidebar" id="sidebar">
+      <div class="sb-head">
+        <button class="sb-toggle" id="sb-toggle" type="button" aria-controls="sidebar" aria-expanded="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.6"/><path d="M9.5 5v14"/><path d="M5.9 8.6h1.3M5.9 11.2h1.3" stroke-width="1.4"/></svg>
+        </button>
+        <label class="search">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.6 12.6 17 17"/></svg>
+          <input id="search" type="search" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <ul class="nav" id="nav"></ul>
+    </nav>
+    <!-- Narrow window: the sidebar opens over the content; clicking this backdrop closes it. -->
+    <div class="sb-scrim" id="sb-scrim" aria-hidden="true"></div>
+    <main class="content" id="content">
+      <div class="topbar" id="topbar"></div>
+      <div class="page" id="page"></div>
+    </main>
+  </div>
+  <footer class="footer">
+    <div class="footer-note" id="footer-note" role="status" aria-live="polite"></div>
+    <button class="btn btn-primary" id="btn-ok" type="button"></button>
+    <button class="btn" id="btn-cancel" type="button"></button>
+    <button class="btn" id="btn-apply" type="button" disabled></button>
+  </footer>
+</div>
+<div class="search-results" id="search-results" hidden></div>
+<div class="menu-layer" id="menu-layer"></div>
+<div class="drawer-layer" id="drawer-layer" hidden></div>
+<div class="sheet-layer" id="sheet-layer" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="bridge.js"></script>
+<script src="ui.js"></script>
+<script src="pinyin.js"></script>
+<script src="search.js"></script>
+<script src="pages/placeholder.js"></script>
+<script src="pages/schemes.js"></script>
+<!-- app.js loads pages/<id>.js for every page (ui.js PAGES). -->
+<script src="app.js"></script>
+</body>
+</html>

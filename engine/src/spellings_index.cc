@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 #include <windows.h>
 
 #include <cxxime/logging.h>
+#include <cxxime/utf8_path.h>
 
 static const char SPELLINGS_MAGIC_V3[] = "CXSPL\x03\x00\x00";
 static const uint32_t NODE_HEADER_SIZE = 12;
@@ -29,52 +31,83 @@ bool SpellingsIndex::load(const std::string& bin_path) {
         CXXIME_LOG(L"SpellingsIndex::load mapping FAILED");
         return false;
     }
-    if (file_.size() < 28) {
-        file_.close();
-        return false;
-    }
     data_size_ = file_.size();
     data_ = file_.data();
+    return attach();
+}
 
-    auto* hdr = (const SpellingsHeader*)data_;
-    if (std::memcmp(hdr->magic, SPELLINGS_MAGIC_V3, 8) != 0 || hdr->version != 3) {
-        CXXIME_LOG(L"SpellingsIndex::load unsupported format");
+bool SpellingsIndex::load_from_bytes(std::vector<uint8_t> bytes) {
+    unload();
+    owned_ = std::move(bytes);
+    data_ = reinterpret_cast<const char*>(owned_.data());
+    data_size_ = owned_.size();
+    return attach();
+}
+
+bool SpellingsIndex::attach() {
+    // Every offset and index stays inside the file (12-08 review of F8: an imported scheme is
+    // compiled here, and a damaged file must not be read past its end). The same checks as
+    // read_spellings_syllables (shuangpin_compiler.cc).
+    const auto fail = [this](const wchar_t* why) {
+        CXXIME_LOG(L"SpellingsIndex::load %s", why);
         unload();
         return false;
+    };
+    if (data_ == nullptr || data_size_ < sizeof(SpellingsHeader)) return fail(L"too short");
+    SpellingsHeader hdr;
+    std::memcpy(&hdr, data_, sizeof(hdr));
+    if (std::memcmp(hdr.magic, SPELLINGS_MAGIC_V3, 8) != 0 || hdr.version != 3) {
+        return fail(L"unsupported format");
     }
+    const size_t size = data_size_;
+    if (hdr.nodes_offset < sizeof(SpellingsHeader) || hdr.strings_offset < hdr.nodes_offset ||
+        hdr.strings_offset > size || hdr.string_data_size > size - hdr.strings_offset ||
+        hdr.node_count == 0) {
+        return fail(L"header out of bounds");
+    }
+    const uint32_t string_size = hdr.string_data_size;
+    const auto in_strings = [string_size](uint32_t offset, uint32_t length) {
+        return offset <= string_size && length <= string_size - offset;
+    };
+    const auto u32 = [this](size_t at) {
+        uint32_t v;
+        std::memcpy(&v, data_ + at, 4);
+        return v;
+    };
 
-    node_count_ = hdr->node_count;
-    nodes_ = data_ + hdr->nodes_offset;
-    strings_ = data_ + hdr->strings_offset;
-
-    // Build offset table
+    node_count_ = hdr.node_count;
+    nodes_ = data_ + hdr.nodes_offset;
+    strings_ = data_ + hdr.strings_offset;
     node_offsets_ = std::make_unique<uint32_t[]>(node_count_);
-    const char* p = nodes_;
-    const char* const end = data_ + data_size_;
+    size_t pos = hdr.nodes_offset;
+    const size_t nodes_end = hdr.strings_offset;
     for (uint32_t i = 0; i < node_count_; ++i) {
-        if (p < data_ || end - p < (std::ptrdiff_t)NODE_HEADER_SIZE) {
-            CXXIME_LOG(L"SpellingsIndex::load node table out of bounds");
-            unload();
-            return false;
-        }
-        node_offsets_[i] = (uint32_t)(p - nodes_);
-        uint8_t ns = *(const uint8_t*)(p + 8);
-        uint8_t nc = *(const uint8_t*)(p + 9);
+        if (nodes_end - pos < NODE_HEADER_SIZE) return fail(L"node table out of bounds");
+        node_offsets_[i] = (uint32_t)(pos - hdr.nodes_offset);
+        if (!in_strings(u32(pos), u32(pos + 4))) return fail(L"node key out of bounds");
+        const uint8_t ns = *(const uint8_t*)(data_ + pos + 8);
+        const uint8_t nc = *(const uint8_t*)(data_ + pos + 9);
         has_spelling_entries_ = has_spelling_entries_ || ns != 0;
-        p += NODE_HEADER_SIZE + ns * SPELLING_SIZE + nc * CHILD_SIZE;
-        if (p > end) {
-            CXXIME_LOG(L"SpellingsIndex::load node table out of bounds");
-            unload();
-            return false;
+        pos += NODE_HEADER_SIZE;
+        if (nodes_end - pos < (size_t)ns * SPELLING_SIZE + (size_t)nc * CHILD_SIZE) {
+            return fail(L"node table out of bounds");
+        }
+        for (uint8_t s = 0; s < ns; ++s, pos += SPELLING_SIZE) {
+            if (!in_strings(u32(pos), u32(pos + 4))) return fail(L"spelling out of bounds");
+        }
+        for (uint8_t c = 0; c < nc; ++c, pos += CHILD_SIZE) {
+            if (u32(pos + 4) >= node_count_) return fail(L"child out of bounds");
         }
     }
 
     CXXIME_LOG(L"SpellingsIndex::load v3 trie nodes=%u", node_count_);
-    return node_count_ > 0;
+    return true;
 }
 
 void SpellingsIndex::unload() {
     file_.close();
+    owned_.clear();
+    owned_.shrink_to_fit();
     data_ = nullptr;
     nodes_ = nullptr;
     strings_ = nullptr;
@@ -420,8 +453,8 @@ bool SpellingsIndex::create_test_trie(const std::string& path,
     uint32_t strings_offset = entries_offset + (uint32_t)node_data.size();
 
     MappedFile::rename_away(path);  // a loaded trie is mapped: move it aside, do not truncate
-    HANDLE hFile = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE hFile = CreateFileW(utf8_to_wide_path(path).c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);  // UTF-8 path (#55)
     if (hFile == INVALID_HANDLE_VALUE)
         return false;
 

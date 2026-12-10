@@ -64,6 +64,8 @@ add_library(cxxime-tsf SHARED
     src/register.cpp
     src/resource_loader.cc
     src/language_bar.cpp
+    src/indicator_theme.cpp
+    src/taskbar_theme_watcher.cpp
     src/input_indicator_controller.cpp
     src/host_compatibility/host_classification_compatibility.cc
     src/host_compatibility/host_classification_runtime.cc

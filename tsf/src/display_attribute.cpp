@@ -56,7 +56,7 @@ STDMETHODIMP DisplayAttributeInfo::GetAttributeInfo(TF_DISPLAYATTRIBUTE* pda) {
     *pda = {};
     pda->crText.type = TF_CT_NONE;
     pda->crBk.type = TF_CT_NONE;
-    pda->lsStyle = TF_LS_DOT;
+    pda->lsStyle = _attribute == TF_ATTR_INPUT_ERROR ? TF_LS_SQUIGGLE : TF_LS_DOT;
     pda->fBoldLine = FALSE;
     pda->crLine.type = TF_CT_NONE;
     pda->bAttr = _attribute;
@@ -122,7 +122,7 @@ STDMETHODIMP EnumDisplayAttributeInfo::Next(ULONG ulCount, ITfDisplayAttributeIn
         return E_INVALIDARG;
 
     ULONG fetched = 0;
-    while (_index < 4 && fetched < ulCount) {
+    while (_index < 5 && fetched < ulCount) {
         const GUID* guid = &c_guidDisplayAttribute;
         TF_DA_ATTR_INFO attribute = TF_ATTR_INPUT;
         if (_index == 1) {
@@ -134,6 +134,9 @@ STDMETHODIMP EnumDisplayAttributeInfo::Next(ULONG ulCount, ITfDisplayAttributeIn
         } else if (_index == 3) {
             guid = &c_guidFocusedConvertedDisplayAttribute;
             attribute = TF_ATTR_TARGET_CONVERTED;
+        } else if (_index == 4) {
+            guid = &c_guidAuxErrorDisplayAttribute;
+            attribute = TF_ATTR_INPUT_ERROR;
         }
         auto* info = new (std::nothrow) DisplayAttributeInfo(*guid, attribute);
         if (!info) {

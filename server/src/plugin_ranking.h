@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// What the sessions use of the model plugins (plugin_host.h): the rank plugin's answers, kept by
-// what was asked, for the engines (plugin_rank.h); the thread that gets the missing ones; and the
-// words of a next-words plugin. The caller decides what may be asked: nothing from a private
+// What the sessions use of the model plugins (plugin_host.h): the answers of the rank plugin (word
+// choice) and of the compose plugin (sentence composition), kept by what was asked, for the
+// engines (plugin_rank.h); the thread that gets the missing ones; and the words of a next-words
+// plugin. The caller decides what may be asked: nothing from a private
 // input box ever comes here.
 #ifndef CXXIME_SERVER_PLUGIN_RANKING_H_
 #define CXXIME_SERVER_PLUGIN_RANKING_H_
@@ -27,32 +28,52 @@
 
 namespace cxxime::plugin {
 
+// One instance per capability (kRank or kCompose): each keeps its own answers. A rank instance also
+// serves the English completion questions (query scheme "english"): the same call, the answers are
+// kept by what was asked like any other.
 class Ranking : public PluginRanker {
 public:
-    explicit Ranking(Host& host);
+    explicit Ranking(Host& host, Capability capability = Capability::kRank);
 
+    // A plugin is chosen and may run; once follow() was called, also only while the host is
+    // configured the way the settings say (never for the plugin that was chosen before).
     bool active() const override;
+    // compose: the chosen plugin writes sentences of its own (its manifest says "generate": true).
+    bool generates() const override { return host_.generates(capability_); }
     std::optional<PluginRankAnswer> cached(const PluginRankQuery& query) override;
+    // The settings the sessions work with now. They reach the sessions before the host
+    // (server_app.cc applies them to the sessions first), and in between the host still runs the
+    // plugin that was chosen before: until it is configured the same way this Ranking is not
+    // active, asks nothing and finds nothing cached under the old plugin. Call it with every
+    // settings change, before the sessions use them.
+    void follow(const Config::PluginsConfig& settings);
     // Asks the plugin and keeps what it answers ("no opinion" too); waits however long it takes,
-    // so never on a key's thread. True when scores came in, for the settings still in use.
+    // so never on a key's thread. True when scores or sentences came in, for the settings still in use.
     bool ask(const PluginRankQuery& query);
 
 private:
-    static std::string key_of(const PluginRankQuery& query, std::uint64_t epoch);
+    // "<plugin id>#<generation>" the answers are for: what the settings given to follow() say, else
+    // what the host runs.
+    std::string identity() const;
+    static std::string key_of(const PluginRankQuery& query, std::uint64_t epoch,
+                              const std::string& identity);
 
     Host& host_;
-    std::mutex mutex_;
+    const Capability capability_;
+    mutable std::mutex mutex_;
+    bool follows_ = false;      // follow() was called
+    std::string wanted_;        // the identity the settings choose (empty: none)
     std::unordered_map<std::string, PluginRankAnswer> answers_;  // in memory only
 };
 
-// The next-words plugin's words after `context`; nothing when the built-in model's are to be used
-// instead: no plugin chosen, not running yet (it is started), or no answer from it. Waits for the
-// answer.
+// The next-words plugin's words after `context`; nothing when it cannot answer: not running yet (it is
+// started), or no answer from it. Waits for the answer. nullopt is "no words" for the caller: a chosen
+// plugin is never replaced by the built-in model.
 std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const std::string& context,
                                                               const std::string& lang, std::size_t count,
                                                               double min_probability);
 
-// The rank questions on their own thread, like ContinuationWorker: the latest of each session,
+// The rank (or compose) questions on their own thread, like ContinuationWorker: the latest of each session,
 // once it has been quiet for the delay; reports the session and composition
 // (Engine::continuation_key) when an answer came in.
 class RankWorker {

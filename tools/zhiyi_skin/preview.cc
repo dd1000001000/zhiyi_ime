@@ -42,7 +42,8 @@ CandidatePage page_of(const std::vector<const char*>& texts, int highlighted = 0
     return page;
 }
 
-std::vector<State> preview_states(bool has_dark_variant) {
+// `dark`: the skin is for a dark box (base moon_dark): the stand-in document is dark too.
+std::vector<State> preview_states(bool dark) {
     SkinPreviewState basic;
     basic.page = page_of({"知意", "之一", "只一", "指意", "知"});
     basic.preedit = "zhi'yi";
@@ -51,8 +52,9 @@ std::vector<State> preview_states(bool has_dark_variant) {
     basic.page_total = 3;
 
     std::vector<State> states;
-    const auto add = [&states](const char* name, const SkinPreviewState& preview,
-                               bool dark = false) { states.push_back({name, dark, preview}); };
+    const auto add = [&states, dark](const char* name, const SkinPreviewState& preview) {
+        states.push_back({name, dark, preview});
+    };
     add("horizontal", basic);
 
     SkinPreviewState hover = basic;
@@ -91,11 +93,6 @@ std::vector<State> preview_states(bool has_dark_variant) {
     SkinPreviewState above = basic;
     above.above_caret = true;
     add("above-caret", above);
-
-    if (has_dark_variant) {
-        add("dark", basic, true);
-        add("dark-vertical", vertical, true);
-    }
     return states;
 }
 
@@ -320,10 +317,10 @@ bool write_preview(const PreviewRequest& request, PreviewReport* report) {
 
     remove_earlier_pictures(folder);
 
-    const std::vector<State> states = preview_states(request.skin.light->has_dark_variant);
+    const std::vector<State> states = preview_states(request.skin.package->base == "moon_dark");
     json document;
     document["generator"] = kGenerator;
-    document["skin"] = request.skin.light->id;
+    document["skin"] = request.skin.package->id;
     document["monitor"] = json::array({1920, 1080});
     document["font_size"] = config.font_size;
     document["states"] = json::array();
@@ -351,7 +348,7 @@ bool write_preview(const PreviewRequest& request, PreviewReport* report) {
     for (const State& state : states) {
         rows.emplace_back();
         for (const int percent : request.percent) {
-            const std::shared_ptr<const SkinPackage> skin = request.skin.package(state.dark);
+            const std::shared_ptr<const SkinPackage> skin = request.skin.package;
             SkinPreviewState wanted = state.preview;
             wanted.dpi = static_cast<UINT>(MulDiv(96, percent, 100));
             SkinPreview preview;

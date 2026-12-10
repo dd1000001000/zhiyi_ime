@@ -43,11 +43,21 @@ add_library(cxxime-engine STATIC
     src/glossary.cc
     src/candidate_placement.cc
     src/custom_phrases.cc
+    src/aux_code.cc
+    src/scheme_package.cc
+    src/scheme_chars.cc
+    src/shuangpin_compiler.cc
+    src/shuangpin_pack.cc
     src/plugin_rank.cc
+    src/plugin_sentences.cc
+    src/model_provider.cc
+    src/context_budget.cc
     src/u_mode.cc
     src/uv_mode_processor.cc
     src/v_mode.cc
     src/engine.cc
+    src/candidate_tiers.cc
+    src/later_pages.cc
     src/engine_runtime.cc
     src/ascii_composer.cc
     src/short_code_cache.cc
@@ -64,6 +74,7 @@ target_include_directories(cxxime-engine PUBLIC
 target_link_libraries(cxxime-engine PUBLIC
     cxxime-shared
     nlohmann_json
+    bcrypt  # scheme_chars.cc: SHA-256 of built-in aux packs (F8)
 )
 
 # ---- Laya context reranking (ONNX Runtime: CPU, or a graphics card through DirectML) ----
@@ -73,6 +84,7 @@ target_link_libraries(cxxime-engine PUBLIC
 # The x86 build only produces the in-process modules for 32-bit applications (the server is
 # 64-bit), so it gets a no-op LayaRerank and no ONNX Runtime.
 target_sources(cxxime-engine PRIVATE src/english_lexicon.cc src/english_candidates.cc src/english_learning.cc
+    src/english_sentence_lane.cc
     src/experience_log.cc src/gpu_adapters.cc src/vulkan_gpus.cc)
 target_include_directories(cxxime-engine PRIVATE ${CXXIME_GENERATED_INCLUDE_DIR})
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -89,6 +101,8 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         src/laya/ngram.cpp
         src/laya/next_words.cpp
         src/laya/reranker.cpp
+        src/laya/reranker_compose.cpp
+        src/laya/decoder_composer.cpp
         src/machine_translation.cc
         src/voice_recognizer.cc
         src/qwen_asr.cc

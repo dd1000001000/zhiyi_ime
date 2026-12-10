@@ -24,12 +24,25 @@ public:
 private:
     void draw_preedit(const RenderContext& ctx);
     // Laya recommendation: the gradient wash under the candidate, and the star over it.
+    // `glass`: the glass look's colours (else the old ones, or the skin's).
     void draw_recommend_wash(const D2D1_ROUNDED_RECT& box, const RECT& mark, float t,
-                             bool highlighted, float wash_opacity, const SkinStyle* skin);
-    void draw_sparkle(const RECT& mark, float t, bool highlighted, const SkinStyle* skin);
+                             bool highlighted, float wash_opacity, const SkinStyle* skin,
+                             const GlassColors* glass = nullptr);
+    void draw_sparkle(const RECT& mark, float t, bool highlighted, const SkinStyle* skin,
+                      const GlassColors* glass = nullptr);
     // Blue-to-purple from the bottom-left to the top-right of `area`.
     ID2D1LinearGradientBrush* make_recommend_gradient(const D2D1_RECT_F& area, const Color& from,
                                                       const Color& to, float opacity);
+    // The glass look (User 2026-12-09, dev/candidate_glass/NOTES.md): the box, its edge and the
+    // vector page arrows; `scratch_` takes the colour of each.
+    void draw_glass_box(const RenderContext& ctx, const D2D1_SIZE_F& size);
+    void draw_glass_edge(const RenderContext& ctx, const D2D1_SIZE_F& size);
+    void draw_glass_page_button(const RenderContext& ctx, const RECT& button, bool next,
+                                bool enabled, bool hovered);
+    // A smaller font's text on the baseline of candidate text centred in `row`.
+    void draw_on_baseline(const std::wstring& text, IDWriteTextFormat* format, float baseline,
+                          const RECT& row, ID2D1Brush* brush);
+    ID2D1SolidColorBrush* scratch(const Color& color);
 
     bool per_pixel_alpha_ = false;
     ID2D1Factory* d2d_factory_ = nullptr;
@@ -57,6 +70,14 @@ private:
     IDWriteTextFormat* fmt_small_ = nullptr;
     IDWriteTextFormat* fmt_gloss_ = nullptr;      // learning mode translations, cut with "…"
     IDWriteInlineObject* gloss_ellipsis_ = nullptr;
+    // The glass look's labels and annotations (80% and 74%, top-aligned), the baselines of the
+    // three sizes and the candidate line's height (DIPs = pixels here).
+    IDWriteTextFormat* fmt_label_ = nullptr;
+    IDWriteTextFormat* fmt_annotation_ = nullptr;
+    float main_line_height_ = 0, main_baseline_ = 0, label_baseline_ = 0,
+          annotation_baseline_ = 0;
+    ID2D1SolidColorBrush* scratch_ = nullptr;
+    ID2D1StrokeStyle* round_stroke_ = nullptr;  // page arrows: round caps and joins
 };
 
 } // namespace cxxime

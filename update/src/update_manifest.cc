@@ -66,7 +66,7 @@ std::string Manifest::notes_for(const std::string& language) const {
 }
 
 bool parse_manifest(const std::string& text, const std::string& download_prefix,
-                    Manifest* manifest) {
+                    Manifest* manifest, const std::string& mirror_base) {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!manifest || !json.is_object()) return false;
     Manifest parsed;
@@ -95,12 +95,13 @@ bool parse_manifest(const std::string& text, const std::string& download_prefix,
         parsed.url != download_prefix + "v" + parsed.version + "/" + parsed.file) {
         return false;
     }
+    if (!mirror_base.empty()) parsed.mirror_url = mirror_base + kMirrorInstallerPath + parsed.file;
     *manifest = std::move(parsed);
     return true;
 }
 
 bool parse_glossary_manifest(const std::string& text, const std::string& download_prefix,
-                             std::vector<GlossaryPack>* packs) {
+                             std::vector<GlossaryPack>* packs, const std::string& mirror_base) {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!packs || !json.is_object() || !json.contains("packs") || !json["packs"].is_array()) {
         return false;
@@ -142,6 +143,9 @@ bool parse_glossary_manifest(const std::string& text, const std::string& downloa
             return false;
         }
         pack.url = download_prefix + kGlossaryReleasePath + pack.file;
+        if (!mirror_base.empty()) {
+            pack.mirror_url = mirror_base + kMirrorReleasesPath + kGlossaryReleasePath + pack.file;
+        }
         parsed.push_back(std::move(pack));
     }
     *packs = std::move(parsed);
@@ -149,7 +153,7 @@ bool parse_glossary_manifest(const std::string& text, const std::string& downloa
 }
 
 bool parse_translator_manifest(const std::string& text, const std::string& download_prefix,
-                               TranslatorManifest* manifest) {
+                               TranslatorManifest* manifest, const std::string& mirror_base) {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!manifest || !json.is_object()) return false;
     TranslatorManifest parsed;
@@ -188,6 +192,11 @@ bool parse_translator_manifest(const std::string& text, const std::string& downl
         file->sha256 = item["sha256"].get<std::string>();
         file->size = item["size"].get<std::uint64_t>();
         file->url = download_prefix + kTranslatorReleasePath + file->file;
+        // The mirror keeps each manifest version's files in their own folder (v<N>/).
+        if (!mirror_base.empty()) {
+            file->mirror_url = mirror_base + kMirrorTranslatorFiles + "v" +
+                               std::to_string(parsed.version) + "/" + file->file;
+        }
         return safe_name(file->file, extension) && is_lower_hex(file->sha256, 64) && file->size > 0;
     };
     if (parsed.version == 0 || !read_file("model", ".gguf", &parsed.model) ||
@@ -206,7 +215,7 @@ std::uint64_t VoiceManifest::total_size() const {
 }
 
 bool parse_voice_manifest(const std::string& text, const std::string& download_prefix,
-                          VoiceManifest* manifest, bool qwen) {
+                          VoiceManifest* manifest, bool qwen, const std::string& mirror_base) {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!manifest || !json.is_object()) return false;
     VoiceManifest parsed;
@@ -249,6 +258,11 @@ bool parse_voice_manifest(const std::string& text, const std::string& download_p
         file.sha256 = item["sha256"].get<std::string>();
         file.size = item["size"].get<std::uint64_t>();
         file.url = download_prefix + kVoiceReleasePath + file.file;
+        // The file names carry no version: the mirror keeps each version in its own folder.
+        if (!mirror_base.empty()) {
+            file.mirror_url = mirror_base + (qwen ? kMirrorQwenVoiceFiles : kMirrorVoiceFiles) + "v" +
+                              std::to_string(parsed.version) + "/" + file.file;
+        }
         if (!allowed(file.file) || !is_lower_hex(file.sha256, 64) || file.size == 0) return false;
         for (const TranslatorFile& seen : parsed.files) {
             if (seen.file == file.file) return false;

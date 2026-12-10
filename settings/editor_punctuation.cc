@@ -105,7 +105,15 @@ struct TableState {
     int footer_top = 0;
     bool accepted = false;
     bool done = false;
+    // The page keys (Keys > Candidate pages; - and = by default, issue #57): with candidates shown
+    // they turn the page before the punctuation table is asked, so their In pinyin cell does not apply.
+    char page_up = 0;
+    char page_down = 0;
 };
+
+bool is_page_key(const TableState& state, char key) {
+    return key != 0 && (key == state.page_up || key == state.page_down);
+}
 
 PunctuationKeyConfig* find_key(TableState& state, char key) {
     for (PunctuationKeyConfig& custom : state.keys) {
@@ -150,7 +158,9 @@ void show_rows(const TableState& state) {
         set_cell(state.list, row, kHalfColumn, entry_display(entry_of(table, key, false)));
         set_cell(state.list, row, kFullColumn, entry_display(entry_of(table, key, true)));
         const bool joins = table.join_code.find(key) != std::string::npos;
-        set_cell(state.list, row, kJoinColumn, tr(joins ? "punct.join_code" : "punct.join_commit"));
+        set_cell(state.list, row, kJoinColumn,
+                 tr(is_page_key(state, key) ? "punct.join_page_key"
+                                            : joins ? "punct.join_code" : "punct.join_commit"));
     }
     EnableWindow(state.reset_all, !state.keys.empty());
     InvalidateRect(state.list, nullptr, FALSE);
@@ -348,7 +358,7 @@ void EditorApp::run_punctuation_table() {
     const int width = S(540);
     const int field_width = width - 2 * pad;
     const int list_height = S(340);
-    const int hint_rows = 3;
+    const int hint_rows = 4;
     const int footer_top = pad + S(40) + list_height + S(10) + S(hint_rows * (kFontPt + 6)) + S(8);
     const int height = footer_top + S(72);
     RECT owner = {};
@@ -356,11 +366,16 @@ void EditorApp::run_punctuation_table() {
     const int x = owner.left + ((owner.right - owner.left) - width) / 2;
     const int y = owner.top + ((owner.bottom - owner.top) - height) / 2;
 
+    // The page keys chosen on the Keys page but not yet applied (config_ follows the controls only
+    // through read_controls): the mid-input cells are greyed by them.
+    read_controls(false);
     TableState state;
     state.app = this;
     state.defaults = punctuation_defaults_ ? *punctuation_defaults_ : PunctMapping{};
     state.keys = config_.punctuation;
     state.footer_top = footer_top;
+    state.page_up = config_.page_up_key;
+    state.page_down = config_.page_down_key;
     HWND dialog = CreateWindowExW(WS_EX_CONTROLPARENT, kTableClass, tr("punct.card"), WS_POPUP | WS_CLIPCHILDREN, x,
                                   y, width, height, hwnd_, nullptr, GetModuleHandle(nullptr), nullptr);
     if (!dialog) return;
@@ -471,10 +486,15 @@ LRESULT CALLBACK EditorApp::punctuation_table_proc(HWND window, UINT message, WP
             case CDDS_ITEMPREPAINT:
                 return CDRF_NOTIFYSUBITEMDRAW;
             case CDDS_ITEMPREPAINT | CDDS_SUBITEM: {
-                const bool changed =
-                    cell_changed(*state, static_cast<int>(draw->nmcd.dwItemSpec), draw->iSubItem);
-                draw->clrText = changed ? (ui_colors().dark ? ui_colors().link : ui_colors().accent)
-                                        : ui_colors().text;
+                const int row = static_cast<int>(draw->nmcd.dwItemSpec);
+                const bool changed = cell_changed(*state, row, draw->iSubItem);
+                // A page key's In pinyin cell is greyed: it does not apply while it pages.
+                const bool page_key = draw->iSubItem == kJoinColumn && row >= 0 &&
+                                      row < static_cast<int>(kCustomPunctuationKeys.size()) &&
+                                      is_page_key(*state, kCustomPunctuationKeys[row]);
+                draw->clrText = page_key  ? ui_colors().hint
+                                : changed ? (ui_colors().dark ? ui_colors().link : ui_colors().accent)
+                                          : ui_colors().text;
                 draw->clrTextBk = ui_colors().control;
                 return CDRF_NEWFONT;
             }
@@ -495,7 +515,11 @@ LRESULT CALLBACK EditorApp::punctuation_table_proc(HWND window, UINT message, WP
                 begin_edit(*state, window, row, column);
             } else if (column == kJoinColumn) {
                 end_edit(*state, true);
-                toggle_join(*state, row);
+                if (is_page_key(*state, kCustomPunctuationKeys[row])) {
+                    MessageBeep(MB_OK);  // greyed: a page key (Keys > Candidate pages changes it)
+                } else {
+                    toggle_join(*state, row);
+                }
                 show_rows(*state);
             }
             return 0;

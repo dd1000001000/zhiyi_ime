@@ -56,6 +56,12 @@ public:
         _compositionEditContextIdentity = context_identity;
     }
     void set_commit_before_preedit(const std::wstring& text) { _commitBeforePreedit = text; }
+    // F1 aux codes: the last `suffix_utf16` units of the composition text are the lead key and
+    // letters; `error`: they match no candidate (the input-error display attribute).
+    void set_aux_display(size_t suffix_utf16, bool error) {
+        _auxSuffixUtf16 = suffix_utf16;
+        _auxError = error;
+    }
     bool get_caret_rect(RECT& out) const {
         if (_resultValid) {
             out = _resultRect;
@@ -86,6 +92,8 @@ private:
     size_t _focusedStartUtf16 = 0;
     size_t _focusedEndUtf16 = 0;
     bool _focusedConverted = false;
+    size_t _auxSuffixUtf16 = 0;
+    bool _auxError = false;
     std::optional<std::wstring> _hostTerminationText;
     RECT _resultRect = {};
     bool _resultValid = false;

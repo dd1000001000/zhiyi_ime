@@ -8,6 +8,7 @@
 #include <optional>
 
 #include <cxxime/candidate.h>
+#include <cxxime/context_wire.h>
 #include <cxxime/experience_log.h>
 #include <cxxime/data_path.h>
 #include <cxxime/dictionary_manifest.h>
@@ -142,8 +143,10 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     }
     // User model plugins (experimental): nothing runs unless one is enabled and chosen.
     plugin_host_ = std::make_unique<cxxime::plugin::Host>(cxxime::plugin::HostOptions::for_user());
+    plugin_host_->set_context_caps(initial_config->context);  // F4: before the settings, for the first request
     plugin_host_->configure(initial_config->plugins);
     session_mgr_.set_plugin_host(plugin_host_.get());
+    MachineTranslator::instance().set_plugin_host(plugin_host_.get());  // F3: a translate plugin
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -177,7 +180,13 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 if (!config->skin_package) cxxime::release_skin_images();
                 ui_presentation_controller_.update_config(config);
                 voice_.update_config(config);
-                plugin_host_->configure(config->plugins);
+                aux_codes_.update_config(config->advanced.aux_code, config->advanced.aux_code_show,
+                                         config->advanced.aux_code_scheme);
+                // New plugin settings: a composition kept across the change asks the newly chosen
+                // plugin now (its candidates are refreshed), not at the next key. Unchanged plugin
+                // settings (most commits) refresh nothing.
+                plugin_host_->set_context_caps(config->context);  // F4: no reconfiguration for a number
+                if (plugin_host_->configure(config->plugins)) session_mgr_.plugins_reconfigured();
                 control_server_.publish_snapshot(config->to_runtime_json());
             },
             [this, config_window](const std::shared_ptr<const cxxime::Config>& config,
@@ -252,6 +261,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         return session_mgr_.set_voice_capture(id, capturing);
     };
     voice_sessions.capabilities = [this](uint32_t id) { return session_mgr_.client_capabilities(id); };
+    voice_sessions.external_allowed = [this](uint32_t id) { return session_mgr_.voice_plugin_allowed(id); };
+    voice_.set_plugin_host(plugin_host_.get());  // F3: a voice plugin (null: none can be used)
     voice_sessions.punctuation = [this](uint32_t id) {
         const auto [status, ime_status] = session_mgr_.get_ime_status(id);
         VoiceService::Sessions::Punctuation punctuation;
@@ -266,7 +277,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         CXXIME_LOG(L"%s", L"voice: window failed to start");
     }
 
-    ipc_server_.set_handler([this](const cxxime::IPCRequest& req) { return handle_request(req); });
+    ipc_server_.set_handler_ex(
+        [this](const cxxime::IPCRequest& req, std::string_view tail) { return handle_request(req, tail); });
     ipc_server_.set_disconnect_handler([this](uint32_t session_id) {
         voice_.session_ended(session_id);
         session_mgr_.destroy_session(session_id);
@@ -342,6 +354,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     }
 
     phrases_.start();  // custom phrases (phrases.ini), read again whenever it changes
+    aux_codes_.start(initial_config->advanced.aux_code, initial_config->advanced.aux_code_show,
+                     initial_config->advanced.aux_code_scheme);
     diagnostic_log_maintenance_.start();
     if (!candidate_preference_saver_.start(
             [this](bool force) {
@@ -385,18 +399,20 @@ void ServerApp::prepare_user_data_shutdown() {
 }
 
 void ServerApp::finalize() {
+    // F3 (8.9): the plugins first: every request waiting for one ends at once (kUnavailable), so neither
+    // the translator below nor a worker joined later waits for a plugin's answer.
+    if (plugin_host_) plugin_host_->stop();
     // The microphone and the voice model.
     voice_.stop();
-    // The model server first: it holds the graphics card and the model file.
+    // The model server: it holds the graphics card and the model file.
     MachineTranslator::instance().set_callback({});
     MachineTranslator::instance().stop();
-    // Before the workers are joined: one of them may be waiting for a plugin's answer.
-    if (plugin_host_) plugin_host_->stop();
     // Before the presentation it reports to.
     session_mgr_.stop_background_continuation();
     diagnostic_log_maintenance_.stop();
     dictionary_monitor_.stop();
     phrases_.stop();
+    aux_codes_.stop();
     system_lifecycle_monitor_.stop();
     ui_presentation_router_.stop();
     ui_presentation_controller_.stop();
@@ -413,7 +429,7 @@ void ServerApp::finalize() {
     }
 }
 
-cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request) {
+cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request, std::string_view tail) {
     CXXIME_LOG(L"handle_request: cmd=%u, session=%u",
                (uint32_t)request.command, request.session_id);
 
@@ -591,8 +607,8 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request)
     }
 
     case cxxime::IPCCommand::SET_CONTEXT: {
-        std::string text(request.search_query, strnlen_s(request.search_query, sizeof(request.search_query)));
-        text.append(request.search_result, strnlen_s(request.search_result, sizeof(request.search_result)));
+        // F4: head (after the struct, up to 4096 bytes) + query + result; copied here, `tail` is the read buffer.
+        const std::string text = cxxime::context_text_of(request, tail);
         response.status = session_mgr_.set_context(request.session_id, text, request.candidate_index)
                               ? cxxime::IPCStatus::OK
                               : cxxime::IPCStatus::ERR_INVALID_SESSION;
@@ -704,6 +720,16 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request)
         response.status = cxxime::IPCStatus::OK;
         response.ascii_mode = !ime_status.chinese_mode();
         response.ime_status = ime_status;
+        break;
+    }
+
+    case cxxime::IPCCommand::GET_SCHEME_NAME: {
+        const SessionManager::SchemeNames names = session_mgr_.get_scheme_names(request.session_id);
+        response.status = names.status;
+        if (names.status != cxxime::IPCStatus::OK) break;
+        response.ascii_mode = !names.ime_status.chinese_mode();
+        response.ime_status = names.ime_status;
+        cxxime::set_scheme_name_response(response, names.chinese, names.english);
         break;
     }
 

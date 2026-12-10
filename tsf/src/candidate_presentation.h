@@ -55,7 +55,9 @@ public:
                         std::size_t focused_preedit_start = 0,
                         std::size_t focused_preedit_end = 0,
                         bool has_syllable_boundaries = false,
-                        bool letter_labels = false);
+                        bool letter_labels = false,
+                        std::size_t aux_suffix_bytes = 0,
+                        bool aux_error = false);
     void update_content(const cxxime::CandidatePage& page,
                         const std::string& popup_preedit,
                         std::size_t popup_preedit_cursor,
@@ -108,6 +110,10 @@ public:
     std::size_t focused_preedit_end() const { return focused_preedit_end_; }
     bool has_syllable_boundaries() const { return has_syllable_boundaries_; }
     bool letter_labels() const { return letter_labels_; }
+    // F1 aux codes: the popup preedit's last bytes that are the lead key and letters (0 without a
+    // popup preedit), and whether they match no candidate (the list has no highlight).
+    std::size_t aux_suffix_bytes() const { return aux_suffix_bytes_; }
+    bool aux_error() const { return aux_error_; }
     std::uint64_t candidate_revision() const { return candidate_revision_; }
     std::uint64_t generation() const { return generation_; }
     std::uint64_t presentation_generation() const { return presentation_generation_; }
@@ -150,6 +156,8 @@ private:
     std::size_t focused_preedit_end_ = 0;
     bool has_syllable_boundaries_ = false;
     bool letter_labels_ = false;
+    std::size_t aux_suffix_bytes_ = 0;
+    bool aux_error_ = false;
     std::uint64_t candidate_revision_ = 0;
     std::size_t local_visible_candidate_count_ = 0;
     std::uint64_t generation_ = 1;

@@ -1,6 +1,6 @@
 # 离线包
 
-翻译模型、语音模型和学习模式的语言包都要在设置里下载，下载地址在 GitHub。国内网络连 GitHub 常常不稳，大文件容易下到一半断掉（[#52](https://github.com/dd1000001000/zhiyi_ime/issues/52)）。这时可以改用离线包：在别处下载好一个文件，再在设置里导入。
+翻译模型、语音模型和学习模式的语言包都要在设置里下载（辅助码的形码数据随安装包提供，不用下载），从 GitHub 或它在魔搭的镜像下载（1.8.0 起两边同时询问，用先答复的一边，断线或太慢时换另一边）。如果两边都连不上，或者要装到不能上网的电脑上（[#52](https://github.com/dd1000001000/zhiyi_ime/issues/52)），可以改用离线包：在别处下载好一个文件，再在设置里导入。
 
 ## 下载
 
@@ -8,14 +8,14 @@
 
 | 离线包 | 内容 | 在哪里导入 |
 |---|---|---|
-| `zhiyi-offline-translator-v<N>.zip` | 离线翻译模型和它的运行库 | “学习”页 → 离线翻译 |
-| `zhiyi-offline-voice-sensevoice-v<N>.zip` | 语音模型 SenseVoice | “语音输入”页 → 语音模型 |
-| `zhiyi-offline-voice-qwen3-asr-v<N>.zip` | 语音模型 Qwen3-ASR | “语音输入”页 → 语音模型（导入后自动切到这个模型） |
+| `zhiyi-offline-translator-v<N>.zip` | 离线翻译模型和它的运行库 | “模型”页 → “翻译”一行下面 |
+| `zhiyi-offline-voice-sensevoice-v<N>.zip` | 语音模型 SenseVoice | “模型”页 → “语音”一行下面 |
+| `zhiyi-offline-voice-qwen3-asr-v<N>.zip` | 语音模型 Qwen3-ASR | “模型”页 → “语音”一行下面（导入后自动切到这个模型） |
 | `zhiyi-offline-glossary-<日期>.zip` | 全部语言包 | “学习”页 → 语言包（右上角） |
 
 ## 导入
 
-点“从文件导入…”，选下载好的 `.zip`。也可以把 GitHub Release 里的文件一个个下载到同一个文件夹，选其中的清单（`translator.json`、`voice.json`、`voice-qwen3-asr.json` 或 `glossary.json`，旁边要有同名的 `.sig` 和清单列出的文件）。
+点“从文件导入…”，选下载好的 `.zip`。也可以把 GitHub Release（或魔搭镜像 `releases/` 下）的文件一个个下载到同一个文件夹，选其中的清单（`translator.json`、`voice.json`、`voice-qwen3-asr.json` 或 `glossary.json`，旁边要有同名的 `.sig` 和清单列出的文件）。
 
 导入和在线下载用的是同一套检查和安装流程：
 

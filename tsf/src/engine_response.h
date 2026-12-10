@@ -20,6 +20,11 @@ struct DecodedEnginePresentation {
     std::size_t display_focused_preedit_end_bytes = 0;
     bool has_syllable_boundaries = false;
     bool letter_labels = false;  // V mode: candidates labelled a, b, c ...
+    // F1 aux codes: bytes at the end of the display preedit that are the lead key and letters
+    // (also in PreeditText::aux_suffix of both texts, in UTF-16 units), and whether they match no
+    // candidate (nothing is highlighted; Enter and Finalize commit the typed text).
+    std::size_t aux_suffix_bytes = 0;
+    bool aux_error = false;
     cxxime::CandidatePresentationPage candidates;
 };
 

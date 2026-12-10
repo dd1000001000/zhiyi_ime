@@ -19,6 +19,7 @@ class ShortCodeCache;
 class SpanScorer;
 struct QueryTrace;
 struct QueryBudget;
+struct QueryDeadline;
 struct QueryScratch;
 
 // Abstract translator interface
@@ -39,7 +40,11 @@ public:
                      PinyinQueryPolicy policy);
     void set_short_cache(const ShortCodeCache* cache) { short_cache_ = cache; }
 
-    void clear_query_cache() override { query_cache_.clear(); }
+    void clear_query_cache() override {
+        query_cache_.clear();
+        aux_cache_.clear();
+        aux_pool_cache_.clear();
+    }
     void set_sentence_composition_enabled(bool enabled) override;
     void set_candidate_learning_enabled(bool enabled) override;
     // The composer's model (pinyin_composer.h) for the following translate_page calls; translate()
@@ -53,6 +58,19 @@ public:
                                  QueryScratch* scratch = nullptr,
                                  int candidate_offset = -1,
                                  bool require_runtime_paths = false);
+
+    // F1 (tests): the aux state's list by the full scan the fast path (translate_aux) stands for:
+    // translate_page over every candidate (no cap, no budget, no cache), partitioned the same way.
+    TranslationResult translate_aux_full_scan(const TranslationRequest& request);
+    // F1 (tests): how often the aux state built a plain list pool (dictionary scans), how many of
+    // those took the full scan (the head and the homophones could not stand for the list), and how
+    // often a call with a code composed the plain sentences again (not taken from the pool).
+    struct AuxWork {
+        std::uint64_t pool_builds = 0;
+        std::uint64_t full_scan_pools = 0;
+        std::uint64_t plain_compositions = 0;
+    };
+    const AuxWork& aux_work() const { return aux_work_; }
 
 private:
     static bool is_indexable_key(const std::string& pinyin);
@@ -98,6 +116,105 @@ private:
                            int page_size, const QueryCacheVersions& versions,
                            const CandidatePage& page);
     PinyinSchemeKind pinyin_scheme() const;
+    // F1 auxiliary codes (request.aux, translation_result.h). The aux state: every candidate of
+    // the plain list pool (AuxPool: no partial ones), the matching block first (by tier), the tail
+    // after; aux_block_size counts the block on the returned page. With letters typed and an input
+    // that composes, the pool's head comes from translate_page with the code: the composer's
+    // sentences constrained to the code (the block's, with the model) beside the plain ones (the
+    // tail's, without the model, taken from the pool).
+    TranslationResult translate_aux(const TranslationRequest& request);
+    // Issue #57 §3.2b: the paging pool (request.paging, engine/src/later_pages.h). Every candidate the
+    // scans find (translate_page with paging_: no cap, the exact scans whole, always composed, the
+    // learned and manual orders over kPagingPoolMax), then all the parts (32 a reading, none cut over
+    // all), shaped as translate() shapes its list; then cut to request.paging whole-input entries.
+    // Complete (extent) when no deadline cut it and fewer whole-input entries than request.paging were
+    // found. request.paging_effort is not read: the prefix scan is the first page's (the initials mode's
+    // at the most effort, kInitialsPagingEffort).
+    TranslationResult translate_paging(const TranslationRequest& request);
+    static constexpr int kPagingPoolMax = 1 << 20;
+    // translate(): a long input whose last syllable is still being typed and that has no whole-input
+    // candidate (full_count 0): the sentence of the syllables typed so far, first.
+    bool insert_unfinished_sentence(const TranslationRequest& request, std::size_t full_count,
+                                    std::vector<CandidateEntry>& merged);
+    // The page of the partitioned `list` (aux_partition by tier) the request asks for.
+    TranslationResult aux_page(const TranslationRequest& request, std::vector<const Candidate*>& list,
+                               bool complete) const;
+    // The plain sentences translate_page composed for a pool's head (aux_plain_out_), reused by
+    // the calls with a code for the same input (aux_plain_in_): the same paths (the first
+    // kPlainCompositionPaths, without the model). An aux call composes even when the words fill
+    // the page and asks for kAuxMinSentences at least: past the composer's max_sentences, so every
+    // aux call (the head's, the full scan's, a code's) gets the same sentences.
+    struct AuxPlainComposition {
+        bool ran = false;              // the composer was asked (the input composes)
+        bool valid = false;            // composed within the deadline: reusable
+        std::size_t requested = 0;
+        std::vector<Candidate> sentences;
+        bool truncated = false;
+        bool typed_spans = false;      // sentences over the typed letters went in (compose_typed_spans)
+        bool cut = false;              // the page left candidates out (more words or sentences past it)
+    };
+    static constexpr std::size_t kAuxMinSentences = 64;
+    // The aux state's plain list pool (design §4.4): the list the full scan (translate_aux_full_scan
+    // without a code) gives, built one of three ways. The ordinary list's first kAuxPoolHead
+    // candidates (no code, no model, the runtime paths: neither the Top-N index nor the query
+    // cache) are
+    //   - the whole list when nothing was left out (`whole`);
+    //   - else, when every reading of the input is one syllable (typed in full, by its initial, by
+    //     a fuzzy spelling or completed: "ji", "j", "x") and nothing composed, the head, then every
+    //     other word of those readings (the hundreds of homophones of "ji" or "yi"), by score;
+    //   - else (two syllables and their sentences, the initials mode, too many readings) the full
+    //     scan itself: translate_page for kAuxFullScanPool candidates (`whole`).
+    // The code, its scheme, the match mode and the table do not change it: a code letter typed or
+    // deleted only partitions it again. Kept by (input, dictionary versions) when complete (no
+    // deadline).
+    struct AuxPool {
+        std::string input;
+        QueryCacheVersions versions;
+        uint64_t sequence = 0;
+        std::vector<Candidate> head;
+        std::vector<Candidate> rest;  // none of the head's texts; empty when `whole`
+        AuxPlainComposition plain;
+        bool whole = false;  // head is the list (a code's list: translate_page for kAuxFullScanPool)
+        bool complete = true;
+    };
+    // The pool of `input`, from the cache or built (`from_cache` tells which); valid until the
+    // next call. `budget`: its deadline only (null: no budget at all).
+    const AuxPool* aux_pool(const std::string& input, const QueryBudget* budget, QueryTrace* trace,
+                            bool* from_cache);
+    // The pool's rest (see AuxPool): kCovered when every reading of the input is one syllable and
+    // its words are in (head or rest); kUncovered when some reading is not (the pool takes the
+    // full scan); kDeadline when the deadline passed.
+    enum class AuxRest { kCovered, kUncovered, kDeadline };
+    AuxRest add_aux_homophones(const std::string& input, const QueryDeadline& deadline, AuxPool& pool);
+    // The head: a few pages; the full scan (translate_aux_full_scan, a pool that falls back on it).
+    static constexpr int kAuxPoolHead = 48;
+    static constexpr int kAuxFullScanPool = 1024;
+    std::vector<AuxPool> aux_pool_cache_;
+    AuxPool aux_pool_uncached_;  // an incomplete pool, for the call that built it
+    uint64_t aux_pool_sequence_ = 0;
+    static constexpr size_t kMaxAuxPoolEntries = 8;
+    // The constrained head (translate_page with the code) by (input, code, scheme, mode, table
+    // version, dictionary versions): deleting a code letter does not compose again. Only when
+    // complete and composed without the model (the model's depends on the context).
+    struct AuxCacheEntry {
+        std::string input;
+        std::string aux;
+        AuxScheme scheme = AuxScheme::kComponents;
+        AuxMatchMode mode = AuxMatchMode::kLast;
+        uint64_t table_version = 0;
+        QueryCacheVersions versions;
+        uint64_t sequence = 0;
+        std::vector<Candidate> head;
+    };
+    std::vector<AuxCacheEntry> aux_cache_;
+    uint64_t aux_cache_sequence_ = 0;
+    static constexpr size_t kMaxAuxCacheEntries = 8;
+    AuxWork aux_work_;
+    // The aux state of the translate_page call under way (translate_aux), else null.
+    const AuxConstraint* aux_ = nullptr;
+    // The plain sentences for the translate_page call under way to reuse / to keep, else null.
+    const AuxPlainComposition* aux_plain_in_ = nullptr;
+    AuxPlainComposition* aux_plain_out_ = nullptr;
     Dict* dict_ = nullptr;
     std::shared_ptr<const PinyinResourceSet> pinyin_resources_;
     PinyinQueryPolicy pinyin_query_policy_;
@@ -120,6 +237,8 @@ private:
     bool sentence_composition_enabled_ = true;
     SpanScorer* span_scorer_ = nullptr;
     bool candidate_learning_enabled_ = false;
+    // The translate_page call under way is the paging pool's (translate_paging).
+    bool paging_ = false;
     static constexpr size_t kMaxQueryCacheEntries = 64;
 };
 

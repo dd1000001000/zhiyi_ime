@@ -371,7 +371,15 @@ ResolvedWordList resolve_english(const WordListSource& source, const EnglishLexi
                 known = known || (w.exact && w.text == text);
             }
             if (known) {
+                // F2 rev 7: kept apart (a sentence reads it as the user's word), not added.
                 ++list.stats.existing;
+                WordListEntry entry;
+                entry.text = text;
+                entry.frequency = kWordListEnglishScore;
+                if (ranks[i] >= 0) {
+                    entry.frequency += static_cast<int>(std::lround(100.0 * (1.0 - 2.0 * ranks[i])));
+                }
+                list.existing_english.push_back(std::move(entry));
                 continue;
             }
         }
@@ -451,6 +459,7 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
     }
     if (mine_en) {
         for (const WordListEntry& e : mine_en->entries) mine.insert(my_english_key(e.text));
+        for (const WordListEntry& e : mine_en->existing_english) mine.insert(my_english_key(e.text));
     }
     std::unordered_set<std::string> seen;
     for (MyWordLine& line : lines) {
@@ -471,6 +480,11 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
                 line.status = MyWordStatus::kInList;
             } else if (english_known(english, line.text)) {
                 line.status = MyWordStatus::kExisting;
+                // F2 rev 7: kept too (my-en's existing_english), so a sentence reads it as the user's word.
+                WordListEntry entry;
+                entry.text = line.text;
+                entry.frequency = kWordListEnglishScore;
+                out.english_existing.push_back(std::move(entry));
             } else {
                 line.status = MyWordStatus::kAdded;
                 WordListEntry entry;
@@ -569,6 +583,11 @@ std::string word_list_contents(const ResolvedWordList& list) {
         if (list.language == WordListLanguage::kChinese) out += e.guessed_reading ? "\tg" : "\t";
         out += '\n';
     }
+    if (list.language == WordListLanguage::kEnglish) {
+        for (const WordListEntry& e : list.existing_english) {
+            out += "# existing=" + single_line(e.text) + '\t' + std::to_string(e.frequency) + '\n';
+        }
+    }
     return out;
 }
 
@@ -610,6 +629,14 @@ bool parse_word_list_contents(const std::string& text, ResolvedWordList* list) {
                                                          : WordListLanguage::kChinese;
             } else if (line.rfind("# name=", 0) == 0) {
                 list->name = line.substr(7);
+            } else if (line.rfind("# existing=", 0) == 0) {
+                const std::size_t tab = line.rfind('\t');
+                WordListEntry e;
+                if (tab != std::string::npos && tab > 11) {
+                    e.text = line.substr(11, tab - 11);
+                    e.frequency = std::atoi(line.c_str() + tab + 1);
+                }
+                if (usable_english_text(e.text)) list->existing_english.push_back(std::move(e));
             }
             continue;
         }
@@ -634,11 +661,15 @@ bool parse_word_list_contents(const std::string& text, ResolvedWordList* list) {
         }
         list->entries.push_back(std::move(e));
     }
+    if (list->language != WordListLanguage::kEnglish) list->existing_english.clear();
     list->stats.added = list->entries.size();
     return true;
 }
 
 void collect_extension_words(const ResolvedWordList& list, ExtensionWords* words) {
+    if (list.language == WordListLanguage::kEnglish) {
+        for (const WordListEntry& e : list.existing_english) words->listed_english.emplace_back(e.text, e.frequency);
+    }
     for (const WordListEntry& e : list.entries) {
         if (list.language == WordListLanguage::kEnglish) {
             words->english.emplace_back(e.text, e.frequency);
@@ -669,6 +700,11 @@ void deduplicate_extension_words(ExtensionWords* words) {
     words->english.erase(std::unique(words->english.begin(), words->english.end(),
                                      [](const auto& a, const auto& b) { return a.first == b.first; }),
                          words->english.end());
+    std::sort(words->listed_english.begin(), words->listed_english.end(),
+              [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; });
+    words->listed_english.erase(std::unique(words->listed_english.begin(), words->listed_english.end(),
+                                            [](const auto& a, const auto& b) { return a.first == b.first; }),
+                                words->listed_english.end());
 }
 
 }  // namespace cxxime

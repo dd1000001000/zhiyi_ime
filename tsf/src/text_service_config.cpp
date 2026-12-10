@@ -3,6 +3,7 @@
 #include "text_service.h"
 
 #include <cstdint>
+#include <iterator>
 
 #include <cxxime/candidate_window.h>
 
@@ -12,6 +13,12 @@
 namespace {
 
 constexpr wchar_t kConfigWindowClass[] = L"ZhiyiIME.Config.Dispatch";
+
+// Issue #56: after a theme change the taskbar theme is read again 0.5 s, 2 s and 5 s later (each
+// delay counts from the read before). The high-contrast state and its colour come from
+// SystemParametersInfo / GetSysColor, which can settle after the registry value the watch saw
+// (a high-contrast theme switch can take several seconds).
+constexpr UINT kThemeRecheckDelaysMs[] = {500, 1500, 3000};
 
 bool register_config_window_class(WNDPROC window_proc) {
     WNDCLASSEXW window_class = {};
@@ -63,9 +70,10 @@ void TextService::_stop_config_updates() {
 
     _remove_translation_key_hook();
     cxxime_tsf::unsubscribe_config_updates(_configWindow, _configSubscriptionId);
-    DestroyWindow(_configWindow);
+    DestroyWindow(_configWindow);  // and its timers
     _configWindow = nullptr;
     _capsLockRefreshPending = false;
+    _themeRecheckStep = 0;
     _configSubscriptionId = 0;
     _configGeneration = {};
 }
@@ -98,6 +106,35 @@ void TextService::_apply_config_snapshot() {
     _update_state_poll_timer();
 }
 
+void TextService::_on_taskbar_theme_changed() {
+    // Every notification reads (two registry values and one SystemParametersInfo): one theme
+    // switch posts a few. The queue is not drained here, so no other message is handled inside
+    // this one.
+    if (_activated) {
+        _inputIndicator.refresh_theme(true);
+    }
+    // A new change starts the later reads again.
+    _themeRecheckStep = 0;
+    if (_configWindow) {
+        SetTimer(_configWindow, cxxime_tsf::TIMER_CXXIME_THEME_RECHECK, kThemeRecheckDelaysMs[0],
+                 nullptr);
+    }
+}
+
+void TextService::_on_theme_recheck_timer() {
+    if (_configWindow) {
+        KillTimer(_configWindow, cxxime_tsf::TIMER_CXXIME_THEME_RECHECK);
+    }
+    if (_activated) {
+        _inputIndicator.refresh_theme(true);
+    }
+    ++_themeRecheckStep;
+    if (_configWindow && _themeRecheckStep < std::size(kThemeRecheckDelaysMs)) {
+        SetTimer(_configWindow, cxxime_tsf::TIMER_CXXIME_THEME_RECHECK,
+                 kThemeRecheckDelaysMs[_themeRecheckStep], nullptr);
+    }
+}
+
 LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     TextService* service = reinterpret_cast<TextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
@@ -109,6 +146,11 @@ LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp
     if (msg == cxxime_tsf::WM_CXXIME_CONFIG_CHANGED && service &&
         wp == static_cast<WPARAM>(service->_configSubscriptionId)) {
         service->_apply_config_snapshot();
+        return 0;
+    }
+    if (msg == cxxime_tsf::WM_CXXIME_THEME_CHANGED && service &&
+        wp == static_cast<WPARAM>(service->_configSubscriptionId)) {
+        service->_on_taskbar_theme_changed();
         return 0;
     }
     if (msg == cxxime_tsf::WM_CXXIME_TRANSLATION_KEY && service) {
@@ -147,6 +189,10 @@ LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp
     if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_CONVERSION_SETTLE && service) {
         KillTimer(hwnd, cxxime_tsf::TIMER_CXXIME_CONVERSION_SETTLE);
         service->_settle_conversion_change();
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_THEME_RECHECK && service) {
+        service->_on_theme_recheck_timer();
         return 0;
     }
     if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_VOICE_POLL && service) {

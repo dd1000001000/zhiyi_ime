@@ -35,11 +35,24 @@ private:
     std::list<Entry> entries_;  // most recently used first
 };
 
+// The box's background picture as the box shows it: nine-sliced to width x height, laid on `fill`
+// when it is faded (opacity below 1), its corners cut to the radius. Empty on failure.
+SkinBitmap box_picture(const SkinBackgroundImage& background, const SkinBitmap& source,
+                       const SkinColor& fill, int width, int height, int corner_radius,
+                       float scale);
+// The box's outline for its shadow: the background picture as box_picture draws it (only its
+// alpha counts). Empty when the box has no picture, or it cannot be decoded: the box is then its
+// rounded rectangle.
+SkinBitmap box_shape(const SkinCandidate& look, int width, int height, int corner_radius,
+                     float scale);
+
 // The part of the screen a layer needs, cut to the monitor; empty: the layer shows nothing.
 RECT layer_bounds(const SkinCandidate& look,
                   const std::vector<SkinDecorationPlacement>& placements,
                   SkinDecorationLayer layer, const RECT& box, float scale, const RECT& monitor);
-// The layer's pixels for those bounds. The shadow (back layer) is cut out where the box is.
+// The layer's pixels for those bounds. The shadow (back layer) follows the box's outline
+// (box_shape: where the picture is at least half opaque, else the rounded rectangle) and is
+// cut out where the box is.
 SkinBitmap compose_layer(const SkinCandidate& look,
                          const std::vector<SkinDecorationPlacement>& placements,
                          SkinDecorationLayer layer, const RECT& bounds, const RECT& box,

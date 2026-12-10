@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// "Import from file" for the translation model, the voice models and the language packs (issue #52): the
-// file dialog and the checks every part shares (update.h: open_offline_package). What is imported is
-// installed exactly as a download (editor_translator.cc, editor_voice_panel.cc, editor_learning_panel.cc).
+// "Import from file" for the translation model, the voice models, the language packs (issue #52) and the
+// aux-code data: the file dialog and the checks every part shares (update.h: open_offline_package). What is
+// imported is installed exactly as a download (editor_translator.cc, editor_voice_panel.cc,
+// editor_learning_panel.cc, editor_advanced_panel.cc).
 
 #include "editor_app_internal.h"
 #include "i18n.h"
@@ -89,8 +90,9 @@ bool pick_offline_package(HWND owner, update::PackageKind want, update::OfflineP
                        (package->kind == update::PackageKind::kVoice || package->kind == update::PackageKind::kQwenVoice);
     if (package->kind != want && !voice) {
         const std::string kind = kind_key(package->kind);
-        const std::wstring text = fill(tr("offline.wrong_kind"), {tr(("offline.kind_" + kind).c_str()),
-                                                                  tr(("offline.place_" + kind).c_str())});
+        // F4: the translator's and the voice model's places name the Models page by its name ({0}).
+        const std::wstring place = fill(tr(("offline.place_" + kind).c_str()), {tr("nav.models")});
+        const std::wstring text = fill(tr("offline.wrong_kind"), {tr(("offline.kind_" + kind).c_str()), place});
         MessageBoxW(owner, text.c_str(), tr("window.title"), MB_OK | MB_ICONINFORMATION);
         return false;
     }

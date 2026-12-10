@@ -7,6 +7,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -20,6 +21,10 @@ namespace cxxime {
 class IpcServer {
 public:
     using RequestHandler = std::function<IPCResponse(const IPCRequest&)>;
+    // F4: also gets what the request carries after the struct (SET_CONTEXT's head, validated by
+    // context_head_of; empty otherwise). `tail` points into the read buffer and is valid only during
+    // the call: copy it before handing it to anything asynchronous.
+    using RequestHandlerEx = std::function<IPCResponse(const IPCRequest&, std::string_view tail)>;
     using DisconnectHandler = std::function<void(uint32_t)>;
 
     IpcServer() = default;
@@ -31,6 +36,8 @@ public:
     bool start(const std::wstring& pipe_name = IPC_PIPE_BASE_NAME);
     void stop();
     void set_handler(RequestHandler handler);
+    // Preferred over set_handler's handler when both are set.
+    void set_handler_ex(RequestHandlerEx handler);
     void set_disconnect_handler(DisconnectHandler handler);
 
 private:
@@ -45,7 +52,8 @@ private:
         bool read_pending = true;
     };
 
-    void accept_loop();
+    // `first_pipe`: the instance start() made (INVALID_HANDLE_VALUE when that failed).
+    void accept_loop(HANDLE first_pipe);
     void worker_loop();
     void add_context(ClientContext* ctx);
     void remove_context(ClientContext* ctx);
@@ -53,6 +61,7 @@ private:
 
     std::wstring pipe_name_;
     RequestHandler handler_;
+    RequestHandlerEx handler_ex_;
     DisconnectHandler disconnect_handler_;
 
     HANDLE iocp_ = nullptr;

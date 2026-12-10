@@ -3,12 +3,15 @@
 #include <cxxime/context.h>
 
 #include <algorithm>
+#include <cassert>
 #include <limits>
 #include <tuple>
+#include <variant>
 
 #include <windows.h>
 
 #include <cxxime/key_event.h>
+#include <cxxime/logging.h>
 #include <cxxime/symbol_table.h>
 #include <cxxime/uv_mode.h>
 
@@ -86,6 +89,13 @@ bool Context::enter_inline_ascii(bool preserve_origin) {
             CompositionOrigin{composition_scheme(), active_input(), preedit_cursor()};
     } else {
         composition_origin_.reset();
+    }
+    // F1: the lead key and the letters become text first (the origin is the pinyin alone). They
+    // always fit (checked on the way in, design §3.1); if not, they are dropped and logged.
+    if (aux_active() && !composition_.aux_to_text()) {
+        assert(false && "aux code does not fit as text");
+        CXXIME_LOG(L"Context::enter_inline_ascii: aux code does not fit, dropped");
+        composition_.clear_aux();
     }
     if (!composition_.set_scheme(CompositionScheme::kInlineAscii)) {
         return false;
@@ -197,11 +207,11 @@ void Context::reset() {
     committed_text.clear();
     clear_translation();
     reset_pagination();
+    paging_state_ = {};
     commit_source_ = CommitSource::kRawCode;
     commit_learning_plan_ = {};
     requested_candidate_index_.reset();
     requested_navigation_.reset();
-    continuation_effort_ = 0;
 }
 
 bool Context::commit_candidate(int index) {
@@ -282,6 +292,15 @@ CommitLearningPlan learning_plan;
     if (!committed_text.empty()) {
         text = std::move(committed_text);
         finalized = true;
+    } else if (translation_.aux_error) {  // also uppercase letters read as an aux code
+        // F1 error state: no candidate matches, so none is committed; the text as typed (with
+        // the lead key and the letters), its case kept as Enter keeps it.
+        learning_plan = make_raw_learning_plan(composition_);
+        if (composition_.finalize_raw(text)) {
+            source = CommitSource::kRawCodePreserveCase;
+            finalized = true;
+            generated_learning_plan = true;
+        }
     } else {
         bool finalized_candidate = false;
         const CandidateEntry* entry = candidate_entry(highlighted());
@@ -299,6 +318,9 @@ CommitLearningPlan learning_plan;
                 finalized = true;
                 generated_learning_plan = true;
             } else if (action->consumed_input_bytes < active_input().size()) {
+                // Never in the aux state: its list has no partial candidates (confirming a part
+                // would drop the code).
+                assert(!aux_active());
                 CompositionState next = composition_;
                 learning_plan = make_partial_raw_learning_plan(composition_, *action);
                 if (next.confirm_prefix(*action) && next.finalize_raw(text)) {
@@ -346,9 +368,6 @@ void Context::update_translation(TranslationResult&& result) {
     const int highlight_count = highlight_count_after_page_change_;
     highlight_count_after_page_change_ = 0;
     translation_ = std::move(result);
-    if (translation_.extent.complete) {
-        continuation_effort_ = 0;
-    }
     const int selectable_count = selectable_candidate_count();
     const int count = candidate_count();
     if (count <= 0) {
@@ -359,21 +378,24 @@ void Context::update_translation(TranslationResult&& result) {
                translation_.highlighted >= selectable_count) {
         translation_.highlighted = 0;
     }
+    // F1 error state: nothing highlighted, whatever the page or the highlight asked for.
+    if (translation_.aux_error) {
+        translation_.highlighted = -1;
+    }
 }
 
 void Context::clear_translation() {
     translation_ = {};
     requested_navigation_.reset();
-    continuation_effort_ = 0;
 }
 
 void Context::replace_composition(CompositionState&& state, TranslationResult&& result) {
     composition_ = std::move(state);
     previous_pages_.clear();
+    paging_state_ = {};
     highlight_count_after_page_change_ = 0;
     visible_candidate_count = 0;
     requested_navigation_.reset();
-    continuation_effort_ = 0;
     update_translation(std::move(result));
 }
 
@@ -382,9 +404,18 @@ void Context::reset_pagination() {
     translation_.page_offset = 0;
     visible_candidate_count = 0;
     previous_pages_.clear();
+    paging_state_ = {};
     highlight_count_after_page_change_ = 0;
     requested_navigation_.reset();
-    continuation_effort_ = 0;
+}
+
+int Context::aux_error_literal_index() const {
+    if (!translation_.aux_error) return -1;
+    const int count = selectable_candidate_count();
+    for (int i = 0; i < count; ++i) {
+        if (translation_.entries[static_cast<std::size_t>(i)].candidate.literal_letters) return i;
+    }
+    return -1;
 }
 
 int Context::selectable_candidate_count() const {
@@ -424,7 +455,6 @@ bool Context::apply_next_page(TranslationResult&& result, int visible_count) {
     PageHistoryEntry history;
     history.translation = std::move(translation_);
     history.visible_candidate_count = visible_count;
-    history.continuation_effort = continuation_effort_;
     previous_pages_.push_back(std::move(history));
     update_translation(std::move(result));
     return true;
@@ -436,7 +466,6 @@ bool Context::apply_previous_page(bool highlight_last) {
     }
     PageHistoryEntry history = std::move(previous_pages_.back());
     highlight_count_after_page_change_ = highlight_last ? history.visible_candidate_count : 0;
-    continuation_effort_ = history.continuation_effort;
     previous_pages_.pop_back();
     update_translation(std::move(history.translation));
     return true;
@@ -451,46 +480,41 @@ void Context::update_current_extent(CandidateExtent extent) {
             : (std::max)(translation_.extent.known_count, extent.known_count);
     translation_.extent.state = extent.state;
     translation_.extent.complete = extent.complete;
-    if (extent.complete) {
-        continuation_effort_ = 0;
-    }
 }
 
-uint32_t Context::begin_candidate_continuation() {
-    if (continuation_effort_ != (std::numeric_limits<uint32_t>::max)()) {
-        ++continuation_effort_;
-    }
-    return continuation_effort_;
+const TranslationResult& Context::first_page_translation() const {
+    return previous_pages_.empty() ? translation_ : previous_pages_.front().translation;
 }
 
-bool Context::candidate_was_published(const CandidateEntry& entry,
-                                      int current_visible_count) const {
-    const auto page_contains = [&](const TranslationResult& page, int visible_count) {
+int Context::first_page_shown(int current_visible_count) const {
+    return previous_pages_.empty() ? current_visible_count
+                                   : previous_pages_.front().visible_candidate_count;
+}
+
+std::vector<CandidateEntry> Context::published_candidates(int current_visible_count) const {
+    std::vector<CandidateEntry> out;
+    const auto add = [&](const TranslationResult& page, int visible_count) {
         const int count =
             (std::min)((std::max)(0, visible_count), static_cast<int>(page.entries.size()));
-        return std::any_of(page.entries.begin(), page.entries.begin() + count,
-                           [&](const CandidateEntry& published) {
-                               return same_candidate_entry_identity(published, entry);
-                           });
+        out.insert(out.end(), page.entries.begin(), page.entries.begin() + count);
     };
     for (const PageHistoryEntry& history : previous_pages_) {
-        if (page_contains(history.translation, history.visible_candidate_count)) {
-            return true;
-        }
+        add(history.translation, history.visible_candidate_count);
     }
-    return page_contains(translation_, current_visible_count);
+    add(translation_, current_visible_count);
+    return out;
 }
 
 void Context::replace_candidate_sequence(TranslationResult&& result) {
     previous_pages_.clear();
+    paging_state_ = {};
     visible_candidate_count = 0;
-    continuation_effort_ = 0;
     update_translation(std::move(result));
 }
 
 void Context::move_to_next_candidate() {
     const int count = selectable_candidate_count();
-    if (count <= 0) {
+    if (count <= 0 || translation_.aux_error) {
         return;
     }
     if (translation_.highlighted < count - 1) {
@@ -501,7 +525,7 @@ void Context::move_to_next_candidate() {
 }
 
 void Context::move_to_previous_candidate() {
-    if (selectable_candidate_count() <= 0) {
+    if (selectable_candidate_count() <= 0 || translation_.aux_error) {
         return;
     }
     if (translation_.highlighted > 0) {
@@ -513,7 +537,7 @@ void Context::move_to_previous_candidate() {
 
 void Context::cycle_highlight(bool backward) {
     const int count = selectable_candidate_count();
-    if (count <= 0) {
+    if (count <= 0 || translation_.aux_error) {
         return;
     }
     const int current = translation_.highlighted;

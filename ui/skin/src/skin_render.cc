@@ -66,7 +66,7 @@ bool render_skin_preview(const Config& config, std::shared_ptr<const SkinPackage
     applied.skin_package.reset();
     applied.unskinned_config.reset();
     if (skin) {
-        applied.theme = skin->dark ? "moon_dark" : "moon_light";
+        applied.theme = skin->base == "moon_dark" ? "moon_dark" : "moon_light";
         apply_skin_to_config(&applied, skin);
     }
 

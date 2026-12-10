@@ -18,6 +18,18 @@
 // the last is done and 0.5 s more was recorded (about every 0.3 s for a sentence of 10 s), and the
 // text goes to the bar (VoiceOverlay::show_partial); when recording ends the whole recording is
 // recognized once more for the text that goes in.
+//
+// F3 (dev/skin_model_plugin_design/v4/F3_translate_voice_plugins_design.md, 8.8): three seams, so that
+// the service runs without a window, a microphone or a model in tests: VoiceUi (the bar), VoiceInput
+// (the microphone and its speech detector) and VoiceBackend (what turns a recording into text: the
+// built-in model, or a voice plugin). A plugin chosen for voice (plugins.voice) replaces the built-in
+// model, never falls back to it. Mode "final" (6.2): nothing leaves Zhiyi while recording; when it ends
+// (and someone spoke) the whole recording goes in one request. Mode "stream": the recording goes out while
+// it is made, the plugin's text so far shows on the bar (as Qwen3-ASR's does) and stays there, greyed, while
+// the final text is awaited; Esc or nobody speaking cancels the session (voice.cancel). Either way the text
+// goes in exactly as the built-in model's does (N1: a pause commits at once, a key stop gives an underlined
+// composition). The session holds the plugin from the voice key on (plugin::Host::hold): a plugin that
+// fails, cannot run or whose settings change stops the recording at once with a message.
 #ifndef CXXIME_SERVER_VOICE_SERVICE_H_
 #define CXXIME_SERVER_VOICE_SERVICE_H_
 
@@ -29,17 +41,88 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <cxxime/config.h>
 #include <cxxime/punct_types.h>
-#include <cxxime/qwen_asr.h>
-#include <cxxime/voice_files.h>
-#include <cxxime/voice_recognizer.h>
 
-#include "voice_overlay.h"
+#include "plugin_host.h"
 #include "voice_recorder.h"
+#include "voice_ui.h"
+
+// The microphone and its speech detector (VoiceRecorder and Silero VAD in the server).
+class VoiceInput {
+public:
+    virtual ~VoiceInput() = default;
+    // On the worker before each recording: the speech detector is there (loaded once).
+    virtual bool load_detector(const cxxime::Config& config, std::string* error) = 0;
+    // As VoiceRecorder::start; the listener is called from the recording's thread.
+    virtual void start(int max_seconds, VoiceRecorder::Listener listener) = 0;
+    virtual std::vector<float> stop(bool* heard) = 0;
+    virtual std::vector<float> snapshot() = 0;
+    virtual bool recording() const = 0;
+};
+
+// One recording, as a backend sees it.
+struct VoiceSession {
+    std::uint64_t generation = 0;
+    std::shared_ptr<const cxxime::Config> config;
+    std::string language;  // voice.language
+    bool itn = true;       // voice.itn
+    std::string reason = "user";  // how recording ended: "user", "pause", "max"
+    // A plugin's session: its hold and the manifest the hold handed out (never plugin.json read anew).
+    cxxime::plugin::Ticket hold = 0;
+    cxxime::plugin::VoiceManifest manifest;
+};
+
+// 8.5: E (recording ended), the latest the plugin may be ready by (max(P + L, E + 3 s)) and the budget
+// from then (min(180 s, T + R x D)). Unused by the built-in model.
+struct VoiceDeadline {
+    std::chrono::steady_clock::time_point ended;
+    std::chrono::steady_clock::time_point ready_by;
+    std::chrono::milliseconds budget{0};
+};
+
+// How a recognition ended: a text (not tidied yet; may be empty = nothing recognized), or a message, or
+// neither (cancelled: nothing shown).
+struct VoiceOutcome {
+    std::optional<std::string> text;
+    std::optional<VoiceUi::Message> message;
+};
+
+// What turns a recording into text.
+class VoiceBackend {
+public:
+    virtual ~VoiceBackend() = default;
+    // Before recording (the caller's thread): why it cannot start; nullopt = it can.
+    virtual std::optional<VoiceUi::Message> refuse(const cxxime::Config& config) = 0;
+    // On the worker once the microphone runs (the built-in model loads while the user speaks).
+    virtual void start(const VoiceSession& session) {}
+    // Text while speaking from step() (Qwen3-ASR's way), on the worker.
+    virtual bool streams(const VoiceSession& session) { return false; }
+    virtual bool step(const VoiceSession& session, const std::vector<float>& samples, std::string* text) {
+        return false;
+    }
+    // On the worker. `done` exactly once, now (the built-in model) or later from another thread (a plugin).
+    virtual void finish(const VoiceSession& session, std::vector<float> samples, VoiceDeadline deadline,
+                        std::function<void(VoiceOutcome)> done) = 0;
+    // The recording `generation` is not wanted any more (Esc, another session); never waits.
+    virtual void cancel(std::uint64_t generation) {}
+    // F3 "stream" (6.2): the recording goes to the backend while it is made. open() on the worker just before
+    // the microphone starts, with `done` for the session's outcome (it may come while recording: an error
+    // stops it); audio() from the recorder's thread with each window; partial() the newest text not shown yet;
+    // finish() then only ends the session (its `done` is not called).
+    virtual bool live(const VoiceSession& session) { return false; }
+    virtual void open(const VoiceSession& session, std::chrono::steady_clock::time_point begin_by,
+                      std::function<void(VoiceOutcome)> done) {}
+    virtual void audio(std::uint64_t generation, const float* samples, std::size_t count, bool speaking) {}
+    virtual std::optional<std::string> partial(std::uint64_t generation) { return std::nullopt; }
+    // On the worker now and then while nothing is recorded: what was unused long may leave memory.
+    virtual void idle(std::chrono::steady_clock::time_point now) {}
+};
 
 class VoiceService {
 public:
@@ -54,14 +137,24 @@ public:
             std::shared_ptr<const cxxime::PunctMapping> table;  // with the custom punctuation
         };
         std::function<Punctuation(uint32_t id)> punctuation;
+        // F3 (10.2 rule 5): a voice plugin may hear session `id`: its box is known and not private. Missing
+        // = never (a voice plugin is then refused with kPluginPrivate).
+        std::function<bool(uint32_t id)> external_allowed;
     };
 
+    // The server's: the bar, the microphone and the built-in model (voice_builtin.cc).
     VoiceService();
+    // Tests: any of them (none may be null).
+    VoiceService(std::unique_ptr<VoiceUi> ui, std::unique_ptr<VoiceInput> input,
+                 std::unique_ptr<VoiceBackend> builtin);
     ~VoiceService();
 
     bool start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config);
     void stop();
     void update_config(const std::shared_ptr<const cxxime::Config>& config);
+    // F3: the host of the user's plugins (before start; it must outlive the service or be stopped first,
+    // ServerApp::finalize). Null: a plugin chosen for voice is "not ready".
+    void set_plugin_host(cxxime::plugin::Host* host);
 
     // The voice key of session `id`: starts recording, or ends it.
     void toggle(uint32_t id);
@@ -81,13 +174,23 @@ public:
 private:
     enum class Phase { kIdle, kListening, kRecognizing, kDone };
 
+    // What drop_locked took from the session; let go of outside mutex_ (the plugin host has its own lock).
+    struct Dropped {
+        uint32_t owner = 0;
+        cxxime::plugin::Ticket hold = 0;
+        std::uint64_t generation = 0;  // the recording dropped (its backend's request is abandoned)
+        VoiceBackend* backend = nullptr;
+    };
+
     void post(std::function<void()> task);
     void run();
-    // Drops the recording of the owner (mutex_ held); returns the session to free.
-    uint32_t drop_locked();
+    // Drops the recording of the owner (mutex_ held); what to let go of afterwards.
+    Dropped drop_locked();
+    // Outside mutex_: the hold released, the backend's request abandoned.
+    void let_go(const Dropped& dropped);
     // Recording of session `id` ends and is recognized (mutex_ held); false when it is not
-    // recording.
-    bool finish_locked(uint32_t id);
+    // recording. `reason`: "user", "pause" or "max" (sent to a voice plugin).
+    bool finish_locked(uint32_t id, const char* reason);
     // A pause of voice.auto_stop_ms ended recording `generation`: recognized, and the text goes
     // in at once.
     void finish_after_pause(uint64_t generation);
@@ -95,15 +198,27 @@ private:
     void begin_recording(uint64_t generation);
     void finish_recording(uint64_t generation);
     void recording_failed(uint64_t generation, VoiceRecorder::Error error);
-    bool ensure_detector(std::string* error);
-    bool ensure_recognizer(std::string* error);
-    // The text while speaking, on the worker (Qwen only).
+    // The text while speaking, on the worker (a backend that streams).
     void stream_step(uint64_t generation);
-    cxxime::voice::VoiceModel model_kind();
+    // On the worker: what the backend's recognition of `generation` ended with (a "stream" session may end
+    // while recording: then only with a message or nothing).
+    void complete(uint64_t generation, VoiceOutcome outcome);
+    // Ends the session `generation` with `message` (on the worker).
+    void end_with(uint64_t generation, VoiceUi::Message message);
+    // On the worker, every 200 ms of a plugin's session (100 ms for "stream"): its hold, the seconds waited,
+    // the backstop, and a "stream" plugin's text while speaking.
+    void watch_plugin();
+    void show_plugin_partial(uint64_t generation);
     std::string tidy(std::string text, uint32_t owner);
+    VoiceSession session_locked() const;
 
     Sessions sessions_;
-    VoiceOverlay overlay_;
+    std::unique_ptr<VoiceUi> ui_;
+    std::unique_ptr<VoiceInput> input_;
+    std::unique_ptr<VoiceBackend> builtin_;
+    std::unique_ptr<VoiceBackend> plugin_backend_;
+    std::unique_ptr<VoiceBackend> stream_backend_;  // F3 "stream" plugins
+    cxxime::plugin::Host* host_ = nullptr;
 
     std::mutex mutex_;
     Phase phase_ = Phase::kIdle;
@@ -111,25 +226,27 @@ private:
     uint64_t generation_ = 0;
     std::string text_;
     bool commit_ = false;  // the text goes in at once (ended by a pause)
+    std::string reason_ = "user";  // how recording ended ("user", "pause", "max")
     std::chrono::steady_clock::time_point done_at_{};
     std::shared_ptr<const cxxime::Config> config_;
+    // The session's backend (built-in or plugin) and, for a plugin, its hold and manifest.
+    VoiceBackend* backend_ = nullptr;
+    cxxime::plugin::Ticket hold_ = 0;
+    cxxime::plugin::VoiceManifest manifest_;
+    std::chrono::steady_clock::time_point pressed_{};    // P
+    std::chrono::steady_clock::time_point sent_at_{};    // the plugin's recognition was asked for
+    std::chrono::steady_clock::time_point give_up_at_ = std::chrono::steady_clock::time_point::max();  // backstop (8.5)
+    int shown_seconds_ = -1;
+    bool live_ = false;           // F3 "stream": the backend gets the recording while it is made
+    bool partial_shown_ = false;  // a text of the plugin's is on the bar (kept while recognizing)
 
     // The worker's own.
     std::thread worker_;
     std::condition_variable wake_;
     std::deque<std::function<void()>> tasks_;
     bool stopping_ = false;
-    VoiceRecorder recorder_;
-    cxxime::voice::SpeechDetector detector_;
-    std::wstring detector_model_;
-    std::unique_ptr<cxxime::voice::SpeechRecognizer> recognizer_;
-    std::unique_ptr<cxxime::voice::QwenRecognizer> qwen_;
-    std::wstring recognizer_model_;
     // The text while speaking: a step is queued or running (set by the recorder's thread).
     std::atomic<bool> step_pending_{false};
-    uint64_t streamed_generation_ = 0;  // the recording qwen_->start() was called for
-    std::string recognizer_device_;
-    std::chrono::steady_clock::time_point last_used_{};
 };
 
 #endif  // CXXIME_SERVER_VOICE_SERVICE_H_

@@ -79,8 +79,9 @@ struct Config {
     // a punctuation mark it gets that mark either way. English words among Chinese candidates
     // never get a space.
     bool auto_space = true;
-    // engine.emoji_candidates: on the first pinyin page, emoji follow the words they stand for
-    // (笑 then 😄; symbols.json "emoji_words").
+    // engine.emoji_candidates: on the pinyin pages, symbols and emoji follow the words they stand for
+    // (上 then ↑, 笑 then 😄; symbols.json "symbol_words" (#59, hand-written, first) and "emoji_words"):
+    // no limit per word, at most page_size / 2 a page, the rest open the next page (later_pages.h).
     bool emoji_candidates = true;
     bool wubi_commit_first_on_fifth_key = true;  // Commit the first choice before code 5.
     bool wubi_restart_on_fifth_after_miss = true;
@@ -112,7 +113,6 @@ struct Config {
     // translation for are translated by a downloaded model (Hy-MT2) on a graphics card.
     bool mt_enable = false;        // learning.translator
     std::string mt_device;         // learning.translator_device: a card key (gpu_adapters.h)
-    int mt_context_chars = 32;     // learning.translator_context_chars: text before the caret
     int mt_idle_seconds = 60;      // learning.translator_idle_seconds: unloaded after this
     int mt_min_gpu_memory_mb = 1000;  // learning.translator_min_gpu_memory_mb: cards offered
     // The parts of speech shown before a model translation (a model with a part-of-speech head):
@@ -165,6 +165,15 @@ struct Config {
 
     // theme
     std::string theme = "moon_light";  // "moon_light" (light) or "moon_dark" (dark)
+    // User 2026-12-09: the candidate window follows Windows' app mode (AppsUseLightTheme) between
+    // moon_light and moon_dark, live; `theme` keeps the fixed choice for when this is off and for
+    // everything else that reads it. Ignored while a skin is applied (a skin is one look). In the
+    // file: "theme_follow_system": true (also read from "theme": "system", which keeps `theme`).
+    bool theme_follow_system = false;
+    // How the glass candidate window gets its backdrop (docs/candidate-window.md): "auto",
+    // "system", "accent" or "opaque", optionally ":<tint percent>". An internal switch for trying
+    // the methods on a real desktop, not in Settings; written only when not "auto".
+    std::string candidate_backdrop = "auto";
     // A user skin (docs/skins.md): the folder name under <user data>\skins or <install>\data\skins;
     // empty = none. `theme` still chooses the light or dark look.
     std::string skin;
@@ -174,6 +183,9 @@ struct Config {
     // A skin was applied to this configuration. Carried by the runtime configuration only, so
     // that the TSF modules shape the box's corners as the server does.
     bool skin_applied = false;
+    // The applied skin asked for the glass backdrop ("glass": true in skin.json). Runtime
+    // configuration only, like skin_applied.
+    bool skin_glass = false;
     // With a skin applied: this configuration without it, for what the skin does not style
     // (the voice input overlay). Empty otherwise.
     std::shared_ptr<const Config> unskinned_config;
@@ -183,14 +195,48 @@ struct Config {
     // machine only (not here, so a backup never carries it).
     struct PluginsConfig {
         bool enable = false;
+        // Each scenario is served by the built-in model (empty id) or by the plugin (an id, with enable on),
+        // never both: a chosen plugin replaces the model for it (model_provider.h).
         std::string next;  // plugin id for next words (联想); empty = the built-in model
-        std::string rank;  // plugin id for word choice; empty = the built-in model only
-        int context_chars = 32;  // most characters before the caret a plugin gets
+        std::string rank;  // plugin id for word choice (选词); empty = the built-in model
+        std::string compose;  // plugin id for sentence composition (组句); empty = built-in
+        // F3: the learning-mode translations (翻译) and speech recognition (语音); empty = the built-in
+        // translator / recognizer.
+        std::string translate;
+        std::string voice;
+        // F4: no context number here: each role has its own (context.*, role_chars). "plugins.context_chars"
+        // in the file is read into legacy_context (a migration input) and written as the downgrade mirror
+        // (min(rank, compose, next), at most 256).
         int generation = 0;      // raised by "reload plugins": the server restarts them
     };
     PluginsConfig plugins;
+    // F4 (docs/settings-guide.md, dev/skin_model_plugin_design/v4/F4_context_per_role_design.md): how many
+    // characters (code points) before the caret each model role gets, 0-1024, 0 = none. The same number
+    // for a plugin (it gets exactly that many, English too) and the built-in model (which uses at most its
+    // own window: context_budget.h). The "context" section; read through role_chars (context_budget.h).
+    struct ContextConfig {
+        int rank = 128;      // 选词 (also English word completion)
+        int compose = 128;   // 组句
+        int next = 256;      // 联想
+        int translate = 32;  // 翻译 (learning-mode translations)
+    };
+    ContextConfig context;
+    // The keys before F4, as read from the files (merged layer by layer): only the migration's inputs
+    // for a file without a "context" section (config.cc), never used otherwise.
+    struct LegacyContextKeys {
+        int plugin_chars = 32;      // plugins.context_chars (0-256)
+        int laya_chars = 128;       // laya.context_chars (0-1024)
+        int translator_chars = 32;  // learning.translator_context_chars (0-256)
+    };
+    LegacyContextKeys legacy_context;
+    // A layer had a "context" object: a later layer without one keeps the numbers (no new migration).
+    bool context_section_loaded = false;
     // Settings UI language: "auto" (follow Windows) or a data/ui.<code>.json code.
     std::string ui_language = "auto";
+    // The Settings window's own light / dark look: "system", "light", "dark", or empty = not chosen
+    // yet, which Settings reads as "system" (user 2026-12-09; settings/settings_theme.h). The input
+    // box has its own: skin + `theme`.
+    std::string settings_theme;
 
     // layout (spacing and sizing)
     LayoutConfig layout_config;
@@ -213,10 +259,11 @@ struct Config {
     // ascii_composer.switch_key): starts recording, and stops it. None by default.
     KeyboardShortcut voice_input_shortcut;
     // Candidate paging besides PageUp/PageDown, pressed alone while candidates are shown:
-    // shortcuts.page_up is "-", "," or "[", shortcuts.page_down "=", "." or "]". 0 ("" in the
-    // file, and anything else found there) is none, the default.
-    char page_up_key = 0;
-    char page_down_key = 0;
+    // shortcuts.page_up is "-", "," or "[", shortcuts.page_down "=", "." or "]". - and = by
+    // default (issue #57, as before 1.4.3); 0 ("" in the file, and anything else found there) is
+    // none. A user file that says "" keeps none (no migration).
+    char page_up_key = '-';
+    char page_down_key = '=';
     // shortcuts.hold_ms: how long a shortcut is held before it is a long press (the voice key:
     // speak while holding it), 100-2000 ms (docs/key-gestures.md).
     int shortcut_hold_ms = 400;
@@ -253,7 +300,12 @@ struct Config {
         // sentence_score_weight * the composer's ln score (Candidate::composed_score).
         double sentence_score_weight = 1.0;
         int sentence_min_chars = 4;
-        int context_chars = 128;  // trailing characters before the caret fed to the model
+        // Trailing characters before the caret fed to the model's word choice: derived from context.rank
+        // (normalize_context, context_budget.h: min(rank, 512)); the file's laya.context_chars is only a
+        // migration input now (legacy_context).
+        int context_chars = 128;
+        // The same for its composition (min(context.compose, 640)); derived, not in the file.
+        int compose_context_chars = 128;
         // Where the input box cannot be read, the text typed before is the context; it is
         // forgotten after this many seconds without typing (0 = kept).
         int context_memory_seconds = 60;
@@ -278,13 +330,27 @@ struct Config {
         // a word the decoder gives less than next_min_probability is not shown (the n-gram's own
         // words stay), so the page may be shorter. Only a model with the decoder.
         bool next_words = true;
-        double next_min_probability = 0.01;
+        // 0.001 since 2026-12-08 (any-mode scores; dev/next_any_ime: the page as full as the word-mode 1% left it).
+        double next_min_probability = 0.001;
+        // User 2026-12-08 (calibration on the dev rows): the cut-off is min(next_min_probability, r x the best
+        // decoder probability of the list), r = next_relative_probability: a flat list (after 我 the best word is
+        // about 2%) keeps a full page, a steep one the absolute cut. 0..1 (out of range: the default); 0 = the
+        // absolute cut alone. The n-gram's own words still stay; nothing fills a cut page.
+        double next_relative_probability = 0.05;
         double next_ngram_weight = 0.75;
         int next_ngram_pool = 10;
-        int next_beam = 12;
+        int next_beam = 12;  // 1..32 (out of range: 12)
+        // Chinese 联想 lengths in characters (config file only, no control; 2026-12-08): min 1 = one list in the
+        // decoder's any mode, single characters, words and longer pieces ranked together by one probability; min 2+
+        // = words in its word mode (dec_word). max: a hypothesis longer than that is not extended (also caps the
+        // beam's cost). Out of range (min 1..max, max 1..8): the default. English is not cut.
+        int next_min_chars = 1;
+        int next_max_chars = 4;
         // English word mode (see EnglishConfig): completions are reranked too.
         bool english = true;
-        int english_context_chars = 192;   // English needs more characters for the same context
+        // English needs more characters for the same context: derived, min(english_chars(context.rank), 512)
+        // (context_budget.h); no longer read from or written to the file.
+        int english_context_chars = 192;
         double english_freq_weight = 0.0;  // weight of log P_freq next to log P_laya
         // Spelling corrections: log10 P penalty per unit of typing cost (1 = a wrong letter
         // costs a factor of 10), so the model does not prefer a correction over a completion
@@ -343,9 +409,24 @@ struct Config {
         // model_sentence_margin (bench sim_prefix_reading.py, tuned on long_test's odd rows; end
         // to end, all 3270 rows: the last syllable typed in part 35.9 -> 47.3%, all styles
         // 33.3 -> 35.9%, typed in full 68.6 -> 67.9%). 0 = off.
+        // The weight 1 and margin 2 are zhen-feather-1206's (dev/feather1206_ime/tune/TUNE.md, choice2 dev rows, its
+        // decoder's sentences and first candidate scored alike: long input 73.1 -> 76.6% with the n-gram, 68.5 -> 74.8%
+        // without, short input and English unchanged); 1127's continuation head had 3.0 and 12.0. Saved files from
+        // before schema 1.2 holding exactly 3.0 / 12.0 read as these defaults (engine/src/config.cc, once).
         int model_sentences = 16;
-        double model_sentence_ngram_weight = 3.0;
-        double model_sentence_margin = 12.0;
+        double model_sentence_ngram_weight = 1.0;
+        double model_sentence_margin = 2.0;
+        // A model that composes by its decoder (zhen-feather-1206, engine/src/laya/decoder_composer.h): for every
+        // syllable path (at most continuation_paths, the first also with its last syllable read as a prefix) the
+        // decoder writes whole sentences in a beam of compose_beam, keeps compose_sentences of them and re-ranks
+        // them by ln p + compose_lm_weight * ln P, P the same decoder as a language model (the model card's
+        // compose_lm, 0.5 for Simplified; 0 = no re-ranking). Its best goes first as the head's sentences do
+        // (model_sentence_ngram_weight, model_sentence_margin). The lattice is then the dictionary's alone.
+        // compose_lm_weight 0.5 kept after tuning (dev/feather1206_ime/tune/TUNE.md: 0.7 within noise, 0.3 a
+        // little worse).
+        double compose_lm_weight = 0.5;
+        int compose_beam = 8;
+        int compose_sentences = 8;
     };
     LayaConfig laya;
     int laya_candidate_count() const {
@@ -360,6 +441,14 @@ struct Config {
         int min_input = 3;              // letters typed before English words are looked up
         int position_in_pinyin = 1;     // 0-based slot when the input is valid pinyin (2nd);
                                         // input that is not complete pinyin puts the word first
+        // F2 中英混输（整句）: English words typed in lowercase inside a pinyin or shuangpin sentence
+        // (english_sentence_lane.h). Off: the pages are as without it.
+        bool mixed_in_sentence = false;
+        double sentence_weight = 0.01;            // lambda: an English word's share against the dictionary's
+        int sentence_ambiguous_position = 2;      // 1-based slot of a close English sentence
+        double sentence_progress_margin = 6.907755;  // ln 1000 (mid-syllable lead, close window)
+        int sentence_max_paths = 4;               // English sentences kept (the first goes on page 1)
+        int sentence_deadline_ms = 8;             // the lane's own time
         // English (ASCII) mode: word completion while typing letters ("word" style) or plain
         // letter-by-letter input. word_mode is the current style (switched by
         // shortcuts.english_style and persisted).
@@ -386,6 +475,16 @@ struct Config {
     struct AdvancedConfig {
         bool u_mode = true;  // strokes and parts
         bool v_mode = true;  // numbers, dates, times, formulas, codes
+        // Auxiliary codes (F1, docs/aux-code.md, aux_code.h): after the pinyin, the lead key and a
+        // few shape letters put the candidates whose character has such a code first. Off by default.
+        bool aux_code = false;
+        std::string aux_code_scheme = "components";  // components | wubi | strokes | user
+        std::string aux_code_key = "`";               // ` | /  (never ; ' or \)
+        std::string aux_code_match = "last";          // last | any (which characters are looked at)
+        bool aux_code_show = false;    // a single character's code after it in the list
+        // Issue #57: long pinyin's pages after the first list the input's parts (words, the first
+        // syllable's characters, the first sentence without its last word); not in Settings.
+        bool later_page_segments = true;
     };
     AdvancedConfig advanced;
 

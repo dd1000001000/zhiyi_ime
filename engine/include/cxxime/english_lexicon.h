@@ -41,8 +41,10 @@ public:
     static std::shared_ptr<const EnglishLexicon> shared();
     // The words (text, score) of the user's enabled English word lists (word_list.h): they
     // complete as the list's own words do, but are never offered as spelling corrections.
-    // Empty: the list alone.
-    static void set_extension(std::vector<std::pair<std::string, int>> words);
+    // Empty: the list alone. `listed` (F2 rev 7): the user's words the list has already (same text):
+    // they change nothing but a sentence's word (sentence_word), which takes the user's score.
+    static void set_extension(std::vector<std::pair<std::string, int>> words,
+                              std::vector<std::pair<std::string, int>> listed = {});
     // english.words.tsv alone (what an imported list is compared with).
     static std::shared_ptr<const EnglishLexicon> builtin();
 
@@ -59,6 +61,13 @@ public:
     bool contains(const std::string& code) const;
     bool has_prefix(const std::string& code) const;
 
+    // F2 中英混输: the word a sentence may hold for `key` (lowercase a-z): a user word's text with its spaces
+    // removed (case kept), else a text spelling the key without a space; the best-scored of the user's, else of
+    // the list's. False when the key has neither (a phrase written only with spaces, Wi-Fi, digits). A word the
+    // user listed that the list has too (set_extension's `listed`) is a user word, scored with the higher of
+    // the two scores.
+    bool sentence_word(const std::string& key, std::string* text, int* score) const;
+
     // Spelling corrections for a misspelled code: plain words (no names or phrases) scoring at
     // least `min_score` whose spelling is within english_correction_limit() of the code, best
     // first (frequency minus a cost penalty). With `completions`, words whose beginning is
@@ -72,6 +81,10 @@ private:
         std::string text;
         int score = 0;
         bool imported = false;  // from a user word list (set_extension)
+        // F2 rev 7: the user listed this very text too (set_extension's `listed`): a sentence reads it as
+        // a user word, with the higher of `score` and `user_score`; nothing else changes.
+        bool user_listed = false;
+        int user_score = 0;
     };
     std::vector<Entry> entries_;  // sorted by key
 };

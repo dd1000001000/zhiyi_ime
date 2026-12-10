@@ -1,0 +1,5 @@
+# Pinyin words added by hand to the rime-ice dictionary (pinyin.dict.db.zip); read by
+# scripts/prepare_dictionary_bundle.py while the bundle is prepared (data/README.md).
+# text<TAB>syllables<TAB>weight; weight on rime-ice's scale (对号 7465, 对钩 1185).
+# Issue #59: duigou offers 对勾 (then its symbols).
+对勾	dui:gou	7000

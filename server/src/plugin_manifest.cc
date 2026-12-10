@@ -2,8 +2,12 @@
 
 #include "plugin_manifest.h"
 
+#include <cxxime/model_provider.h>
+#include <cxxime/plugin_package_digest.h>
+
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
 
 #include <json.hpp>
 
@@ -20,6 +24,12 @@ constexpr std::size_t kMaxCommandParts = 64;
 constexpr std::size_t kMaxPartBytes = 4096;
 constexpr std::size_t kMaxEnvEntries = 64;
 constexpr std::size_t kMaxConsentBytes = 1024 * 1024;
+// N2: a name this host does not know still refuses the manifest; a newer Zhiyi may know it.
+constexpr const char* kCapabilitiesError =
+    "\"capabilities\" must list \"next\", \"rank\", \"compose\", \"translate\" and/or \"voice\" "
+    "(a newer Zhiyi may be needed)";
+constexpr std::size_t kMaxLanguages = 32;
+constexpr std::size_t kMaxLanguageBytes = 16;
 
 std::string without_trailing_slash(std::string dir) {
     while (dir.size() > 3 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
@@ -52,6 +62,24 @@ bool read_file(const std::wstring& path, std::size_t limit, std::string* out) {
 bool fail(std::string* error, const std::string& reason) {
     if (error) *error = reason;
     return false;
+}
+
+// Why plugin.json did not parse as a JSON object. A file saved as UTF-16 (Notepad's "Unicode",
+// PowerShell's `>`) or in a legacy code page (GBK) is the common cause, and the reader of the
+// message should be told the encoding rather than "not a JSON object".
+std::string not_an_object_reason(const std::string& bytes) {
+    const bool utf16_mark = bytes.size() >= 2 && ((bytes[0] == '\xFF' && bytes[1] == '\xFE') ||
+                                                  (bytes[0] == '\xFE' && bytes[1] == '\xFF'));
+    const bool nul_early = bytes.substr(0, 4).find('\0') != std::string::npos;
+    if (utf16_mark || nul_early) {
+        return "plugin.json is not UTF-8 text (it looks like UTF-16): save it as UTF-8";
+    }
+    if (!bytes.empty() &&
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()),
+                            nullptr, 0) == 0) {
+        return "plugin.json is not valid UTF-8 text (a legacy code page such as GBK?): save it as UTF-8";
+    }
+    return "plugin.json is not a JSON object (it must be JSON saved as UTF-8)";
 }
 
 // A string member of at most `limit` bytes without a NUL.
@@ -149,19 +177,162 @@ void append_quoted(std::string& out, const std::string& argument) {
     out += '"';
 }
 
+// F3: the members of a capability's object ("voice", "translate"). Each leaves the default when the
+// member is missing and fails with "<object>.<member>" in the message when it is wrong.
+bool bool_option(const nlohmann::json& object, const char* scope, const char* name, bool* out,
+                 std::string* error) {
+    const auto it = object.find(name);
+    if (it == object.end()) return true;
+    if (!it->is_boolean()) {
+        return fail(error, std::string("\"") + scope + "." + name + "\" must be true or false");
+    }
+    *out = it->get<bool>();
+    return true;
+}
+
+bool whole_option(const nlohmann::json& object, const char* scope, const char* name, int least,
+                  int most, int* out, std::string* error) {
+    const auto it = object.find(name);
+    if (it == object.end()) return true;
+    if (!it->is_number_integer() || *it < least || *it > most) {
+        return fail(error, std::string("\"") + scope + "." + name + "\" must be a whole number from " +
+                               std::to_string(least) + " to " + std::to_string(most));
+    }
+    *out = it->get<int>();
+    return true;
+}
+
+bool language_code(const nlohmann::json& item) {
+    if (!item.is_string()) return false;
+    const std::string& code = item.get_ref<const std::string&>();
+    if (code.empty() || code.size() > kMaxLanguageBytes) return false;
+    return std::all_of(code.begin(), code.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+               c == '_';
+    });
+}
+
+// A list of codes, each one of `allowed` (any language_code when `allowed` is empty); `message` when not.
+bool codes_option(const nlohmann::json& object, const char* name,
+                  const std::vector<std::string>& allowed, const std::string& message,
+                  std::vector<std::string>* out, std::string* error) {
+    const auto it = object.find(name);
+    if (it == object.end()) return true;
+    if (!it->is_array() || it->empty() || it->size() > kMaxLanguages) return fail(error, message);
+    std::vector<std::string> codes;
+    for (const auto& item : *it) {
+        if (!language_code(item)) return fail(error, message);
+        const std::string& code = item.get_ref<const std::string&>();
+        if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), code) == allowed.end()) {
+            return fail(error, message);
+        }
+        codes.push_back(code);
+    }
+    *out = std::move(codes);
+    return true;
+}
+
+// "voice": {"mode": "final" | "stream", ...} (section 3 of the F3 design). The mode is required and
+// sets the defaults of timeout_ms and rtf.
+bool read_voice(const nlohmann::json& json, VoiceOptions* out, std::string* error) {
+    const auto object = json.find("voice");
+    if (object == json.end() || !object->is_object()) {
+        return fail(error, "\"voice\" must be an object with \"mode\" (\"final\" or \"stream\")");
+    }
+    VoiceOptions options;
+    const auto mode = object->find("mode");
+    if (mode == object->end() || !mode->is_string() || (*mode != "final" && *mode != "stream")) {
+        return fail(error, "\"voice.mode\" must be \"final\" or \"stream\"");
+    }
+    if (*mode == "stream") {
+        options.mode = VoiceMode::kStream;
+        options.timeout_ms = 10000;
+        options.rtf = 0.5;
+    }
+    if (!codes_option(*object, "languages", {}, "\"voice.languages\" must be a list of language codes",
+                      &options.languages, error) ||
+        !bool_option(*object, "voice", "itn", &options.itn, error) ||
+        !bool_option(*object, "voice", "hotwords", &options.hotwords, error) ||
+        !bool_option(*object, "voice", "punctuated", &options.punctuated, error) ||
+        !bool_option(*object, "voice", "cloud", &options.cloud, error) ||
+        !whole_option(*object, "voice", "max_seconds", 5, 300, &options.max_seconds, error) ||
+        !whole_option(*object, "voice", "timeout_ms", 2000, 60000, &options.timeout_ms, error) ||
+        !whole_option(*object, "voice", "load_timeout_ms", 5000, 120000, &options.load_timeout_ms,
+                      error)) {
+        return false;
+    }
+    const auto rtf = object->find("rtf");
+    if (rtf != object->end()) {
+        if (!rtf->is_number() || !(rtf->get<double>() >= 0.0 && rtf->get<double>() <= 3.0)) {
+            return fail(error, "\"voice.rtf\" must be a number from 0 to 3");
+        }
+        options.rtf = rtf->get<double>();
+    }
+    *out = std::move(options);
+    return true;
+}
+
+// "translate": {...}, optional.
+bool read_translate(const nlohmann::json& json, TranslateOptions* out, std::string* error) {
+    TranslateOptions options;
+    const auto object = json.find("translate");
+    if (object == json.end()) {
+        *out = std::move(options);
+        return true;
+    }
+    if (!object->is_object()) return fail(error, "\"translate\" must be an object");
+    if (!codes_option(*object, "sources", {"zh", "en"}, "\"translate.sources\" must list \"zh\" and/or \"en\"",
+                      &options.sources, error) ||
+        !codes_option(*object, "targets", {"en", "ja", "ko", "fr", "de", "es", "ru", "zh"},
+                      "\"translate.targets\" must list codes of en, ja, ko, fr, de, es, ru, zh",
+                      &options.targets, error) ||
+        !bool_option(*object, "translate", "pos", &options.pos, error) ||
+        !bool_option(*object, "translate", "alternatives", &options.alternatives, error) ||
+        !bool_option(*object, "translate", "cloud", &options.cloud, error) ||
+        !whole_option(*object, "translate", "timeout_ms", 1000, 30000, &options.timeout_ms, error)) {
+        return false;
+    }
+    *out = std::move(options);
+    return true;
+}
+
 }  // namespace
 
 const char* capability_name(Capability capability) {
-    return capability == Capability::kNext ? "next" : "rank";
+    switch (capability) {
+        case Capability::kNext: return "next";
+        case Capability::kRank: return "rank";
+        case Capability::kCompose: return "compose";
+        case Capability::kTranslate: return "translate";
+        case Capability::kVoice: return "voice";
+    }
+    return "";
 }
 
-bool valid_plugin_id(const std::string& id) {
-    if (id.empty() || id.size() > 64) return false;
-    auto letter_or_digit = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
-    if (!letter_or_digit(id.front())) return false;
-    return std::all_of(id.begin(), id.end(), [&](char c) {
-        return letter_or_digit(c) || c == '.' || c == '_' || c == '-';
-    });
+const char* voice_mode_name(VoiceMode mode) { return mode == VoiceMode::kStream ? "stream" : "final"; }
+
+// Phase 1 runs translate plugins, phase 2 voice plugins of mode "final" (VoiceService's
+// PluginFinalBackend), phase 3 those of mode "stream" (PluginStreamBackend). Design section 3: offers =
+// declares && mode_supported && ...
+bool voice_mode_supported(VoiceMode mode) { return mode == VoiceMode::kFinal || mode == VoiceMode::kStream; }
+bool translate_supported() { return true; }
+
+std::optional<std::string> voice_language_for(const VoiceOptions& options, const std::string& wanted) {
+    const auto listed = [&](const std::string& code) {
+        return !code.empty() && std::find(options.languages.begin(), options.languages.end(), code) !=
+                                    options.languages.end();
+    };
+    if (listed(wanted)) return wanted;
+    if (listed("auto")) return std::string("auto");
+    return std::nullopt;
+}
+
+// The rule lives in the engine (cxxime::valid_plugin_id_syntax) so that plugin_chosen and the host agree.
+bool valid_plugin_id(const std::string& id) { return valid_plugin_id_syntax(id); }
+
+std::string plugin_folder(const std::string& plugins_dir, const std::string& id) {
+    if (!valid_plugin_id(id)) return {};
+    return without_trailing_slash(plugins_dir) + "\\" + id;
 }
 
 bool load_manifest(const std::string& plugins_dir, const std::string& id, Manifest* manifest,
@@ -169,12 +340,12 @@ bool load_manifest(const std::string& plugins_dir, const std::string& id, Manife
     if (!valid_plugin_id(id)) return fail(error, "invalid plugin id");
     Manifest out;
     out.id = id;
-    out.folder = without_trailing_slash(plugins_dir) + "\\" + id;
+    out.folder = plugin_folder(plugins_dir, id);
     if (!read_file(wide(out.folder + "\\plugin.json"), kMaxManifestBytes, &out.bytes)) {
         return fail(error, "plugin.json is missing, unreadable or over 64 KB");
     }
     const nlohmann::json json = nlohmann::json::parse(out.bytes, nullptr, false);
-    if (!json.is_object()) return fail(error, "plugin.json is not a JSON object");
+    if (!json.is_object()) return fail(error, not_an_object_reason(out.bytes));
 
     const auto protocol = json.find("protocol");
     if (protocol == json.end() || !protocol->is_number_integer() || *protocol != kProtocolVersion) {
@@ -203,16 +374,28 @@ bool load_manifest(const std::string& plugins_dir, const std::string& id, Manife
 
     const auto capabilities = json.find("capabilities");
     if (capabilities == json.end() || !capabilities->is_array() || capabilities->empty()) {
-        return fail(error, "\"capabilities\" must list \"next\" and/or \"rank\"");
+        return fail(error, kCapabilitiesError);
     }
     for (const auto& capability : *capabilities) {
         if (capability == "next") {
             out.next = true;
         } else if (capability == "rank") {
             out.rank = true;
+        } else if (capability == "compose") {
+            out.compose = true;
+        } else if (capability == "translate") {
+            out.translate = true;
+        } else if (capability == "voice") {
+            out.voice = true;
         } else {
-            return fail(error, "\"capabilities\" must list \"next\" and/or \"rank\"");
+            return fail(error, kCapabilitiesError);
         }
+    }
+    // The objects of the F3 capabilities, read only when the capability is listed (an object that does
+    // nothing must not make a manifest invalid).
+    if ((out.voice && !read_voice(json, &out.voice_options, error)) ||
+        (out.translate && !read_translate(json, &out.translate_options, error))) {
+        return false;
     }
 
     std::string combine = "replace";
@@ -221,6 +404,12 @@ bool load_manifest(const std::string& plugins_dir, const std::string& id, Manife
         return fail(error, "\"combine\" must be \"replace\" or \"add\"");
     }
     out.combine_add = combine == "add";
+
+    const auto generate = json.find("generate");
+    if (generate != json.end()) {
+        if (!generate->is_boolean()) return fail(error, "\"generate\" must be true or false");
+        out.generate = generate->get<bool>();
+    }
 
     const auto env = json.find("env");
     if (env != json.end()) {
@@ -239,6 +428,14 @@ bool load_manifest(const std::string& plugins_dir, const std::string& id, Manife
             }
             out.env.emplace_back(item.key(), value);
         }
+    }
+    // The consent dialog shows the command and the environment whole; what it cannot show cannot be
+    // confirmed, so such a manifest is refused here rather than listed as a plugin nobody can enable.
+    const std::size_t shown = shown_units(out.command, out.env);
+    if (shown > kMostShownUnits) {
+        return fail(error, "the command and environment are too long to show whole (" +
+                               std::to_string(shown) + " characters, " +
+                               std::to_string(kMostShownUnits) + " at most)");
     }
     *manifest = std::move(out);
     return true;
@@ -314,6 +511,14 @@ std::string command_line(const std::string& program, const std::vector<std::stri
     return out;
 }
 
+std::size_t shown_units(const std::vector<std::string>& command,
+                        const std::vector<std::pair<std::string, std::string>>& env) {
+    std::size_t units = command.empty() ? 0 : wide(command_line(command.front(), command)).size();
+    // Settings writes each entry as a line break, four spaces and NAME=value: 6 units besides the texts.
+    for (const auto& [name, value] : env) units += 6 + wide(name).size() + wide(value).size();
+    return units;
+}
+
 namespace {
 
 // Windows' identifier of this installation; empty when it cannot be read.
@@ -329,9 +534,10 @@ std::string machine_id() {
 
 }  // namespace
 
-std::string consent_hash(const std::string& manifest_bytes, const std::string& program) {
-    std::string data = manifest_bytes;
-    data += '\0';  // JSON text holds none: the parts cannot be confused
+std::string consent_hash(const std::string& package_digest, const std::string& program) {
+    if (package_digest.empty()) return {};
+    std::string data = package_digest;
+    data += '\0';  // hex digits and paths hold none: the parts cannot be confused
     data += program;
     data += '\0';  // a data folder carried to another computer asks again
     data += machine_id();
@@ -373,36 +579,118 @@ std::map<std::string, Consent> read_consents(const std::string& consent_path) {
         consent.hash = hash->get<std::string>();
         consent.command = command->get<std::string>();
         if (time != value.end() && time->is_number_integer()) consent.time = time->get<std::int64_t>();
+        const auto voice_ack = value.find("voice_ack");
+        if (voice_ack != value.end() && voice_ack->is_string()) consent.voice_ack = voice_ack->get<std::string>();
         consents[item.key()] = std::move(consent);
     }
     return consents;
 }
 
-bool grant_consent(const std::string& consent_path, const Manifest& manifest,
-                   const std::string& program) {
-    const std::string hash = consent_hash(manifest.bytes, program);
-    if (hash.empty() || program.empty() || !valid_plugin_id(manifest.id)) return false;
-    std::map<std::string, Consent> consents = read_consents(consent_path);
-    consents[manifest.id] = Consent{hash, program, static_cast<std::int64_t>(std::time(nullptr))};
+namespace {
+
+bool write_consents(const std::string& consent_path, const std::map<std::string, Consent>& consents) {
     nlohmann::json json = nlohmann::json::object();
     for (const auto& [id, consent] : consents) {
         json[id] = {{"hash", consent.hash}, {"command", consent.command}, {"time", consent.time}};
+        if (!consent.voice_ack.empty()) json[id]["voice_ack"] = consent.voice_ack;
     }
     return replace_file(wide(consent_path),
                         json.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");
 }
 
-bool consent_granted(const std::string& consent_path, const Manifest& manifest,
-                     std::string* program) {
+}  // namespace
+
+bool grant_consent(const std::string& consent_path, const Manifest& manifest,
+                   const std::string& program, const std::string& package_digest) {
+    const std::string hash = consent_hash(package_digest, program);
+    if (hash.empty() || program.empty() || !valid_plugin_id(manifest.id)) return false;
+    std::map<std::string, Consent> consents = read_consents(consent_path);
+    // The same package confirmed again keeps its voice confirmation; any other lapses with the old hash.
+    const auto old = consents.find(manifest.id);
+    std::string voice_ack = old != consents.end() && old->second.voice_ack == hash ? hash : std::string();
+    consents[manifest.id] =
+        Consent{hash, program, static_cast<std::int64_t>(std::time(nullptr)), std::move(voice_ack)};
+    return write_consents(consent_path, consents);
+}
+
+bool grant_voice_ack(const std::string& consent_path, const std::string& id, const std::string& hash) {
+    if (hash.empty()) return false;
+    std::map<std::string, Consent> consents = read_consents(consent_path);
+    const auto it = consents.find(id);
+    if (it == consents.end() || it->second.hash != hash) return false;
+    if (it->second.voice_ack == hash) return true;
+    it->second.voice_ack = hash;
+    return write_consents(consent_path, consents);
+}
+
+bool voice_acknowledged(const std::string& consent_path, const std::string& id, const std::string& hash) {
+    if (hash.empty()) return false;
     const std::map<std::string, Consent> consents = read_consents(consent_path);
+    const auto it = consents.find(id);
+    return it != consents.end() && it->second.voice_ack == hash;
+}
+
+bool grant_consent(const std::string& consent_path, const Manifest& manifest,
+                   const std::string& program) {
+    const PackageDigest digest = plugin_package_digest(std::filesystem::path(wide(manifest.folder)));
+    return digest.ok && grant_consent(consent_path, manifest, program, digest.hex);
+}
+
+bool revoke_consent(const std::string& consent_path, const std::string& id) {
+    std::map<std::string, Consent> consents = read_consents(consent_path);
+    if (consents.erase(id) == 0) return true;  // nothing on record (or nothing readable)
+    return write_consents(consent_path, consents);
+}
+
+namespace {
+
+// The consent on record for `manifest` whose program is an absolute .exe that is still there, or null;
+// `why` as for consent_granted.
+const Consent* usable_record(const std::map<std::string, Consent>& consents, const Manifest& manifest,
+                             std::string* why) {
+    if (why) why->clear();
     const auto it = consents.find(manifest.id);
-    if (it == consents.end()) return false;
+    if (it == consents.end()) return nullptr;
     const std::wstring path = wide(it->second.command);
-    if (!is_absolute(path) || extension_of(path) != L".exe" || !is_file(path)) return false;
-    const std::string hash = consent_hash(manifest.bytes, it->second.command);
-    if (hash.empty() || hash != it->second.hash) return false;
-    if (program) *program = it->second.command;
+    if (!is_absolute(path) || extension_of(path) != L".exe") return nullptr;
+    if (!is_file(path)) {
+        // Python was upgraded or uninstalled: the user must confirm again, and is told why.
+        if (why) {
+            *why = "program not found: " + it->second.command +
+                   " (confirmed earlier; confirm the plugin again in Settings)";
+        }
+        return nullptr;
+    }
+    return &it->second;
+}
+
+}  // namespace
+
+bool consent_may_match(const std::string& consent_path, const Manifest& manifest, std::string* why) {
+    return usable_record(read_consents(consent_path), manifest, why) != nullptr;
+}
+
+bool consent_granted(const std::string& consent_path, const Manifest& manifest,
+                     const std::string& package_digest, std::string* program, std::string* why) {
+    const std::map<std::string, Consent> consents = read_consents(consent_path);
+    const Consent* record = usable_record(consents, manifest, why);
+    if (!record) return false;
+    const std::string hash = consent_hash(package_digest, record->command);
+    if (hash.empty() || hash != record->hash) return false;
+    if (program) *program = record->command;
     return true;
+}
+
+bool consent_granted(const std::string& consent_path, const Manifest& manifest,
+                     std::string* program, std::string* why) {
+    // No record that could match: not granted, without reading the folder (round-3 review).
+    if (!consent_may_match(consent_path, manifest, why)) return false;
+    const PackageDigest digest = plugin_package_digest(std::filesystem::path(wide(manifest.folder)));
+    if (!digest.ok) {
+        if (why) *why = "the plugin folder cannot be read: " + digest.error;
+        return false;
+    }
+    return consent_granted(consent_path, manifest, digest.hex, program, why);
 }
 
 }  // namespace cxxime::plugin

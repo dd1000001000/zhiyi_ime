@@ -1,0 +1,11 @@
+/* The dictionary page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+/* The data folder: the path on its own line (long paths wrap anywhere), the hint under it. */
+.dict-path { display: block; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: text; }
+.dict-hint { display: block; margin-top: 2px; }
+.dict-hint.warn { color: #b3261e; }
+html.dark .dict-hint.warn { color: #ff9a8f; }
+.dict-progress { padding: 0 16px; }
+.dict-progress .progress-row { padding: 4px 0 12px; }
+/* The backup row's text is its title: what a backup holds. */
+.dict-backup .row-title { line-height: 1.5; }

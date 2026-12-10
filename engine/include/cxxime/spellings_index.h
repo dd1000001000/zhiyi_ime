@@ -88,6 +88,9 @@ public:
     SpellingsIndex& operator=(const SpellingsIndex&) = delete;
 
     bool load(const std::string& bin_path);
+    // The same table from bytes in memory (F8: a shuangpin scheme pack compiled when loaded,
+    // shuangpin_compiler.h); the index keeps them. Every offset is checked as in load().
+    bool load_from_bytes(std::vector<uint8_t> bytes);
     void unload();
     bool has_spellings() const { return has_spelling_entries_; }
 
@@ -108,7 +111,12 @@ public:
                                  const std::vector<std::tuple<std::string, std::string, int, float>>& entries);
 
 private:
+    // Checks the header and every node, key, spelling and child of data_/data_size_ and fills
+    // the node table; false (and unloaded) when anything points outside the file.
+    bool attach();
+
     MappedFile file_;                  // the whole .spellings.bin, mapped read-only
+    std::vector<uint8_t> owned_;       // or the bytes of load_from_bytes
     const char* data_ = nullptr;
     size_t data_size_ = 0;
     const char* nodes_ = nullptr;      // raw node data

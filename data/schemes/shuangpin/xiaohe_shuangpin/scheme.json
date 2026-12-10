@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dd1000001000/zhiyi_ime/main/data/schemes/spec/scheme.v1.json-schema.json",
+  "schema_version": 1,
+  "kind": "shuangpin",
+  "id": "xiaohe_shuangpin",
+  "name": "小鹤双拼",
+  "name_en": "Xiaohe Shuangpin",
+  "short_name": "小鹤",
+  "short_name_en": "Xiaohe",
+  "author": "知意输入法（键位：小鹤双拼）",
+  "license": "GPL-3.0-only",
+  "shuangpin": {
+    "alphabet": "abcdefghijklmnopqrstuvwxyz",
+    "initials": {"zh": "v", "ch": "i", "sh": "u"},
+    "finals": {
+      "a": "a", "ai": "d", "an": "j", "ang": "h", "ao": "c", "e": "e", "ei": "w", "en": "f",
+      "eng": "g", "i": "i", "ia": "x", "ian": "m", "iang": "l", "iao": "n", "ie": "p", "in": "b",
+      "ing": "k", "iong": "s", "iu": "q", "o": "o", "ong": "s", "ou": "z", "u": "u", "ua": "x",
+      "uai": "k", "uan": "r", "uang": "l", "ue": "t", "ui": "v", "un": "y", "uo": "o", "v": "v",
+      "van": "r", "ve": "t", "vn": "y"
+    },
+    "zero_initials": {
+      "a": "aa", "ai": ["ai", "ad"], "an": ["an", "aj"], "ang": "ah", "ao": ["ao", "ac"], "e": "ee",
+      "ei": ["ei", "ew"], "en": ["en", "ef"], "eng": "eg", "er": "er", "o": "oo", "ou": ["ou", "oz"]
+    },
+    "expected_collisions": {"lt": ["lue", "lve"], "nt": ["nue", "nve"]},
+    "example": {"text": "你好", "keys": "nihc"}
+  }
+}

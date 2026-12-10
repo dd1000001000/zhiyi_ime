@@ -108,6 +108,46 @@ The complete license text is distributed in licenses/miniz-MIT.txt and beside
 the vendored source in third_party/miniz/LICENSE.
 
 
+Microsoft Edge WebView2 SDK 1.0.4370.26
+---------------------------------------
+
+Upstream: https://www.nuget.org/packages/Microsoft.Web.WebView2 (https://aka.ms/webview)
+License: BSD 3-Clause
+
+The settings program (zhiyi-settings.exe) is built with the SDK's headers and links its
+static loader (WebView2LoaderStatic.lib); the files are kept in third_party/webview2/ with the
+package's LICENSE.txt and NOTICE.txt. The WebView2 runtime itself is a Windows component and
+is not distributed.
+
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
 rime-ice dictionary data
 ------------------------
 
@@ -184,6 +224,11 @@ compact property ranges for personal vocabulary and learning admission.
 The emoji category (/bq) of data/symbols.json lists emoji from emoji-test.txt.
 Its emoji_words, the emoji offered after Chinese words, are derived from the
 unmodified CLDR Chinese annotations in data/unicode/cldr48/annotations.zh.json.
+engine/src/common_characters.inc (the common characters that are never ranked as
+rare) lists level 1 of the Table of General Standard Chinese Characters (2013),
+taken from the Unihan field kTGH of Unicode 17.0 (Unihan.zip, downloaded
+separately) by data/tools/generate_common_characters.py; the source URL and
+SHA-256 are recorded in the generated file.
 
 UNICODE LICENSE V3
 
@@ -347,7 +392,7 @@ SkyPile-150B (Skywork Community License), the Chinese portion of C4 (ODC-BY 1.0)
 Voice input models (downloaded separately, not in the installer)
 ----------------------------------------------------------------
 
-Settings > Voice input downloads these from the release tagged "voice" of
+Settings > Models (the voice row) downloads these from the release tagged "voice" of
 https://github.com/dd1000001000/zhiyi_ime, each with its license file:
 
 - SenseVoice-Small (model.int8.onnx, tokens.txt), Tongyi Speech Lab, Alibaba Group
@@ -364,7 +409,26 @@ https://github.com/dd1000001000/zhiyi_ime, each with its license file:
   weight; the tokenizer, mel filters and prompt ids written out from the official
   processor (Qwen/Qwen3-ASR-0.6B-hf). No retraining.
 - Silero VAD v4 (silero_vad.onnx), Silero Team, https://github.com/snakers4/silero-vad .
-  License: MIT License.
+  License: MIT License (licenses\silero-vad-MIT.txt). The ONNX file as published at
+  https://huggingface.co/csukuangfj/vad , unchanged. The installer also puts a copy next to
+  zhiyi-server.exe, for voice input plugins (finding where speech ends).
+
+
+Aux code scheme packs (in the installer)
+---------------------------------------
+
+The shape codes of the built-in aux-code schemes (docs/aux-code.md) ship in the installer as
+data\auxcode\<id>.scheme.json, <id>.chars.tsv and <id>.LICENSE.txt for components, wubi and
+strokes (each LICENSE.txt names that pack's sources and licenses; the full texts are in
+licenses\). The packs are GPL-3.0-only as a whole (they include rime-ice data). They are
+generated at build time by data/tools/build_aux_data.py from files in this repository: the
+part splits, stroke orders and part readings of data/uv_chars.tsv (U mode
+character data above: 漢語拆字字典 / kfcd/chaizi, CC BY 3.0, chaizi-CC-BY-3.0.txt; rime-stroke,
+LGPL-3.0, LGPL-3.0.txt; mozillazg/pinyin-data, MIT, pinyin-data-MIT.txt), the Wubi 86 codes of
+rime-wubi86-jidian (Apache License 2.0, Apache-2.0.txt) and the characters, frequencies and
+common readings of the rime-ice pinyin dictionary (GPL-3.0-only, rime-ice-GPL-3.0.txt). The
+codes are derived (the initials of the first and last parts, the longest Wubi codes, the first
+eight strokes).
 
 
 Microsoft Visual C++ Runtime

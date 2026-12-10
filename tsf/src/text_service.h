@@ -34,6 +34,7 @@ class ReadingUIElement;
 #include "edit_target.h"
 #include "effective_edit_target.h"
 #include "input_indicator_controller.h"
+#include "text_before_caret.h"
 
 namespace cxxime {
 class CandidateWindow;
@@ -165,7 +166,9 @@ public:
                                               size_t converted_prefix_utf16,
                                               size_t focused_start_utf16,
                                               size_t focused_end_utf16,
-                                              bool focused_converted);
+                                              bool focused_converted,
+                                              size_t aux_error_start_utf16 = 0,
+                                              size_t aux_error_end_utf16 = 0);
     ITfComposition* get_composition() const { return _composition; }
     void set_composition(ITfComposition* comp) { _composition = comp; }
     ITfContext* get_composition_context() const { return _compositionContext; }
@@ -337,8 +340,12 @@ private:
     // and window title of the input when they changed; nothing while not allowed.
     void _report_input_target();
     // Before the first key of a composition: the text before the caret becomes the
-    // recommendation model's context (SET_CONTEXT).
-    void _send_text_before_caret(ITfContext* context);
+    // recommendation model's context (SET_CONTEXT). Returns what the read found; asked: the box
+    // was asked at all (read_text_before_caret).
+    TextBeforeCaret _send_text_before_caret(ITfContext* context, bool* asked = nullptr);
+    // At a voice key that starts recording with a voice plugin chosen: the box in focus now is
+    // reported (no typed key did it: a click into a password box), failing closed.
+    void _report_box_for_voice();
     HRESULT _register_thread_mgr_event_sink();
     HRESULT _register_thread_focus_sink();
     void _unregister_thread_sinks();
@@ -389,6 +396,11 @@ private:
     HRESULT _read_conversion_mode_compartment(DWORD* conversion_mode,
                                               VARTYPE* value_type) const;
     bool _context_belongs_to_foreground(ITfContext* context) const;
+    // GetForegroundWindow, or the window a test set: the real one can be none (another desktop, a
+    // window being activated) or change between two reads, which must not decide a test.
+    HWND _foreground_window() const {
+        return _foregroundWindowForTest ? _foregroundWindowForTest : GetForegroundWindow();
+    }
     bool _context_matches_effective_edit_target(ITfContext* context) const;
     bool _ensure_text_edit_sink(ITfContext* context);
     bool _bind_text_edit_sink(ITfContext* context);
@@ -466,6 +478,12 @@ private:
     void _update_state_poll_timer();
     void _stop_state_poll_timer();
     void _poll_runtime_state();
+    // Issue #56: the taskbar theme may have changed (WM_CXXIME_THEME_CHANGED).
+    void _on_taskbar_theme_changed();
+    // TIMER_CXXIME_THEME_RECHECK: the later reads after a theme change.
+    void _on_theme_recheck_timer();
+    // ITfThreadMgr::IsThreadFocus; true when it cannot tell.
+    bool _has_thread_focus() const;
     static VOID CALLBACK _state_poll_timer_proc(HWND hwnd, UINT msg, UINT_PTR id_event, DWORD time);
     bool _start_config_updates();
     void _stop_config_updates();
@@ -488,6 +506,7 @@ private:
 
     LONG _cRef = 1;
     ITfThreadMgr* _threadMgr = nullptr;
+    HWND _foregroundWindowForTest = nullptr;  // tests only (_foreground_window)
     TfClientId _clientId = TF_CLIENTID_NULL;
     ITfComposition* _composition = nullptr;
     ITfContext* _compositionContext = nullptr;
@@ -501,6 +520,14 @@ private:
     TfGuidAtom _convertedDisplayAttributeAtom = 0;
     TfGuidAtom _focusedDisplayAttributeAtom = 0;
     TfGuidAtom _focusedConvertedDisplayAttributeAtom = 0;
+    TfGuidAtom _auxErrorDisplayAttributeAtom = 0;
+    // F1 aux codes: the inline suffix (UTF-16 units at the end) and whether it matches nothing,
+    // for the next update_composition only (which takes and clears it).
+    struct CompositionAux {
+        size_t suffix_utf16 = 0;
+        bool error = false;
+    };
+    CompositionAux _nextCompositionAux;
     ITfContext* _textEditSinkContext = nullptr;
     // The selection after this service's last write in _textEditSinkContext (OnEndEdit): the next
     // words stay when the program only confirms it later, and close when the selection moves.
@@ -562,6 +589,7 @@ private:
     std::wstring _lastInlineCompositionText;
     std::wstring _reportedInputTarget;  // program + window title last sent to the server
     uintptr_t _contextReadTarget = 0;   // the input box the context was last read from
+    bool _contextReportedPrivate = false;  // the last SET_CONTEXT told the server of a private box
     std::optional<std::wstring> _hostTerminationCompositionText;
     cxxime_tsf::CandidatePresentation _candidatePresentation;
     CandidateUIElement* _candidateUiElement = nullptr;
@@ -593,6 +621,7 @@ private:
     std::optional<uint32_t> _modifierOverride;  // modifiers of a key taken by the hook
     std::uint32_t _configSubscriptionId = 0;
     bool _capsLockRefreshPending = false;
+    std::size_t _themeRecheckStep = 0;  // the later theme reads done since the last change
 
     cxxime_tsf::InputIndicatorController _inputIndicator;
 

@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+#include <dwmapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
 namespace cxxime {
 namespace settings {
 namespace {
@@ -515,6 +519,340 @@ void combo_set_index(HWND combo, int index) {
     if (combo) {
         SendMessageW(combo, CB_SETCURSEL, index, 0);
     }
+}
+
+// ---- Shared page helpers ----
+
+int radio_row(HWND panel, int x0, int labels, int y, const char* label_key,
+              std::initializer_list<std::pair<int, const char*>> items,
+              std::initializer_list<HWND*> handles) {
+    RECT client = {};
+    GetClientRect(panel, &client);
+    const int x = make_aligned_label(tr(label_key), x0, labels, y, panel);
+    // S(110) apart when that fits the card; otherwise (long English labels) each as wide as its
+    // text and the button.
+    const int option_width = S(110);
+    bool spaced = x + static_cast<int>(items.size()) * option_width <=
+                  static_cast<int>(client.right) - kPanelPadLeft;
+    for (const auto& item : items) {
+        spaced = spaced && label_width({item.second}) + S(24) <= option_width;
+    }
+    auto handle = handles.begin();
+    int option_x = x;
+    bool first = true;
+    for (const auto& [id, key] : items) {
+        const int width = spaced ? option_width : label_width({key}) + S(24);
+        HWND radio = make_radio(id, tr(key), option_x, y, width - S(6), panel, first);
+        if (handle != handles.end()) {
+            if (*handle) **handle = radio;
+            ++handle;
+        }
+        option_x += width;
+        first = false;
+    }
+    return x;
+}
+
+namespace {
+
+int text_width(const wchar_t* text) {
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ old_font = SelectObject(dc, get_font());
+    SIZE size = {};
+    GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &size);
+    SelectObject(dc, old_font);
+    ReleaseDC(nullptr, dc);
+    return size.cx;
+}
+
+}  // namespace
+
+int layout_button_row(HWND panel, int x, int y, std::initializer_list<ButtonSpec> buttons) {
+    RECT client = {};
+    GetClientRect(panel, &client);
+    const int gap = S(8);
+    const int right = static_cast<int>(client.right) - kPanelPadLeft;
+    const int height = S(30);
+    int button_x = x;
+    for (const ButtonSpec& spec : buttons) {
+        const int width = (std::max)(S(72), text_width(spec.text) + S(28));
+        if (button_x > x && button_x + width > right) {  // the next row
+            button_x = x;
+            y += height + S(8);
+        }
+        HWND button = make_button(spec.id, spec.text, button_x, y, width, panel);
+        if (spec.primary) set_button_primary(button, true);
+        if (spec.handle) *spec.handle = button;
+        button_x += width + gap;
+    }
+    return y + height;
+}
+
+namespace {
+
+LRESULT CALLBACK ListWheelProc(HWND list, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id,
+                               DWORD_PTR) {
+    if (message == WM_MOUSEWHEEL) {
+        const int count = static_cast<int>(SendMessageW(list, LB_GETCOUNT, 0, 0));
+        const int height = static_cast<int>(SendMessageW(list, LB_GETITEMHEIGHT, 0, 0));
+        RECT client = {};
+        GetClientRect(list, &client);
+        if (height <= 0 || count * height <= client.bottom) {  // nothing to scroll in the list
+            return SendMessageW(GetParent(list), WM_MOUSEWHEEL, wparam, lparam);
+        }
+    }
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(list, ListWheelProc, id);
+    return DefSubclassProc(list, message, wparam, lparam);
+}
+
+}  // namespace
+
+void scroll_page_on_wheel_unless_list_scrolls(HWND list) {
+    if (list) SetWindowSubclass(list, ListWheelProc, 1, 0);
+}
+
+// ---- Import: where from, file dialogs ----
+
+namespace {
+
+void set_start_folder(IFileOpenDialog* dialog) {
+    PWSTR downloads = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &downloads))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(downloads, nullptr, IID_PPV_ARGS(&item)))) {
+            dialog->SetDefaultFolder(item);
+            item->Release();
+        }
+        CoTaskMemFree(downloads);
+    }
+}
+
+bool run_open_dialog(HWND owner, std::wstring* path) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog)))) {
+        return false;
+    }
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    dialog->SetTitle(tr("import.pick_zip"));
+    const std::wstring zips = tr("import.zip_type");
+    const COMDLG_FILTERSPEC filters[] = {{zips.c_str(), L"*.zip"}, {tr("import.all_files"), L"*.*"}};
+    dialog->SetFileTypes(2, filters);
+    set_start_folder(dialog);
+    bool chosen = false;
+    IShellItem* result = nullptr;
+    if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&result))) {
+        PWSTR name = nullptr;
+        if (SUCCEEDED(result->GetDisplayName(SIGDN_FILESYSPATH, &name))) {
+            *path = name;
+            CoTaskMemFree(name);
+            chosen = !path->empty();
+        }
+        result->Release();
+    }
+    dialog->Release();
+    return chosen;
+}
+
+}  // namespace
+
+bool pick_zip_file(HWND owner, std::wstring* path) { return run_open_dialog(owner, path); }
+
+// ---- prompt_text: one line of text in a box of its own ----
+
+namespace {
+
+constexpr wchar_t kPromptClass[] = L"ZhiyiSettingsPromptClass";
+constexpr int kPromptEditId = 201;
+
+struct PromptState {
+    HWND edit = nullptr;
+    HWND ok = nullptr;
+    bool accepted = false;
+    bool done = false;
+    int footer_top = 0;
+};
+
+std::wstring trimmed(std::wstring text) {
+    const auto blank = [](wchar_t ch) { return ch == L' ' || ch == L'\t' || ch == L'　'; };
+    while (!text.empty() && blank(text.back())) text.pop_back();
+    std::size_t start = 0;
+    while (start < text.size() && blank(text[start])) ++start;
+    return text.substr(start);
+}
+
+std::wstring edit_text(HWND edit) {
+    const int length = GetWindowTextLengthW(edit);
+    if (length <= 0) return {};
+    std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+    GetWindowTextW(edit, &text[0], length + 1);
+    text.resize(static_cast<std::size_t>(length));
+    return text;
+}
+
+LRESULT CALLBACK PromptProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    auto* state = reinterpret_cast<PromptState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    const UiColors& colors = ui_colors();
+    switch (message) {
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = reinterpret_cast<HDC>(wparam);
+        SetTextColor(dc, colors.text);
+        SetBkColor(dc, colors.window);
+        return reinterpret_cast<LRESULT>(window_brush());
+    }
+    case WM_CTLCOLOREDIT: {
+        HDC dc = reinterpret_cast<HDC>(wparam);
+        SetTextColor(dc, colors.text);
+        SetBkColor(dc, colors.control);
+        return reinterpret_cast<LRESULT>(control_brush());
+    }
+    case WM_DRAWITEM: {
+        const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);
+        if (item->CtlType == ODT_BUTTON) {
+            draw_button(*item);
+            return TRUE;
+        }
+        break;
+    }
+    case WM_ERASEBKGND: {
+        RECT rect;
+        GetClientRect(window, &rect);
+        FillRect(reinterpret_cast<HDC>(wparam), &rect, window_brush());
+        return 1;
+    }
+    case WM_PAINT: {  // the outline, and a line above the buttons
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(window, &paint);
+        RECT rect;
+        GetClientRect(window, &rect);
+        HPEN pen = CreatePen(PS_SOLID, 1, colors.border);
+        HGDIOBJ old_pen = SelectObject(dc, pen);
+        HGDIOBJ old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        if (state) {
+            MoveToEx(dc, 0, state->footer_top, nullptr);
+            LineTo(dc, rect.right, state->footer_top);
+        }
+        Rectangle(dc, 0, 0, rect.right, rect.bottom);
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        DeleteObject(pen);
+        EndPaint(window, &paint);
+        return 0;
+    }
+    case DM_GETDEFID:  // Enter in IsDialogMessage
+        return MAKELRESULT(IDOK, DC_HASDEFID);
+    case WM_COMMAND: {
+        if (!state) break;
+        const int id = LOWORD(wparam);
+        if (id == kPromptEditId && HIWORD(wparam) == EN_CHANGE) {
+            EnableWindow(state->ok, !trimmed(edit_text(state->edit)).empty());
+        } else if (id == IDOK) {
+            if (IsWindowEnabled(state->ok)) {
+                state->accepted = true;
+                state->done = true;
+            }
+        } else if (id == IDCANCEL) {
+            state->done = true;
+        }
+        return 0;
+    }
+    case WM_CLOSE:
+        if (state) state->done = true;
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+}  // namespace
+
+bool prompt_text(HWND owner, const wchar_t* title, const wchar_t* caption, std::wstring* text,
+                 int max_chars) {
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc = {sizeof(wc)};
+        wc.style = CS_DROPSHADOW;
+        wc.lpfnWndProc = PromptProc;
+        wc.hInstance = GetModuleHandle(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kPromptClass;
+        registered = RegisterClassExW(&wc) != 0;
+        if (!registered) return false;
+    }
+    const int pad = S(24);
+    const int width = S(440);
+    const int field_width = width - 2 * pad;
+    const int footer_top = pad + S(40) + S(26) + kCtrlH + pad;
+    const int height = footer_top + S(72);
+    RECT owner_rect = {};
+    GetWindowRect(owner, &owner_rect);
+    const int x = owner_rect.left + ((owner_rect.right - owner_rect.left) - width) / 2;
+    const int y = owner_rect.top + ((owner_rect.bottom - owner_rect.top) - height) / 2;
+
+    PromptState state;
+    state.footer_top = footer_top;
+    HWND dialog = CreateWindowExW(WS_EX_CONTROLPARENT, kPromptClass, title,
+                                  WS_POPUP | WS_CLIPCHILDREN, x, y, width, height, owner, nullptr,
+                                  GetModuleHandle(nullptr), nullptr);
+    if (!dialog) return false;
+    SetWindowLongPtrW(dialog, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    const DWORD round = 2;  // DWMWCP_ROUND (Windows 11)
+    DwmSetWindowAttribute(dialog, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof(round));
+
+    int top = pad;
+    HWND heading = CreateWindowExW(0, L"STATIC", title, WS_CHILD | WS_VISIBLE | SS_LEFT, pad, top,
+                                   field_width, S(30), dialog, nullptr, GetModuleHandle(nullptr),
+                                   nullptr);
+    SendMessageW(heading, WM_SETFONT, reinterpret_cast<WPARAM>(get_title_font()), TRUE);
+    top += S(40);
+    HWND label = CreateWindowExW(0, L"STATIC", caption, WS_CHILD | WS_VISIBLE | SS_LEFT, pad, top,
+                                 field_width, S(24), dialog, nullptr, GetModuleHandle(nullptr),
+                                 nullptr);
+    SendMessageW(label, WM_SETFONT, reinterpret_cast<WPARAM>(get_font()), TRUE);
+    top += S(26);
+    state.edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, pad, top,
+                                 field_width, kCtrlH, dialog,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPromptEditId)),
+                                 GetModuleHandle(nullptr), nullptr);
+    SendMessageW(state.edit, WM_SETFONT, reinterpret_cast<WPARAM>(get_font()), TRUE);
+    if (max_chars > 0) SendMessageW(state.edit, EM_SETLIMITTEXT, static_cast<WPARAM>(max_chars), 0);
+    const int button_width = (field_width - S(10)) / 2;
+    state.ok = make_page_button(IDOK, tr("button.ok"), pad, footer_top + S(20), button_width, S(32),
+                                dialog);
+    set_button_primary(state.ok, true);
+    make_page_button(IDCANCEL, tr("button.cancel"), pad + button_width + S(10), footer_top + S(20),
+                     button_width, S(32), dialog);
+    SetWindowTextW(state.edit, text->c_str());
+    EnableWindow(state.ok, !trimmed(*text).empty());
+    style_popup(dialog);
+
+    // Modal: the window waits while the box is up.
+    EnableWindow(owner, FALSE);
+    ShowWindow(dialog, SW_SHOW);
+    SetFocus(state.edit);
+    SendMessageW(state.edit, EM_SETSEL, 0, -1);
+    MSG msg;
+    bool quit = false;
+    while (!state.done) {
+        if (GetMessageW(&msg, nullptr, 0, 0) <= 0) {
+            quit = true;
+            break;
+        }
+        if (!IsDialogMessageW(dialog, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (state.accepted) *text = trimmed(edit_text(state.edit));
+    EnableWindow(owner, TRUE);
+    SetActiveWindow(owner);
+    DestroyWindow(dialog);
+    if (quit) PostQuitMessage(static_cast<int>(msg.wParam));
+    return state.accepted;
 }
 
 LRESULT CALLBACK PanelForwardProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam,

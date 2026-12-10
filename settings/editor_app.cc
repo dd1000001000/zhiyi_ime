@@ -1,19 +1,27 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 // Win32 native controls settings editor.
 //
-// Modified by Zhiyi IME Contributors: four pages, translated strings, language switching.
+// Modified by Zhiyi IME Contributors: fourteen pages, translated strings, language switching.
 
 #include "editor_app.h"
 
 #include <algorithm>
 
+#include <cxxime/aux_code.h>
+#include <cxxime/context_budget.h>
 #include <cxxime/control_client.h>
 #include <cxxime/server_launcher.h>
 #include <cxxime/data_path.h>
 #include <cxxime/problem_log.h>
 
+#include "aux_code_data.h"
 #include "cxxime_resource_ids.h"
 #include "editor_app_internal.h"
+#include "settings_pages.h"
+#include "settings_service.h"
+#include "settings_theme.h"
+#include "settings_view_model.h"
+#include "system_look.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
@@ -30,79 +38,43 @@ constexpr int kOkId = 2001;
 constexpr int kCancelId = 2002;
 constexpr int kApplyId = 2003;
 
-const char* const kPanelKeys[] = {"nav.general",  "nav.fuzzy",    "nav.keys",
-                                  "nav.dictionary", "nav.wordlists", "nav.phrases", "nav.voice",
-                                  "nav.learning", "nav.advanced", "nav.privacy", "nav.update",
-                                  "nav.about"};
+// In the order of enum Panel (editor_app.h).
+const char* const kPanelKeys[] = {"nav.general",  "nav.skin",      "nav.fuzzy",   "nav.keys",
+                                  "nav.dictionary", "nav.wordlists", "nav.phrases",
+                                  "nav.learning", "nav.models",    "nav.advanced", "nav.privacy",
+                                  "nav.update",   "nav.about"};
 // Segoe Fluent Icons / MDL2 Assets glyphs for the pages above.
-const wchar_t kPanelIcons[] = {0xE713, 0xE8D2, 0xE765, 0xE82D, 0xE8F1, 0xE70B,  // QuickNote
-                               0xE720, 0xE7BE, 0xE9E9,  // Equalizer
+const wchar_t kPanelIcons[] = {0xE713, 0xE790,  // Color
+                               0xE8D2, 0xE765, 0xE82D, 0xE8F1, 0xE70B,  // QuickNote
+                               0xE7BE,
+                               0xE943,  // Code
+                               0xE9E9,  // Equalizer
                                0xE72E, 0xE895, 0xE946};
 static_assert(std::size(kPanelIcons) == std::size(kPanelKeys), "one icon per page");
+static_assert(std::size(kPanelKeys) == kPanelCount, "one name per page");
 
 UINT settings_navigate_message() {
     static const UINT message = RegisterWindowMessageW(cxxime::kSettingsNavigateMessage);
     return message;
 }
 
+// The page a request from the IME opens (settings_pages.h, the same order as enum Panel).
 int settings_panel_index(cxxime::SettingsPanel panel) {
-    switch (panel) {
-    case cxxime::SettingsPanel::kShortcuts:
-        return 2;
-    case cxxime::SettingsPanel::kDictionary:
-        return 3;
-    case cxxime::SettingsPanel::kWordLists:
-        return kWordListPanel;
-    case cxxime::SettingsPanel::kVoice:
-        return kVoicePanel;
-    case cxxime::SettingsPanel::kDiagnostics:
-        return kPrivacyPanel;
-    case cxxime::SettingsPanel::kUpdate:
-        return kUpdatePanel;
-    case cxxime::SettingsPanel::kAbout:
-        return kAboutPanel;
-    default:
-        return 0;
-    }
+    return page_for_route(panel);
 }
 
-// The server rebuilds the engine and registers the shortcuts before it answers a save: slow when
-// it is busy (a dictionary reload, a lexicon import), so the save waits longer than a request.
-constexpr int kSaveTimeoutMs = 10000;
-
-// Why a save failed, in the user's words (the code alone says little).
-std::wstring save_error_message(unsigned long error_code) {
-    switch (error_code) {
-    case ERROR_HOTKEY_ALREADY_REGISTERED:
-        return tr("error.hotkey_taken");
-    case ERROR_TIMEOUT:
-    case ERROR_SEM_TIMEOUT:
-    case ERROR_PIPE_BUSY:
-        return tr("error.save_timeout");
-    case ERROR_INVALID_DATA:
-    case ERROR_INVALID_PARAMETER:
-    case ERROR_BUFFER_OVERFLOW:
-        return tr("error.save_rejected");
-    case ERROR_ACCESS_DENIED:
-    case ERROR_SHARING_VIOLATION:
-    case ERROR_LOCK_VIOLATION:
-    case ERROR_WRITE_PROTECT:
-    case ERROR_DISK_FULL:
-    case ERROR_HANDLE_DISK_FULL:
-    case ERROR_PATH_NOT_FOUND:
-    case ERROR_USER_MAPPED_FILE:
-    case ERROR_VIRUS_INFECTED:
-    case ERROR_VIRUS_DELETED:
-    case ERROR_FILE_READ_ONLY: {
-        std::wstring message = tr("error.save_file");
-        const std::wstring path = path_for_display(cxxime::user_data_path("default.json"));
-        const size_t mark = message.find(L"{0}");
-        if (mark != std::wstring::npos) message.replace(mark, 3, path);
-        return message;
+// Why a save failed, in the user's words (the code alone says little): settings_service.h.
+std::wstring save_error_message(const SaveResult& result) {
+    std::wstring message = tr(result.error_key.c_str());
+    const size_t mark = message.find(L"{0}");
+    if (mark != std::wstring::npos) message.replace(mark, 3, path_for_display(result.error_arg));
+    if (!result.details.empty()) {
+        message += L"\n\n";
+        message += tr("error.save_details");
+        message += L"\n";
+        message += utf8_to_wstr(result.details);
     }
-    default:
-        return tr("error.save");
-    }
+    return message;
 }
 
 HFONT make_ui_font(int point, int weight) {
@@ -113,11 +85,12 @@ HFONT make_ui_font(int point, int weight) {
 
 } // namespace
 
-int EditorApp::run(HINSTANCE hInst, float dpiScale, cxxime::SettingsPanel initialPanel) {
+int EditorApp::run(HINSTANCE hInst, float dpiScale, cxxime::SettingsPanel initialPanel, int initialPage) {
     g_dpi = dpiScale;
     EditorApp app;
     g_app = &app;
     app.initial_panel_ = initialPanel;
+    app.initial_page_ = initialPage;
 
     INITCOMMONCONTROLSEX icc = {sizeof(icc),
                                 ICC_STANDARD_CLASSES | ICC_LINK_CLASS | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES};
@@ -210,27 +183,35 @@ void EditorApp::create_controls(HWND window) {
         SetWindowSubclass(hPanels_[i], PanelForwardProc, 3000 + i,
                           reinterpret_cast<DWORD_PTR>(window));
     }
-    make_panel_scrollable(hPanels_[0]);
-    create_general_panel(hPanels_[0]);
-    update_panel_scroll(hPanels_[0]);
-    create_fuzzy_panel(hPanels_[1]);
+    // Creation order is the tab order within a page. A page that can be taller than the window
+    // scrolls: make_panel_scrollable() before its controls (the bar takes its width),
+    // update_panel_scroll() after.
+    make_panel_scrollable(hPanels_[kGeneralPanel]);
+    create_general_panel(hPanels_[kGeneralPanel]);
+    update_panel_scroll(hPanels_[kGeneralPanel]);
+    make_panel_scrollable(hPanels_[kSkinPanel]);
+    create_skin_panel(hPanels_[kSkinPanel]);
+    update_panel_scroll(hPanels_[kSkinPanel]);
+    create_fuzzy_panel(hPanels_[kFuzzyPanel]);
     // Five switch keys and the page keys: taller than the window at larger scales.
-    make_panel_scrollable(hPanels_[2]);
-    create_keys_panel(hPanels_[2]);
-    update_panel_scroll(hPanels_[2]);
-    create_dictionary_panel(hPanels_[3]);
+    make_panel_scrollable(hPanels_[kKeysPanel]);
+    create_keys_panel(hPanels_[kKeysPanel]);
+    update_panel_scroll(hPanels_[kKeysPanel]);
+    make_panel_scrollable(hPanels_[kDictionaryPanel]);
+    create_dictionary_panel(hPanels_[kDictionaryPanel]);
+    update_panel_scroll(hPanels_[kDictionaryPanel]);
     make_panel_scrollable(hPanels_[kWordListPanel]);
     create_word_list_panel(hPanels_[kWordListPanel]);
     update_panel_scroll(hPanels_[kWordListPanel]);
     make_panel_scrollable(hPanels_[kPhrasePanel]);
     create_phrase_panel(hPanels_[kPhrasePanel]);
     update_panel_scroll(hPanels_[kPhrasePanel]);
-    make_panel_scrollable(hPanels_[kVoicePanel]);
-    create_voice_panel(hPanels_[kVoicePanel]);
-    update_panel_scroll(hPanels_[kVoicePanel]);
     make_panel_scrollable(hPanels_[kLearningPanel]);
     create_learning_panel(hPanels_[kLearningPanel]);
     update_panel_scroll(hPanels_[kLearningPanel]);
+    make_panel_scrollable(hPanels_[kModelsPanel]);
+    create_models_panel();
+    update_panel_scroll(hPanels_[kModelsPanel]);
     make_panel_scrollable(hPanels_[kAdvancedPanel]);
     create_advanced_panel(hPanels_[kAdvancedPanel]);
     update_panel_scroll(hPanels_[kAdvancedPanel]);
@@ -266,10 +247,12 @@ void EditorApp::destroy_controls() {
     hPackTabs_[0] = hPackTabs_[1] = nullptr;
     hPackActions_.clear();
     hPackRemoves_.clear();
-    hVoiceEnable_ = hVoiceKeyText_ = hVoiceStatus_ = hVoiceAction_ = hVoiceRemove_ = nullptr;
+    hVoiceKeyText_ = hVoiceStatus_ = hVoiceAction_ = hVoiceRemove_ = hVoiceImport_ = hVoiceModelHint_ = nullptr;
+    hTranslatorDevice_ = hTranslatorStatus_ = hTranslatorAction_ = hTranslatorRemove_ = nullptr;
+    hTranslatorHint_ = hTranslatorImport_ = nullptr;
     hVoiceDevice_ = hVoiceLanguage_ = hVoiceItn_ = hVoiceKey_ = hVoiceDeviceHint_ = nullptr;
-    hPlugins_ = hPluginNext_ = hPluginRank_ = hPluginContext_ = hPluginStatus_ = nullptr;
-    hSkin_ = hSkinStatus_ = nullptr;
+    hAuxCode_ = hAuxScheme_ = hAuxKey_ = hAuxMatch_ = hAuxShow_ = nullptr;
+    hAuxUserStatus_ = hAuxSchemeStatus_ = nullptr;
     hints_.clear();
     clear_cards();
     for (HWND& panel : hPanels_) {
@@ -329,8 +312,9 @@ void EditorApp::show_panel(int idx) {
         load_phrases();  // each time: the file may have been edited by hand
     }
     if (idx == kAdvancedPanel) {
-        show_plugin_status();  // as the server last wrote it
+        show_aux_code_state();  // the user's tables may have been edited, the pinyin style changed
     }
+
 }
 
 void EditorApp::release_fonts() {
@@ -348,6 +332,8 @@ bool EditorApp::load_config() {
     if (!read_config_files(config, true)) {
         return false;
     }
+    // User 2026-12-09: a file without ui.settings_theme follows the system (settings_theme.h).
+    normalize_loaded(config);
     config_ = config;
     loaded_config_ = std::move(config);
     return true;
@@ -358,117 +344,25 @@ void EditorApp::refresh_config() {
     if (!read_config_files(disk, false)) {
         return;
     }
+    normalize_loaded(disk);
     read_controls(false);
-    // Start from the files; a value changed on a page since the last load stays.
-    Config merged = disk;
-    const Config& ui = config_;
-    const Config& before = loaded_config_;
-#define KEEP_PAGE_EDIT(member) \
-    if (!(ui.member == before.member)) merged.member = ui.member
-    KEEP_PAGE_EDIT(input_mode);
-    KEEP_PAGE_EDIT(pinyin_style);
-    KEEP_PAGE_EDIT(shuangpin_scheme);
-    KEEP_PAGE_EDIT(theme);
-    KEEP_PAGE_EDIT(skin);
-    KEEP_PAGE_EDIT(font_size);
-    KEEP_PAGE_EDIT(layout);
-    KEEP_PAGE_EDIT(chinese_gloss_target);
-    KEEP_PAGE_EDIT(english_gloss_target);
-    KEEP_PAGE_EDIT(digits_type_translation);
-    KEEP_PAGE_EDIT(mt_enable);
-    KEEP_PAGE_EDIT(mt_device);
-    KEEP_PAGE_EDIT(page_size);
-    KEEP_PAGE_EDIT(ui_language);
-    KEEP_PAGE_EDIT(english.word_mode);
-    KEEP_PAGE_EDIT(english.correction);
-    KEEP_PAGE_EDIT(auto_space);
-    KEEP_PAGE_EDIT(emoji_candidates);
-    KEEP_PAGE_EDIT(candidate_learning);
-    KEEP_PAGE_EDIT(experience_program);
-    KEEP_PAGE_EDIT(collect_input);
-    KEEP_PAGE_EDIT(update_notify);
-    KEEP_PAGE_EDIT(autostart);
-    KEEP_PAGE_EDIT(laya.enable);
-    KEEP_PAGE_EDIT(laya.exact_pinyin_first);
-    KEEP_PAGE_EDIT(laya.next_words);
-    KEEP_PAGE_EDIT(fuzzy_pinyin);
-    KEEP_PAGE_EDIT(fuzzy_groups);
-    KEEP_PAGE_EDIT(page_up_key);
-    KEEP_PAGE_EDIT(page_down_key);
-    KEEP_PAGE_EDIT(voice_enable);
-    KEEP_PAGE_EDIT(voice_device);
-    KEEP_PAGE_EDIT(voice_model);
-    KEEP_PAGE_EDIT(voice_language);
-    KEEP_PAGE_EDIT(voice_itn);
-    KEEP_PAGE_EDIT(voice_key_mode);
-    KEEP_PAGE_EDIT(phrases.enable);
-    KEEP_PAGE_EDIT(phrases.builtin_date);
-    KEEP_PAGE_EDIT(phrases.builtin_time);
-    KEEP_PAGE_EDIT(phrases.builtin_week);
-    KEEP_PAGE_EDIT(advanced.u_mode);
-    KEEP_PAGE_EDIT(advanced.v_mode);
-    KEEP_PAGE_EDIT(punctuation);
-    KEEP_PAGE_EDIT(plugins.enable);
-    KEEP_PAGE_EDIT(plugins.next);
-    KEEP_PAGE_EDIT(plugins.rank);
-    KEEP_PAGE_EDIT(plugins.context_chars);
-#undef KEEP_PAGE_EDIT
-    // The switch keys move together, so a merge never repeats a key.
-    if (!(ui.ascii_switch_key == before.ascii_switch_key) ||
-        ui.ascii_toggle_shortcut != before.ascii_toggle_shortcut ||
-        ui.english_style_shortcut != before.english_style_shortcut ||
-        ui.punct_toggle_shortcut != before.punct_toggle_shortcut ||
-        ui.shape_toggle_shortcut != before.shape_toggle_shortcut ||
-        ui.voice_input_shortcut != before.voice_input_shortcut) {
-        merged.ascii_switch_key = ui.ascii_switch_key;
-        merged.ascii_toggle_shortcut = ui.ascii_toggle_shortcut;
-        merged.english_style_shortcut = ui.english_style_shortcut;
-        merged.punct_toggle_shortcut = ui.punct_toggle_shortcut;
-        merged.shape_toggle_shortcut = ui.shape_toggle_shortcut;
-        merged.voice_input_shortcut = ui.voice_input_shortcut;
-    }
-    config_ = std::move(merged);
+    // Start from the files; a value changed on a page since the last load stays
+    // (settings_view_model.h, shared with the WebView2 window).
+    config_ = merge_page_edits(disk, config_, loaded_config_);
     loaded_config_ = std::move(disk);
     populate_controls();
 }
 
 bool EditorApp::read_config_files(Config& config, bool report_errors) {
-    config = {};
-    // Defaults from the program directory, then %USERPROFILE%\zhiyi\default.json.
-    const std::string default_path = cxxime::data_path("default.json");
-    const std::string user_path = cxxime::user_data_path("default.json");
-    const std::string themes_path = cxxime::data_path("themes.json");
-    auto show_load_error = [this, report_errors](const std::string& path) {
-        if (!report_errors) return;
+    std::string failed_path;
+    if (cxxime::settings::read_config_files(config, &failed_path)) return true;
+    if (report_errors) {
         std::wstring message = tr("error.load");
         message += L"\n\n";
-        message += path_for_display(path);
+        message += path_for_display(failed_path);
         MessageBoxW(hwnd_, message.c_str(), tr("window.title"), MB_OK | MB_ICONERROR);
-    };
-
-    if (!config.load(default_path)) {
-        show_load_error(default_path);
-        return false;
     }
-    const std::wstring wide_user_path = path_for_display(user_path);
-    const DWORD user_attributes = GetFileAttributesW(wide_user_path.c_str());
-    if (user_attributes != INVALID_FILE_ATTRIBUTES) {
-        if ((user_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 || !config.load_user(user_path)) {
-            show_load_error(user_path);
-            return false;
-        }
-    } else {
-        const DWORD error = GetLastError();
-        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
-            show_load_error(user_path);
-            return false;
-        }
-    }
-    if (!config.load_themes(themes_path)) {
-        show_load_error(themes_path);
-        return false;
-    }
-    return true;
+    return false;
 }
 
 bool EditorApp::save_config() {
@@ -479,26 +373,17 @@ bool EditorApp::save_config() {
     if (!ensure_server_running()) {  // it saves the settings
         return false;
     }
-    unsigned long error_code = ERROR_SUCCESS;
-    bool saved = false;
+    SaveResult result;
     {
         WaitCursor wait;
-        saved = replace_user_config(config_.to_user_json(), nullptr, &error_code, 1500, L"",
-                                    kSaveTimeoutMs);
+        result = save_user_config(config_.to_user_json());
     }
-    if (!saved) {
-        log_problem("settings", "saving the settings failed: " + windows_error_text(error_code));
-        std::wstring message = save_error_message(error_code);
-        if (error_code != ERROR_HOTKEY_ALREADY_REGISTERED) {
-            message += L"\n\n";
-            message += tr("error.save_details");
-            message += L"\n";
-            message += utf8_to_wstr(windows_error_text(error_code));
-        }
-        MessageBoxW(hwnd_, message.c_str(), tr("window.title"), MB_OK | MB_ICONERROR);
+    if (!result.ok) {
+        MessageBoxW(hwnd_, save_error_message(result).c_str(), tr("window.title"), MB_OK | MB_ICONERROR);
         return false;
     }
     loaded_config_ = config_;
+    models_context_applied();  // F4: an emptied "context" box now stands for the saved number
     show_skin_status();  // the server has loaded the saved skin
     return true;
 }
@@ -525,8 +410,9 @@ LRESULT CALLBACK EditorApp::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         a->rebuild_phrase_panel();
         return 0;
     }
-    if (msg == kPluginChosenMessage) {
-        a->apply_plugin_choice(static_cast<int>(wp));
+    if (msg == kPluginChosenMessage || (msg >= kModelsMessageFirst && msg <= kModelsMessageLast)) {
+        a->models_message_ = msg;
+        a->on_models_import_done(wp, lp);
         return 0;
     }
     if (navigate_message != 0 && msg == navigate_message) {  // opened again from the IME
@@ -565,7 +451,7 @@ LRESULT CALLBACK EditorApp::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         a->create_controls(hwnd);
         a->populate_controls();
         a->apply_ui_theme(ui_colors().dark, true);  // populate_controls() chose it
-        a->show_panel(settings_panel_index(a->initial_panel_));
+        a->show_panel(a->initial_page_ >= 0 ? a->initial_page_ : settings_panel_index(a->initial_panel_));
         if (a->config_.update_notify) {
             a->start_update_check(true);
             a->start_pack_check(-1);  // installed language packs
@@ -602,6 +488,12 @@ LRESULT CALLBACK EditorApp::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             a->pending_dpi_ = 0;
             const RECT size = {0, 0, a->pending_size_.cx, a->pending_size_.cy};
             a->apply_dpi(dpi, size, true);
+        }
+        break;
+    case WM_SETTINGCHANGE:
+        // Windows' light / dark mode changed: a window that follows the system follows it.
+        if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0 && a->hList_) {
+            a->apply_ui_theme(settings_theme_is_dark(a->chosen_settings_theme(), system_prefers_dark()));
         }
         break;
     case WM_ACTIVATE: {
@@ -648,6 +540,9 @@ LRESULT CALLBACK EditorApp::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NOTIFY: {
         LRESULT result = 0;
+        if (a->handle_models_notify(reinterpret_cast<NMHDR*>(lp), &result)) {
+            return result;
+        }
         if (a->draw_choice_button(lp, &result)) {
             return result;
         }
@@ -660,13 +555,16 @@ LRESULT CALLBACK EditorApp::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return MAKELRESULT(kOkId, DC_HASDEFID);
     case WM_MEASUREITEM:
         if (wp == kListId) {
-            reinterpret_cast<LPMEASUREITEMSTRUCT>(lp)->itemHeight = S(38);
+            // 14 pages in the height of the window at 100 %: a little less than before.
+            reinterpret_cast<LPMEASUREITEMSTRUCT>(lp)->itemHeight = S(36);
             return TRUE;
         }
+        if (a->handle_skin_item(msg, lp)) return TRUE;
         if (a->handle_learning_item(msg, lp)) return TRUE;
         break;
     case WM_DRAWITEM: {
         const auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+        if (a->handle_skin_item(msg, lp)) return TRUE;
         if (a->handle_learning_item(msg, lp)) return TRUE;
         if (dis->CtlType == ODT_BUTTON) {
             draw_button(*dis);

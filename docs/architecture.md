@@ -127,7 +127,10 @@ ITfThreadFocusSink          — 线程焦点通知
 - **渲染后端：** Direct2D + DirectWrite（默认），GDI 可选（`render_backend` 配置）
 - **布局：** 横排（默认）/ 竖排，跟随光标定位，屏幕边缘 clamp，DPI 感知，圆角窗口
 - **主题：** 12 套配色预设（`themes.json`，兼容 Weasel 配色格式）
-- **状态显示：** 没有悬浮状态窗口；任务栏输入指示器显示中/英/大写，右键菜单切换各项状态
+- **状态显示：** 没有悬浮状态窗口；任务栏输入指示器显示中/英/大写，右键菜单切换各项状态。
+  图标按任务栏主题（`SystemUsesLightTheme`、`ColorPrevalence`、高对比度）从资源库里的三套中选一套
+  （`tsf/src/indicator_theme.*`）；每个进程用 `RegNotifyChangeKeyValue` + 系统线程池监视主题键，变化时通知各
+  TSF 线程刷新（`tsf/src/taskbar_theme_watcher.*`），焦点切换和心跳每 1.5 秒最多读一次作兜底
 
 ### 3.5 IPC 层
 
@@ -156,7 +159,7 @@ JSON 配置（`default.json` + `themes.json`），设置编辑器（Win32 原生
 | 安装 | NSIS | 成熟的 Windows 安装方案 |
 | 运行库 | VC++ 运行时随安装包放在程序目录 | 无需另装 vcredist（ONNX Runtime 需要动态运行时） |
 | 推理 | ONNX Runtime 1.24.4（DirectML 版） | Laya 模型 int8 量化后在 CPU 上推理，可选在显卡上推理（DirectML，固定输入形状；DirectML 版 ORT 只更新到 1.24.4） |
-| 更新 | GitHub Releases + ECDSA P-256 签名的 `latest.json` | 设置程序检查、下载、校验后以更新模式运行安装程序（`update/`） |
+| 更新 | GitHub Releases 和魔搭镜像（同时询问，先到的有效答复胜出）+ ECDSA P-256 签名的 `latest.json` | 设置程序检查、下载、校验后以更新模式运行安装程序（`update/`） |
 
 ### 依赖清单
 
@@ -167,8 +170,8 @@ JSON 配置（`default.json` + `themes.json`），设置编辑器（Win32 原生
 | Darts-clone | Top-N 索引键查找（Double Array Trie） | 源码编译（bundled in third_party/） |
 | nlohmann/json | 配置解析 | 头文件 only |
 | miniz | 备份与词库包读写 | 源码编译（bundled in third_party/） |
-| ONNX Runtime | Laya 模型推理 | `scripts/fetch_onnxruntime.py` 下载 |
-| Laya 模型 | 上文推荐 | `scripts/fetch_model.py` 从 zhiyi_models 的 GitHub Release 下载 |
+| ONNX Runtime | Laya 模型推理 | `scripts/fetch_deps.py`（或 `fetch_onnxruntime.py`）按 `scripts/deps.lock.json` 下载 |
+| Laya 模型 | 上文推荐 | `scripts/fetch_deps.py`（或 `fetch_model.py`）从 Hugging Face 下载，n-gram 从 zhiyi_models 的 GitHub Release 下载 |
 | Python 3.10+ | 词典数据工具 | 可选（仅构建词典时需要） |
 
 ---

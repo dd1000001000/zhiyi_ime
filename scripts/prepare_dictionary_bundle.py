@@ -8,7 +8,8 @@
 #
 # Usage:
 #   python scripts/prepare_dictionary_bundle.py --data-dir data/ --output-dir dist/data/ \
-#       --topn-builder build/tools/topn_index/Release/topn_builder.exe
+#       --topn-builder build/tools/topn_index/Release/topn_builder.exe \
+#       --scheme-tool build/tools/zhiyi_scheme/Release/zhiyi-scheme.exe
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import struct
@@ -32,6 +34,7 @@ WUBI_RANKING_BASELINE = os.path.join(
 )
 WUBI_RANKING_OVERRIDES = os.path.join(ROOT, "data", "wubi_ranking_overrides.json")
 SCHEMAS = os.path.join(ROOT, "data", "schemas")
+SCHEME_PACKS = os.path.join(ROOT, "data", "schemes", "shuangpin")
 SCRIPTS = os.path.join(ROOT, "scripts")
 sys.path.insert(0, DATA_TOOLS)
 
@@ -43,7 +46,9 @@ from dictionary_bundle_layout import (
 from dict_builder import build_reverse_index
 from filter_dictionary_symbols import prepare_filtered_sources
 from generate_symbols import generate as generate_symbols
+from repair_pinyin_dictionary import HAN as HAN_WORD
 from repair_pinyin_dictionary import repair as repair_pinyin_dictionary
+from source_date import iso_utc, source_date_epoch
 
 TOPN_RUNTIME_HEADER_FORMAT = "<8s11IQI"
 TOPN_RUNTIME_HEADER_SIZE = struct.calcsize(TOPN_RUNTIME_HEADER_FORMAT)
@@ -186,6 +191,13 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+def manifest_generation() -> str:
+    epoch = source_date_epoch()
+    if epoch is not None:
+        return iso_utc(epoch)
+    return datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
 def write_dictionary_manifest(output_dir: str) -> str:
     """Write dictionary_manifest.json last, after all large files are stable."""
     files = []
@@ -210,7 +222,9 @@ def write_dictionary_manifest(output_dir: str) -> str:
 
     manifest = {
         "schema": 1,
-        "generation": datetime.datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
+        # The commit time (SOURCE_DATE_EPOCH), so a rebuild of the same commit writes the same bytes;
+        # the time of the build only without git. Informational: the runtime does not compare it.
+        "generation": manifest_generation(),
         "files": files,
     }
 
@@ -240,17 +254,41 @@ def prepare_pinyin_dictionary(db_path: str, output_dir: str) -> list[str]:
         reverse_index_path,
     ])
 
-    for scheme_name in SHUANGPIN_SCHEME_NAMES:
-        schema_stem = f"{scheme_name}-shuangpin"
-        run_pinyin_spelling_generation(db_path, f"pinyin.{schema_stem}.schema.json")
-        scheme_prefix = os.path.join(output_dir, f"pinyin.{schema_stem}")
-        run_build_runtime_dictionary(db_path, scheme_prefix, spellings_only=True)
-        generated.append(scheme_prefix + ".spellings.bin")
-
     topn_path = os.path.join(output_dir, "pinyin.topn.bin")
     run_build_pinyin_topn(db_path, topn_path)
     generated.append(topn_path)
 
+    return generated
+
+
+def compile_shuangpin_tables(
+    output_dir: str, scheme_tool: str, syllables: str | None = None,
+) -> list[str]:
+    """Compile the shuangpin tables from the scheme packs (F8, data/schemes/shuangpin/<id>).
+
+    pinyin.<name>-shuangpin.spellings.bin, the bytes the server compiles in memory from the same
+    pack, over the full pinyin table's syllables (`syllables`; by default the bundle's
+    pinyin.spellings.bin). Kept in the bundle for Engine::initialize and for a server that finds
+    no pack; zhiyi-scheme.exe is built with the IME, so this runs after the build.
+    """
+    if not scheme_tool or not os.path.isfile(scheme_tool):
+        raise RuntimeError(f"zhiyi-scheme not found: {scheme_tool}")
+    if syllables is None:
+        syllables = os.path.join(output_dir, "pinyin.spellings.bin")
+    if not os.path.isfile(syllables):
+        raise RuntimeError(f"Full pinyin syllables not found: {syllables}")
+    generated = []
+    for scheme_name in SHUANGPIN_SCHEME_NAMES:
+        pack = os.path.join(SCHEME_PACKS, f"{scheme_name}_shuangpin")
+        output = os.path.join(output_dir, f"pinyin.{scheme_name}-shuangpin.spellings.bin")
+        print(f"  Compiling {os.path.basename(output)} from schemes/shuangpin/{scheme_name}_shuangpin...")
+        subprocess.run(
+            [scheme_tool, "compile", pack, "--builtin", "--order", "bundle",
+             "--syllables", syllables, "--output", output],
+            check=True,
+            capture_output=False,
+        )
+        generated.append(output)
     return generated
 
 
@@ -304,14 +342,85 @@ def trim_pinyin_dictionary(db_path: str) -> dict:
     return {"entries_before": before, "entries_after": after}
 
 
+# Hand-added pinyin words the rime-ice source lacks (issue #59: 对勾), in the data folder: one
+# "text<TAB>syllables<TAB>weight" a line (syllables like dui:gou, one a character), # comments.
+# Applied before the repair and the trim, so they are checked and kept like the source's words.
+PINYIN_ADDITIONS = "pinyin_additions.tsv"
+PINYIN_SYLLABLES = re.compile(r"^[a-z]+(:[a-z]+)*$")
+
+
+def read_pinyin_additions(path) -> list[tuple[str, str, int]]:
+    """The additions file as (text, syllables, weight); [] when there is no file."""
+    if not os.path.isfile(path):
+        return []
+    additions = []
+    seen = set()
+    with open(path, "r", encoding="utf-8", newline=None) as f:
+        for number, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            fields = line.split("\t")
+            where = f"{path}:{number}"
+            if len(fields) != 3:
+                raise ValueError(f"{where}: needs text, syllables and weight")
+            text, syllables, weight = fields
+            if not HAN_WORD.match(text):
+                raise ValueError(f"{where}: not a Chinese word: {text!r}")
+            if (not PINYIN_SYLLABLES.match(syllables)
+                    or len(syllables.split(":")) != len(text)):
+                raise ValueError(f"{where}: needs one lowercase syllable a character: {syllables!r}")
+            if not weight.isdigit() or int(weight) <= 0:
+                raise ValueError(f"{where}: weight must be a positive number: {weight!r}")
+            if (text, syllables) in seen:
+                raise ValueError(f"{where}: listed twice: {text} {syllables}")
+            seen.add((text, syllables))
+            additions.append((text, syllables, int(weight)))
+    return additions
+
+
+def apply_pinyin_additions(db_path: str, additions_path: str) -> dict:
+    """Adds the hand-added words; a word already there with these syllables gets the listed weight
+    only when that is higher. The whole file is checked before the database is touched."""
+    additions = read_pinyin_additions(additions_path)
+    stats = {"added": 0, "raised": 0}
+    db = sqlite3.connect(db_path)
+    try:
+        for text, syllables, weight in additions:
+            rows = db.execute(
+                "SELECT id, frequency FROM dict WHERE text = ? AND syllable_ids = ?",
+                (text, syllables),
+            ).fetchall()
+            if not rows:
+                db.execute(
+                    "INSERT INTO dict (text, code, frequency, syllable_ids) VALUES (?, ?, ?, ?)",
+                    (text, syllables.replace(":", ""), weight, syllables),
+                )
+                stats["added"] += 1
+                continue
+            lower = [(weight, row_id) for row_id, frequency in rows if (frequency or 0) < weight]
+            if lower:
+                db.executemany("UPDATE dict SET frequency = ? WHERE id = ?", lower)
+                stats["raised"] += 1
+        db.commit()
+    finally:
+        db.close()
+    return stats
+
+
 def prepare_dictionary_bundle(
     data_dir: str,
     output_dir: str,
     workers: int = 2,
     topn_builder: str | None = None,
     defer_topn_conversion: bool = False,
+    scheme_tool: str | None = None,
 ) -> list[str]:
-    """Run dictionary preparation, using separate workers for pinyin and wubi86."""
+    """Run dictionary preparation, using separate workers for pinyin and wubi86.
+
+    With defer_topn_conversion the steps that need the build's tools (topn_builder, zhiyi-scheme)
+    and the manifest are left to the caller (package.py runs them after the build).
+    """
     os.makedirs(output_dir, exist_ok=True)
     workers = max(1, min(workers, 2))
     generated = []
@@ -329,6 +438,8 @@ def prepare_dictionary_bundle(
             wubi_source, pinyin_source, wubi_db, pinyin_db,
         )
         print("Dictionary symbol filtering: " + json.dumps(stats))
+        additions = apply_pinyin_additions(pinyin_db, os.path.join(data_dir, PINYIN_ADDITIONS))
+        print("Pinyin dictionary additions: " + json.dumps(additions))
         print("Pinyin dictionary repair: " + json.dumps(repair_pinyin_dictionary(pinyin_db)))
         print("Pinyin dictionary trimming: " + json.dumps(trim_pinyin_dictionary(pinyin_db)))
         tasks = [
@@ -353,6 +464,9 @@ def prepare_dictionary_bundle(
     if not topn_builder:
         raise RuntimeError("topn_builder is required to produce the runtime Top-N index")
     finalize_topn_index(output_dir, os.path.abspath(topn_builder))
+    if not scheme_tool:
+        raise RuntimeError("zhiyi-scheme is required to compile the shuangpin tables")
+    generated.extend(compile_shuangpin_tables(output_dir, os.path.abspath(scheme_tool)))
 
     manifest_path = write_dictionary_manifest(output_dir)
     generated.append(manifest_path)
@@ -379,6 +493,10 @@ def main():
         "--topn-builder", required=True,
         help="Path to the x64 topn_builder executable",
     )
+    parser.add_argument(
+        "--scheme-tool", required=True,
+        help="Path to zhiyi-scheme.exe (compiles the shuangpin tables from data/schemes)",
+    )
     args = parser.parse_args()
 
     data_dir = os.path.abspath(args.data_dir)
@@ -401,6 +519,7 @@ def main():
             output_dir,
             workers=args.workers,
             topn_builder=args.topn_builder,
+            scheme_tool=args.scheme_tool,
         )
     except subprocess.CalledProcessError as e:
         print(f"ERROR: subprocess failed: {e}", file=sys.stderr)

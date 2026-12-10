@@ -3,6 +3,7 @@
 #include "session_manager.h"
 
 #include "continuation_worker.h"
+#include "model_providers.h"
 #include "next_words_worker.h"
 #include "plugin_ranking.h"
 #include <windows.h>
@@ -21,9 +22,11 @@
 
 #include <json.hpp>
 
+#include <cxxime/aux_code.h>
 #include <cxxime/data_path.h>
 #include <cxxime/candidate_preference.h>
 #include <cxxime/candidate_presentation.h>
+#include <cxxime/context_budget.h>
 #include <cxxime/diagnostics_config.h>
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/english_learning.h>
@@ -34,19 +37,56 @@
 #include <cxxime/laya_rerank.h>
 #include <cxxime/logging.h>
 #include <cxxime/manual_candidate_order.h>
+#include <cxxime/ime_menu.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/problem_log.h>
 #include <cxxime/punctuation.h>
 #include <cxxime/query_trace.h>
+#include <cxxime/shuangpin_pack.h>
 #include <cxxime/translator.h>
 #include <cxxime/user_data_merge.h>
 #include <cxxime/user_lexicon.h>
 #include <cxxime/wubi_translator.h>
 
 namespace {
-// The context the next words read (the decoder takes its last 128 tokens).
-constexpr std::size_t kNextWordsContextChars = 256;
+
+std::size_t code_points(const std::string& text) {
+    std::size_t n = 0;
+    for (const unsigned char c : text) n += (c & 0xC0) != 0x80;
+    return n;
+}
+
+// F4: what the built-in next words read: `before` (the last max(N, commit) characters before the caret) when
+// it ends with the word just committed, else the word alone (the text before the caret was not kept): the
+// committed word is always there whole.
+std::string builtin_next_context(const std::string& before, const std::string& committed) {
+    const bool ends_with_commit = before.size() >= committed.size() &&
+                                  before.compare(before.size() - committed.size(), committed.size(), committed) == 0;
+    return ends_with_commit ? before : committed;
+}
+
+// F4: the characters before the caret the translator reads: a translate plugin exactly context.translate
+// (0-1024, as for the other roles' plugins), the built-in translator at most its cap
+// (kTranslateBuiltinChars, what fit_translation_context leaves beside a two-character candidate).
+std::size_t translation_context_chars(const cxxime::Config& config) {
+    const int chars = cxxime::role_chars(config, cxxime::ContextRole::kTranslate);
+    if (cxxime::translate_plugin_chosen(config)) return static_cast<std::size_t>(chars);
+    return static_cast<std::size_t>((std::min)(chars, cxxime::approx_builtin_cap(cxxime::ContextRole::kTranslate)));
+}
+
+// Ends the next words of a session from outside process_key (a Chinese / English switch from the language
+// bar, a preserved key or the program): the client hides the page on such an answer, so the words must
+// not stay to take a digit or Esc, and words still being computed are dropped (as process_key does on a
+// mode switch).
+void drop_next_words(SessionEntry& entry) {
+    if (!entry.next_words.empty()) {
+        entry.next_words.clear();
+        ++entry.candidate_revision;
+    }
+    ++entry.next_generation;
+}
+
 }  // namespace
 
 namespace {
@@ -253,13 +293,40 @@ void advance_candidate_revision(SessionEntry& entry, const CandidateStateToken& 
     }
 }
 
+// Whether a settings change can change which next words are offered or by whom (the scenario's provider,
+// its switches, how many words a page holds): words computed before it are for the old settings.
+bool next_words_settings_differ(const cxxime::Config& before, const cxxime::Config& after) {
+    return before.laya.enable != after.laya.enable || before.laya.next_words != after.laya.next_words ||
+           before.plugins.enable != after.plugins.enable || before.plugins.next != after.plugins.next ||
+           before.page_size != after.page_size;
+}
+
 bool learning_mode_shown(const cxxime::Config& config) {
     return (!config.chinese_gloss_target.empty() || !config.english_gloss_target.empty()) &&
            config.layout != "horizontal";
 }
 
+// The plugin whose translations count, empty = the offline model's (MachineTranslator::cached).
+std::string translate_plugin(const cxxime::Config& config) {
+    return cxxime::translate_plugin_chosen(config) ? config.plugins.translate : std::string();
+}
+
 bool translator_enabled(const cxxime::Config& config) {
-    return config.mt_enable && !config.mt_device.empty();
+    return cxxime::translate_plugin_chosen(config) || (config.mt_enable && !config.mt_device.empty());
+}
+
+MachineTranslator::Provider translator_provider(const cxxime::Config& config) {
+    MachineTranslator::Provider provider;
+    provider.device = config.mt_device;
+    provider.idle_seconds = config.mt_idle_seconds;
+    provider.plugin = translate_plugin(config);
+    return provider;
+}
+
+// F3 (5.1): a plugin may get the page only from a box that reported its context and is not private (the
+// offline model on this computer may).
+bool may_ask_translator(const cxxime::Config& config, bool context_reported, bool private_input) {
+    return !cxxime::translate_plugin_chosen(config) || (context_reported && !private_input);
 }
 
 cxxime::mt::PosLabels pos_labels(const cxxime::Config& config) {
@@ -267,8 +334,8 @@ cxxime::mt::PosLabels pos_labels(const cxxime::Config& config) {
 }
 
 const std::string& gloss_target(const cxxime::Config& config, const cxxime::Candidate& candidate) {
-    return candidate.source == cxxime::CandidateSource::kEnglish ? config.english_gloss_target
-                                                                 : config.chinese_gloss_target;
+    return cxxime::candidate_reads_as_english(candidate) ? config.english_gloss_target
+                                                         : config.chinese_gloss_target;
 }
 
 // The translation the candidate window shows for `candidate`: from the language pack, or else
@@ -284,10 +351,11 @@ std::string shown_gloss(const cxxime::Config& config, const cxxime::Candidate& c
     }
     std::string gloss = cxxime::candidate_gloss(
         config.chinese_gloss_target, config.english_gloss_target, candidate.text,
-        candidate.syllables, candidate.source == cxxime::CandidateSource::kEnglish);
+        candidate.syllables, cxxime::candidate_reads_as_english(candidate));
     const std::string& target = gloss_target(config, candidate);
     if (gloss.empty() && translator_enabled(config) && !target.empty() &&
-        MachineTranslator::instance().cached(target, context, candidate.text, pos_labels(config), &gloss) &&
+        MachineTranslator::instance().cached(target, context, candidate.text, pos_labels(config),
+                                             translate_plugin(config), &gloss) &&
         asked) {
         *asked = true;
     }
@@ -303,7 +371,7 @@ void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& p
     const auto& entries = entry.engine->context().translation().entries;
     const std::string context =
         translator_enabled(config)
-            ? entry.engine->laya_context(static_cast<std::size_t>(config.mt_context_chars))
+            ? entry.engine->laya_context(translation_context_chars(config))
             : std::string();
     std::vector<cxxime::mt::Item> missing;
     for (std::size_t i = 0; i < page.items.size() && i < entries.size(); ++i) {
@@ -316,13 +384,12 @@ void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& p
             candidate.source != cxxime::CandidateSource::kSymbol &&
             candidate.source != cxxime::CandidateSource::kPhrase && translator_enabled(config) && !target.empty() &&
             cxxime::mt::translatable(candidate.text)) {
-            missing.push_back({target, candidate.text,
-                               candidate.source == cxxime::CandidateSource::kEnglish ? "en" : "zh"});
+            missing.push_back({target, candidate.text, cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
         }
     }
-    if (!missing.empty()) {
-        MachineTranslator::instance().request(std::move(missing), context, config.mt_device,
-                                              config.mt_idle_seconds, pos_labels(config));
+    if (!missing.empty() && may_ask_translator(config, entry.context_reported, entry.private_input)) {
+        MachineTranslator::instance().request(std::move(missing), context, translator_provider(config),
+                                              pos_labels(config));
     }
 }
 
@@ -359,7 +426,7 @@ void fill_next_words_presentation(const SessionEntry& entry, ProcessKeyResult& r
     if (!config || !learning_mode_shown(*config)) return;
     const std::string context =
         translator_enabled(*config)
-            ? entry.engine->laya_context(static_cast<std::size_t>(config->mt_context_chars))
+            ? entry.engine->laya_context(translation_context_chars(*config))
             : std::string();
     std::vector<cxxime::mt::Item> missing;
     for (cxxime::CandidatePresentationItem& item : page.items) {
@@ -369,13 +436,12 @@ void fill_next_words_presentation(const SessionEntry& entry, ProcessKeyResult& r
         const std::string& target = gloss_target(*config, candidate);
         if (item.gloss.empty() && !asked && translator_enabled(*config) && !target.empty() &&
             cxxime::mt::translatable(candidate.text)) {
-            missing.push_back({target, candidate.text,
-                               candidate.source == cxxime::CandidateSource::kEnglish ? "en" : "zh"});
+            missing.push_back({target, candidate.text, cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
         }
     }
-    if (!missing.empty()) {
-        MachineTranslator::instance().request(std::move(missing), context, config->mt_device,
-                                              config->mt_idle_seconds, pos_labels(*config));
+    if (!missing.empty() && may_ask_translator(*config, entry.context_reported, entry.private_input)) {
+        MachineTranslator::instance().request(std::move(missing), context, translator_provider(*config),
+                                              pos_labels(*config));
     }
 }
 
@@ -410,16 +476,136 @@ bool commit_brings_next_words(const std::string& text, cxxime::CommitSource sour
     return false;
 }
 
+// The character a text of one non-ASCII UTF-8 character is; 0 for anything else.
+char32_t single_character(const std::string& text) {
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(text[i]); };
+    std::size_t length = 0;
+    char32_t value = 0;
+    if (text.empty()) return 0;
+    if ((byte(0) & 0xe0) == 0xc0) {
+        length = 2;
+        value = byte(0) & 0x1f;
+    } else if ((byte(0) & 0xf0) == 0xe0) {
+        length = 3;
+        value = byte(0) & 0x0f;
+    } else if ((byte(0) & 0xf8) == 0xf0) {
+        length = 4;
+        value = byte(0) & 0x07;
+    }
+    if (length == 0 || text.size() != length) return 0;
+    for (std::size_t i = 1; i < length; ++i) {
+        if ((byte(i) & 0xc0) != 0x80) return 0;
+        value = (value << 6) | (byte(i) & 0x3f);
+    }
+    return value;
+}
+
+// F1 aux codes (docs/aux-code.md §6.2): in an aux state a candidate of the matching block shows
+// the aux letters as the user typed them; the tail, the literal sentence (是R) and the error state
+// none; with advanced.aux_code_show a single character outside the block shows its usual code.
+// User 2026-12-09: only the typed letters, not the code they start (shiR: 是(R) 时(R)); their case
+// as typed (Shift+letters uppercase, after the lead key lowercase: 是(r)); a word the same, no
+// "间:" before it (时间(MR)); a fuzzy pinyin the candidate has comes first in the same parentheses
+// (是(shi · R), cxxime::aux_code_hint_with). Nothing without the table or its scheme.
+void add_aux_code_hints(const SessionEntry& entry, cxxime::CandidatePresentationPage& page) {
+    if (!entry.resources.runtime) return;
+    const cxxime::Config& config = entry.resources.runtime->config();
+    const cxxime::Context& context = entry.engine->context();
+    // Both ways of typing it (Engine::typed_aux_code): the aux state of the lead key, and uppercase
+    // letters right after the code, which leave the composition outside the aux state (the bug of
+    // 2026-12-09: shiR filtered the candidates but showed no codes, the hints looked only at
+    // Context::aux_input()).
+    const std::string typed = entry.engine->typed_aux_code();
+    const bool aux = !typed.empty();
+    // advanced.aux_code is the master switch (F8 §5.1): off, "show the code" does nothing either.
+    const bool show = config.advanced.aux_code && config.advanced.aux_code_show &&
+                      context.composition_scheme() == cxxime::CompositionScheme::kPinyin;
+    if (!aux && !show) return;
+    const std::shared_ptr<const cxxime::AuxCodeTable> table = cxxime::AuxCodeTable::shared();
+    cxxime::AuxScheme scheme = cxxime::AuxScheme::kComponents;
+    cxxime::AuxMatchMode mode = cxxime::AuxMatchMode::kLast;
+    if (!table || !cxxime::parse_aux_scheme(config.advanced.aux_code_scheme, &scheme) ||
+        !table->ready_for(config.advanced.aux_code_scheme)) {
+        return;
+    }
+    cxxime::parse_aux_match_mode(config.advanced.aux_code_match, &mode);
+    std::string lower = typed;
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    const std::vector<cxxime::CandidateEntry>& entries = context.translation().entries;
+    const bool aligned = entries.size() == page.items.size();
+    for (std::size_t i = 0; i < page.items.size(); ++i) {
+        cxxime::CandidatePresentationItem& item = page.items[i];
+        // The literal sentence (是R, 是VQ; also in the error state) is the letters themselves.
+        if (aligned && entries[i].candidate.literal_letters) continue;
+        if (aux) {
+            const cxxime::AuxMatch match = table->match(item.text, lower, scheme, mode);
+            if (match.matched && match.character != 0) {
+                item.hint = cxxime::aux_code_hint_with(item.hint, typed);
+                continue;
+            }
+        }
+        if (!show) continue;
+        const char32_t character = single_character(item.text);
+        if (character == 0) continue;
+        const std::vector<std::string_view> codes = table->codes(character, scheme);
+        if (codes.empty()) continue;
+        std::string code(codes.front());
+        if (item.hint.empty()) {
+            item.hint = std::move(code);
+        } else {
+            // "gc · zhāng"; past the comment's room the code is left out.
+            std::string merged = code + " · " + item.hint;
+            if (merged.size() < cxxime::kCandidateCommentCapacity) item.hint = std::move(merged);
+        }
+    }
+}
+
+// F8 §4.4: the shuangpin scheme or the aux-code scheme the configuration names could not be read
+// (the server uses Xiaohe / no aux codes instead): the first candidate of the next composition
+// says so, once a session ("方案读取失败"), besides the log; Settings shows the reason.
+void add_scheme_notice(const SessionEntry& entry, cxxime::CandidatePresentationPage& page) {
+    if (page.items.empty() || !entry.resources.runtime) return;
+    const cxxime::Config& config = entry.resources.runtime->config();
+    std::string key;
+    bool aux = false;
+    const cxxime::PinyinResourceSet* resources = entry.engine->active_pinyin_resources();
+    if (resources && resources->kind() == cxxime::PinyinSchemeKind::kShuangpin && resources->pack_info() &&
+        !resources->pack_info()->failed_request.empty()) {
+        key = "shuangpin:" + resources->pack_info()->failed_request;
+    } else if (config.advanced.aux_code &&
+               entry.engine->context().composition_scheme() == cxxime::CompositionScheme::kPinyin) {
+        const std::shared_ptr<const cxxime::AuxCodeTable> table = cxxime::AuxCodeTable::shared();
+        if (table && table->failed() && table->scheme_ref() == config.advanced.aux_code_scheme) {
+            key = "aux:" + table->scheme_ref();
+            aux = true;
+        }
+    }
+    if (key.empty() || key == entry.scheme_notice_done) return;
+    entry.scheme_notice_shown = key;
+    const std::string notice =
+        cxxime::scheme_load_failed_notice(cxxime::ime_menu_uses_chinese(config.ui_language), aux);
+    cxxime::CandidatePresentationItem& item = page.items.front();
+    std::string merged = item.hint.empty() ? notice : notice + " · " + item.hint;
+    item.hint = merged.size() < cxxime::kCandidateCommentCapacity ? std::move(merged) : notice;
+}
+
 void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& result) {
     const cxxime::Context& context = entry.engine->context();
     result.composing = context.is_composing();
     result.candidate_revision = entry.candidate_revision;
     result.ime_status = entry.ime_status;
     if (!result.composing) {
+        if (!entry.scheme_notice_shown.empty()) {  // shown in a composition that ended: not again
+            entry.scheme_notice_done = std::move(entry.scheme_notice_shown);
+            entry.scheme_notice_shown.clear();
+        }
         return;
     }
     std::size_t focused_input_bytes = context.active_input().size();
     std::string preferred_syllables;
+    const std::vector<std::size_t>* word_boundaries = nullptr;  // F2: the candidate's own pieces
     bool has_focused_selection = false;
     const bool supports_segmented_preedit =
         (entry.client_capabilities & cxxime::kClientCapabilitySegmentedPreeditPresentation) != 0;
@@ -434,6 +620,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
             if (action->primary_variant < action->variants.size()) {
                 preferred_syllables = action->variants[action->primary_variant].syllables;
             }
+            if (!action->preedit_boundaries.empty()) word_boundaries = &action->preedit_boundaries;
         }
         if (supports_segmented_preedit &&
             context.composition_scheme() == cxxime::CompositionScheme::kMixed) {
@@ -449,7 +636,10 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         !entry.resources.runtime || entry.resources.runtime->pinyin_query_policy().enable_fuzzy,
         entry.engine->pinyin_initials() && entry.engine->mode() == cxxime::InputMode::PINYIN,
         entry.resources.runtime ? entry.resources.runtime->pinyin_query_policy().fuzzy_groups
-                                : cxxime::kAllFuzzyGroups);
+                                : cxxime::kAllFuzzyGroups,
+        word_boundaries,
+        // F1: uppercase aux letters (shiR) are the aux suffix like `r (user 2026-12-09).
+        entry.engine->typed_aux_input_bytes());
     result.preedit = composition.display_preedit;
     result.preedit_cursor = composition.display_cursor_bytes;
     result.converted_prefix_bytes = composition.display_converted_prefix_bytes;
@@ -463,17 +653,44 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         result.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels);
     }
+    // Aux codes: an older TSF DLL rejects flags it does not know; it sees the suffix as text.
+    // The lead key's suffix and the uppercase aux letters alike: AuxError greys the list and draws
+    // the letters in the error colour (Context::aux_error, kept on later pages: Engine::paging_aux_state).
+    if (composition.aux_suffix_bytes != 0 &&
+        (entry.client_capabilities & cxxime::kClientCapabilityAuxCode) != 0) {
+        result.aux_suffix_bytes = composition.aux_suffix_bytes;
+        result.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxSuffix);
+        if (context.aux_error()) {
+            result.preedit_presentation_flags |=
+                cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
+        }
+    }
     if (!supports_segmented_preedit) {
         result.focused_preedit_start_bytes = result.preedit.size();
         result.focused_preedit_end_bytes = result.preedit.size();
     } else if (!has_focused_selection) {
+        // Up to the aux suffix, if any (the lead key and letters are never the focus).
+        const std::size_t focus_end = result.preedit.size() - composition.aux_suffix_bytes;
         result.focused_preedit_start_bytes = context.translation().entries.empty()
             ? result.converted_prefix_bytes
-            : result.preedit.size();
-        result.focused_preedit_end_bytes = result.preedit.size();
+            : focus_end;
+        result.focused_preedit_end_bytes = focus_end;
     }
     result.presentation = context.translation().presentation_page();
     add_glosses(entry, result.presentation);
+    add_aux_code_hints(entry, result.presentation);
+    add_scheme_notice(entry, result.presentation);
+}
+
+// ImeStatus::shuangpin_scheme() of the scheme the runtime loaded: 0-4 built in, 7 imported
+// (kCustomShuangpinSchemeIndex; its name comes with GET_SCHEME_NAME); the configured one when
+// none is loaded.
+uint32_t loaded_shuangpin_index(const cxxime::EngineRuntimeState* runtime) {
+    if (!runtime) return cxxime::shuangpin_scheme_index(cxxime::kDefaultShuangpinScheme);
+    const auto& resources = runtime->shuangpin_resources_ptr();
+    return cxxime::shuangpin_scheme_index(resources ? resources->scheme_id()
+                                                    : runtime->config().shuangpin_scheme);
 }
 
 cxxime::InputMode next_input_mode(cxxime::InputMode mode) {
@@ -495,10 +712,23 @@ bool load_spelling_resources(const cxxime::DictionaryManifest& manifest,
     return true;
 }
 
-// The spelling table of shuangpin scheme `scheme_id`; null (shuangpin then reads as full pinyin)
-// when the bundle lacks it.
+// The spelling table of shuangpin scheme `scheme_id` (engine.shuangpin_scheme): F8, the scheme
+// pack it names compiled in memory (a built-in one in <data>\schemes\shuangpin, an imported
+// "custom:<id>" one in <user data>\schemes\shuangpin), Xiaohe when that pack fails (the
+// configuration is left as it is); without any pack installed, the bundle's .spellings.bin as
+// before F8. Null (shuangpin then reads as full pinyin) when there is neither.
 std::shared_ptr<const cxxime::PinyinResourceSet>
 load_shuangpin_resources(const cxxime::DictionaryManifest& manifest, const std::string& scheme_id) {
+    std::vector<std::string> syllabary;
+    if (cxxime::read_syllabary_file(manifest_role_path(manifest, "pinyin_spellings"), &syllabary)) {
+        const cxxime::ShuangpinLoadResult pack =
+            cxxime::load_shuangpin_pack(scheme_id, cxxime::default_shuangpin_roots(), syllabary);
+        if (pack.fell_back) {
+            cxxime::log_problem("config", "shuangpin scheme " + pack.requested + " cannot be loaded (" +
+                                              pack.error + "); using " + pack.resources->scheme_id());
+        }
+        if (pack.resources) return pack.resources;
+    }
     const auto& scheme = cxxime::resolve_shuangpin_scheme(scheme_id);
     std::string error;
     std::shared_ptr<const cxxime::PinyinResourceSet> resources;
@@ -887,9 +1117,8 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
     entry.engine->set_english_word_mode(state.english_words);
     entry.ime_status.set_english_words(state.english_words);
     entry.ime_status.set_pinyin_style(state.pinyin_style);
-    entry.ime_status.set_shuangpin_scheme(cxxime::shuangpin_scheme_index(
-        entry.resources.runtime ? entry.resources.runtime->config().shuangpin_scheme
-                                : cxxime::kDefaultShuangpinScheme));
+    // The scheme actually loaded (F8 §4.4: an imported one that failed shows as Xiaohe).
+    entry.ime_status.set_shuangpin_scheme(loaded_shuangpin_index(entry.resources.runtime.get()));
     entry.ime_status.set_chinese_mode(state.caps_lock ? false : state.chinese_mode);
     entry.ime_status.set_caps_lock(state.caps_lock);
     entry.ime_status.set_full_shape(state.full_shape);
@@ -926,7 +1155,9 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityCandidateRefresh |
                                cxxime::kClientCapabilityVoiceInput |
                                cxxime::kClientCapabilityVoiceKey |
-                               cxxime::kClientCapabilityNextWords);
+                               cxxime::kClientCapabilityNextWords |
+                               cxxime::kClientCapabilityAuxCode |
+                               cxxime::kClientCapabilityLongContext);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
     const bool segmented_selection =
@@ -940,15 +1171,28 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
 
 void SessionManager::set_plugin_host(cxxime::plugin::Host* host) {
     plugin_host_ = host;
+    next_words_plugin_ = std::make_unique<cxxime::PluginNextWords>(host);
     plugin_ranking_ = host ? std::make_unique<cxxime::plugin::Ranking>(*host) : nullptr;
+    plugin_composing_ =
+        host ? std::make_unique<cxxime::plugin::Ranking>(*host, cxxime::plugin::Capability::kCompose)
+             : nullptr;
+}
+
+bool SessionManager::external_provider_allowed(const SessionEntry& entry) {
+    return entry.context_reported && !entry.private_input &&
+           (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
+}
+
+cxxime::ModelProviderInfo SessionManager::provider_info(cxxime::ModelScenario scenario) const {
+    const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+    if (!runtime) return cxxime::builtin_provider_info(scenario);
+    return cxxime::configured_provider(scenario, runtime->config());
 }
 
 void SessionManager::update_plugin_access(SessionEntry& entry) {
-    // Only a client that can fetch a page without a key (else it would show one thing and commit
-    // another), once it has said its input box is not private.
-    const bool allowed = plugin_ranking_ && entry.context_reported && !entry.private_input &&
-                         (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
+    const bool allowed = plugin_ranking_ && external_provider_allowed(entry);
     entry.engine->set_plugin_ranker(allowed ? plugin_ranking_.get() : nullptr);
+    entry.engine->set_plugin_composer(allowed ? plugin_composing_.get() : nullptr);
 }
 
 void SessionManager::destroy_session(uint32_t id) {
@@ -970,6 +1214,7 @@ void SessionManager::destroy_session(uint32_t id) {
     {
         std::lock_guard<std::mutex> lock(continuation_mutex_);
         if (plugin_worker_) plugin_worker_->cancel(id);
+        if (plugin_compose_worker_) plugin_compose_worker_->cancel(id);
     }
     std::lock_guard<std::mutex> lock(mutex_);
     sessions_.erase(id);
@@ -1051,15 +1296,21 @@ bool SharedResources::prepare_config(const std::shared_ptr<const cxxime::Config>
         }
     }
     // Another shuangpin scheme: its spelling table (none when the bundle lacks it).
-    const auto& shuangpin = cxxime::resolve_shuangpin_scheme(next_config->shuangpin_scheme);
+    // F8 §4.4 step 3: compiled again when the scheme or its file changed (an imported scheme
+    // replaced under the same id), or when it fell back last time.
+    const std::string shuangpin = cxxime::normalize_shuangpin_scheme_ref(next_config->shuangpin_scheme);
     std::shared_ptr<const cxxime::PinyinResourceSet> next_shuangpin_resources =
         current_runtime->shuangpin_resources_ptr();
-    if (!next_shuangpin_resources || next_shuangpin_resources->scheme_id() != shuangpin.id) {
+    if (!next_shuangpin_resources || next_shuangpin_resources->scheme_id() != shuangpin ||
+        (next_shuangpin_resources->pack_info() &&
+         next_shuangpin_resources->pack_info()->key !=
+             cxxime::shuangpin_pack_key(next_shuangpin_resources->pack_info()->ref,
+                                        cxxime::default_shuangpin_roots()))) {
         cxxime::DictionaryManifest manifest;
         std::string error;
         next_shuangpin_resources =
             cxxime::load_dictionary_manifest(current_manifest_path, manifest, &error)
-                ? load_shuangpin_resources(manifest, shuangpin.id)
+                ? load_shuangpin_resources(manifest, shuangpin)
                 : nullptr;
     }
 
@@ -1488,6 +1739,9 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
     const bool pinyin_style_changed = !previous_resources.runtime ||
                                       previous_resources.runtime->config().pinyin_style !=
                                           config->pinyin_style;
+    // Next words of the old settings (shown, or still being computed) are not offered after the switch.
+    const bool next_words_changed = !previous_resources.runtime ||
+                                    next_words_settings_differ(previous_resources.runtime->config(), *config);
     // Settings' English input (english.word_mode), like the input style above.
     const bool english_words_changed = !previous_resources.runtime ||
                                        previous_resources.runtime->config().english.word_mode !=
@@ -1502,6 +1756,13 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
     cxxime::QueryTrace::set_enabled(config->diagnostics.trace_mode !=
                                     cxxime::DiagnosticTraceMode::kOff);
     cxxime::ExperienceLog::instance().configure(*config);
+    // The built-in model works only for the scenarios no plugin serves (cxxime::laya_needs): unloaded
+    // when none needs it, loaded again (in the background) when one does. Before the sessions get the
+    // new settings, so none of them asks for a model that is about to go.
+    cxxime::LayaRerank::instance().configure(*config);
+    // The plugins the settings choose: answers cached for another one are not shown any more.
+    if (plugin_ranking_) plugin_ranking_->follow(config->plugins);
+    if (plugin_composing_) plugin_composing_->follow(config->plugins);
     auto resources = shared_.snapshot();
 
     std::vector<std::shared_ptr<SessionEntry>> entries;
@@ -1535,6 +1796,14 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
                 candidate_state_token(*entry->engine);
             apply_resource_snapshot(*entry, resources);
             align_session_to_global(*entry);
+            if (next_words_changed) {
+                // The generation moves on: an answer still on its way is for the old provider (next_words_done).
+                ++entry->next_generation;
+                if (!entry->next_words.empty()) {
+                    entry->next_words.clear();
+                    if (entry->candidate_revision != 0) ++entry->candidate_revision;
+                }
+            }
             advance_candidate_revision(*entry, candidate_state_before, true);
         }
     }
@@ -1594,6 +1863,22 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::get_ime_status(u
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
 
+SessionManager::SchemeNames SessionManager::get_scheme_names(uint32_t id) {
+    SchemeNames names;
+    auto [status, ime_status] = get_ime_status(id);
+    names.status = status;
+    names.ime_status = ime_status;
+    if (status != cxxime::IPCStatus::OK) return names;
+    const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+    const cxxime::PinyinResourceSet* resources =
+        runtime ? runtime->shuangpin_resources_ptr().get() : nullptr;
+    if (resources && resources->pack_info()) {
+        names.chinese = resources->pack_info()->menu_name;
+        names.english = resources->pack_info()->menu_name_en;
+    }
+    return names;
+}
+
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_chinese(uint32_t id) {
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
@@ -1627,6 +1912,8 @@ ProcessKeyResult SessionManager::set_chinese_mode(uint32_t id, bool chinese_mode
         result.commit_text = entry->engine->commit_raw_composition();
         result.result = cxxime::ProcessResult::COMMITTED;
     }
+    // The answer carries no next words (the client hides the page): none may stay behind it.
+    drop_next_words(*entry);
 
     state.chinese_mode = chinese_mode;
     commit_global_state(state);
@@ -1748,6 +2035,7 @@ cxxime::IPCStatus SessionManager::sync_ascii_mode(uint32_t id, bool ascii_mode) 
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
     GlobalVisibleState state = snapshot_global_state();
+    if (state.chinese_mode != !ascii_mode) drop_next_words(*entry);
     state.chinese_mode = !ascii_mode;
     commit_global_state(state);
     align_session_to_global(*entry);
@@ -1866,10 +2154,12 @@ void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_compos
         }
         // The context of this input, as the recommendation model gets it: the text before the
         // caret read from the input box (or the earlier commits where it cannot be read).
+        // F4 (D4): what the log keeps stays as before F4, at most 128 / 192 characters (docs/privacy.md tier 2),
+        // whatever larger number the word choice has.
         const auto* rt = s.resources.runtime.get();
-        const int context_chars = !rt ? 128
-                                  : s.input.mode == "english" ? rt->config().laya.english_context_chars
-                                                              : rt->config().laya.context_chars;
+        const int rank_chars = rt ? cxxime::role_chars(rt->config(), cxxime::ContextRole::kRank) : 128;
+        const int context_chars = s.input.mode == "english" ? (std::min)(cxxime::english_chars(rank_chars), 192)
+                                                            : (std::min)(rank_chars, 128);
         s.input.laya_context = engine.laya_context(static_cast<std::size_t>(context_chars));
         return;
     }
@@ -1925,6 +2215,7 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
         ++entry->next_generation;
         std::lock_guard<std::mutex> worker_lock(continuation_mutex_);
         if (plugin_worker_) plugin_worker_->cancel(id);
+        if (plugin_compose_worker_) plugin_compose_worker_->cancel(id);
     }
     return true;
 }
@@ -2031,7 +2322,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
             const cxxime::Config& config = resources.runtime->config();
             const std::string context =
                 translator_enabled(config)
-                    ? engine.laya_context(static_cast<std::size_t>(config.mt_context_chars))
+                    ? engine.laya_context(translation_context_chars(config))
                     : std::string();
             const auto senses = cxxime::decode_candidate_gloss(shown_gloss(config, *candidate, context));
             if (!senses.empty()) translation = senses.front().text;
@@ -2168,6 +2459,13 @@ uint64_t SessionManager::client_capabilities(uint32_t id) {
     return entry->closing ? 0 : entry->client_capabilities;
 }
 
+bool SessionManager::voice_plugin_allowed(uint32_t id) {
+    std::shared_ptr<SessionEntry> entry = lookup_session(id);
+    if (!entry) return false;
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    return !entry->closing && entry->context_reported && !entry->private_input;
+}
+
 std::shared_ptr<const cxxime::PunctMapping> SessionManager::punctuation_table() const {
     return shared_.snapshot().punct_mapping;
 }
@@ -2287,6 +2585,15 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
         fill_session_presentation(s, ret);
         return ret;
     }
+    // Aux codes matching nothing: an older TSF DLL (no kClientCapabilityAuxCode) does not know the
+    // list is greyed, and its Finalize or Space would pick the first candidate. Nothing happens;
+    // Backspace fixes the codes, Enter commits the typed text.
+    if (s.engine->context().aux_error() &&
+        (s.client_capabilities & cxxime::kClientCapabilityAuxCode) == 0) {
+        ret.result = cxxime::ProcessResult::REJECTED;
+        fill_session_presentation(s, ret);
+        return ret;
+    }
 
     const CandidateStateToken candidate_state_before = candidate_state_token(*s.engine);
     const bool was_composing = s.engine->context().is_composing();
@@ -2315,7 +2622,9 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     return ret;
 }
 
-SessionManager::SessionManager() = default;
+SessionManager::SessionManager()
+    : next_words_builtin_(std::make_unique<cxxime::BuiltinNextWords>()),
+      next_words_plugin_(std::make_unique<cxxime::PluginNextWords>(nullptr)) {}
 
 SessionManager::~SessionManager() { stop_background_continuation(); }
 
@@ -2324,8 +2633,9 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
     if (continuation_worker_) return;
     refresh_notifier_ = std::move(notifier);
     continuation_worker_ = std::make_unique<ContinuationWorker>(
-        [](const cxxime::ContinuationWork& work, const cxxime::EngineRuntimeState& runtime) {
-            return cxxime::LayaRerank::instance().compute_continuation(runtime.config(), work);
+        [](const cxxime::ContinuationWork& work, const cxxime::EngineRuntimeState& runtime,
+           const ContinuationWorker::Stale& stale) {
+            return cxxime::LayaRerank::instance().compute_continuation(runtime.config(), work, stale);
         },
         [this](uint32_t id, const std::string& key) { continuation_done(id, key); });
     cxxime::LayaRerank::instance().set_continuation_in_background(true);
@@ -2336,18 +2646,25 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
             },
             [this](uint32_t id, const std::string& key) { continuation_done(id, key); });
     }
+    if (plugin_composing_) {
+        plugin_compose_worker_ = std::make_unique<cxxime::plugin::RankWorker>(
+            [composing = plugin_composing_.get()](const cxxime::PluginRankQuery& query) {
+                return composing->ask(query);
+            },
+            [this](uint32_t id, const std::string& key) { continuation_done(id, key); });
+    }
     next_words_worker_ = std::make_unique<NextWordsWorker>(
-        [source = next_words_source_, host = plugin_host_](const NextWordsWorker::Request& request) {
-            if (request.plugin && host) {
-                auto words = cxxime::plugin::next_words_from_plugin(
-                    *host, request.context, request.lang, request.count,
-                    request.runtime->config().laya.next_min_probability);
-                if (words) return std::move(*words);
-            }
-            if (!request.builtin) return std::vector<std::string>();
-            if (source) return source(request.context, request.lang, request.count);
-            return cxxime::LayaRerank::instance().next_words(request.runtime->config(), request.context,
-                                                             request.lang, request.count);
+        // The chain has ONE provider (model_providers.h): the plugin the settings choose, or the built-in
+        // model. A plugin with no answer (not running yet, failed) gives an empty list, never the model's.
+        [builtin = *next_words_builtin_, plugin = *next_words_plugin_](
+            const NextWordsWorker::Request& request) mutable {
+            const cxxime::NextWordsAsk ask{request.context, request.lang, request.count,
+                                           &request.runtime->config()};
+            std::vector<cxxime::NextWordsProvider*> chain;
+            if (request.plugin) chain.push_back(&plugin);
+            if (request.builtin) chain.push_back(&builtin);
+            auto words = cxxime::next_words_from_chain(chain, ask);
+            return words ? std::move(*words) : std::vector<std::string>();
         },
         [this](uint32_t id, uint64_t generation, std::vector<std::string> words) {
             next_words_done(id, generation, std::move(words));
@@ -2356,20 +2673,23 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
 
 void SessionManager::set_next_words_source(NextWordsSource source) {
     std::lock_guard<std::mutex> lock(continuation_mutex_);
-    next_words_source_ = std::move(source);
+    next_words_builtin_->set_source(std::move(source));
 }
 
 void SessionManager::stop_background_continuation() {
     std::unique_ptr<ContinuationWorker> worker;
     std::unique_ptr<NextWordsWorker> next_worker;
     std::unique_ptr<cxxime::plugin::RankWorker> plugin_worker;
+    std::unique_ptr<cxxime::plugin::RankWorker> plugin_compose_worker;
     {
         std::lock_guard<std::mutex> lock(continuation_mutex_);
         worker = std::move(continuation_worker_);
         next_worker = std::move(next_words_worker_);
         plugin_worker = std::move(plugin_worker_);
+        plugin_compose_worker = std::move(plugin_compose_worker_);
     }
     if (plugin_worker) plugin_worker->stop();
+    if (plugin_compose_worker) plugin_compose_worker->stop();
     if (next_worker) next_worker->stop();
     if (!worker) return;
     cxxime::LayaRerank::instance().set_continuation_in_background(false);
@@ -2393,20 +2713,37 @@ void SessionManager::schedule_continuation(uint32_t id, SessionEntry& entry) {
 
 bool SessionManager::schedule_plugin_rank(uint32_t id, SessionEntry& entry) {
     std::string key;
+    std::string compose_key;
     std::shared_ptr<const cxxime::PluginRankQuery> work = entry.engine->take_plugin_rank_work(&key);
+    std::shared_ptr<const cxxime::PluginRankQuery> compose_work =
+        entry.engine->take_plugin_compose_work(&compose_key);
     std::chrono::milliseconds delay(0);
-    if (work) {
+    if (work || compose_work) {
         const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
         if (runtime) delay = std::chrono::milliseconds(runtime->config().laya.continuation_delay_ms);
     }
     std::lock_guard<std::mutex> lock(continuation_mutex_);
-    if (!plugin_worker_) return false;
-    if (!work) {  // typed on: a question not yet asked is not asked
-        plugin_worker_->cancel(id, entry.engine->continuation_key());
-        return false;
+    if (!plugin_worker_ && !plugin_compose_worker_) return false;
+    const std::string current = entry.engine->continuation_key();
+    bool submitted = false;
+    // Each question to its own worker: a slow compose plugin must not hold back word choice.
+    if (plugin_worker_) {
+        if (work) {
+            plugin_worker_->submit(id, std::move(key), std::move(work), delay);
+            submitted = true;
+        } else {  // typed on: a question not yet asked is not asked
+            plugin_worker_->cancel(id, current);
+        }
     }
-    plugin_worker_->submit(id, std::move(key), std::move(work), delay);
-    return true;
+    if (plugin_compose_worker_) {
+        if (compose_work) {
+            plugin_compose_worker_->submit(id, std::move(compose_key), std::move(compose_work), delay);
+            submitted = true;
+        } else {
+            plugin_compose_worker_->cancel(id, current);
+        }
+    }
+    return submitted;
 }
 
 void SessionManager::continuation_done(uint32_t id, const std::string& key) {
@@ -2428,6 +2765,45 @@ void SessionManager::continuation_done(uint32_t id, const std::string& key) {
     notify();
 }
 
+void SessionManager::plugins_reconfigured() {
+    RefreshNotifier notifier;
+    {
+        std::lock_guard<std::mutex> lock(continuation_mutex_);
+        notifier = refresh_notifier_;
+    }
+    // Nothing to ask (no host, or no rank or compose plugin chosen and running under the host's settings):
+    // no session is told, so the pages of the built-in model stay exactly as they are.
+    const bool asking = (plugin_ranking_ && plugin_ranking_->active()) ||
+                        (plugin_composing_ && plugin_composing_->active());
+    if (!notifier || !asking) return;
+    std::vector<std::pair<uint32_t, std::shared_ptr<SessionEntry>>> entries;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        entries.reserve(sessions_.size());
+        for (auto& item : sessions_) entries.emplace_back(item.first, item.second);
+    }
+    for (auto& [id, entry] : entries) {
+        {
+            std::lock_guard<std::mutex> lock(entry->mutex);
+            // A private box, or a client that cannot fetch a page without a key: no plugin is asked.
+            if (entry->closing || !entry->engine->context().is_composing() || !external_provider_allowed(*entry)) {
+                continue;
+            }
+        }
+        // Only a client that can be told fetches the page (as in continuation_done).
+        std::function<void()> notify = notifier(id);
+        if (!notify) continue;
+        {
+            std::lock_guard<std::mutex> lock(entry->mutex);
+            if (entry->closing || !entry->engine->context().is_composing()) continue;
+            // The page the refresh composes may ask the new plugin: a question count of its own.
+            entry->continuation_ready = entry->engine->continuation_key();
+            entry->plugin_refreshes = 0;
+        }
+        notify();
+    }
+}
+
 void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang,
                                           const std::string& committed) {
     entry.next_words.clear();
@@ -2440,26 +2816,48 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     std::shared_ptr<const cxxime::EngineRuntimeState> runtime = entry.resources.runtime;
     if (!runtime) return note("no runtime");
     const cxxime::Config& config = runtime->config();
-    // A next-words plugin, whether or not the built-in model is there (laya.next_words is the
-    // switch for both).
-    const bool plugin = plugin_host_ && entry.context_reported && !entry.private_input &&
-                        (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0 &&
-                        plugin_host_->selected(cxxime::plugin::Capability::kNext);
-    if (!config.laya.next_words || (!config.laya.enable && !plugin)) return note("off in the settings");
-    bool has_source = false;
-    {
-        std::lock_guard<std::mutex> lock(continuation_mutex_);
-        has_source = static_cast<bool>(next_words_source_);
+    // The one provider of the scenario (model_providers.h): the next-words plugin when the settings choose
+    // one, else the built-in model (laya.enable). laya.next_words is the switch for both.
+    const bool external_allowed = external_provider_allowed(entry);
+    const bool plugin = next_words_plugin_->available(external_allowed, config);
+    const bool builtin = next_words_builtin_->available(external_allowed, config);
+    if (!config.laya.next_words) return note("off in the settings");
+    if (!plugin && !builtin) {
+        // A chosen plugin never hands over to the built-in model: no words (private box, no host).
+        return note(cxxime::plugin_chosen(config, cxxime::ModelScenario::kNext)
+                        ? "a plugin is chosen but not allowed here"
+                        : "off in the settings");
     }
-    if (!plugin && !has_source && !cxxime::LayaRerank::instance().has_next_words()) {
-        return note("the model has no decoder");
+    if (builtin) {
+        bool has_source = false;
+        {
+            std::lock_guard<std::mutex> lock(continuation_mutex_);
+            has_source = next_words_builtin_->has_source();
+        }
+        if (!has_source && !cxxime::LayaRerank::instance().has_next_words()) {
+            return note("the model has no decoder");
+        }
     }
     entry.next_lang = lang;
     NextWordsWorker::Request request;
     request.generation = entry.next_generation;
+    // F4: the "next words" number. A plugin gets exactly that many characters. The built-in model gets the
+    // word just committed whole, whatever the number (0 too: D5, user 2026-12-07), and before it the text up
+    // to the number's last characters (at most its cap, 512; the decoder then takes its last tokens): the
+    // last max(commit, N) characters. A private box: the committed word alone, never more (no plugin there).
+    const int next_chars = cxxime::role_chars(config, cxxime::ContextRole::kNext);
+    const std::size_t builtin_chars = static_cast<std::size_t>(
+        (std::min)(next_chars, cxxime::approx_builtin_cap(cxxime::ContextRole::kNext)));
+    std::string context;
+    if (entry.private_input) {
+        context = committed;
+    } else if (plugin) {
+        context = entry.engine->laya_context(static_cast<std::size_t>(next_chars));
+    } else {
+        context = builtin_next_context(entry.engine->laya_context((std::max)(builtin_chars, code_points(committed))),
+                                       committed);
+    }
     // Line breaks as the model learned them: Notepad and others give "\r" or "\r\n".
-    const std::string context =
-        entry.private_input ? committed : entry.engine->laya_context(kNextWordsContextChars);
     for (std::size_t i = 0; i < context.size(); ++i) {
         if (context[i] != '\r') {
             request.context += context[i];
@@ -2469,7 +2867,7 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     }
     request.lang = lang;
     request.plugin = plugin;
-    request.builtin = config.laya.enable;
+    request.builtin = builtin;
     request.count = static_cast<size_t>((std::max)(1, (std::min)(config.page_size, 10)));
     request.runtime = std::move(runtime);
     std::lock_guard<std::mutex> lock(continuation_mutex_);
@@ -2517,7 +2915,7 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
             const cxxime::Candidate candidate = next_word_candidate(s, word);
             const std::string context =
                 translator_enabled(*config)
-                    ? s.engine->laya_context(static_cast<std::size_t>(config->mt_context_chars))
+                    ? s.engine->laya_context(translation_context_chars(*config))
                     : std::string();
             const auto senses = cxxime::decode_candidate_gloss(shown_gloss(*config, candidate, context));
             if (!senses.empty()) gloss = senses.front().text;
@@ -2575,8 +2973,9 @@ ProcessKeyResult SessionManager::refresh_candidates(uint32_t id) {
         if (s.engine->refresh_continuation(key)) {
             advance_candidate_revision(s, candidate_state_before);
             // The page composed again may hold candidates the plugin has not seen (the model's
-            // sentences): asked once more, a few times at most.
-            if (s.plugin_refreshes < 3 && schedule_plugin_rank(id, s)) ++s.plugin_refreshes;
+            // sentences): asked once more, a few times at most (a word choice and a composition
+            // may each need one).
+            if (s.plugin_refreshes < 4 && schedule_plugin_rank(id, s)) ++s.plugin_refreshes;
         }
     }
     ret.status = cxxime::IPCStatus::OK;

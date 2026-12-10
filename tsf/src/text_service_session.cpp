@@ -87,7 +87,9 @@ bool TextService::_ensure_ipc_session() {
         cxxime::kClientCapabilityCandidateRefresh |
         cxxime::kClientCapabilityVoiceInput |
         cxxime::kClientCapabilityVoiceKey |
-        cxxime::kClientCapabilityNextWords;
+        cxxime::kClientCapabilityNextWords |
+        cxxime::kClientCapabilityAuxCode |
+        cxxime::kClientCapabilityLongContext;  // F4: SET_CONTEXT with a head
     if (!_client.start_session(session_id, kClientCapabilities) ||
         session_id == 0) {
         CXXIME_LOG(L"Failed to start IPC session");
@@ -101,6 +103,7 @@ bool TextService::_ensure_ipc_session() {
 
     _sessionId = session_id;
     _contextReadTarget = 0;  // the new session knows no input box: the next read says which
+    _contextReportedPrivate = false;
     ++_uiSessionGeneration;
     if (_uiSessionGeneration == 0) {
         ++_uiSessionGeneration;
@@ -341,10 +344,23 @@ VOID CALLBACK TextService::_state_poll_timer_proc(HWND, UINT, UINT_PTR id_event,
         service->_poll_runtime_state();
 }
 
+bool TextService::_has_thread_focus() const {
+    BOOL has_focus = TRUE;
+    if (!_threadMgr || FAILED(_threadMgr->IsThreadFocus(&has_focus))) {
+        return true;  // costs one more theme read at most
+    }
+    return has_focus != FALSE;
+}
+
 void TextService::_poll_runtime_state() {
     if (!_activated)
         return;
 
+    // Issue #56: a fallback when the registry watch is unavailable. Throttled to 1.5 s inside,
+    // so the 30 ms caret poll does not read the registry each time.
+    if (_has_thread_focus()) {
+        _inputIndicator.refresh_theme(false);
+    }
     _heartbeat_ipc();
     if (!_sessionId || !_inputFocused)
         return;

@@ -4,10 +4,13 @@
 #include "text_before_caret.h"
 
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 #include <new>
 
+#include <cxxime/context_budget.h>
 #include <cxxime/logging.h>
+#include <cxxime/model_provider.h>
 #include <cxxime/settings_launcher.h>
 #include <cxxime/tsf_factory.h>
 
@@ -436,14 +439,20 @@ void TextService::_report_input_target() {
     }
 }
 
-void TextService::_send_text_before_caret(ITfContext* context) {
-    constexpr size_t kMaxChars = 256;  // more than the model gets (laya.*context_chars)
-    if (!_sessionId || !context) return;
+TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* asked) {
+    if (asked) *asked = false;
+    if (!_sessionId || !context) return TextBeforeCaret::kUnavailable;
+    // F4: the most any running role uses (a plugin its number, the built-in model up to its cap), at most
+    // 1024 UTF-16 units; 0 still asks whether the box is private (context_budget.h).
+    const size_t max_units = static_cast<size_t>(cxxime::context_read_units(_config));
     std::wstring text;
-    const bool plugins_on =
-        _config.plugins.enable && (!_config.plugins.rank.empty() || !_config.plugins.next.empty());
+    // The engine's own rule (a well-formed id of an enabled plugin): a garbage id chooses nothing. The
+    // translate and voice plugins count too: neither may get anything from an IMM password box.
+    const bool plugins_on = cxxime::external_plugin_chosen(_config);
+    bool box_asked = false;
     const TextBeforeCaret read =
-        read_text_before_caret(context, _clientId, kMaxChars, &text, plugins_on);
+        read_text_before_caret(context, _clientId, max_units, &text, plugins_on, &box_asked);
+    if (asked) *asked = box_asked;
     uint32_t flags = 0;
     // The context alone does not tell input boxes apart where the IMM layer serves several
     // edit windows of a thread with one context: the focused window does.
@@ -456,13 +465,44 @@ void TextService::_send_text_before_caret(ITfContext* context) {
     if (read == TextBeforeCaret::kPrivate) text.clear();  // a password: no context at all
     if (read != TextBeforeCaret::kUnavailable) flags |= cxxime::kContextTextRead;
     if (read == TextBeforeCaret::kPrivate) flags |= cxxime::kContextPrivate;
-    char line[128];
-    snprintf(line, sizeof(line), "[ZhiyiIME] context: %s, %u chars%s\n",
+    // Asked and not private (an IMM box, or 0 units: no text is read) after the server last heard of a
+    // private box in this target (a password field of the same page, or a fail-closed guess): lift it.
+    if (read == TextBeforeCaret::kUnavailable && box_asked && _contextReportedPrivate) {
+        flags |= cxxime::kContextNewInputBox;
+    }
+    // F4 §3.1: how long the read took since the key came (R1: a program slow at 1024 units is to be capped).
+    const long long read_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                  std::chrono::steady_clock::now() - _key_event_start)
+                                  .count();
+    char line[160];
+    snprintf(line, sizeof(line), "[ZhiyiIME] context: %s, %u chars of %u, %lld us%s\n",
              read == TextBeforeCaret::kRead ? "read" : read == TextBeforeCaret::kPrivate ? "private" : "unavailable",
-             static_cast<unsigned>(text.size()), (flags & cxxime::kContextNewInputBox) ? ", new input box" : "");
+             static_cast<unsigned>(text.size()), static_cast<unsigned>(max_units), read_us,
+             (flags & cxxime::kContextNewInputBox) ? ", new input box" : "");
     OutputDebugStringA(line);  // lengths only, never the text
-    if (flags == 0) return;  // the same box, unreadable: keep what the server remembers
+    if (flags == 0) return read;  // the same box, unreadable: keep what the server remembers
     _client.set_context(_sessionId, utf8_of(text), flags);
+    _contextReportedPrivate = (flags & cxxime::kContextPrivate) != 0;
+    return read;
+}
+
+void TextService::_report_box_for_voice() {
+    // 10.2 rule 5 (voice_service.cc): the server lets a voice plugin hear the box it last heard of, and
+    // only a typed key reports one; the voice key types nothing. Ask the box in focus now.
+    ITfContext* context = _current_edit_context_for_composition();
+    bool asked = false;
+    const TextBeforeCaret read =
+        context ? _send_text_before_caret(context, &asked) : TextBeforeCaret::kUnavailable;
+    // kUnavailable after the box was asked (an IMM box, or every context number 0: only the input scope
+    // is asked) is a box known not to be private. A box that could not be asked at all counts as private
+    // (fail closed). The next read in it then counts as a new box (kContextNewInputBox), so the next key
+    // that reaches it lifts this again instead of the guess sticking to the box.
+    if (read == TextBeforeCaret::kUnavailable && !asked) {
+        _client.set_context(_sessionId, std::string(), cxxime::kContextPrivate);
+        _contextReportedPrivate = true;
+        _contextReadTarget = 0;
+    }
+    if (context) context->Release();
 }
 
 void TextService::_register_switch_keys() {
@@ -570,6 +610,13 @@ bool TextService::_register_display_attribute_atom() {
     }
     hr = category_mgr->RegisterGUID(c_guidFocusedConvertedDisplayAttribute,
                                     &_focusedConvertedDisplayAttributeAtom);
+    // F1 aux codes: only the error look depends on it; without it the suffix keeps the input one.
+    if (SUCCEEDED(hr) &&
+        FAILED(category_mgr->RegisterGUID(c_guidAuxErrorDisplayAttribute,
+                                          &_auxErrorDisplayAttributeAtom))) {
+        _auxErrorDisplayAttributeAtom = 0;
+        CXXIME_LOG(L"%s", L"Register aux error display attribute atom failed");
+    }
     category_mgr->Release();
     if (FAILED(hr)) {
         _focusedConvertedDisplayAttributeAtom = 0;
@@ -613,6 +660,11 @@ STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID rguid,
     if (IsEqualGUID(rguid, c_guidFocusedConvertedDisplayAttribute)) {
         auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(
             rguid, TF_ATTR_TARGET_CONVERTED);
+        *ppInfo = pInfo;
+        return pInfo ? S_OK : E_OUTOFMEMORY;
+    }
+    if (IsEqualGUID(rguid, c_guidAuxErrorDisplayAttribute)) {
+        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(rguid, TF_ATTR_INPUT_ERROR);
         *ppInfo = pInfo;
         return pInfo ? S_OK : E_OUTOFMEMORY;
     }

@@ -281,6 +281,10 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
         _hasLastImeStatus.store(true, std::memory_order_release);
     }
 
+    // F8: the tray menu names an imported shuangpin scheme by its own name.
+    _inputIndicator.set_scheme_name_callback([this](std::wstring* chinese, std::wstring* english) {
+        return _sessionId != 0 && _client.get_scheme_name(_sessionId, chinese, english);
+    });
     if (!_inputIndicator.initialize(
             _threadMgr, tid, initial_status,
             [this]() {

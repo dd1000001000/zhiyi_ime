@@ -9,9 +9,12 @@
 #include <array>
 #include <cmath>
 #include <condition_variable>
+#include <cwchar>
 #include <deque>
 
 #include <cxxime/render_context.h>
+
+#include "voice_bar_text.h"
 
 namespace {
 
@@ -53,24 +56,7 @@ cxxime::Color mix(const cxxime::Color& a, const cxxime::Color& b, float amount) 
     return {channel(a.r, b.r), channel(a.g, b.g), channel(a.b, b.b), 255};
 }
 
-struct Strings {
-    const wchar_t* recognizing;
-    const wchar_t* messages[9];  // VoiceOverlay::Message order
-};
-
-const Strings kChinese = {
-    L"正在识别",
-    {L"没有检测到人声", L"没有识别出文字", L"没有找到麦克风", L"麦克风权限已关闭（Windows 隐私设置）",
-     L"麦克风无法使用", L"请先在设置中下载语音模型", L"语音输入未开启（设置 > 语音输入）",
-     L"请重启这个程序后再使用语音输入", L"语音识别失败"},
-};
-const Strings kEnglish = {
-    L"Recognizing",
-    {L"No speech detected", L"No text recognized", L"No microphone found",
-     L"Microphone access is off (Windows privacy settings)", L"The microphone cannot be used",
-     L"Download the voice model in Settings first", L"Voice input is off (Settings > Voice input)",
-     L"Restart this program to use voice input", L"Speech recognition failed"},
-};
+// The bar's words come from data/ui.*.json (voice_bar_text.h; F3 11.4): voice.bar_* keys.
 
 bool english_ui(const std::string& language) {
     if (language.rfind("en", 0) == 0) return true;
@@ -96,6 +82,9 @@ struct VoiceOverlay::Impl {
     Message message = Message::kNoSpeech;
     std::deque<float> levels;  // newest last; 0 while nobody speaks
     std::wstring partial;      // the text while speaking
+    std::wstring plugin;       // F3: the voice plugin's name ("" = the built-in model)
+    int plugin_seconds = -1;   // F3: seconds waited for the plugin's text
+    bool keep_text = false;    // F3 "stream": recognizing with `partial` still shown
     cxxime::Theme theme;
     bool english = false;
     bool shown_changed = false;  // the mode changed: placed again
@@ -158,12 +147,16 @@ void VoiceOverlay::update_config(const std::shared_ptr<const cxxime::Config>& co
     impl_->english = english_ui(config->ui_language);
 }
 
-void VoiceOverlay::show_listening() {
+void VoiceOverlay::show_listening(const std::wstring& plugin) {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->mode = Impl::Mode::kListening;
         impl_->levels.assign(kBars, 0.0f);
-        impl_->partial.clear();
+        impl_->plugin = plugin;
+        impl_->plugin_seconds = -1;
+        impl_->keep_text = false;
+        // The recording goes to a plugin: its name where the text while speaking would be.
+        impl_->partial = plugin.empty() ? std::wstring() : L"→ " + plugin;
         impl_->shown_changed = true;
     }
     if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
@@ -184,11 +177,28 @@ void VoiceOverlay::show_partial(const std::wstring& text) {
     if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
 }
 
-void VoiceOverlay::show_recognizing() {
+void VoiceOverlay::show_recognizing(const std::wstring& plugin, int seconds) {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->mode != Impl::Mode::kRecognizing) impl_->shown_changed = true;
         impl_->mode = Impl::Mode::kRecognizing;
-        impl_->shown_changed = true;
+        impl_->plugin = plugin;
+        impl_->plugin_seconds = plugin.empty() ? -1 : (std::max)(seconds, 0);
+        impl_->keep_text = false;
+    }
+    if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
+}
+
+void VoiceOverlay::show_recognizing_keeping_text(const std::wstring& plugin, int seconds) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->mode != Impl::Mode::kRecognizing) impl_->shown_changed = true;
+        // Kept only when it is the plugin's text (not the plugin's name shown while nothing came yet).
+        impl_->keep_text = impl_->mode == Impl::Mode::kListening || impl_->keep_text;
+        if (impl_->partial.rfind(L"\u2192 ", 0) == 0 && impl_->partial == L"\u2192 " + plugin) impl_->keep_text = false;
+        impl_->mode = Impl::Mode::kRecognizing;
+        impl_->plugin = plugin;
+        impl_->plugin_seconds = plugin.empty() ? -1 : (std::max)(seconds, 0);
     }
     if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
 }
@@ -420,11 +430,17 @@ void VoiceOverlay::Impl::render() {
     cxxime::Theme colors;
     bool in_english;
     std::wstring partial_text;
+    std::wstring plugin_name;
+    int waited = -1;
+    bool kept = false;
     std::array<float, kBars> wanted = {};
     {
         std::lock_guard<std::mutex> lock(mutex);
         now = mode;
         partial_text = partial;
+        plugin_name = plugin;
+        waited = plugin_seconds;
+        kept = keep_text && !partial.empty();
         shown_message = message;
         colors = theme;
         in_english = english;
@@ -447,7 +463,7 @@ void VoiceOverlay::Impl::render() {
     if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y))) dpi_x = 96;
     scale = dpi_x / 96.0f;
 
-    const Strings& strings = in_english ? kEnglish : kChinese;
+    const VoiceBarText& strings = voice_bar_text(in_english);
     IDWriteTextFormat* format = nullptr;
     dwrite->CreateTextFormat(colors.font_name.empty() ? L"Microsoft YaHei UI" : colors.font_name.c_str(),
                              nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -465,6 +481,15 @@ void VoiceOverlay::Impl::render() {
     } else if (now == Mode::kListening && !partial_text.empty()) {
         bar_width = kPartialBarWidth;
     }
+    // F3 (8.1): while a plugin recognizes, the seconds waited and its name after the label.
+    std::wstring recognizing_label = strings.recognizing;
+    if (now == Mode::kRecognizing && !plugin_name.empty() && waited >= 0) {
+        recognizing_label += voice_bar_wait(strings.plugin_wait, waited, plugin_name.substr(0, 40));
+        bar_width = (std::min)(560.0f, (std::max)(kBarWidth, kSideGap + kButton + 14.0f +
+                                                               text_width(recognizing_label, format) + 50.0f));
+    }
+    // F3 "stream" (8.1): recognizing with the last text kept: as wide as while speaking, the text after the dots.
+    if (now == Mode::kRecognizing && kept) bar_width = (std::max)(bar_width, kPartialBarWidth);
     const float width_dip = bar_width + 2 * kShadow;
     const float height_dip = kBarHeight + 2 * kShadow;
     const SIZE size = {static_cast<LONG>(std::ceil(width_dip * scale)),
@@ -606,7 +631,7 @@ void VoiceOverlay::Impl::render() {
             draw_microphone(left, color(accent, pulse), color(on_accent));
             const float from = left.x + kButton / 2 + 14.0f;
             brush->SetColor(color(colors.text));
-            const std::wstring label = strings.recognizing;
+            const std::wstring label = recognizing_label;
             const float label_width = text_width(label, format);
             target->DrawText(label.c_str(), static_cast<UINT32>(label.size()), format,
                              D2D1::RectF(from, kShadow, from + label_width + 2, kShadow + kBarHeight), brush);
@@ -617,6 +642,25 @@ void VoiceOverlay::Impl::render() {
                     D2D1::Ellipse(D2D1::Point2F(from + label_width + 9.0f + i * 8.0f, middle + 1.0f - (std::max)(0.0f, lift)),
                                   2.2f, 2.2f),
                     brush);
+            }
+            if (kept) {
+                // The plugin's last text while speaking, greyed, its end when it does not fit.
+                const float text_from = from + label_width + 9.0f + 3 * 8.0f + 8.0f;
+                const float text_to = kShadow + bar_width - kSideGap;
+                const float room = text_to - text_from;
+                std::wstring shown = partial_text;
+                if (room > 0 && text_width(shown, format) > room) {
+                    std::size_t cut = 1;
+                    while (cut < partial_text.size() && text_width(L"\u2026" + partial_text.substr(cut), format) > room) {
+                        cut += (std::max)(std::size_t{1}, (partial_text.size() - cut) / 8);
+                    }
+                    if (cut < partial_text.size() && partial_text[cut] >= 0xDC00 && partial_text[cut] <= 0xDFFF) ++cut;
+                    shown = L"\u2026" + partial_text.substr((std::min)(cut, partial_text.size()));
+                }
+                if (room > 0) {
+                    target->DrawText(shown.c_str(), static_cast<UINT32>(shown.size()), format,
+                                     D2D1::RectF(text_from, kShadow, text_to, kShadow + kBarHeight), brush);
+                }
             }
         } else {
             draw_microphone(left, color(mix(colors.background, colors.text, 0.10f)), color(colors.comment_text));

@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
+//
+// The settings of the basic page group of the WebView2 window (web_api_basic.cc) without a window:
+// Fuzzy pinyin (INVENTORY §3.3), Keys (§3.4), Advanced (§3.10, the punctuation table is
+// punctuation_table.h), Privacy (§3.11) and the reminder switch of Update (§3.12), as JSON paths
+// of default.json with their checks and gray-out rules, like general:: (settings_view_model.h);
+// and the Keys page's key boxes: what a pressed key becomes (the Win32 box key_capture.cc), which
+// box already has it, and the notes after a key (hotkey_check.h).
+// Tested in test/settings/basic_view_model_test.cc.
+
+#ifndef CXXIME_SETTINGS_BASIC_VIEW_MODEL_H_
+#define CXXIME_SETTINGS_BASIC_VIEW_MODEL_H_
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include <json.hpp>
+
+#include <cxxime/config.h>
+#include <cxxime/keyboard_shortcut.h>
+
+#include "hotkey_check.h"
+#include "settings_view_model.h"
+#include "switch_keys.h"
+
+namespace cxxime {
+namespace settings {
+namespace basic {
+
+// engine.fuzzy_pinyin, engine.fuzzy_groups, voice.key_mode, shortcuts.page_up,
+// shortcuts.page_down, advanced.u_mode, advanced.v_mode, advanced.aux_code_key,
+// advanced.aux_code_match, advanced.aux_code_show, privacy.experience_program,
+// privacy.collect_input, update.notify (punctuation.keys: punctuation_table.h; the five switch
+// keys: keys:: below).
+const std::vector<std::string>& paths();
+
+// engine.fuzzy_groups: the FuzzyGroup bits (spellings_index.h), ten pairs.
+inline constexpr int kFuzzyGroupCount = 10;
+
+nlohmann::json value(const Config& config, const std::string& path);
+// engine.fuzzy_groups needs fuzzy pinyin on (the pairs keep their marks), advanced.aux_code_show
+// the aux codes on (General page).
+bool enabled(const Config& config, const std::string& path);
+// Checked as the Win32 page's controls allowed. privacy.collect_input on also turns the program on,
+// privacy.experience_program off also turns collect_input off (the two tiers, docs/privacy.md).
+general::SetError set(Config& config, const std::string& path, const nlohmann::json& value);
+
+}  // namespace basic
+
+// The five switch keys (switch_keys.h) of the Keys page, as boxes 0-4.
+namespace keys {
+
+inline constexpr int kSlotCount = kSwitchKeyCount;
+// shortcuts.ascii_toggle, shortcuts.english_style, shortcuts.punct_toggle, shortcuts.shape_toggle,
+// shortcuts.voice_input: the box's key (a tapped modifier is stored in ascii_composer.switch_key).
+const std::vector<std::string>& paths();
+int slot_of(const std::string& path);  // -1 for another path
+// The box's label (ui.*.json; ends with a colon in the Win32 window).
+const char* slot_label_key(int slot);
+
+// {"kind": "none"} | {"kind": "tap", "key": "shift"|"ctrl"|"alt", "side": "either"|"left"|"right"}
+// | {"kind": "combo", "text": "Ctrl + Shift + E"}
+nlohmann::json choice_json(const KeyChoice& choice);
+// The page's {"kind": "none"} or a tap: false for anything else (a combination is only ever
+// pressed, never typed in as JSON).
+bool choice_from_json(const nlohmann::json& value, KeyChoice* choice);
+// Two boxes cannot share a key: a tapped modifier overlaps either side (key_capture.cc).
+bool same_choice(const KeyChoice& left, const KeyChoice& right);
+
+nlohmann::json value(const Config& config, const std::string& path);
+KeyChoice choice_of(const Config& config, int slot);
+// Puts `choice` into box `slot`, the other boxes as they are (apply_switch_key_choices).
+void set_choice(Config& config, int slot, const KeyChoice& choice);
+// "Restore defaults" (reset_switch_keys), as the Win32 page: only the five boxes.
+void restore_defaults(Config& config);
+
+// What a key does to a box while it captures (key_capture.cc on_key_down / on_key_up).
+enum class Outcome {
+    kIgnore,  // a modifier: wait for the rest
+    kSet,     // taken: `choice`
+    kReject,  // not a switch key: `message` (ui.*.json key); the box still captures
+    kCancel,  // Esc: the box keeps its key
+    kTaken,   // another box has it: `other` (that box), the key stays
+};
+struct Capture {
+    Outcome outcome = Outcome::kIgnore;
+    KeyChoice choice;
+    std::string message;
+    int other = -1;
+};
+// A key pressed with `modifiers` (kKeyModifier*); vk 0 is a key Windows has no code for.
+Capture press(const Config& config, int slot, std::uint32_t vk, std::uint32_t modifiers);
+// A modifier pressed and let go alone (VK_SHIFT, VK_CONTROL, VK_MENU or a side of one).
+Capture tap(const Config& config, int slot, std::uint32_t vk);
+// A choice from the page (the side menu, clearing): checked against the other boxes.
+Capture choose(const Config& config, int slot, const KeyChoice& choice);
+
+// KeyboardEvent.code ("KeyA", "Digit1", "F5", "Space", "Comma", "NumpadAdd" ...) -> virtual key;
+// 0 when unknown.
+std::uint32_t vk_of_code(const std::string& code);
+// "shift" | "ctrl" | "alt" (also KeyboardEvent.code "ShiftLeft" ...) -> VK_SHIFT ... (the side
+// kept for "...Left"/"...Right"); 0 when unknown.
+std::uint32_t tap_vk_of(const std::string& name);
+
+// The note after a box's key (key_capture_set_note): another program's global hotkey (a warning),
+// a Windows input method hotkey taken over, a common program shortcut (information); null for none.
+struct HotkeyProbe {
+    std::function<bool(const KeyboardShortcut&)> taken_by_other_program;
+    std::function<SystemHotkey(const KeyboardShortcut&)> system_ime_hotkey;
+};
+// null | {"kind": "warning"|"info", "key": <ui key>, "args": [<ui key>]}
+nlohmann::json note_json(const KeyChoice& choice, const HotkeyProbe& probe);
+
+}  // namespace keys
+}  // namespace settings
+}  // namespace cxxime
+
+#endif  // CXXIME_SETTINGS_BASIC_VIEW_MODEL_H_

@@ -4,7 +4,40 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <memory>
+#include <optional>
+
 namespace cxxime {
+
+uint32_t aux_lead_vk(const std::string& aux_code_key) {
+    return aux_code_key == "/" ? VK_OEM_2 : VK_OEM_3;
+}
+
+char aux_lead_char(uint32_t lead_vk) {
+    return lead_vk == VK_OEM_2 ? '/' : '`';
+}
+
+bool PinyinProcessor::aux_lead_starts(const KeyEvent& event, const Context& context) const {
+    if (!aux_enabled_ || aux_lead_vk_ == 0 || event.keycode != aux_lead_vk_ || event.is_key_up ||
+        event.is_shift() || event.is_ctrl() || event.is_alt() || !context.is_composing() ||
+        context.aux_active() || context.composition_scheme() != CompositionScheme::kPinyin ||
+        context.active_input().empty() ||
+        context.commit_source() == CommitSource::kRawCodePreserveCase) {
+        return false;
+    }
+    // CapsLock's append style: the key joins the raw letters. commit_source alone does not tell
+    // (Engine::take_commit_text_with_source puts kRawCode back while composing); the letters it
+    // typed keep their case, which pinyin letters never have (Shift+letter is lower case).
+    if ((event.is_caps_lock() && context.caps_lock_style == AsciiModeSwitchStyle::APPEND) ||
+        std::any_of(context.active_input().begin(), context.active_input().end(),
+                    [](char ch) { return ch >= 'A' && ch <= 'Z'; })) {
+        return false;
+    }
+    // Loaded by the server on its own thread; null until then (the key then does what it did).
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    return table && table->ready_for(aux_scheme_ref_);
+}
 
 // Symbol keys that belong to the code while composing, not punctuation: ; in Shuangpin (a zero
 // initial in some schemes), the apostrophe separating syllables in full pinyin (xi'an).
@@ -12,7 +45,53 @@ bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& con
     if (event.is_shift() || event.is_ctrl() || event.is_alt() || !context.is_composing()) {
         return false;
     }
+    // F1: in the aux state the lead key, ; and ' are eaten here; the lead key starts it.
+    if (context.aux_active()) {
+        return event.keycode == aux_lead_vk_ || event.keycode == VK_OEM_1 ||
+               event.keycode == VK_OEM_7;
+    }
+    if (aux_lead_starts(event, context)) {
+        return true;
+    }
     return event.keycode == (shuangpin_enabled_ ? VK_OEM_1 : VK_OEM_7);
+}
+
+std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& event,
+                                                              Context& context) const {
+    const uint32_t vk = event.keycode;
+    if (event.is_ctrl() || event.is_alt()) {
+        return std::nullopt;
+    }
+    // Letters, Shift or not, are the code in lower case; past the scheme's length they are eaten.
+    if (is_letter_key(vk)) {
+        context.append_aux(static_cast<char>(vk - 'A' + 'a'), aux_code_max_length(aux_scheme_));
+        return ProcessResult::ACCEPTED;
+    }
+    if (!event.is_shift() && (vk == aux_lead_vk_ || vk == VK_OEM_1 || vk == VK_OEM_7)) {
+        return ProcessResult::ACCEPTED;  // not into the input
+    }
+    const bool error = context.aux_error();
+    switch (vk) {
+    case VK_BACK:  // the last letter, then the lead key; the pinyin after that
+        context.erase_aux();
+        return ProcessResult::ACCEPTED;
+    case VK_DELETE:
+    case VK_LEFT:
+    case VK_HOME:  // out of the aux state, then what the key does
+        context.clear_aux();
+        return std::nullopt;
+    case VK_RIGHT:
+    case VK_END:  // the cursor is at the end
+        return ProcessResult::ACCEPTED;
+    case VK_SPACE:  // the error state commits nothing
+        return error ? std::optional<ProcessResult>(ProcessResult::ACCEPTED) : std::nullopt;
+    default:
+        break;
+    }
+    if (error && (is_digit_key(vk) || is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN)) {
+        return ProcessResult::ACCEPTED;  // nothing to choose or highlight
+    }
+    return std::nullopt;
 }
 
 ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& context) {
@@ -24,6 +103,25 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
     // Escape: clear input
     if (vk == VK_ESCAPE) {
         context.reset();
+        return ProcessResult::ACCEPTED;
+    }
+
+    // F1 aux codes: the keys of the aux state, and the lead key starting it (the cursor goes to the
+    // end; with no room for it the key is eaten).
+    if (context.aux_active()) {
+        if (const std::optional<ProcessResult> aux = process_aux_key(event, context)) {
+            return *aux;
+        }
+    } else if (aux_lead_starts(event, context)) {
+        context.enter_aux(aux_lead_char(aux_lead_vk_));
+        return ProcessResult::ACCEPTED;
+    } else if (context.aux_error() && !event.is_ctrl() && !event.is_alt() &&
+               (vk == VK_SPACE || is_digit_key(vk) || is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN) &&
+               !(is_digit_key(vk) && !event.is_shift() &&
+                 (vk == '0' ? 9 : static_cast<int>(vk) - '1') == context.aux_error_literal_index())) {
+        // User 2026-12-08: uppercase letters read as an aux code that no candidate matches
+        // (Engine::translate_literal_letters): the same error state, nothing to choose but the literal
+        // sentence at the end of page 1, by its number (Context::aux_error_literal_index).
         return ProcessResult::ACCEPTED;
     }
 
@@ -121,6 +219,11 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
             context.set_commit_source(CommitSource::kRawCodePreserveCase);
             context.clear_translation();
             context.reset_pagination();
+        } else if (event.is_shift() && !event.is_caps_lock() && context.is_composing()) {
+            // User 2026-12-08: Shift+letter while composing types an uppercase letter, a literal
+            // letter (or, aux codes on, an aux code right after the code): Engine::
+            // translate_literal_letters.
+            ch = static_cast<char>(vk);
         } else {
             ch = static_cast<char>(vk - 'A' + 'a');  // force lowercase
         }

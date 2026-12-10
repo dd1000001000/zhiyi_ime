@@ -59,7 +59,12 @@ void ContinuationWorker::run() {
                 wake_.wait_until(lock, due->second.due);
             }
         }
-        if (!compute_(*job.work, *job.runtime)) continue;
+        // Stale once the session has newer work waiting (the job just taken was its latest) or stop() was called.
+        const Stale stale = [this, session_id] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return stopping_ || jobs_.count(session_id) != 0;
+        };
+        if (!compute_(*job.work, *job.runtime, stale)) continue;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stopping_) return;

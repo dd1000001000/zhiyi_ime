@@ -148,6 +148,7 @@ std::uint64_t file_size(const std::wstring& path) {
     return (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
 }
 
+// (The aux-code data has no package: it comes with the installer since 2026-12-08.)
 const char* const kManifests[] = {"translator.json", "voice.json", "voice-qwen3-asr.json", "glossary.json"};
 const PackageKind kKinds[] = {PackageKind::kTranslator, PackageKind::kVoice, PackageKind::kQwenVoice,
                               PackageKind::kGlossary};
@@ -165,6 +166,10 @@ std::uint64_t entry_size(const OfflinePackage& package, Zip* zip, const std::str
 }  // namespace
 
 Status open_offline_package(const std::wstring& path, OfflinePackage* package) {
+    return open_offline_package(path, package, builtin_public_key());
+}
+
+Status open_offline_package(const std::wstring& path, OfflinePackage* package, const std::string& public_key_base64) {
     *package = OfflinePackage();
     const DWORD attributes = GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return Status::kDisk;
@@ -202,7 +207,7 @@ Status open_offline_package(const std::wstring& path, OfflinePackage* package) {
             return Status::kInvalid;
         }
     }
-    if (!verify_signature(manifest, trim(signature), builtin_public_key())) return Status::kInvalid;
+    if (!verify_signature(manifest, trim(signature), public_key_base64)) return Status::kInvalid;
     package->kind = kKinds[which];
     Zip* source = package->zip ? &zip : nullptr;
     auto has = [&](const std::string& name, std::uint64_t size) { return entry_size(*package, source, name) == size; };

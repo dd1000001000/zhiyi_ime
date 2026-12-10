@@ -1,12 +1,16 @@
 # 拼音方案 schema 规则说明
 
-拼音方案由 `data/schemas/` 下的 schema 文件描述，加载与校验见 `data/tools/generate_pinyin_spellings.py`：
+这里只剩全拼的 schema，加载与校验见 `data/tools/generate_pinyin_spellings.py`：
 
 - `pinyin.full-pinyin.schema.json`：全拼方案的拼写代数（spelling algebra）规则，规则语法与 librime schema 兼容；本 README 自「文件结构」起的逐条说明即针对该文件。
-- `pinyin.<方案名>-shuangpin.schema.json`：微软（`microsoft`）、小鹤（`xiaohe`）、自然码（`ziranma`）、搜狗（`sogou`）、智能ABC（`abc`）五种双拼方案，各用 `initials` / `finals` / `zero_initials` / `final_aliases_by_initial` 等映射表描述，并声明 `passthrough_syllables`、`ignored_syllables`、`expected_collisions` 与 `fuzzy_groups`（模糊音组合，与全拼相同的名称和位）。
-  - `final_aliases_by_initial` 把某些声母后的韵母换成另一种写法再编码，值可以是一个韵母，也可以是韵母列表（每个都生成一个编码）。五个方案都写了 `"u": ["u", "v"]`：j/q/x/y 后面的 u 读 ü，按 u 键或按该方案的 ü 键都能打出来（如小鹤 `yu`、`yv` 都是“与”，微软 `yu`、`yy` 都是“与”；issue #49），和 Rime 双拼的 `derive/^([jqxy])u$/$1v/` 一样。
 
-每份 schema 都带 `scheme_id` 与 `speller.type`，字段集必须与实现完全一致（多一个少一个字段都会被拒绝）。JSON 不支持注释，因此每条规则的语义统一在此文档中描述。
+双拼方案（微软、小鹤、自然码、搜狗、智能ABC）以前是这里的 `pinyin.<方案名>-shuangpin.schema.json`，2026-12-08 起换成方案包
+`data/schemes/shuangpin/<id>/scheme.json`（格式见 [docs/schemes.md](../../docs/schemes.md)）：输入法在内存里编译它们，
+词典包里的 `pinyin.<方案名>-shuangpin.spellings.bin` 由 `zhiyi-scheme compile` 从同一个包编译，和以前的文件逐字节相同。
+j/q/x/y 后的 u 按 u 键或方案的 ü 键都能打（issue #49）、十组模糊音、按原样输入的单字母音节这些规则现在是编译器的
+（`engine/include/cxxime/shuangpin_compiler.h`），不再写在每个方案里。
+
+schema 带 `scheme_id` 与 `speller.type`，字段集必须与实现完全一致（多一个少一个字段都会被拒绝）。JSON 不支持注释，因此每条规则的语义统一在此文档中描述。
 
 ## 文件结构
 
@@ -20,8 +24,8 @@
 }
 ```
 
-- `scheme_id`：方案标识（`full_pinyin` / `microsoft_shuangpin` 等），必须是稳定的 snake_case。
-- `speller.type`：`full_pinyin` 表示用 `speller.algebra` 逐条展开拼写，`shuangpin` 表示按映射表编码。
+- `scheme_id`：方案标识（`full_pinyin`），必须是稳定的 snake_case。
+- `speller.type`：`full_pinyin`，用 `speller.algebra` 逐条展开拼写。
 - `speller.algebra`：拼写代数（spelling algebra）规则数组，按**顺序**逐条应用于音节表。
 - 每一条规则都是一个字符串，采用 librime 兼容的 `token/pattern/replacement/` 写法，以规则类型（token）开头，用第一个非小写字母字符（此处为 `/`）作为分隔符。
 
@@ -126,4 +130,4 @@
 
 规则按数组顺序逐条作用：每条规则都会遍历当前的全部输入形式，命中时按该规则类型生成新候选并追加到拼写表中；`derive` 与 `fuzz` 均保留原形式。规则的先后顺序会影响最终候选集合，修改规则时请勿随意调整数组顺序。
 
-`pinyin.full-pinyin.schema.json` 是全拼规则的唯一来源，修改后可直接供 `generate_pinyin_spellings.py` 及后续构建流程使用；微软双拼表的调整同样以 `pinyin.microsoft-shuangpin.schema.json` 为准。
+`pinyin.full-pinyin.schema.json` 是全拼规则的唯一来源，修改后可直接供 `generate_pinyin_spellings.py` 及后续构建流程使用；双拼键位的调整改 `data/schemes/shuangpin/<id>/scheme.json`。

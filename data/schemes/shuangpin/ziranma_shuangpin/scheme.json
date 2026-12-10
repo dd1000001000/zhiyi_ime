@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dd1000001000/zhiyi_ime/main/data/schemes/spec/scheme.v1.json-schema.json",
+  "schema_version": 1,
+  "kind": "shuangpin",
+  "id": "ziranma_shuangpin",
+  "name": "自然码双拼",
+  "name_en": "Ziranma Shuangpin",
+  "short_name": "自然码",
+  "short_name_en": "Ziranma",
+  "author": "知意输入法（键位：自然码双拼）",
+  "license": "GPL-3.0-only",
+  "shuangpin": {
+    "alphabet": "abcdefghijklmnopqrstuvwxyz",
+    "initials": {"zh": "v", "ch": "i", "sh": "u"},
+    "finals": {
+      "a": "a", "ai": "l", "an": "j", "ang": "h", "ao": "k", "e": "e", "ei": "z", "en": "f",
+      "eng": "g", "i": "i", "ia": "w", "ian": "m", "iang": "d", "iao": "c", "ie": "x", "in": "n",
+      "ing": "y", "iong": "s", "iu": "q", "o": "o", "ong": "s", "ou": "b", "u": "u", "ua": "w",
+      "uai": "y", "uan": "r", "uang": "d", "ue": "t", "ui": "v", "un": "p", "uo": "o", "v": "v",
+      "van": "r", "ve": "t", "vn": "p"
+    },
+    "zero_initials": {
+      "a": "aa", "ai": ["ai", "al"], "an": ["an", "aj"], "ang": "ah", "ao": ["ao", "ak"], "e": "ee",
+      "ei": ["ei", "ez"], "en": ["en", "ef"], "eng": "eg", "er": "er", "o": "oo", "ou": ["ou", "ob"]
+    },
+    "expected_collisions": {"lt": ["lue", "lve"], "nt": ["nue", "nve"]},
+    "example": {"text": "你好", "keys": "nihk"}
+  }
+}

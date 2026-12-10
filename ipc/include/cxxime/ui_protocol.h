@@ -131,6 +131,10 @@ struct UiPresentationSnapshot {
     UiCandidateGloss candidate_glosses[kCandidateCapacity] = {};
     // kUiCaret*. Appended after the complete earlier payload, including its tail padding.
     alignas(8) std::uint32_t caret_flags = 0;
+    // Aux codes: the last aux_suffix_bytes of preedit are the lead key and letters
+    // (PreeditPresentationFlag::AuxSuffix). Appended after caret_flags' complete payload, including
+    // its tail padding (an older sender does not clear it); 0 when the payload ends before it.
+    alignas(8) std::uint32_t aux_suffix_bytes = 0;
 };
 
 enum class UiCommandType : std::uint32_t {
@@ -218,6 +222,9 @@ static_assert(offsetof(UiPresentationSnapshot, local_candidate_window) == 3096,
               "Local candidate window must follow the complete 0.6.0 payload");
 static_assert(offsetof(UiPresentationSnapshot, caret_flags) % 8 == 0,
               "UiPresentationSnapshot::caret_flags must follow the earlier payload's padding");
+static_assert(offsetof(UiPresentationSnapshot, aux_suffix_bytes) ==
+                  offsetof(UiPresentationSnapshot, caret_flags) + 8,
+              "UiPresentationSnapshot::aux_suffix_bytes must follow caret_flags' padding");
 static_assert(alignof(UiCommand) == 8, "UiCommand alignment changed");
 static_assert(offsetof(UiCommand, type) == 40, "UiCommand::type offset changed");
 static_assert(offsetof(UiCommand, value) == 48, "UiCommand::value offset changed");

@@ -75,9 +75,27 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
         cxxime::PreeditPresentationFlag::SyllableBoundaries);
     constexpr std::uint32_t kLetterLabelsFlag =
         cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels);
-    if ((response.preedit_presentation_flags & ~(kSyllableBoundaryFlag | kLetterLabelsFlag)) != 0) {
+    constexpr std::uint32_t kAuxSuffixFlag =
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxSuffix);
+    constexpr std::uint32_t kAuxErrorFlag =
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
+    if ((response.preedit_presentation_flags &
+         ~(kSyllableBoundaryFlag | kLetterLabelsFlag | kAuxSuffixFlag | kAuxErrorFlag)) != 0) {
         return false;
     }
+    // The aux suffix: flag and length together (AuxError only with them), after the converted
+    // prefix, starting at a character.
+    const bool has_aux_suffix = (response.preedit_presentation_flags & kAuxSuffixFlag) != 0;
+    const std::size_t aux_suffix_bytes = response.aux_suffix_bytes;
+    if (has_aux_suffix != (aux_suffix_bytes != 0) ||
+        ((response.preedit_presentation_flags & kAuxErrorFlag) != 0 && !has_aux_suffix) ||
+        response.converted_prefix_bytes > preedit.size() ||
+        aux_suffix_bytes > preedit.size() - response.converted_prefix_bytes ||
+        !is_utf8_offset(preedit, preedit.size() - aux_suffix_bytes)) {
+        return false;
+    }
+    presentation->aux_suffix_bytes = aux_suffix_bytes;
+    presentation->aux_error = (response.preedit_presentation_flags & kAuxErrorFlag) != 0;
     presentation->has_syllable_boundaries =
         (response.preedit_presentation_flags & kSyllableBoundaryFlag) != 0;
     presentation->letter_labels = (response.preedit_presentation_flags & kLetterLabelsFlag) != 0;
@@ -104,7 +122,7 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
     for (std::size_t index = 0; index < preedit.size(); ++index) {
         logical_offsets[index] = logical_preedit.size();
         if (!presentation->has_syllable_boundaries || index < response.converted_prefix_bytes ||
-            preedit[index] != '\'') {
+            index >= preedit.size() - aux_suffix_bytes || preedit[index] != '\'') {
             logical_preedit.push_back(preedit[index]);
         }
     }
@@ -133,6 +151,13 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
     }
     presentation->display_focused_preedit_start_bytes = focused_start;
     presentation->display_focused_preedit_end_bytes = focused_end;
+    std::size_t aux_suffix_start = 0;
+    if (!utf8_prefix_to_utf16(preedit, preedit.size() - aux_suffix_bytes, &aux_suffix_start)) {
+        return false;
+    }
+    presentation->display_preedit.aux_suffix =
+        presentation->display_preedit.text.size() - aux_suffix_start;
+    presentation->logical_preedit.aux_suffix = presentation->display_preedit.aux_suffix;
 
     cxxime::CandidatePresentationPage page;
     page.page_index = response.page_current > 0 ? static_cast<int>(response.page_current - 1) : 0;

@@ -154,7 +154,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         const auto decision = cxxime_tsf::decide_preedit(
             _config.inline_preedit, _config.preedit_type, decoded.logical_preedit,
             decoded.display_preedit, candidate_texts, decoded.candidates.highlighted,
-            decoded.has_syllable_boundaries);
+            decoded.has_syllable_boundaries, decoded.aux_error);
         const bool ui_element_only = (_activateFlags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
         const bool has_candidates = !decoded.candidates.items.empty();
         std::string popup_preedit;
@@ -179,7 +179,8 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
             decoded.candidates, popup_preedit, response.preedit_cursor, popup_converted_prefix,
             response.candidate_revision, static_cast<int>(response.page_current),
             static_cast<int>(response.page_total), popup_focused_start, popup_focused_end,
-            decoded.has_syllable_boundaries, decoded.letter_labels);
+            decoded.has_syllable_boundaries, decoded.letter_labels,
+            popup_preedit.empty() ? 0 : decoded.aux_suffix_bytes, decoded.aux_error);
         _sync_candidate_ui_element_snapshot();
 
         cxxime_tsf::trace_context(trace_input_id(), trace_composition_id(), context, _threadMgr,
@@ -224,6 +225,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
             const cxxime_tsf::PreeditText& inline_preedit = use_decorated_inline
                 ? decoded.display_preedit
                 : decoded.logical_preedit;
+            _nextCompositionAux = {inline_preedit.aux_suffix, decoded.aux_error};
             composition_result = apply_composition(
                 inline_preedit.text, inline_preedit.cursor,
                 inline_preedit.converted_prefix, inline_preedit.focused_start,
@@ -231,6 +233,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
                 use_decorated_inline ? decision.host_termination_text : std::nullopt);
         } else if (decision.start_composition) {
             _update_reading_ui_element(context, decoded.logical_preedit.text);
+            _nextCompositionAux = {decision.inline_aux_suffix, decision.inline_aux_error};
             composition_result = apply_composition(decision.inline_text, decision.inline_cursor,
                                                    decision.inline_converted_prefix,
                                                    decision.inline_focused_start,
@@ -243,6 +246,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
             // The write session represents the empty preedit with a temporary placeholder.
             composition_result = apply_composition(L"", 0, 0, 0, 0, false, std::nullopt);
         }
+        _nextCompositionAux = {};  // taken by update_composition; not when nothing was asked
         if (FAILED(composition_result)) {
             handle_composition_edit_failure(composition_generation, composition_context);
         }

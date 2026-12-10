@@ -23,6 +23,12 @@ struct ActiveSegment {
     CompositionScheme scheme = CompositionScheme::kPinyin;
     std::string input;
     std::size_t cursor = 0;
+    // F1 aux state (aux_code.h): the lead key was typed after the pinyin (`aux_lead`, ` or /) and
+    // `aux` holds the letters after it (a-z). Never part of `input`: the syllables, the consumed
+    // bytes and what is learned see the pinyin alone. The cursor is at the end of the input.
+    bool aux_active = false;
+    char aux_lead = 0;
+    std::string aux;
 };
 
 class CompositionState {
@@ -49,8 +55,28 @@ public:
     bool finalize_raw(std::string& output);
     void cancel();
 
+    // F1 aux state. The lead key and the letters count against both input limits (64 bytes of code,
+    // 256 of text), so they always fit when they turn into text (aux_to_text, finalize_raw).
+    // enter_aux: from a non-empty input (the cursor goes to the end); false when it is on already or
+    // there is no room. append_aux: a letter a-z while there are fewer than `max_letters`.
+    bool enter_aux(char lead);
+    bool append_aux(char letter, std::size_t max_letters);
+    // Backspace: the last letter, else the lead key (the aux state ends). False when it is off.
+    bool erase_aux();
+    // Ends the aux state, dropping the lead key and letters; false (nothing changes) when it is off.
+    bool clear_aux();
+    // The lead key and the letters ("`gc"), empty when off.
+    std::string aux_suffix() const;
+    // Off, or the lead key and the letters fit into the input as text.
+    bool aux_fits_as_text() const;
+    // Writes the lead key and the letters into the input as typed and ends the aux state (the way
+    // to inline ASCII); false when off or (never with the checks above) there is no room.
+    bool aux_to_text();
+
 private:
     void touch();
+    // Any change to the pinyin ends the aux state first (design §3.4).
+    void drop_aux();
 
     std::vector<ConvertedSegment> converted_segments_;
     ActiveSegment active_;

@@ -250,7 +250,9 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
 
     if (action == cxxime_tsf::EffectiveEditTargetAction::kRebind && previous.valid() &&
         (context_changed || document_changed)) {
-        if (_composing && _sessionId && _client.is_connected()) {
+        // A next-words page has no composition, yet the server keeps its words until told: they would
+        // take a digit or Esc typed in the new box. Checked before _AbortComposition clears _predicting.
+        if ((_composing || _predicting) && _sessionId && _client.is_connected()) {
             _client.focus_out(_sessionId);
         }
         _AbortComposition();
@@ -368,6 +370,8 @@ STDMETHODIMP TextService::OnSetThreadFocus() {
     if (!_activated) {
         return S_OK;
     }
+    // Issue #56, before the edit target: the taskbar and the Settings pages have no input box.
+    _inputIndicator.refresh_theme(false);
 
     if (_synchronize_effective_edit_target_from_thread_mgr("thread_focus")) {
         _refresh_shared_status();
@@ -405,6 +409,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
     if (!_activated) {
         return S_OK;
     }
+    _inputIndicator.refresh_theme(false);  // issue #56; at most once per 1.5 s
     if (!pDocMgrFocus && _suspend_composition_for_focus_gap()) {
         return S_OK;
     }

@@ -1,0 +1,34 @@
+/* The word lists page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+.wl-rows .row-title .tag { height: 20px; font-size: 11.5px; margin-left: 6px; vertical-align: 1px; }
+.wl-mine-ctl { display: inline-flex; align-items: center; gap: 8px; }
+.wl-mine-ctl[hidden] { display: none; }
+.wl-rows .list-empty { padding: 18px 16px 22px; }
+
+/* Add words: the box, then a line per word as the server reads it. */
+.wl-box { width: 100%; box-sizing: border-box; min-height: 150px; }
+.wl-preview-label { margin-top: 14px; }
+.wl-summary { margin: 6px 0 8px; font-size: 13px; }
+.wl-preview { display: grid; gap: 2px; max-height: 240px; overflow-y: auto; font-size: 12.5px; }
+.wl-line { display: grid; grid-template-columns: 34px minmax(70px, 1fr) 2fr auto; gap: 10px; padding: 3px 6px; border-radius: 5px; }
+.wl-line:nth-child(odd) { background: var(--seg-bg); }
+.wl-n { color: var(--text-3); text-align: right; }
+.wl-word { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-reading { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-line.added .wl-status { color: var(--ok); }
+.wl-line.invalid .wl-status { color: #c42b1c; }
+html.dark .wl-line.invalid .wl-status { color: #ff9a8f; }
+.wl-line.known .wl-status { color: var(--text-2); }
+
+/* My words: search, the table, pages, a reading. */
+.mw-search { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+.mw-list .list-body { max-height: 300px; }
+.mw-reading { color: var(--text-2); }
+.mw-pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin: 8px 0 12px; }
+.mw-page { flex: 1; font-size: 12.5px; color: var(--text-2); }
+.mw-edit { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.mw-field { flex: 1; min-width: 180px; margin: 0; }
+@media (max-width: 620px) {
+  .wl-line { grid-template-columns: 28px 1fr; }
+  .wl-reading, .wl-status { grid-column: 2; }
+}

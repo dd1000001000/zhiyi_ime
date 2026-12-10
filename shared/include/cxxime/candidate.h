@@ -52,10 +52,24 @@ struct Candidate {
     // Put in its place by the user's manual order (Settings): nothing goes above it, not the
     // context model's pick, not a longer word, and no filter removes it.
     bool pinned = false;
+    // Uppercase letters typed while composing (你好W, engine.cc literal_letters_entry): a kPhrase
+    // candidate, so never learned, but unlike a custom phrase it IS the model's context
+    // (next-word prediction goes on after it; designer's decision 2026-12-08).
+    bool literal_letters = false;
+    // F2 中英混输: an English-lane sentence with Chinese in it (你觉得我的English好吗). Its source is
+    // kEnglish (never learned), but learning mode reads it as Chinese (candidate_reads_as_english).
+    // Engine and server only: never sent over IPC.
+    bool mixed_sentence = false;
     // Learning mode: the translation shown after the candidate (encoded senses,
     // candidate_presentation.h); set for the candidate window only.
     std::string gloss;
 };
+
+// Learning mode (释义): the candidate is English text (English gloss pack and target, translated
+// from "en"); a mixed sentence is read as Chinese.
+inline bool candidate_reads_as_english(const Candidate& candidate) {
+    return candidate.source == CandidateSource::kEnglish && !candidate.mixed_sentence;
+}
 
 enum class CandidateExtentState : std::uint32_t {
     kExhausted = 0,

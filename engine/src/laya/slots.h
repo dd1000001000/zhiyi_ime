@@ -26,9 +26,11 @@ struct Unit {
 // shuangpin key). A syllable before the last one may only be abbreviated to its initial (one
 // letter, or zh / ch / sh); the last one to any prefix. A syllable er after one typed in full, or
 // the last one after any, may be typed as r (儿化: huar f:hua f:er, yhr p:y p:h f:er); `erhua`,
-// when given, gets bit i set for each such slot.
+// when given, gets bit i set for each such slot. `erhua_key`: the key that types that 儿, the
+// scheme's (PinyinResourceSet::erhua_key: r in full pinyin, a shuangpin scheme's r initial key,
+// F8 §6.5); 0: the scheme has no erhua.
 std::vector<Unit> slot_units(const std::vector<std::string>& syllables, const std::string& code,
-                             uint32_t* erhua = nullptr);
+                             uint32_t* erhua = nullptr, char erhua_key = 'r');
 
 // English: one unit per typed letter (lowercased), at most max_slots.
 std::vector<Unit> letter_units(const std::string& typed, size_t max_slots);

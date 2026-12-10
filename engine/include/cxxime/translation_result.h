@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <cxxime/aux_code.h>
 #include <cxxime/candidate.h>
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/candidate_selection.h>
@@ -28,6 +31,21 @@ enum class TranslationStatus {
     kFailed,
 };
 
+// Auxiliary codes (F1, aux_code.h) for one translation. `active`: the lead key was pressed, so the
+// candidates are the ones that spell the whole pinyin (no partial ones), those matching `aux` first
+// (the matching block), the rest after (the tail). `table` is the snapshot the whole translation
+// uses (AuxCodeTable::shared() taken once); it is never null while `active`.
+struct AuxConstraint {
+    bool active = false;
+    std::shared_ptr<const AuxCodeTable> table;
+    AuxScheme scheme = AuxScheme::kComponents;
+    AuxMatchMode mode = AuxMatchMode::kLast;
+    std::string aux;  // the typed letters after the lead key (a-z); may be empty
+
+    bool on() const { return active && table != nullptr; }
+    std::uint64_t table_version() const { return table ? table->version() : 0; }
+};
+
 struct TranslationRequest {
     CompositionScheme scheme = CompositionScheme::kPinyin;
     std::string input;
@@ -41,6 +59,18 @@ struct TranslationRequest {
     // Pinyin: a model scoring the words of the composed sentences (pinyin_composer.h); the
     // composer then offers the model's sentences. Owned by the caller for the call.
     SpanScorer* span_scorer = nullptr;
+    // F1: off (both flags false) for every input outside the aux state; then nothing changes.
+    AuxConstraint aux;
+    // Issue #57 (later_pages.h): the later pages' query of long pinyin. The single characters of the
+    // first syllable are looked up first, with a scan budget and a limit of their own
+    // (kMaxFirstSyllableCharCount), outside the 32 parts taken in turn. Off for every first page.
+    bool first_syllable_chars = false;
+    // Issue #57 §3.2b (engine/src/later_pages.h): the paging pool of the pages after the first, when > 0:
+    // the candidates do not depend on it, it only cuts the whole-input entries to that many (the parts
+    // all stay). Its scans are the translator's own (no cap; Wubi's budget scaled by paging_effort, pinyin's
+    // prefix scan fixed); only the budget's deadline is read. Off for every first page.
+    int paging = 0;
+    uint32_t paging_effort = 0;
 };
 
 struct CandidateEntry {
@@ -64,6 +94,28 @@ struct TranslationResult {
     std::vector<CandidateEntry> entries;
     // V mode: the candidates are labelled and chosen with a, b, c ... (its digits are input).
     bool letter_labels = false;
+    // F1 aux state: no candidate matches the typed aux letters (the matching block is empty) while
+    // the list is not. The list is then the tail, nothing is highlighted, and Space, digits and
+    // punctuation commit nothing (Context and Engine read context.translation().aux_error).
+    bool aux_error = false;
+    // F1 aux state: the first aux_block_size entries match (the matching block); the translator
+    // reports it for the entries it returns, Engine::translate_composition uses it inside. Not
+    // copied into a result made from another one.
+    int aux_block_size = 0;
+    // Issue #57: long pinyin whose pages after the first list the parts of the input (the pinyin
+    // translator sets it: whole-input sentences of 4 syllables or more chosen among, or the sentence
+    // of the syllables typed so far put first; the engine clears it in the F1 aux states). Read on
+    // the first page when the next one is asked for (Engine::translate_later_page).
+    bool segment_pages = false;
+    // Issue #57: the first page's candidates fetched for a model or plugin to choose among
+    // (laya_candidate_count) that the page did not keep, in their order after the stages
+    // (Engine::translate_composition). The next pages start with them (Lead in later_pages.h): the
+    // page could have shown them.
+    std::vector<CandidateEntry> set_aside;
+    // The first page's order is a plugin's (rank or compose, Engine::translate_composition): the later
+    // pages keep set_aside in that order only while the plugin is still applied, else in the
+    // translator's (issue #57 §3.2b).
+    bool plugin_ordered = false;
 
     bool usable() const { return status != TranslationStatus::kFailed; }
 

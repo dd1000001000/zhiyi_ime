@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include <windows.h>
 
@@ -69,22 +70,33 @@ inline bool ime_menu_uses_chinese(const std::string& ui_language) {
     return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
 }
 
-// ImeStatus::shuangpin_scheme(): the scheme's name.
-inline const wchar_t* shuangpin_scheme_name(uint32_t index, bool chinese) {
+// ImeStatus::shuangpin_scheme() 7: an imported scheme (F8); its own name comes from the server
+// (GET_SCHEME_NAME).
+inline constexpr uint32_t kImportedShuangpinSchemeIndex = 7;
+
+// ImeStatus::shuangpin_scheme(): the scheme's name. `imported_name`: the name of the imported
+// scheme loaded, used for 7 when known ("自定义" / "Custom" otherwise).
+inline std::wstring shuangpin_scheme_name(uint32_t index, bool chinese,
+                                          std::wstring_view imported_name = {}) {
     static constexpr const wchar_t* kNames[][2] = {
         {L"微软", L"Microsoft"}, {L"小鹤", L"Xiaohe"}, {L"自然码", L"Ziranma"},
         {L"搜狗", L"Sogou"}, {L"智能ABC", L"Smart ABC"}};
     constexpr uint32_t kCount = sizeof(kNames) / sizeof(kNames[0]);
+    if (index == kImportedShuangpinSchemeIndex) {
+        if (!imported_name.empty()) return std::wstring(imported_name);
+        return chinese ? L"自定义" : L"Custom";
+    }
     return kNames[index < kCount ? index : 1u][chinese ? 0 : 1];  // unknown: the default
 }
 
 // "双拼（小鹤）": the shuangpin item names the scheme.
 inline std::wstring ime_menu_item_label(const ImeMenuItem& item, bool chinese,
-                                        const ImeStatus& status) {
+                                        const ImeStatus& status,
+                                        std::wstring_view imported_name = {}) {
     std::wstring label = chinese ? item.label : item.label_en;
     if (item.command == ImeMenuCommand::kShuangpin) {
         label += chinese ? L"（" : L" (";
-        label += shuangpin_scheme_name(status.shuangpin_scheme(), chinese);
+        label += shuangpin_scheme_name(status.shuangpin_scheme(), chinese, imported_name);
         label += chinese ? L"）" : L")";
     }
     return label;
@@ -112,7 +124,8 @@ inline bool ime_menu_command_checked(ImeMenuCommand command, const ImeStatus& st
 
 // The tooltip of the indicator: every state at a glance, e.g. "中文 · 全拼 · 半角 · 中文标点"
 // or "中文 · 双拼（小鹤） · ...".
-inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese) {
+inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese,
+                                       std::wstring_view imported_name = {}) {
     std::wstring text;
     if (status.caps_lock()) {
         text = chinese ? L"大写锁定" : L"Caps Lock";
@@ -127,7 +140,7 @@ inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese) {
         text += chinese ? L"五笔" : L"Wubi";
     } else if (status.pinyin_style() == PinyinStyle::kShuangpin) {
         text += chinese ? L"双拼（" : L"Shuangpin (";
-        text += shuangpin_scheme_name(status.shuangpin_scheme(), chinese);
+        text += shuangpin_scheme_name(status.shuangpin_scheme(), chinese, imported_name);
         text += chinese ? L"）" : L")";
     } else {
         text += status.pinyin_initials() ? (chinese ? L"首字母" : L"Initials")

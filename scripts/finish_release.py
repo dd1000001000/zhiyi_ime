@@ -1,0 +1,961 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
+"""Maintainer's last steps of a release, after the release workflow built the installer (RELEASING.md).
+
+  python scripts/finish_release.py v1.8.0     # check, rebuild, compare, e2e, sign, add the manifest
+                                              # to the draft release
+  python scripts/finish_release.py v1.8.0 --dry-run --no-e2e --run-id <id>
+                                              # trial on a manually started run: signs with a
+                                              # throwaway key, uploads nothing
+  python scripts/finish_release.py v1.8.0 --upload-only
+                                              # step 9 again after a failed upload: re-checks the
+                                              # files the earlier run signed, then uploads them
+
+The release workflow (.github/workflows/release-installer.yml) builds the tag and creates a DRAFT
+release with the installer, the dist archive, build-info.json and SHA256SUMS. This script never
+creates or publishes a release: it only adds latest.json and latest.json.sig to that draft.
+
+Steps (the exit code is the number of the step that stopped):
+  1  preflight: the tag on origin is the local tag, VERSION and release notes at it, the tag's
+     release is still a draft and has no latest.json yet, nothing signed yet for this version in
+     the work folder, the signing key file exists and is passphrase-protected (only its PEM
+     header is read)
+  2  download the draft release's files (a trial: the workflow run's artifact)
+  3  gh attestation verify for the installer, the dist archive, build-info.json and SHA256SUMS;
+     SHA256SUMS, the dist archive and the files inside the installer agree; build-info matches
+     scripts/toolchain.lock.json as it is in the tagged commit
+  4  rebuild the tag locally in a clean git worktree with the same lock files and build time
+  5  compare CI and local file by file (rules below); compare-report.json / compare-report.txt
+  6  run makensis again on the CI dist archive: the result must be the CI installer, byte for byte
+  7  e2e and smoke tests on the CI installer: the script waits until the maintainer has installed
+     that installer, checks that the installed files are the CI dist's files (SHA-256 of every
+     file in install-manifest.json), then runs the maintainer's hook (ZHIYI_RELEASE_HOOKS)
+  8  sign latest.json for the CI installer with the update key; check it with the public key that
+     the tagged source builds into the program (update/src/update_public_key.inc)
+  9  check that the draft still holds the CI installer, then upload latest.json and latest.json.sig
+     to it (gh release upload --clobber); publishing stays a manual step
+
+Comparison rules (step 5):
+  identical      downloaded files (models, n-gram, VAD, language packs, ONNX Runtime, DirectML),
+                 copied files (data, skins, schemes, settings page, licenses, NSIS scripts),
+                 generated dictionaries, aux-code packs, shuangpin tables, install-manifest.json,
+                 install_payload.nsh
+  program files  zhiyi*.exe/.dll/.ime: identical when both builds used the same cl, link and
+                 Windows SDK; otherwise a structural check (machine, subsystem, sections, the
+                 imported DLLs, the functions imported from every DLL but kernel32.dll, delay
+                 imports, exports, version resource, no debug directory or build path), reported
+                 as such. kernel32.dll functions are listed, not judged: the static C runtime of
+                 another MSVC version imports other ones (e.g. TlsAlloc instead of FlsAlloc).
+  VC runtime     identical when both shipped the same VC\\Redist folder; otherwise a valid
+                 Authenticode signature by one of Microsoft's signer subjects (exact match) with a
+                 Microsoft root, and the file version and SHA-256 CI recorded
+The installer itself is shown to come from the CI dist by step 6, not by a local NSIS run.
+
+Environment:
+  ZHIYI_RELEASE_WORK   work folder (default: %TEMP%\\zhiyi-release\\v<version>)
+  ZHIYI_UPDATE_KEY     the update signing key (default %USERPROFILE%\\.zhiyi-release\\update-signing.pem),
+                       passphrase-protected (scripts/update_signing.py protect-key); the passphrase
+                       is asked for in step 8, or taken from ZHIYI_UPDATE_KEY_PASSPHRASE
+  ZHIYI_RELEASE_HOOKS  a .cmd the maintainer keeps outside the repository; called as
+                       "<hooks> e2e <installer>" after that installer was installed: runs the e2e
+                       and smoke tests, exit code 0 = passed
+  ZHIYI_7Z             7z.exe (or Bandizip's bz.exe) to open the installer (scripts/check_installer.py)
+Needs: git, gh (logged in), Python 3.13 with 'cryptography', Visual Studio with the MSVC tools of
+scripts/toolchain.lock.json, and what package_laya.bat needs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import secrets
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+
+import check_installer  # noqa: E402
+import toolchain_info  # noqa: E402
+
+REPO = "dd1000001000/zhiyi_ime"
+WORKFLOW = "release-installer.yml"
+WORKFLOW_NAME = "Release installer"  # the name: line of .github/workflows/release-installer.yml
+SIGNER_WORKFLOW = f"{REPO}/.github/workflows/{WORKFLOW}"
+ARTIFACT = "zhiyi-windows-release"
+# Our programs (the build's own output): compared byte for byte only with the same toolchain.
+PROGRAM_FILES = {
+    "zhiyi_tsf_x64.dll": "x64", "zhiyi_ime_x64.ime": "x64", "zhiyi-resources.dll": "x64",
+    "zhiyi-server.exe": "x64", "zhiyi-settings.exe": "x64", "zhiyi-skin.exe": "x64",
+    "zhiyi-scheme.exe": "x64", "zhiyi-installer-helper.exe": "x64",
+    "zhiyi_tsf_x86.dll": "x86", "zhiyi_ime_x86.ime": "x86",
+    "zhiyi-ime-host-probe-x64.exe": "x64", "zhiyi-ime-host-probe-x86.exe": "x86",
+}
+VC_RUNTIME = set(toolchain_info.VC_RUNTIME_DLLS)
+# The VC runtime DLLs are Microsoft's. Their Authenticode signer is one of these subjects, exactly
+# (the 14.44 redist DLLs are signed as "Microsoft Windows" or "Microsoft Windows Software
+# Compatibility Publisher", not as "Microsoft Corporation"), and the chain ends at a Microsoft root.
+_MICROSOFT = "O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+MICROSOFT_SIGNERS = {f"CN={name}, {_MICROSOFT}" for name in (
+    "Microsoft Corporation", "Microsoft Windows", "Microsoft Windows Software Compatibility Publisher")}
+MICROSOFT_ROOTS = {f"CN=Microsoft Root Certificate Authority {year}, {_MICROSOFT}" for year in ("2010", "2011")}
+UNINSTALL_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZhiyiIME"
+# Imports that differ with the static C runtime of another MSVC version: listed, not judged.
+CRT_VARIABLE_IMPORTS = {"kernel32.dll"}
+
+
+class Stop(Exception):
+    def __init__(self, step: int, message: str):
+        super().__init__(message)
+        self.step = step
+
+
+def say(message: str) -> None:
+    print(message, flush=True)
+
+
+def run(cmd: list[str], step: int, capture: bool = False, cwd: str | None = None,
+        env: dict | None = None, check: bool = True) -> subprocess.CompletedProcess:
+    say("  $ " + subprocess.list2cmdline(cmd))
+    result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=capture, text=True,
+                            encoding="utf-8", errors="replace")
+    if check and result.returncode != 0:
+        detail = ((result.stderr or "") + (result.stdout or "")).strip() if capture else ""
+        raise Stop(step, f"command failed ({result.returncode}): {cmd[0]} {detail[-2000:]}")
+    return result
+
+
+def sha256(path: Path) -> str:
+    return toolchain_info.sha256_file(path)
+
+
+def tree_hashes(folder: Path) -> dict[str, str]:
+    hashes = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_file():
+            hashes[path.relative_to(folder).as_posix()] = sha256(path)
+    return hashes
+
+
+def read_sums(path: Path) -> dict[str, str]:
+    sums = {}
+    for line in path.read_text(encoding="ascii").splitlines():
+        if line.strip():
+            digest, name = line.split("  ", 1)
+            sums[name] = digest
+    return sums
+
+
+def version_numeric(version: str) -> str:
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?", version)
+    if not match:
+        raise Stop(1, f"not a version: {version}")
+    return ".".join(match.groups()) + ".0"
+
+
+# ---------------------------------------------------------------- PE structure (step 5)
+
+def pe_summary(path: Path) -> dict:
+    """What a structural comparison of two builds of the same source looks at."""
+    data = path.read_bytes()
+    if data[:2] != b"MZ":
+        raise ValueError("not a PE file")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("no PE header")
+    machine, sections_count, _, _, _, optional_size, characteristics = struct.unpack_from("<HHIIIHH", data, pe + 4)
+    optional = pe + 24
+    pe32plus = struct.unpack_from("<H", data, optional)[0] == 0x20B
+    subsystem, dll_characteristics = struct.unpack_from("<HH", data, optional + 68)
+    directories_at = optional + (108 if pe32plus else 92)
+    directory_count = struct.unpack_from("<I", data, directories_at)[0]
+    directories = [struct.unpack_from("<II", data, directories_at + 4 + 8 * i) for i in range(min(directory_count, 16))]
+    sections = []
+    table = optional + optional_size
+    for i in range(sections_count):
+        name, virtual_size, address, raw_size, raw_pointer = struct.unpack_from("<8sIIII", data, table + 40 * i)
+        sections.append((name.rstrip(b"\0").decode("latin-1"), address, max(virtual_size, raw_size), raw_pointer))
+
+    def offset(rva: int) -> int | None:
+        for _, address, size, raw_pointer in sections:
+            if address <= rva < address + size:
+                return raw_pointer + rva - address
+        return None
+
+    def c_string(rva: int) -> str:
+        at = offset(rva)
+        if at is None:
+            return "?"
+        end = data.index(b"\0", at)
+        return data[at:end].decode("latin-1")
+
+    def thunk_names(rva: int) -> list[str]:
+        names, size = [], 8 if pe32plus else 4
+        at = offset(rva) if rva else None
+        while at is not None:
+            value = struct.unpack_from("<Q" if pe32plus else "<I", data, at)[0]
+            if not value:
+                break
+            if value >> (63 if pe32plus else 31):
+                names.append(f"#{value & 0xFFFF}")
+            else:
+                names.append(c_string((value & 0x7FFFFFFF) + 2))
+            at += size
+        return names
+
+    def imports(directory: int, entry_size: int, name_at: int, names_at: tuple[int, ...]) -> dict[str, list[str]]:
+        result = {}
+        if len(directories) <= directory or not directories[directory][0]:
+            return result
+        at = offset(directories[directory][0])
+        while at is not None:
+            fields = struct.unpack_from(f"<{entry_size // 4}I", data, at)
+            if not any(fields):
+                break
+            name_rva = fields[name_at // 4]
+            thunk = next((fields[n // 4] for n in names_at if fields[n // 4]), 0)
+            result[c_string(name_rva).lower()] = sorted(thunk_names(thunk))
+            at += entry_size
+        return result
+
+    exports = []
+    if directories and directories[0][0]:
+        at = offset(directories[0][0])
+        if at is not None:
+            count, names_rva = struct.unpack_from("<I", data, at + 24)[0], struct.unpack_from("<I", data, at + 32)[0]
+            names_at = offset(names_rva)
+            exports = sorted(c_string(struct.unpack_from("<I", data, names_at + 4 * i)[0]) for i in range(count)) \
+                if names_at is not None else []
+    debug_types = []
+    pdb_paths = []
+    if len(directories) > 6 and directories[6][0]:
+        at = offset(directories[6][0])
+        for i in range(directories[6][1] // 28 if at is not None else 0):
+            # IMAGE_DEBUG_DIRECTORY: Type at +12, PointerToRawData at +24.
+            entry_type = struct.unpack_from("<I", data, at + 28 * i + 12)[0]
+            raw_pointer = struct.unpack_from("<I", data, at + 28 * i + 24)[0]
+            debug_types.append(entry_type)
+            if entry_type == 2 and data[raw_pointer:raw_pointer + 4] == b"RSDS":
+                end = data.index(b"\0", raw_pointer + 24)
+                pdb_paths.append(data[raw_pointer + 24:end].decode("latin-1"))
+    return {
+        "machine": hex(machine),
+        "characteristics": hex(characteristics),
+        "subsystem": subsystem,
+        "dll_characteristics": hex(dll_characteristics),
+        "sections": [name for name, _, _, _ in sections],
+        "imports": imports(1, 20, 12, (0, 16)),
+        "delay_imports": imports(13, 32, 4, (16,)),
+        "exports": exports,
+        "file_version": toolchain_info.file_version(path),
+        "debug_types": sorted(set(debug_types)),
+        "pdb_paths": pdb_paths,
+    }
+
+
+def contains_path(path: Path, folders: list[str]) -> list[str]:
+    """The folders (a build's source root) that appear in the binary, as ASCII or UTF-16."""
+    data = path.read_bytes().lower()
+    found = []
+    for folder in folders:
+        if not folder:
+            continue
+        for variant in {folder, folder.replace("\\", "/")}:
+            needle = variant.lower()
+            if needle.encode("utf-8") in data or needle.encode("utf-16-le") in data:
+                found.append(folder)
+                break
+    return found
+
+
+def compare_structure(ci_pe: dict, local_pe: dict) -> tuple[list[str], list[str]]:
+    """(differences that fail, notes) of two pe_summary() results of builds with other toolchains."""
+    failures, notes = [], []
+    for key in ci_pe:
+        if key in ("imports", "file_version") or ci_pe[key] == local_pe[key]:
+            continue
+        failures.append(key)
+    ci_imports, local_imports = ci_pe["imports"], local_pe["imports"]
+    if set(ci_imports) != set(local_imports):
+        failures.append("imported DLLs (CI only: " + ", ".join(sorted(set(ci_imports) - set(local_imports)))
+                        + "; local only: " + ", ".join(sorted(set(local_imports) - set(ci_imports))) + ")")
+    for dll in sorted(set(ci_imports) & set(local_imports)):
+        ci_names, local_names = set(ci_imports[dll]), set(local_imports[dll])
+        if ci_names == local_names:
+            continue
+        detail = (f"{dll} CI only: {', '.join(sorted(ci_names - local_names)) or '-'}; "
+                  f"local only: {', '.join(sorted(local_names - ci_names)) or '-'}")
+        (notes if dll in CRT_VARIABLE_IMPORTS else failures).append(
+            ("C runtime imports differ, " if dll in CRT_VARIABLE_IMPORTS else "imports differ, ") + detail)
+    if ci_pe["file_version"] != local_pe["file_version"]:
+        failures.append("file_version")
+    return failures, notes
+
+
+def installed_location() -> Path | None:
+    """The installed input method's folder (InstallLocation of its uninstall entry), or None."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, UNINSTALL_KEY, 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            location = winreg.QueryValueEx(key, "InstallLocation")[0]
+    except OSError:
+        return None
+    return Path(location) if location else None
+
+
+def installed_differences(dist: Path, installed: Path) -> tuple[int, list[str]]:
+    """(files checked, problems): every file of dist's install-manifest.json must be installed with
+    exactly the dist's bytes (uninstall.exe is written by the installer and is not compared)."""
+    manifest = json.loads((dist / "install-manifest.json").read_text(encoding="utf-8"))
+    names = [name for name in manifest["files"] if name != "uninstall.exe"] + ["install-manifest.json"]
+    problems = []
+    for name in names:
+        source, target = dist / name, installed / name
+        if not source.is_file():
+            problems.append(f"{name}: not in the CI dist")
+        elif not target.is_file():
+            problems.append(f"{name}: not installed")
+        elif sha256(source) != sha256(target):
+            problems.append(f"{name}: the installed file is not the CI dist's")
+    return len(names), problems
+
+
+def authenticode(path: Path) -> tuple[str, str, str]:
+    """(status, signer subject, root subject of the signer's chain) by Get-AuthenticodeSignature."""
+    # The path goes in through the environment: with -Command, PowerShell has no $args.
+    script = ("$s = Get-AuthenticodeSignature -LiteralPath $env:ZHIYI_SIGNED_FILE; $root = ''; "
+              "if ($s.SignerCertificate) { $c = New-Object System.Security.Cryptography.X509Certificates.X509Chain; "
+              "[void]$c.Build($s.SignerCertificate); "
+              "$root = $c.ChainElements[$c.ChainElements.Count - 1].Certificate.Subject }; "
+              "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject + '|' + $root)")
+    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                            capture_output=True, text=True, errors="replace",
+                            env=dict(os.environ, ZHIYI_SIGNED_FILE=str(path)))
+    status, _, rest = result.stdout.strip().partition("|")
+    subject, _, root = rest.partition("|")
+    return status, subject, root
+
+
+# ---------------------------------------------------------------- the release steps
+
+class Release:
+    def __init__(self, args):
+        self.args = args
+        tag = args.tag if args.tag.startswith("v") else "v" + args.tag
+        self.tag = tag
+        self.version = tag[1:]
+        self.version_numeric = version_numeric(self.version)
+        default_work = Path(tempfile.gettempdir()) / "zhiyi-release" / tag
+        self.work = Path(args.work or os.environ.get("ZHIYI_RELEASE_WORK") or default_work)
+        if args.dry_run:
+            self.work = self.work.with_name(self.work.name + "-dry-run")
+        self.ci = self.work / "ci"
+        self.local = self.work / "local"
+        self.release = self.work / "release"
+        self.installer_name = f"zhiyi-v{self.version}-setup.exe"
+        self.dist_zip_name = f"dist-v{self.version}.zip"
+        self.key = Path(args.key or os.environ.get("ZHIYI_UPDATE_KEY")
+                        or Path.home() / ".zhiyi-release" / "update-signing.pem")
+        self.commit = ""
+        self.run_id = args.run_id
+        self.source: Path | None = None
+        self.worktree_added = False
+        self.report: dict = {"tag": tag, "dry_run": bool(args.dry_run), "steps": {}}
+
+    # 1
+    def preflight(self) -> None:
+        say(f"[1] Preflight for {self.tag} (work folder {self.work})")
+        a = self.args
+        if a.commit:
+            self.commit = a.commit
+        else:
+            result = run(["git", "-C", str(ROOT), "rev-parse", f"{self.tag}^{{commit}}"], 1, capture=True, check=False)
+            if result.returncode != 0:
+                if not a.dry_run:
+                    raise Stop(1, f"no local tag {self.tag} (git fetch --tags)")
+                self.commit = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], 1, capture=True).stdout.strip()
+                say(f"  dry run: no tag {self.tag}, using HEAD {self.commit}")
+            else:
+                self.commit = result.stdout.strip()
+        if not a.dry_run:
+            remote = run(["git", "-C", str(ROOT), "ls-remote", "origin", f"refs/tags/{self.tag}^{{}}",
+                          f"refs/tags/{self.tag}"], 1, capture=True).stdout.split()
+            remote_commits = remote[0::2]
+            if not remote_commits:
+                raise Stop(1, f"{self.tag} is not on origin")
+            peeled = [c for c, ref in zip(remote[0::2], remote[1::2]) if ref.endswith("^{}")] or remote_commits
+            if peeled[0] != self.commit:
+                raise Stop(1, f"origin's {self.tag} is {peeled[0]}, the local tag is {self.commit}")
+        if not a.source_dir:
+            version_at = run(["git", "-C", str(ROOT), "show", f"{self.commit}:VERSION"], 1, capture=True).stdout.strip()
+            if version_at != self.version:
+                raise Stop(1, f"VERSION at {self.commit[:12]} is {version_at}, not {self.version}")
+            for language in ("zh-CN", "en-US"):
+                note = f"{self.commit}:docs/release-notes/{self.version}.{language}.md"
+                if run(["git", "-C", str(ROOT), "cat-file", "-e", note], 1, capture=True, check=False).returncode:
+                    message = f"no release notes docs/release-notes/{self.version}.{language}.md at the tag"
+                    if not a.dry_run:
+                        raise Stop(1, message)
+                    say(f"  dry run: {message}")
+        if not a.dry_run:
+            draft = self.draft_release(1)
+            names = {asset["name"] for asset in draft.get("assets", [])}
+            if "latest.json" in names and not (a.resign or a.upload_only):
+                raise Stop(1, f"the draft {self.tag} has a latest.json already (--resign replaces it)")
+            missing_files = [name for name in self.release_files() if name not in names]
+            if missing_files:
+                raise Stop(1, f"the draft {self.tag} lacks {', '.join(missing_files)}")
+            if not a.upload_only:
+                import update_signing
+
+                # Only the path and the PEM header: the key itself is read in step 8.
+                if not self.key.is_file():
+                    raise Stop(1, f"no update signing key file at {self.key}")
+                if not update_signing.key_file_is_encrypted(self.key):
+                    raise Stop(1, f"the update signing key {self.key} has no passphrase: step 7 installs and runs "
+                                  "the CI build on this computer, so the key file must be useless without its "
+                                  "passphrase. Run: python scripts/update_signing.py protect-key "
+                                  "(the same key and public key)")
+        if a.upload_only:
+            if not (self.release / "latest.json").exists():
+                raise Stop(1, f"--upload-only: nothing signed in {self.release} yet")
+        elif (self.release / "latest.json").exists() and not a.resign:
+            raise Stop(1, f"{self.release / 'latest.json'} exists: {self.version} is signed already "
+                          "(--upload-only uploads it again after a failed upload; --resign makes new "
+                          "signature bytes, and GitHub and mirrors must then all get the new pair)")
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.report["commit"] = self.commit
+        say(f"  commit {self.commit}")
+
+    def release_files(self) -> list[str]:
+        return [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
+
+    def draft_release(self, step: int) -> dict:
+        """The tag's release as the workflow made it: it must exist and still be a draft."""
+        result = run(["gh", "release", "view", self.tag, "--repo", REPO, "--json", "isDraft,assets,tagName"],
+                     step, capture=True, check=False)
+        if result.returncode != 0:
+            raise Stop(step, f"no release {self.tag} on GitHub: the release workflow's draft-release job "
+                             "has not run (or failed)")
+        release = json.loads(result.stdout)
+        if not release.get("isDraft"):
+            raise Stop(step, f"the release {self.tag} is published: a published version is never signed again")
+        return release
+
+    # 2
+    def download(self) -> None:
+        say("[2] Release files")
+        a = self.args
+        if self.ci.exists():
+            shutil.rmtree(self.ci)
+        if a.ci_dir:
+            if not a.dry_run:
+                raise Stop(2, "--ci-dir is for trials only (--dry-run)")
+            source = Path(a.ci_dir)
+            self.ci.mkdir(parents=True)
+            for name in self.release_files():
+                if (source / name).is_file():
+                    shutil.copyfile(source / name, self.ci / name)
+            say(f"  dry run: files from {source}")
+            return
+        if not a.dry_run:
+            cmd = ["gh", "release", "download", self.tag, "--repo", REPO, "--dir", str(self.ci)]
+            for name in self.release_files():
+                cmd += ["--pattern", name]
+            run(cmd, 2)
+            say(f"  downloaded the draft release's files to {self.ci}")
+            return
+        # A trial: the artifact of a manually started run (rehearsals make no release).
+        if not self.run_id:
+            event = "workflow_dispatch"
+            cmd = ["gh", "run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--event", event,
+                   "--json", "databaseId,headSha,conclusion,status,headBranch,event,createdAt", "--limit", "50"]
+            runs = json.loads(run(cmd, 2, capture=True).stdout)
+            good = [r for r in runs if r["conclusion"] == "success" and r["headSha"] == self.commit]
+            if not good:
+                raise Stop(2, f"no successful {WORKFLOW} {event} run for {self.commit[:12]} "
+                              f"({len(runs)} runs listed)")
+            self.run_id = str(sorted(good, key=lambda r: r["createdAt"])[-1]["databaseId"])
+        view = json.loads(run(["gh", "run", "view", str(self.run_id), "--repo", REPO, "--json",
+                               "headSha,conclusion,event,headBranch,workflowName"], 2, capture=True).stdout)
+        # gh run view has no "path" field; the workflow is checked by its name (the workflow file's name:).
+        if view["workflowName"] != WORKFLOW_NAME:
+            raise Stop(2, f"run {self.run_id} is a run of {view['workflowName']!r}, not {WORKFLOW_NAME!r}")
+        if view["headSha"] != self.commit or view["conclusion"] != "success":
+            raise Stop(2, f"run {self.run_id}: commit {view['headSha'][:12]}, {view['conclusion']}")
+        run(["gh", "run", "download", str(self.run_id), "--repo", REPO, "-n", ARTIFACT, "-D", str(self.ci)], 2)
+        self.report["run_id"] = self.run_id
+
+    def ci_file(self, name: str) -> Path:
+        path = self.ci / name
+        if not path.is_file():
+            raise Stop(3, f"the release files have no {name}")
+        return path
+
+    # 3
+    def verify_provenance(self) -> None:
+        say("[3] Provenance")
+        a = self.args
+        subjects = [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
+        attestation_dir = self.work / "attestation"
+        attestation_dir.mkdir(parents=True, exist_ok=True)
+        if a.skip_attestation:
+            if not a.dry_run:
+                raise Stop(3, "--skip-attestation is for trials only (--dry-run)")
+            say("  dry run: attestation NOT verified (--skip-attestation)")
+        else:
+            for name in subjects:
+                cmd = ["gh", "attestation", "verify", str(self.ci_file(name)), "--repo", REPO,
+                       "--signer-workflow", SIGNER_WORKFLOW, "--source-digest", self.commit,
+                       "--deny-self-hosted-runners", "--format", "json"]
+                if not a.dry_run:
+                    cmd += ["--source-ref", f"refs/tags/{self.tag}"]
+                result = run(cmd, 3, capture=True)
+                (attestation_dir / f"{name}.json").write_text(result.stdout, encoding="utf-8")
+                say(f"  attested: {name}")
+        work = self.work / "check"
+        try:
+            count = check_installer.check(self.ci_file(self.installer_name), self.ci_file(self.dist_zip_name),
+                                          self.ci_file("SHA256SUMS"), work)
+        except check_installer.CheckError as error:
+            raise Stop(3, str(error))
+        if read_sums(self.ci_file("SHA256SUMS")).get("build-info.json") != sha256(self.ci_file("build-info.json")):
+            raise Stop(3, "SHA256SUMS does not match build-info.json")
+        dist = work / "dist"
+        shutil.rmtree(work / "installer", ignore_errors=True)
+        info = json.loads(self.ci_file("build-info.json").read_text(encoding="utf-8"))
+        # A trial on artifacts built on this computer (--ci-dir) may come from a source copy without
+        # git and from other tools: there these two checks only warn.
+        local_trial = bool(a.ci_dir and a.dry_run)
+        if info.get("version") != self.version:
+            raise Stop(3, f"build-info.json is version {info.get('version')}, not {self.version}")
+        if info.get("commit") != self.commit:
+            message = f"build-info.json was built from {info.get('commit')}, not {self.commit}"
+            if not local_trial:
+                raise Stop(3, message)
+            say("  dry run (--ci-dir): " + message)
+        if info.get("installer", {}).get("sha256") != sha256(self.ci_file(self.installer_name)):
+            raise Stop(3, "build-info.json names another installer")
+        differences = toolchain_info.check(info, self.lock_at_commit(3))
+        if differences:
+            message = "CI toolchain differs from scripts/toolchain.lock.json at the tag: " + "; ".join(differences)
+            if not local_trial:
+                raise Stop(3, message)
+            say("  dry run (--ci-dir): " + message)
+        self.ci_info = info
+        self.ci_dist = dist
+        say(f"  SHA256SUMS, the dist archive, the installer's {count} files and build-info.json agree")
+
+    def file_at_commit(self, name: str, step: int) -> str:
+        """A file as it is in the tagged commit (a trial with --source-dir: in that tree)."""
+        if self.args.source_dir:
+            return (Path(self.args.source_dir) / name).read_text(encoding="utf-8")
+        return run(["git", "-C", str(ROOT), "show", f"{self.commit}:{name}"], step, capture=True).stdout
+
+    def lock_at_commit(self, step: int) -> dict:
+        """scripts/toolchain.lock.json of the tag, not of this working tree (it may have moved on)."""
+        try:
+            return json.loads(self.file_at_commit("scripts/toolchain.lock.json", step))
+        except (OSError, ValueError) as error:
+            raise Stop(step, f"no readable scripts/toolchain.lock.json at {self.commit[:12]}: {error}")
+
+    # 4
+    def rebuild(self) -> None:
+        say("[4] Local rebuild")
+        a = self.args
+        if a.source_dir:
+            if not a.dry_run:
+                raise Stop(4, "--source-dir is for trials only (--dry-run)")
+            self.source = Path(a.source_dir)
+        else:
+            self.source = self.work / "src"
+            if self.source.exists():
+                run(["git", "-C", str(ROOT), "worktree", "remove", "--force", str(self.source)], 4, check=False)
+                if self.source.exists():
+                    shutil.rmtree(self.source)
+            # A worktree folder deleted by hand stays registered and would block "worktree add".
+            run(["git", "-C", str(ROOT), "worktree", "prune"], 4, check=False)
+            run(["git", "-C", str(ROOT), "worktree", "add", "--detach", str(self.source), self.commit], 4)
+            self.worktree_added = True
+        if a.skip_rebuild:
+            if not a.dry_run:
+                raise Stop(4, "--skip-rebuild is for trials only (--dry-run)")
+            say("  dry run: using the existing local build in " + str(self.local))
+            return
+        if self.local.exists():
+            shutil.rmtree(self.local)
+        env = dict(os.environ)
+        env.pop("ZHIYI_OUTPUT_DIR", None)
+        env["ZHIYI_OUTPUT_DIR"] = str(self.local)
+        env["SOURCE_DATE_EPOCH"] = str(self.ci_info["source_date_epoch"])
+        env.setdefault("ZHIYI_DEPS_CACHE", str(ROOT / "tools-cache" / "downloads"))
+        redist = self.ci_info.get("vc_redist", {}).get("dir_version") or ""
+        batch = self.source / "package_laya.bat"
+        cmd = ["cmd", "/d", "/c", str(batch), "--archive", "--vc-redist-version", redist]
+        if a.jobs:
+            cmd += ["--jobs", str(a.jobs)]
+        run(cmd, 4, cwd=str(self.source), env=env)
+
+    # 5
+    def compare(self) -> None:
+        say("[5] Compare CI and local")
+        local_zip = self.local / self.dist_zip_name
+        if not local_zip.is_file():
+            raise Stop(5, f"no local {local_zip}")
+        local_dist = self.local / "dist-tree"
+        if local_dist.exists():
+            shutil.rmtree(local_dist)
+        with zipfile.ZipFile(local_zip) as archive:
+            archive.extractall(local_dist)
+        local_info = json.loads((self.local / "build-info.json").read_text(encoding="utf-8"))
+        ci_info = self.ci_info
+        ci_files, local_files = tree_hashes(self.ci_dist), tree_hashes(local_dist)
+        roots = [ci_info.get("source_root") or "", local_info.get("source_root") or ""]
+        rows, failures = [], []
+
+        def same_toolchain(arch: str) -> tuple[bool, str]:
+            ci_build = ci_info.get("builds", {}).get(arch, {})
+            local_build = local_info.get("builds", {}).get(arch, {})
+            keys = ("cl_version", "link_version", "windows_sdk_version", "msvc_tools_version")
+            same = all(ci_build.get(k) and ci_build.get(k) == local_build.get(k) for k in keys)
+            detail = ", ".join(f"{k} CI {ci_build.get(k)} / local {local_build.get(k)}" for k in keys
+                               if ci_build.get(k) != local_build.get(k))
+            return same, detail
+
+        same_redist = (ci_info.get("vc_redist", {}).get("dir_version")
+                       == local_info.get("vc_redist", {}).get("dir_version"))
+        for name in sorted(set(ci_files) | set(local_files)):
+            ci_sha, local_sha = ci_files.get(name), local_files.get(name)
+            row = {"file": name, "ci_sha256": ci_sha, "local_sha256": local_sha}
+            base = name.rsplit("/", 1)[-1]
+            if ci_sha is None or local_sha is None:
+                row.update(category="presence", result="FAIL",
+                           reason="only in " + ("local" if ci_sha is None else "CI"))
+            elif name in PROGRAM_FILES:
+                same, detail = same_toolchain(PROGRAM_FILES[name])
+                row["category"] = "program"
+                if same:
+                    row.update(result="OK" if ci_sha == local_sha else "FAIL",
+                               reason="same toolchain: must be identical")
+                else:
+                    ci_pe, local_pe = pe_summary(self.ci_dist / name), pe_summary(local_dist / name)
+                    differences, notes = compare_structure(ci_pe, local_pe)
+                    if notes:
+                        row["notes"] = notes
+                    leaks = contains_path(self.ci_dist / name, roots) + contains_path(local_dist / name, roots)
+                    if ci_pe["pdb_paths"] or local_pe["pdb_paths"]:
+                        differences.append("debug directory names a PDB")
+                    if leaks:
+                        differences.append("build path inside: " + ", ".join(sorted(set(leaks))))
+                    if ci_sha == local_sha:
+                        row.update(result="OK", reason="identical although the toolchains differ")
+                    else:
+                        row.update(result="FAIL" if differences else "STRUCTURE-OK",
+                                   reason=(f"toolchains differ ({detail}): code bytes not compared; "
+                                           + ("structure differs: " + "; ".join(differences) if differences
+                                              else "machine, subsystem, sections, imported DLLs, imports "
+                                                   "other than kernel32.dll, exports and version resource "
+                                                   "agree, no PDB, no build path")
+                                           + ("".join(f" [{note}]" for note in notes) if notes else "")))
+            elif base in VC_RUNTIME and "/" not in name:
+                row["category"] = "vc-runtime"
+                if same_redist or ci_sha == local_sha:
+                    row.update(result="OK" if ci_sha == local_sha else "FAIL",
+                               reason="same VC runtime folder: must be identical")
+                else:
+                    status, subject, root = authenticode(self.ci_dist / name)
+                    recorded = ci_info.get("vc_redist", {}).get("dlls", {}).get(base, {})
+                    version = toolchain_info.file_version(self.ci_dist / name)
+                    ok = (status == "Valid" and subject in MICROSOFT_SIGNERS and root in MICROSOFT_ROOTS
+                          and version == recorded.get("file_version") and ci_sha == recorded.get("sha256"))
+                    row.update(result="SIGNED-OK" if ok else "FAIL",
+                               reason=f"VC runtime folders differ; Authenticode {status} by {subject[:60]} "
+                                      f"(root {root[:50]}), "
+                                      f"version {version} (CI recorded {recorded.get('file_version')})")
+            else:
+                row.update(category="identical", result="OK" if ci_sha == local_sha else "FAIL",
+                           reason="data, downloads, copies and generated files must be identical")
+            rows.append(row)
+            if row["result"] == "FAIL":
+                failures.append(row)
+        report = {
+            "tag": self.tag, "commit": self.commit,
+            "ci_toolchain": ci_info.get("builds"), "local_toolchain": local_info.get("builds"),
+            "ci_vc_redist": ci_info.get("vc_redist", {}).get("dir_version"),
+            "local_vc_redist": local_info.get("vc_redist", {}).get("dir_version"),
+            "files": rows,
+        }
+        (self.work / "compare-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                                                        encoding="utf-8")
+        counts: dict[str, int] = {}
+        for row in rows:
+            counts[row["result"]] = counts.get(row["result"], 0) + 1
+        lines = [f"Comparison of {self.tag} ({self.commit[:12]}): CI run {self.run_id or '-'} and a local rebuild",
+                 "Results: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))]
+        lines += [f"  {row['result']:<12} {row['file']}: {row['reason']}" for row in rows if row["result"] != "OK"]
+        (self.work / "compare-report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        for line in lines:
+            say("  " + line)
+        self.report["steps"]["compare"] = counts
+        if failures:
+            raise Stop(5, f"{len(failures)} file(s) differ where they must not; see {self.work / 'compare-report.txt'}")
+
+    # 6
+    def remake_installer(self) -> None:
+        say("[6] makensis again on the CI dist")
+        makensis = self.args.makensis or str((self.source or ROOT) / "tools-cache" / "nsis-3.13" / "makensis.exe")
+        if not os.path.isfile(makensis):
+            raise Stop(6, f"no {makensis} (run scripts/fetch_deps.py --group nsis)")
+        remake = self.work / "remake"
+        if remake.exists():
+            shutil.rmtree(remake)
+        shutil.copytree(self.ci_dist, remake)
+        epoch = int(self.ci_info["source_date_epoch"])
+        for path in remake.rglob("*"):
+            if path.is_file():
+                os.utime(path, (epoch, epoch))
+        run([makensis, "/INPUTCHARSET", "UTF8", f"/DVERSION={self.version}",
+             f"/DVERSION_NUMERIC={self.version_numeric}", str(remake / "zhiyi-setup.nsi")], 6,
+            cwd=str(remake), capture=True)
+        remade = remake / self.installer_name
+        if sha256(remade) != sha256(self.ci_file(self.installer_name)):
+            raise Stop(6, f"makensis on the CI dist made {sha256(remade)}, the CI installer is "
+                          f"{sha256(self.ci_file(self.installer_name))}")
+        shutil.rmtree(remake)
+        say("  identical: the CI installer is exactly NSIS's output for the CI dist")
+
+    # 7
+    def e2e(self) -> None:
+        say("[7] e2e and smoke tests on the CI installer")
+        hooks = os.environ.get("ZHIYI_RELEASE_HOOKS")
+        if self.args.no_e2e:
+            if not self.args.dry_run:
+                raise Stop(7, "--no-e2e is for trials only (--dry-run)")
+            say("  dry run: e2e NOT run (--no-e2e)")
+            self.report["steps"]["e2e"] = "not run"
+            return
+        if not hooks or not os.path.isfile(hooks):
+            raise Stop(7, "e2e not run: set ZHIYI_RELEASE_HOOKS to the hook script (or --dry-run --no-e2e)")
+        installer = self.ci_file(self.installer_name)
+        # Installing replaces the installed input method and asks for elevation: the maintainer does
+        # it by hand, and the hook checks that this version is the installed one.
+        if not self.args.installed:
+            say("  Install this installer now (it replaces the installed input method):")
+            say(f"    {installer}")
+            import update_signing
+
+            if not update_signing.has_console():
+                raise Stop(7, "waiting for the install, but there is no console to answer; install it, "
+                              "then run again with --installed")
+            try:
+                answer = input("  Press Enter when it is installed (or type q to stop): ").strip().lower()
+            except EOFError:
+                answer = "q"
+            if answer.startswith("q"):
+                raise Stop(7, "stopped before the e2e tests")
+        # The tests must run on this installer's files, not on a local build of the same version.
+        location = installed_location()
+        if location is None or not location.is_dir():
+            raise Stop(7, f"no installed Zhiyi IME found (InstallLocation of HKLM\\{UNINSTALL_KEY})")
+        count, problems = installed_differences(self.ci_dist, location)
+        if problems:
+            raise Stop(7, f"the installed files in {location} are not the CI installer's ({len(problems)} of "
+                          f"{count}): " + "; ".join(problems[:8]) + f". Install {installer} and run again.")
+        say(f"  installed in {location}: all {count} files are the CI dist's")
+        self.report["steps"]["installed_files"] = {"location": str(location), "checked": count}
+        run(["cmd", "/d", "/c", hooks, "e2e", str(installer)], 7)
+        self.report["steps"]["e2e"] = "passed"
+
+    # 8
+    def sign(self) -> None:
+        say("[8] Sign latest.json")
+        import update_signing
+
+        self.release.mkdir(parents=True, exist_ok=True)
+        installer = self.release / self.installer_name
+        shutil.copyfile(self.ci_file(self.installer_name), installer)
+        source = self.source or ROOT
+        public_key_inc = source / "update" / "src" / "update_public_key.inc"
+        key = self.key
+        if self.args.dry_run:
+            # A trial never touches the release key: a throwaway key in the work folder, and its own
+            # public key to check the result. Such a latest.json is useless for a release.
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+
+            throwaway = self.work / "dry-run-key"
+            throwaway.mkdir(exist_ok=True)
+            private_key = ec.generate_private_key(ec.SECP256R1())
+            key = throwaway / "throwaway.pem"
+            # Encrypted like the release key, so a trial takes the same path through update_signing.
+            passphrase = secrets.token_urlsafe(24).encode("ascii")
+            key.write_bytes(private_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                      serialization.BestAvailableEncryption(passphrase)))
+            public_key_inc = throwaway / "throwaway_public_key.inc"
+            public_key_inc.write_text(f'"{update_signing.public_key_base64(private_key)}"\n', encoding="utf-8")
+            say(f"  dry run: signing with a throwaway key ({key}), not the release key")
+        else:
+            passphrase = None  # update_signing asks for it (or ZHIYI_UPDATE_KEY_PASSPHRASE)
+        manifest = update_signing.write_manifest(installer, self.version, self.release, key,
+                                                 public_key_inc=public_key_inc,
+                                                 notes_dir=source / "docs" / "release-notes",
+                                                 passphrase=passphrase)
+        if not update_signing.verify_file(manifest, self.release / "latest.json.sig", public_key_inc):
+            raise Stop(8, "latest.json.sig does not verify with the public key")
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        expected_url = f"{update_signing.DOWNLOAD_PREFIX}{self.tag}/{self.installer_name}"
+        if data["sha256"] != sha256(self.ci_file(self.installer_name)) or data["url"] != expected_url:
+            raise Stop(8, f"latest.json names {data['url']} / {data['sha256']}")
+        say(f"  {manifest} + .sig, checked with {public_key_inc}")
+        self.report["steps"]["signed"] = {"public_key": str(public_key_inc),
+                                          "latest_json_sha256": sha256(manifest)}
+
+    # 9 again (--upload-only)
+    def recheck_signed(self) -> None:
+        """After a failed upload: the earlier run of this tag got through step 8; check its files."""
+        import update_signing
+
+        say("[8] Files signed by the earlier run (--upload-only)")
+        report_path = self.work / "finish-report.json"
+        if not report_path.is_file():
+            raise Stop(8, f"no {report_path}: the earlier run did not reach step 9")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        if report.get("commit") != self.commit or report.get("tag") != self.tag:
+            raise Stop(8, f"{report_path} is for {report.get('tag')} {str(report.get('commit'))[:12]}")
+        if bool(report.get("dry_run")) != bool(self.args.dry_run):
+            raise Stop(8, f"{report_path} is from a {'trial' if report.get('dry_run') else 'release'} run")
+        steps = report.get("steps", {})
+        if not self.args.dry_run and steps.get("e2e") != "passed":
+            raise Stop(8, f"{report_path}: the e2e tests did not pass in the earlier run")
+        signed = steps.get("signed", {})
+        if signed.get("latest_json_sha256") != sha256(self.release / "latest.json"):
+            raise Stop(8, f"{self.release / 'latest.json'} is not the one the earlier run signed")
+        if self.args.dry_run:
+            public_key_inc = Path(signed.get("public_key", ""))
+        else:
+            # The public key the tagged program is built with, not this working tree's.
+            public_key_inc = self.work / "update_public_key.inc"
+            public_key_inc.write_text(self.file_at_commit("update/src/update_public_key.inc", 8), encoding="utf-8")
+        if not public_key_inc.is_file() or not update_signing.verify_file(
+                self.release / "latest.json", self.release / "latest.json.sig", public_key_inc):
+            raise Stop(8, "latest.json.sig does not verify with the tag's public key")
+        installer = self.ci_file(self.installer_name)
+        data = json.loads((self.release / "latest.json").read_text(encoding="utf-8"))
+        expected_url = f"{update_signing.DOWNLOAD_PREFIX}{self.tag}/{self.installer_name}"
+        if data.get("sha256") != sha256(installer) or data.get("url") != expected_url:
+            raise Stop(8, f"latest.json names {data.get('url')} / {data.get('sha256')}")
+        self.report = report
+        say("  latest.json and latest.json.sig verify and name the CI installer")
+
+    # 9
+    def upload(self) -> None:
+        say("[9] Add the update manifest to the draft release")
+        for name in ("build-info.json", "SHA256SUMS"):
+            shutil.copyfile(self.ci_file(name), self.release / name)
+        for name in (self.installer_name, "latest.json", "latest.json.sig"):
+            if not (self.release / name).is_file():
+                raise Stop(9, f"{name} missing in {self.release}")
+        installer_sha = sha256(self.ci_file(self.installer_name))
+        if sha256(self.release / self.installer_name) != installer_sha:
+            raise Stop(9, "the installer in the release folder is not the CI installer")
+        (self.work / "finish-report.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + "\n",
+                                                      encoding="utf-8")
+        manifest = [str(self.release / "latest.json"), str(self.release / "latest.json.sig")]
+        upload = ["gh", "release", "upload", self.tag, "--repo", REPO, "--clobber"] + manifest
+        if self.args.dry_run:
+            say("  dry run: nothing is uploaded (throwaway signature); a release would run:")
+            say("    " + subprocess.list2cmdline(upload))
+            return
+        # The draft must still be a draft and still hold the very installer checked above.
+        draft = self.draft_release(9)
+        asset = next((x for x in draft.get("assets", []) if x.get("name") == self.installer_name), None)
+        if asset is None:
+            raise Stop(9, f"the draft {self.tag} has no {self.installer_name} any more")
+        digest = (asset.get("digest") or "").removeprefix("sha256:")
+        if digest and digest != installer_sha:
+            raise Stop(9, f"the draft's {self.installer_name} is {digest}, the checked one is {installer_sha}")
+        if not digest and asset.get("size") != (self.release / self.installer_name).stat().st_size:
+            raise Stop(9, f"the draft's {self.installer_name} has another size than the checked one")
+        if self.args.no_upload:
+            say("  not uploaded (--no-upload); to add the manifest to the draft:")
+            say("    " + subprocess.list2cmdline(upload))
+        else:
+            run(upload, 9)
+            say(f"  latest.json and latest.json.sig added to the draft {self.tag}")
+        say("  next, by hand, in the order of the maintainer's release checklist (mirror files first,")
+        say("  then publish the draft, then the mirror's manifest):")
+        say(f"    gh release view {self.tag} --repo {REPO}")
+        say(f"    gh release edit {self.tag} --repo {REPO} --draft=false --latest")
+
+    def cleanup(self) -> None:
+        if self.worktree_added and self.source is not None and not self.args.keep_worktree:
+            run(["git", "-C", str(ROOT), "worktree", "remove", "--force", str(self.source)], 10, check=False)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("tag", help="v<version>, e.g. v1.8.0")
+    parser.add_argument("--work", help="work folder (default: ZHIYI_RELEASE_WORK or %%TEMP%%\\zhiyi-release\\<tag>)")
+    parser.add_argument("--key", help="update signing key (default: ZHIYI_UPDATE_KEY or the usual path)")
+    parser.add_argument("--run-id", help="trials: the manually started run (default: the newest successful one)")
+    parser.add_argument("--makensis", help="makensis.exe for step 6 (default: NSIS from fetch_deps.py)")
+    parser.add_argument("--jobs", type=int, help="build jobs for the local rebuild")
+    parser.add_argument("--installed", action="store_true",
+                        help="step 7: the CI installer is installed already (no question)")
+    parser.add_argument("--no-upload", action="store_true",
+                        help="step 9: only print the gh release upload command")
+    parser.add_argument("--resign", action="store_true", help="sign again although latest.json exists")
+    parser.add_argument("--upload-only", action="store_true",
+                        help="after a failed upload: re-check what the earlier run signed (work folder) "
+                             "and upload it; nothing is rebuilt or signed again")
+    parser.add_argument("--keep-worktree", action="store_true", help="keep the rebuild's git worktree")
+    trial = parser.add_argument_group("trials (only with --dry-run; the result can never be released)")
+    trial.add_argument("--dry-run", action="store_true",
+                       help="accept a manually started run, sign with a throwaway key, upload nothing")
+    trial.add_argument("--no-e2e", action="store_true", help="skip the e2e hook")
+    trial.add_argument("--skip-attestation", action="store_true", help="artifacts not from GitHub")
+    trial.add_argument("--ci-dir", help="a folder with the four release files already on disk")
+    trial.add_argument("--source-dir", help="a source tree to rebuild in instead of a git worktree")
+    trial.add_argument("--commit", help="commit the artifacts are for (default: the tag's)")
+    trial.add_argument("--skip-rebuild", action="store_true", help="compare with an earlier rebuild in <work>/local")
+    args = parser.parse_args(argv)
+    if args.upload_only and args.resign:
+        parser.error("--upload-only uploads what is signed; --resign signs again: not both")
+    release = Release(args)
+    started = datetime.datetime.now()
+    try:
+        release.preflight()
+        if args.upload_only:
+            release.recheck_signed()
+        else:
+            release.download()
+            release.verify_provenance()
+            release.rebuild()
+            release.compare()
+            release.remake_installer()
+            release.e2e()
+            release.sign()
+        release.upload()
+    except Stop as stop:
+        say(f"\nSTOPPED at step {stop.step}: {stop}")
+        return stop.step
+    finally:
+        release.cleanup()
+    say(f"\n{'Trial finished' if args.dry_run else 'Draft ready to publish'}: {release.release} "
+        f"({(datetime.datetime.now() - started).seconds // 60} min)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

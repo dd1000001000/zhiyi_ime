@@ -26,10 +26,11 @@ bool InputIndicatorController::initialize(ITfThreadMgr* thread_manager, TfClient
 
     thread_manager_ = thread_manager;
     thread_manager_->AddRef();
-    button_ = new CLangBarItemButton(client_id, GUID_LBI_INPUTMODE);
+    button_ = new CLangBarItemButton(client_id, GUID_LBI_INPUTMODE, icon_hooks_);
     button_->update_from_status(initial_status);
     button_->set_toggle_chinese_callback(std::move(toggle_chinese_callback));
     button_->set_menu_command_callback(std::move(menu_command_callback));
+    button_->set_scheme_name_callback(scheme_name_callback_);
     button_->set_menu_language(menu_chinese);
 
     ITfLangBarItemMgr* manager = nullptr;
@@ -54,6 +55,7 @@ void InputIndicatorController::shutdown() {
         // Detach callbacks before releasing TextService-owned state.
         button_->set_toggle_chinese_callback({});
         button_->set_menu_command_callback({});
+        button_->set_scheme_name_callback({});
     }
     if (thread_manager_ && button_) {
         ITfLangBarItemMgr* manager = nullptr;
@@ -83,10 +85,25 @@ void InputIndicatorController::update_from_status(const cxxime::ImeStatus& statu
     }
 }
 
+void InputIndicatorController::set_scheme_name_callback(SchemeNameCallback callback) {
+    scheme_name_callback_ = std::move(callback);
+    if (button_) button_->set_scheme_name_callback(scheme_name_callback_);
+}
+
 void InputIndicatorController::set_menu_language(bool chinese) {
     if (button_) {
         button_->set_menu_language(chinese);
     }
+}
+
+void InputIndicatorController::refresh_theme(bool force_read) {
+    if (button_) {
+        button_->refresh_theme(force_read);
+    }
+}
+
+void InputIndicatorController::set_icon_hooks(IndicatorIconHooks hooks) {
+    icon_hooks_ = std::move(hooks);
 }
 
 bool InputIndicatorController::reconcile_host_registration() {

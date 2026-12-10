@@ -339,6 +339,74 @@ std::string clean_translation(const std::string& source, const std::string& answ
     return a == b ? std::string() : line;
 }
 
+std::string normalize_translation_context(const std::string& context) {
+    // The bytes of a line break at `i` (0 when there is none): CR LF VT FF, U+0085, U+2028, U+2029.
+    const auto line_break = [&context](std::size_t i) -> std::size_t {
+        const unsigned char c = static_cast<unsigned char>(context[i]);
+        if (c == '\r' || c == '\n' || c == '\v' || c == '\f') return 1;
+        if (c == 0xC2 && i + 1 < context.size() && static_cast<unsigned char>(context[i + 1]) == 0x85) return 2;
+        if (c == 0xE2 && i + 2 < context.size() && static_cast<unsigned char>(context[i + 1]) == 0x80 &&
+            (static_cast<unsigned char>(context[i + 2]) == 0xA8 || static_cast<unsigned char>(context[i + 2]) == 0xA9)) {
+            return 3;
+        }
+        return 0;
+    };
+    const auto blank = [&context](std::size_t i) { return context[i] == ' ' || context[i] == '\t'; };
+    std::string out;
+    out.reserve(context.size());
+    std::size_t i = 0;
+    while (i < context.size()) {
+        if (!line_break(i) && !blank(i)) {
+            out += context[i++];
+            continue;
+        }
+        // A run of spaces, tabs and line breaks: one space if it holds a line break (none at either end).
+        const std::size_t start = i;
+        bool broken = false;
+        while (i < context.size()) {
+            if (const std::size_t n = line_break(i)) {
+                broken = true;
+                i += n;
+            } else if (blank(i)) {
+                ++i;
+            } else {
+                break;
+            }
+        }
+        if (!broken) {
+            out.append(context, start, i - start);
+        } else if (!out.empty() && i < context.size()) {
+            out += ' ';
+        }
+    }
+    return out;
+}
+
+std::string fit_translation_context(const std::string& full_context, const std::vector<Item>& items) {
+    // One line first, so the cut counts the bytes the prompts will hold.
+    const std::string context = normalize_translation_context(full_context);
+    std::size_t longest = 0;
+    for (const Item& item : items) longest = (std::max)(longest, item.text.size());
+    const std::size_t room = longest >= kContextTokenBudget ? 0 : kContextTokenBudget - longest;
+    if (context.size() <= room) return context;
+    std::size_t start = context.size() - room;
+    while (start < context.size() && (static_cast<unsigned char>(context[start]) & 0xC0) == 0x80) ++start;
+    // Not on the space a line break became: the context starts with a word.
+    while (start < context.size() && context[start] == ' ') ++start;
+    return context.substr(start);
+}
+
+std::string cache_key(const std::string& target, const std::string& context, const std::string& text) {
+    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
+    for (unsigned char c : context) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    char digest[40];
+    snprintf(digest, sizeof(digest), "%016llx:%zu", static_cast<unsigned long long>(hash), context.size());
+    return target + '\x1F' + digest + '\x1F' + text;
+}
+
 std::string translation_prompt(const std::string& target, const std::string& text,
                                const std::string& context) {
     const auto found = language_names().find(target);
@@ -508,8 +576,11 @@ bool LlamaServer::start(const InstalledModel& installed, const std::string& devi
 }
 
 std::vector<Translation> LlamaServer::translate(const std::vector<Item>& items,
-                                                const std::string& context, int timeout_ms) {
+                                                const std::string& full_context, int timeout_ms) {
     std::vector<Translation> results(items.size());
+    // F4 (D6): context.translate may be up to 256 characters here: never more than the slot takes.
+    // On one line (normalize_translation_context): both prompts and the page key see the same text.
+    const std::string context = fit_translation_context(full_context, items);
     if (!running()) return results;
     const nlohmann::json student_body = {
         {"n_predict", 48},

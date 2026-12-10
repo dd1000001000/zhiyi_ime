@@ -35,6 +35,12 @@ inline constexpr const char* kDefaultShuangpinScheme = "xiaohe_shuangpin";
 const PinyinSchemeDescriptor& resolve_shuangpin_scheme(std::string_view id);
 // 0 Microsoft, 1 Xiaohe, 2 Ziranma, 3 Sogou, 4 Smart ABC (ImeStatus::shuangpin_scheme()).
 uint32_t shuangpin_scheme_index(std::string_view id);
+// The value engine.shuangpin_scheme keeps (F8 §4.6): a built-in shuangpin id, or an imported
+// scheme "custom:<id>" as written (the pack need not exist: the server falls back when loading);
+// anything else is the default.
+std::string normalize_shuangpin_scheme_ref(std::string_view value);
+// ImeStatus::shuangpin_scheme() of a scheme that is not built in (its name comes separately).
+inline constexpr uint32_t kCustomShuangpinSchemeIndex = 7;
 
 } // namespace cxxime
 

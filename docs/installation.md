@@ -1,7 +1,8 @@
 # 安装、更新与卸载
 
 面向维护者：安装程序做了什么、怎么卸载和收集诊断信息。普通用户的安装说明见 [README](../README.md)；
-构建见 [开发说明](development.md)。安装包由维护者用不公开的打包工具（NSIS）生成，包含程序、Laya 模型、
+构建见 [开发说明](development.md)。安装包由公开的打包脚本（`package_laya.bat`、`scripts/package.py`、NSIS）生成，
+1.8.0 起正式版只由 GitHub Actions 构建（见 [RELEASING.md](../RELEASING.md)），包含程序、Laya 模型、
 ONNX Runtime、VC++ 运行时与运行时词典。
 
 ## 安装

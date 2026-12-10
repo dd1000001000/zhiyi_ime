@@ -1,0 +1,270 @@
+name: Release installer
+
+# The official Windows installer (RELEASING.md). A pushed tag v<VERSION> builds it with the public
+# packaging scripts (package_laya.bat -> scripts/package.py), attests the build provenance of the
+# installer, the dist archive it was compiled from, build-info.json and SHA256SUMS, and puts them
+# into a DRAFT release. The maintainer then checks the draft on their own computer, runs the e2e
+# tests on this very installer, signs the update manifest there (the signing key is not on GitHub)
+# and adds latest.json + latest.json.sig to the draft (scripts/finish_release.py). Publishing the
+# draft is done by hand.
+#
+# Started by hand (Run workflow) it is a rehearsal: built and attested the same way, but no
+# release is made, also when it is started on a tag (draft-release runs only for a tag push);
+# finish_release.py accepts such a run only with --dry-run.
+#
+# Only the job that needs a permission has it. Nothing here runs for pull requests.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build x64 + x86 and the installer
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      PYTHONUTF8: "1"
+      # The toolchain of scripts/toolchain.lock.json: MSVC 14.44 (v143) of Visual Studio 2022.
+      ZHIYI_VCVARS_VER: "14.44"
+      ZHIYI_TOOLSET: "v143"
+      ZHIYI_OUTPUT_DIR: ${{ github.workspace }}\out
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+
+      - name: Version, tag and build time
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ("$env:GITHUB_REF" -like "refs/tags/*") {
+            if ("$env:TAG" -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') { throw "the tag is not v<major>.<minor>.<patch>[-suffix]" }
+            if ("$env:TAG" -ne "v$version") { throw "tag $env:TAG does not match VERSION $version" }
+          }
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne "$env:GITHUB_SHA") { throw "checked out $head, the run is for $env:GITHUB_SHA" }
+          $epoch = (git log -1 --format=%ct).Trim()
+          "SOURCE_DATE_EPOCH=$epoch" >> $env:GITHUB_ENV
+          "ZHIYI_VERSION=$version" >> $env:GITHUB_ENV
+          "Version $version, commit $head, build time $epoch, image $env:ImageOS $env:ImageVersion"
+          Get-PSDrive C, D | Format-Table Name, Used, Free
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13.5"
+
+      - name: Check the release scripts for private content
+        shell: pwsh
+        run: python scripts/package_checks/private_paths.py
+
+      - name: Restore downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools-cache/downloads
+          key: deps-${{ hashFiles('scripts/deps.lock.json') }}
+
+      # Every download is checked against scripts/deps.lock.json (also a restored cache).
+      - name: Download dependencies and check the toolchain
+        shell: cmd
+        run: call .\package_laya.bat --preflight
+
+      - name: Build and package
+        shell: cmd
+        run: call .\package_laya.bat --check-toolchain --archive --jobs 4 --dict-workers 2
+
+      - name: Collect the release files
+        shell: pwsh
+        run: |
+          $files = @("zhiyi-v$env:ZHIYI_VERSION-setup.exe", "dist-v$env:ZHIYI_VERSION.zip", "build-info.json", "SHA256SUMS")
+          New-Item -ItemType Directory -Force release | Out-Null
+          foreach ($file in $files) {
+            if (-not (Test-Path "out/$file")) { throw "missing out/$file" }
+            Copy-Item "out/$file" "release/$file"
+          }
+          $summary = @("### Zhiyi IME $env:ZHIYI_VERSION ($env:GITHUB_SHA)", "", "| File | SHA-256 |", "|---|---|")
+          foreach ($file in $files) {
+            $summary += "| $file | ``$((Get-FileHash "release/$file" -Algorithm SHA256).Hash.ToLowerInvariant())`` |"
+          }
+          $summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zhiyi-windows-release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  attest:
+    name: Attest build provenance
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zhiyi-windows-release
+          path: release
+
+      - name: Check the checksums
+        working-directory: release
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: Attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*
+
+  # A second, clean Windows runner checks what the first one made: the attestations, that the
+  # installer holds exactly the files of the dist archive, and the tools in build-info.json. No
+  # install and no e2e here (finish_release.py runs the e2e tests on the maintainer's computer, on
+  # this installer).
+  verify:
+    name: Verify attestations and installer contents
+    needs: attest
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13.5"
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zhiyi-windows-release
+          path: release
+
+      - name: Verify attestations
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($file in Get-ChildItem release -File) {
+            $arguments = @("attestation", "verify", $file.FullName, "--repo", "$env:GITHUB_REPOSITORY",
+                           "--signer-workflow", "$env:GITHUB_REPOSITORY/.github/workflows/release-installer.yml",
+                           "--source-digest", "$env:GITHUB_SHA", "--source-ref", "$env:GITHUB_REF",
+                           "--deny-self-hosted-runners")
+            gh @arguments
+            if ($LASTEXITCODE -ne 0) { throw "attestation of $($file.Name) failed" }
+          }
+
+      - name: Check installer contents and tools
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          python scripts/check_installer.py "release/zhiyi-v$version-setup.exe" "release/dist-v$version.zip" `
+            --sums release/SHA256SUMS
+          if ($LASTEXITCODE -ne 0) { throw "installer contents differ" }
+          python scripts/toolchain_info.py show release/build-info.json --strict
+          if ($LASTEXITCODE -ne 0) { throw "build-info.json differs from scripts/toolchain.lock.json" }
+
+  draft-release:
+    name: Draft release
+    needs:
+      - build
+      - attest
+      - verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out the release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            VERSION
+            docs/release-notes
+          sparse-checkout-cone-mode: false
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zhiyi-windows-release
+          path: release
+
+      - name: Check the checksums
+        working-directory: release
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          {
+            if [[ -f "docs/release-notes/$version.zh-CN.md" ]]; then
+              cat "docs/release-notes/$version.zh-CN.md"
+              echo
+            fi
+            echo "---"
+            echo
+            echo "Windows 10/11 x64. Install with \`zhiyi-v$version-setup.exe\`."
+            echo "\`dist-v$version.zip\` holds every file the installer was compiled from (RELEASING.md);"
+            echo "\`latest.json\` and \`latest.json.sig\` (the signed update manifest) are added by the maintainer"
+            echo "after checking this build and running the end-to-end tests on this installer."
+            echo
+            echo "Source of the program (GPL-3.0-only): the \"Source code\" archives of this release (tag $TAG)."
+            echo "Third-party components and their addresses: THIRD_PARTY_NOTICES.txt."
+            echo
+            echo "Verify: \`sha256sum -c --ignore-missing SHA256SUMS\` and"
+            echo "\`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release-installer.yml --source-ref refs/tags/$TAG --source-digest $GITHUB_SHA\`"
+            echo "(the commit $GITHUB_SHA pins this very build: an earlier run of a tag that was pushed again does not pass)."
+            echo
+            echo '```'
+            cat release/SHA256SUMS
+            echo '```'
+            echo
+            echo '<details><summary>build-info.json</summary>'
+            echo
+            echo '```json'
+            cat release/build-info.json
+            echo '```'
+            echo '</details>'
+          } >notes.md
+          options=(--draft --verify-tag --latest=false --title "知意输入法 $version" --notes-file notes.md)
+          if [[ "$TAG" == v*-* ]]; then options+=(--prerelease); fi
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" "${options[@]}"

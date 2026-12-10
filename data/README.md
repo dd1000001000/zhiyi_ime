@@ -8,6 +8,7 @@
 | 类型 | 文件 | 是否提交 | 说明 |
 |------|------|---------|------|
 | 词典源数据 | `pinyin.dict.db.zip` | 是 | 拼音 SQLite 词典的压缩分发副本 |
+| 词典源数据 | `pinyin_additions.tsv` | 是 | 手工补进拼音词典的词（rime-ice 没有的，如 #59 的 对勾），每行“词、音节、权重”，打包时加进临时库 |
 | 词典源数据 | `wubi86.dict.db.zip` | 是 | 未修改的五笔 86 词典源数据 |
 | 英文词表 | `english.words.tsv`、`english/` | 是 | 英文单词与词频（`tools/build_english_dictionary.py` 由 `english/` 下的 rime-ice 词表和 wordfreq 生成） |
 | 界面文字 | `ui.zh-CN.json`、`ui.en-US.json` | 是 | 设置程序的中英文界面文字 |
@@ -17,9 +18,15 @@
 | 临时源数据 | `*.dict.db` | 否 | 从压缩源解包或下载得到的 SQLite 文件 |
 | 运行时数据 | `*.dict.bin`、`*.dict.idx`、`*.spellings.bin`、`*.topn.bin`、`*.reverse.idx` | 否 | 打包阶段生成的二进制文件 |
 
-拼音运行时词典由 `scripts/prepare_dictionary_bundle.py` 生成：先用 `tools/repair_pinyin_dictionary.py` 修正
+拼音运行时词典由 `scripts/prepare_dictionary_bundle.py` 生成：先加入 `pinyin_additions.tsv` 里手工补的词
+（已有同音节的词只在权重更高时提权），再用 `tools/repair_pinyin_dictionary.py` 修正
 音节（源数据去空格后被最长匹配切错的约 3.4 万个词；tencent 词表没有注音的词按 Rime 的造词规则注音，只保留 3～4 字），
 再保留全部单字和权重不低于 rime-ice 默认值 100 的词（约 146 万条，源数据约 190 万条）。
+
+`engine/src/common_characters.inc` 是《通用规范汉字表》（2013）一级字 3500 个（候选分档里不算生僻字的常用字，
+`engine/src/candidate_tiers.h`），由 `tools/generate_common_characters.py` 从 Unicode 17.0 的 Unihan 字段
+kTGH（序号 1～3500 是一级字）生成；Unihan.zip 不入库，需要时另行下载（脚本里固定了地址和 SHA-256），
+Unicode License v3，见 `THIRD_PARTY_NOTICES.txt`。
 
 `dictionary_manifest.json` 由打包流水线在所有运行时数据生成完毕后写入，记录文件角色、大小和
 SHA-256；它同样不作为源文件维护。
@@ -90,6 +97,7 @@ python data\tools\build_runtime_dictionary.py ^
 ```text
 pinyin.dict.db.zip
   -> 临时 SQLite
+  -> 加入 pinyin_additions.tsv 的手工补词
   -> repair_pinyin_dictionary.py 修正音节、为 tencent 词注音，裁剪到权重 ≥100
   -> 拼写规则与四种内置双拼映射分别展开
   -> 共享 dict.bin + 五份 spellings.bin + syllable idx + reverse idx
@@ -228,6 +236,12 @@ python data/tools/generate_symbols.py --catalog data/symbol_catalog.json ^
 名字正好是这个词的 emoji 排前，其次是名字含这个词的（名字短的在前），再次是关键词含这个词的
 （按 Unicode 的 emoji 顺序；CLDR 的关键词按字母排，不代表相关度）。单个汉字打得多，只收名字
 就是这个字、或这个字加一个字、且关键词里有这个字的 emoji：“笑”有 😄（大笑），“小”没有 ▪️（黑色小方块）。
+
+清单顶层的 `symbol_words` 是知意手写的“中文词 → 普通符号”（#59：上 → ↑、对 → √ ✓、度 → °），按清单里的顺序原样
+写进 `symbols.json` 的 `symbol_words`（在 `emoji_words` 后面；来源一栏是 “Zhiyi IME (symbol_words, hand-written)”），
+不混进 CLDR 生成的 `emoji_words`，重新生成也不会丢。词必须是汉字，符号不能为空、不能重复。运行时
+`SymbolTable::emoji_for` 把同一个词的符号排在 emoji 前面，只去掉完全相同的重复（符号和它的 emoji 形式，如 ↖ 和 ↖️，两个都留，普通符号在前），
+和 emoji 共用 `engine.emoji_candidates`（设置里的“表情和符号候选”）。
 
 词典过滤与符号收录是两项独立决策：后续词典新增纯符号会被过滤，但不会自动加入清单。
 新增符号应按用途、可发现性和体量单独审核，不能以词典是否包含它作为收录依据。

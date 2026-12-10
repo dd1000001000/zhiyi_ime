@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include <cxxime/candidate.h>
+#include <cxxime/candidate_glass.h>
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/config.h>
 #include <cxxime/layout.h>
@@ -55,6 +56,13 @@ public:
     void set_layout(const std::string& layout);
     // V mode: label the candidates a, b, c ... (applies from the next update).
     void set_letter_labels(bool letters) { letter_labels_ = letters; }
+    // F1 aux codes: the preedit's last `suffix_bytes` are the lead key and letters (drawn apart);
+    // `error`: they match no candidate (warning colour, the list greyed with no highlight).
+    // Applies from the next update.
+    void set_aux_code(size_t suffix_bytes, bool error) {
+        aux_suffix_bytes_ = suffix_bytes;
+        aux_error_ = error;
+    }
     void move_to_caret(const RECT& caretRect);
     void move_to_screen_position(int x, int y);
     void set_candidate_selection_callback(CandidateSelectionCallback cb);
@@ -90,6 +98,27 @@ public:
     int box_corner_radius() const;
     // The Direct2D renderer is the one drawing (else GDI).
     bool draws_with_d2d() const;
+    // The glass window (User 2026-12-09): a plain popup with the built-in glass look or a skin's
+    // backdrop, and what it got from DWM (candidate_glass.h).
+    bool is_glass_window() const { return glass_window_; }
+    // The glass window on the plain blur (BackdropMethod::kBlur): WS_EX_LAYERED, presented with
+    // UpdateLayeredWindow from a 32-bit DIB, shaped by a rounded window region.
+    bool is_glass_layered() const { return glass_layered_; }
+    const BackdropPlan& backdrop_plan() const { return backdrop_; }
+    // Tests: the alpha of the last frame presented to the layered glass window at (x, y), -1 when
+    // there is none.
+    int glass_frame_alpha_for_test(int x, int y) const;
+    // Tests: that frame, premultiplied BGRA rows (empty when there is none).
+    std::vector<uint8_t> glass_frame_for_test(SIZE* size) const;
+    const Theme& theme_for_test() const { return theme_; }
+    // Tests: the facts the window would otherwise read from Windows (set before create).
+    void set_backdrop_facts_for_test(const BackdropFacts& facts) {
+        facts_override_ = facts;
+        facts_ = facts;
+    }
+    // Tests: the DPI the window takes as its monitor's (0: the real one), for moving between
+    // monitors of different DPI on one test desktop.
+    void set_dpi_for_test(UINT dpi) { dpi_override_ = dpi; }
     void set_hovered_candidate(int index);
     RECT preedit_icon_rect_for_test() const { return render_ctx_.preedit_icon_rect; }
     HWND hwnd_for_test() const { return hwnd_; }
@@ -113,6 +142,7 @@ public:
     const std::vector<PreeditTextRun>& preedit_runs_for_test() const {
         return render_ctx_.preedit_runs;
     }
+    int highlighted_for_test() const { return render_ctx_.highlighted; }
 
 private:
     void rebuild_render_context(const LayoutConfig& cfg, int window_width);
@@ -133,11 +163,47 @@ private:
     bool high_contrast_enabled() const;
     void select_skin();
     bool wants_layered() const;
+    // The glass window kind: the built-in glass look, or a skin with "glass" whose backdrop is
+    // available now.
+    bool wants_glass_window() const;
+    bool builtin_glass() const;
+    bool skin_backdrop_available() const;
+    // The glass window wants the layered blur (the plan for theme_ is kBlur).
+    bool wants_glass_layered() const;
+    // The request of style.candidate_backdrop, with ZHIYI_GLASS_TINT's tint over it.
+    BackdropRequest backdrop_request() const;
+    // The backdrop plan for theme_, the facts and the configuration (nothing applied);
+    // `force_opaque`: the opaque one with the same corners.
+    BackdropPlan planned_backdrop(bool force_opaque = false) const;
+    // The window is drawn into memory and presented with UpdateLayeredWindow (a skin's layered
+    // window or the layered glass window).
+    bool per_pixel_window() const { return layered_ || glass_layered_; }
+    // Reads the system facts again (WM_SETTINGCHANGE, WM_DWMCOMPOSITIONCHANGED, showing).
+    void refresh_backdrop_facts();
+    // Plans the backdrop for theme_ and puts it on the window; true when translucency changed
+    // (the Direct2D renderer is then made again).
+    bool apply_glass_backdrop();
+    // The render context's glass fields for the current plan, theme and DPI.
+    void sync_glass_context();
+    // Windows' light/dark, transparency, high contrast or composition changed.
+    void refresh_system_appearance();
+    // The translucent box failed to draw: the opaque fallback from now on.
+    void fall_back_to_opaque();
     // Destroys and creates the window again when it needs the other kind (layered or not).
     bool refresh_window_mode();
     bool skin_images_active() const;
     bool skin_corners() const;
     void present_layered(const POINT* position);
+    // The layered glass window's frame: drawn into the glass DIB, presented with its alpha.
+    void present_glass_layered(const POINT* position);
+    // The glass DIB of `size` (made again when the size changes); false when it cannot be made.
+    bool ensure_glass_surface(HDC compatible, const SIZE& size);
+    void release_glass_surface();
+    // The layered glass window's region for a frame of `size` just drawn (made again only when
+    // the size, the corner or the kind of outline changes).
+    void shape_glass_region(const SIZE& size);
+    // The radius of the layered glass window's corners (its region and drawn box), in pixels.
+    int glass_layered_corner() const;
     void request_redraw(const RECT* rect);
     void apply_pending_move();
     void sync_overlays();
@@ -147,6 +213,23 @@ private:
     bool has_skin_ = false;        // the painter has a skin for the layout in use
     bool layered_ = false;         // the window has WS_EX_LAYERED
     bool layered_failed_ = false;  // per-pixel alpha did not work: opaque until a new config
+    bool glass_window_ = false;    // the glass kind (not layered, no region where DWM rounds)
+    bool glass_failed_ = false;    // the translucent box did not draw: opaque until a new config
+    bool glass_layered_ = false;   // the glass window is WS_EX_LAYERED (the plain blur)
+    int env_tint_percent_ = 0;     // ZHIYI_GLASS_TINT when the window was made (0: none)
+    BackdropPlan backdrop_;        // what the glass window has
+    BackdropFacts facts_;          // the system as last read
+    std::optional<BackdropFacts> facts_override_;
+    // The translucent box is drawn into this 32-bit surface, then copied with its alpha.
+    HDC glass_dc_ = nullptr;
+    HBITMAP glass_bitmap_ = nullptr;
+    HGDIOBJ glass_old_bitmap_ = nullptr;
+    void* glass_bits_ = nullptr;
+    SIZE glass_size_{};
+    // The layered glass window's region was made for this frame size, radius and outline kind.
+    SIZE glass_region_size_{};
+    int glass_region_radius_ = 0;
+    bool glass_region_from_alpha_ = false;
     bool pending_move_ = false;    // layered: moved together with the next content
     bool redraw_pending_ = false;  // layered: a redraw message is queued
     bool caret_reliable_ = true;
@@ -167,6 +250,8 @@ private:
     size_t focused_preedit_end_ = 0;
     bool preedit_has_syllable_boundaries_ = false;
     bool letter_labels_ = false;
+    size_t aux_suffix_bytes_ = 0;
+    bool aux_error_ = false;
     int preedit_cursor_width_ = 1;
     bool preedit_cursor_emphasized_ = false;
     std::string layout_orientation_ = "horizontal";

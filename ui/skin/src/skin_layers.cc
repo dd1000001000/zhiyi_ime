@@ -26,10 +26,114 @@ void add_to_bounds(RECT* bounds, const RECT& rect, const RECT& monitor) {
     }
 }
 
-// A soft rounded rectangle: the box's shape, moved by the offset and blurred.
+// One pixel of the shadow, `alpha` of its color, over what the target has there.
+void shade(SkinBitmap* target, const RECT& bounds, LONG x, LONG y, const SkinColor& color,
+           int alpha) {
+    std::uint8_t* to = target->pixel(x - bounds.left, y - bounds.top);
+    const std::uint8_t channels[3] = {color.b, color.g, color.r};
+    for (int c = 0; c < 3; ++c) {
+        to[c] = static_cast<std::uint8_t>((channels[c] * alpha + to[c] * (255 - alpha) + 127) / 255);
+    }
+    to[3] = static_cast<std::uint8_t>(alpha + (to[3] * (255 - alpha) + 127) / 255);
+}
+
+// The widths of three box blurs that together come close to a Gaussian of this sigma.
+std::vector<int> box_blur_widths(double sigma) {
+    constexpr int kPasses = 3;
+    const double ideal = std::sqrt(12.0 * sigma * sigma / kPasses + 1.0);
+    int lower = static_cast<int>(std::floor(ideal));
+    if (lower % 2 == 0) --lower;
+    lower = (std::max)(1, lower);
+    const int upper = lower + 2;
+    const double wanted = (12.0 * sigma * sigma - kPasses * lower * lower - 4.0 * kPasses * lower -
+                           3.0 * kPasses) / (-4.0 * lower - 4.0);
+    const int smaller = static_cast<int>(std::lround(wanted));
+    std::vector<int> widths;
+    for (int pass = 0; pass < kPasses; ++pass) widths.push_back(pass < smaller ? lower : upper);
+    return widths;
+}
+
+// One box blur of `width` (odd) along rows (step 1) or columns (step = row length), zero outside.
+void box_blur(std::vector<float>* values, int columns, int rows, int width, bool along_rows) {
+    const int radius = width / 2;
+    if (radius <= 0) return;
+    const int lines = along_rows ? rows : columns;
+    const int length = along_rows ? columns : rows;
+    const std::size_t step = along_rows ? 1 : static_cast<std::size_t>(columns);
+    std::vector<float> line(static_cast<std::size_t>(length));
+    for (int index = 0; index < lines; ++index) {
+        const std::size_t start = along_rows ? static_cast<std::size_t>(index) * columns
+                                             : static_cast<std::size_t>(index);
+        for (int i = 0; i < length; ++i) line[i] = (*values)[start + i * step];
+        double sum = 0;
+        for (int i = 0; i < (std::min)(radius, length); ++i) sum += line[i];
+        for (int i = 0; i < length; ++i) {
+            if (i + radius < length) sum += line[i + radius];
+            if (i - radius - 1 >= 0) sum -= line[i - radius - 1];
+            (*values)[start + i * step] = static_cast<float>(sum / width);
+        }
+    }
+}
+
+// How solid the box's picture is at a pixel for its shadow: half opaque or more is the box itself, as
+// a translucent box without a picture is (it casts a full shadow and has none under it); less fades
+// out, so see-through parts and a faint haze cast next to nothing.
+float solid(const SkinBitmap& shape, int x, int y) {
+    return (std::min)(1.0f, shape.pixel(x, y)[3] / 128.0f);
+}
+
+// The shadow of a box with a picture: its outline moved by the offset and blurred (three box blurs,
+// close to the Gaussian of the rounded rectangle's shadow), nothing where the box covers.
+void draw_shape_shadow(SkinBitmap* target, const RECT& bounds, const SkinShadow& shadow,
+                       const RECT& box, const SkinBitmap& shape, float scale) {
+    RECT area = skin_shadow_rect(shadow, box, scale);
+    if (!IntersectRect(&area, &area, &bounds)) return;
+    const int pad = static_cast<int>(std::ceil(shadow.blur * scale));
+    const LONG offset_x = std::lround(shadow.offset_x * scale);
+    const LONG offset_y = std::lround(shadow.offset_y * scale);
+    const int columns = shape.width + 2 * pad, rows = shape.height + 2 * pad;
+    std::vector<float> mask(static_cast<std::size_t>(columns) * rows, 0.0f);
+    for (int y = 0; y < shape.height; ++y) {
+        for (int x = 0; x < shape.width; ++x) {
+            mask[static_cast<std::size_t>(y + pad) * columns + x + pad] = solid(shape, x, y);
+        }
+    }
+    const double sigma = shadow.blur * scale / 2.0;
+    if (sigma >= 0.5) {
+        for (const int width : box_blur_widths(sigma)) {
+            box_blur(&mask, columns, rows, width, true);
+            box_blur(&mask, columns, rows, width, false);
+        }
+    }
+    // The mask's top left corner on the screen.
+    const LONG mask_left = box.left + offset_x - pad, mask_top = box.top + offset_y - pad;
+    for (LONG y = area.top; y < area.bottom; ++y) {
+        for (LONG x = area.left; x < area.right; ++x) {
+            const LONG mx = x - mask_left, my = y - mask_top;
+            if (mx < 0 || my < 0 || mx >= columns || my >= rows) continue;
+            const double coverage = mask[static_cast<std::size_t>(my) * columns + mx];
+            // Nothing under the box itself, so a translucent box does not turn darker.
+            double outside = 1.0;
+            if (x >= box.left && y >= box.top && x - box.left < shape.width &&
+                y - box.top < shape.height) {
+                outside = 1.0 - solid(shape, x - box.left, y - box.top);
+            }
+            const int alpha = static_cast<int>(shadow.color.a * coverage * outside + 0.5);
+            if (alpha > 0) shade(target, bounds, x, y, shadow.color, (std::min)(alpha, 255));
+        }
+    }
+}
+
+// A soft rounded rectangle: the box's shape, moved by the offset and blurred. With a `shape` of
+// the box's size (its picture), that outline instead.
 void draw_shadow(SkinBitmap* target, const RECT& bounds, const SkinShadow& shadow,
-                 const RECT& box, int corner_radius, float scale) {
+                 const RECT& box, int corner_radius, float scale, const SkinBitmap* shape) {
     if (shadow.color.a == 0) return;
+    if (shape && !shape->empty() && shape->width == box.right - box.left &&
+        shape->height == box.bottom - box.top) {
+        draw_shape_shadow(target, bounds, shadow, box, *shape, scale);
+        return;
+    }
     RECT area = skin_shadow_rect(shadow, box, scale);
     if (!IntersectRect(&area, &area, &bounds)) return;
     const double offset_x = std::lround(shadow.offset_x * scale);
@@ -52,13 +156,7 @@ void draw_shadow(SkinBitmap* target, const RECT& bounds, const SkinShadow& shado
             const int alpha =
                 static_cast<int>(shadow.color.a * coverage * outside + 0.5);
             if (alpha <= 0) continue;
-            std::uint8_t* to = target->pixel(x - bounds.left, y - bounds.top);
-            const std::uint8_t color[3] = {shadow.color.b, shadow.color.g, shadow.color.r};
-            for (int c = 0; c < 3; ++c) {
-                to[c] = static_cast<std::uint8_t>(
-                    (color[c] * alpha + to[c] * (255 - alpha) + 127) / 255);
-            }
-            to[3] = static_cast<std::uint8_t>(alpha + (to[3] * (255 - alpha) + 127) / 255);
+            shade(target, bounds, x, y, shadow.color, alpha);
         }
     }
 }
@@ -84,6 +182,33 @@ std::shared_ptr<const SkinBitmap> ScaledImages::scaled(
         entries_.pop_back();
     }
     return result;
+}
+
+SkinBitmap box_picture(const SkinBackgroundImage& background, const SkinBitmap& source,
+                       const SkinColor& fill, int width, int height, int corner_radius,
+                       float scale) {
+    SkinBitmap image =
+        nine_slice(source, background.slice, scale / background.image.scale, width, height);
+    if (!image.empty() && background.opacity < 1.0) {
+        // A faded picture lies on the box color.
+        SkinBitmap faded = make_skin_bitmap(width, height, fill);
+        composite_skin_bitmap(&faded, image, 0, 0, background.opacity);
+        image = std::move(faded);
+    }
+    mask_rounded(&image, corner_radius);
+    return image;
+}
+
+SkinBitmap box_shape(const SkinCandidate& look, int width, int height, int corner_radius,
+                     float scale) {
+    if (!look.background_image || width <= 0 || height <= 0) return {};
+    const auto source = decoded_image(look.background_image->image);
+    if (!source) return {};
+    // Only the alpha counts: the fill's is the box color's (the theme's colors are opaque).
+    const SkinColor fill = look.colors.background ? *look.colors.background
+                                                  : SkinColor{0, 0, 0, 255};
+    return box_picture(*look.background_image, *source, fill, width, height, corner_radius,
+                       scale);
 }
 
 RECT layer_bounds(const SkinCandidate& look,
@@ -121,9 +246,13 @@ SkinBitmap compose_layer(const SkinCandidate& look,
                                   placement.rect.top - bounds.top, decoration.opacity);
         }
     }
-    // The box casts its shadow onto what is behind it.
-    if (layer == SkinDecorationLayer::kBack && look.shadow) {
-        draw_shadow(&result, bounds, *look.shadow, box, corner_radius, scale);
+    // The box casts its shadow onto what is behind it, in the outline of its picture if it has
+    // one.
+    if (layer == SkinDecorationLayer::kBack && look.shadow && look.shadow->color.a > 0) {
+        const SkinBitmap shape = box_shape(look, box.right - box.left, box.bottom - box.top,
+                                           corner_radius, scale);
+        draw_shadow(&result, bounds, *look.shadow, box, corner_radius, scale,
+                    shape.empty() ? nullptr : &shape);
     }
     return result;
 }

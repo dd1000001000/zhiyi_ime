@@ -13,6 +13,7 @@
 #include <cxxime/control_client.h>
 #include <cxxime/data_path.h>
 #include <cxxime/skin_draw.h>
+#include <cxxime/skin_manage.h>
 #include <cxxime/skin_package.h>
 
 #include "preview.h"
@@ -34,11 +35,24 @@ constexpr const char* kUsage =
     "  zhiyi-skin preview <dir|id> [--out <dir>] [--dpi 100,150,200] [--strict]\n"
     "      画出预览图（默认到 <dir>\\.preview，先看 sheet.png）\n"
     "      draw preview pictures (default <dir>\\.preview, look at sheet.png)\n"
-    "  zhiyi-skin apply <dir|id> [--strict]\n"
-    "      启用皮肤（皮肤文件夹以外的先复制进去）\n"
-    "      use the skin (a folder from elsewhere is copied in first)\n"
-    "  zhiyi-skin reset      恢复内置主题 / back to the built-in theme\n"
-    "  zhiyi-skin list       已有的皮肤 / installed skins\n"
+    "  zhiyi-skin apply <dir|id|@light|@dark> [--strict]\n"
+    "      启用皮肤（皮肤文件夹以外的先复制进去；@light / @dark 是内置的浅色 / 深色）\n"
+    "      use the skin (a folder from elsewhere is copied in first; @light / @dark are the\n"
+    "      built-in looks)\n"
+    "  zhiyi-skin import <zip|dir|skin.json> [--id <id>] [--replace|--rename]\n"
+    "      把 zip 或文件夹装进用户皮肤文件夹（重名时默认失败；--replace 旧的进回收站，\n"
+    "      --rename 换一个新 id）\n"
+    "      install a zip or folder into your skins folder (a taken id fails by default;\n"
+    "      --replace sends the old one to the Recycle Bin, --rename picks a new id)\n"
+    "  zhiyi-skin remove <id> [--reset]\n"
+    "      把自己的皮肤移到回收站（正在用的要加 --reset）\n"
+    "      move one of your skins to the Recycle Bin (--reset first if it is in use)\n"
+    "  zhiyi-skin rename <id> <name>\n"
+    "      改皮肤在设置里显示的名称 / change the name shown in Settings\n"
+    "  zhiyi-skin reset [--light|--dark]\n"
+    "      恢复内置浅色 / 深色（不写则保持当前浅深色） / back to a built-in look (default: keep\n"
+    "      the current light or dark)\n"
+    "  zhiyi-skin list [--json]   已有的皮肤 / installed skins\n"
     "  zhiyi-skin where      用户皮肤文件夹 / your skins folder\n"
     "\n"
     "退出码 / exit codes: 0 ok, 1 --strict 且有警告 / warnings with --strict, 2 error";
@@ -267,8 +281,11 @@ std::string summary(std::size_t errors, std::size_t warnings) {
 struct Arguments {
     std::string command;
     std::vector<std::string> values;  // not options
-    std::string out, dpi, template_name = "basic";
+    std::string out, dpi, template_name = "basic", id;
     bool as_json = false, strict = false;
+    bool replace = false, rename = false;  // import: what to do with a taken id
+    bool reset_first = false;              // remove: leave the skin in use first
+    bool light = false, dark = false;      // reset
 };
 
 bool parse(const std::vector<std::string>& args, Arguments* result, std::string* error) {
@@ -295,7 +312,18 @@ bool parse(const std::vector<std::string>& args, Arguments* result, std::string*
         } else if (command == "preview" && option("--out", &result->out)) {
         } else if (command == "preview" && option("--dpi", &result->dpi)) {
         } else if (command == "new" && option("--template", &result->template_name)) {
-        } else if (command == "validate" && arg == "--json") {
+        } else if (command == "import" && option("--id", &result->id)) {
+        } else if (command == "import" && arg == "--replace") {
+            result->replace = true;
+        } else if (command == "import" && arg == "--rename") {
+            result->rename = true;
+        } else if (command == "remove" && arg == "--reset") {
+            result->reset_first = true;
+        } else if (command == "reset" && arg == "--light") {
+            result->light = true;
+        } else if (command == "reset" && arg == "--dark") {
+            result->dark = true;
+        } else if ((command == "validate" || command == "list") && arg == "--json") {
             result->as_json = true;
         } else if ((command == "validate" || command == "preview" || command == "apply") &&
                    arg == "--strict") {
@@ -394,26 +422,19 @@ int run_new(const Arguments& args, const Output& output) {
     return kExitOk;
 }
 
-// load_skin_folder, and every image decoded: the parser reads only their headers.
+// load_skin_folder, and every image decoded (a damaged file is refused by the decoder's own checks,
+// see decode() in ui/skin): the parser reads only their headers.
 SkinLoadResult load_checked(const std::string& folder) {
-    SkinLoadResult result = load_skin_folder(folder);
+    SkinLoadOptions options;
+    options.verify_images = true;  // damage is reported at the picture's own pointer
+    SkinLoadResult result = load_skin_folder(folder, options);
     if (!result.ok()) return result;
-    std::vector<std::string> failed;
-    for (const auto& package : {result.light, result.dark}) {
-        for (const std::string& path : undecodable_skin_images(*package)) {
-            if (std::find(failed.begin(), failed.end(), path) == failed.end()) {
-                failed.push_back(path);
-            }
-        }
-    }
+    const std::vector<std::string> failed = undecodable_skin_images(*result.package);
     for (const std::string& path : failed) {
         result.diagnostics.push_back({true, "", "图片解不开（文件损坏？）：" + path,
                                       "an image cannot be decoded (a damaged file?): " + path});
     }
-    if (!failed.empty()) {
-        result.light.reset();
-        result.dark.reset();
-    }
+    if (!failed.empty()) result.package.reset();
     return result;
 }
 
@@ -536,10 +557,30 @@ bool copy_into_skins(const std::wstring& source, const std::string& id, const Ou
     return true;
 }
 
+// The "skin" and "theme" of the user's settings, only read.
+SkinSelection current_selection() {
+    SkinSelection selection;
+    selection.theme = "moon_light";
+    std::string text;
+    if (!read_bytes(widen(user_data_path("default.json")), &text)) return selection;
+    const json document = json::parse(text, nullptr, false);
+    if (!document.is_object()) return selection;
+    if (document.contains("skin") && document["skin"].is_string()) {
+        selection.skin = document["skin"].get<std::string>();
+    }
+    if (document.contains("theme") && document["theme"].is_string()) {
+        selection.theme = document["theme"].get<std::string>();
+    }
+    return selection;
+}
+
+// The patch of a choice, as this file's JSON type (ordered, like everything it prints).
+json patch_of(const SkinSelection& selection) {
+    return json::parse(skin_selection_patch(selection).dump());
+}
+
 // Patches the running server's settings; false with a message when it cannot.
-bool patch_skin(const std::string& id, const Environment& environment, const Output& output) {
-    json patch;
-    patch["skin"] = id;
+bool patch_settings(const json& patch, const Environment& environment, const Output& output) {
     unsigned long error_code = 0;
     if (patch_user_config(patch.dump(), nullptr, &error_code, 1500, environment.pipe_name,
                           kApplyTimeoutMs)) {
@@ -553,14 +594,24 @@ bool patch_skin(const std::string& id, const Environment& environment, const Out
 }
 
 int run_apply(const Arguments& args, const Environment& environment, const Output& output) {
-    const std::wstring folder = skin_folder_of(args.values[0]);
+    const std::string& value = args.values[0];
+    if (value == kSkinLightId || value == kSkinDarkId) {
+        const SkinEntry entry = builtin_skin_entry(value == kSkinDarkId);
+        if (!patch_settings(patch_of(select_skin_entry(entry, current_selection())),
+                            environment, output)) {
+            return kExitError;
+        }
+        output.line("已启用内置外观 / the built-in look is in use: " + value);
+        return kExitOk;
+    }
+    const std::wstring folder = skin_folder_of(value);
     const SkinLoadResult result = load_checked(narrow(folder));
     output.diagnostics(result.diagnostics);
     if (!result.ok()) {
         return output.fail("皮肤有错误，没有启用 / the skin has errors and was not applied: " +
                            narrow(folder));
     }
-    const std::string id = result.light->id;
+    const std::string id = result.package->id;
     if (!installed(folder)) {
         std::string error;
         if (!copy_into_skins(folder, id, output, &error)) return output.fail(error);
@@ -568,7 +619,13 @@ int run_apply(const Arguments& args, const Environment& environment, const Outpu
         return output.fail("同名的用户皮肤会盖过它 / a skin of yours with the same id hides it: " +
                            id);
     }
-    if (!patch_skin(id, environment, output)) return kExitError;
+    // The skin's own base theme goes with it, so that what follows the input box's mode (the voice
+    // overlay) matches.
+    const SkinEntry entry = skin_entry(default_skin_roots(), id);
+    if (!patch_settings(patch_of(select_skin_entry(entry, current_selection())),
+                        environment, output)) {
+        return kExitError;
+    }
 
     // What the server made of it.
     SkinStatus status;
@@ -595,46 +652,127 @@ int run_apply(const Arguments& args, const Environment& environment, const Outpu
     return args.strict && !status.warnings.empty() ? kExitWarnings : kExitOk;
 }
 
-int run_reset(const Environment& environment, const Output& output) {
-    if (!patch_skin("", environment, output)) return kExitError;
-    output.line("已恢复内置主题 / back to the built-in theme");
+int run_reset(const Arguments& args, const Environment& environment, const Output& output) {
+    if (args.light && args.dark) {
+        return output.fail("--light 和 --dark 只能用一个 / use only one of --light and --dark");
+    }
+    json patch;
+    if (args.light || args.dark) {
+        patch = patch_of(select_skin_entry(builtin_skin_entry(args.dark), current_selection()));
+    } else {
+        patch["skin"] = "";  // the theme stays as it is
+    }
+    if (!patch_settings(patch, environment, output)) return kExitError;
+    output.line("已恢复内置外观 / back to the built-in look");
     return kExitOk;
 }
 
-// The "skin" of the user's settings, only read.
-std::string current_skin() {
-    std::string text;
-    if (!read_bytes(widen(user_data_path("default.json")), &text)) return {};
-    const json document = json::parse(text, nullptr, false);
-    if (!document.is_object() || !document.contains("skin") || !document["skin"].is_string()) {
-        return {};
-    }
-    return document["skin"].get<std::string>();
+SkinImportOptions import_options(const Environment& environment) {
+    SkinImportOptions options;
+    options.recycle = environment.recycle;
+    options.load.verify_images = true;  // (the default of the import) a cut-off picture is not installed
+    return options;
 }
 
-int run_list(const Output& output) {
+int run_import(const Arguments& args, const Environment& environment, const Output& output) {
+    if (args.replace && args.rename) {
+        return output.fail("--replace 和 --rename 只能用一个 / use only one of --replace and --rename");
+    }
+    SkinImportOptions options = import_options(environment);
+    options.id = args.id;
+    options.collision = args.replace  ? SkinCollision::kReplace
+                        : args.rename ? SkinCollision::kRename
+                                      : SkinCollision::kFail;
+    const SkinImportResult result =
+        import_skin(default_skin_roots(), args.values[0], options);
+    output.diagnostics(result.diagnostics);
+    if (!result.ok) {
+        if (result.id_taken) {
+            output.problem("可以换一个 id：--id " + result.suggested_id +
+                           "，或用 --replace / --rename / use another id: --id " +
+                           result.suggested_id + ", or --replace / --rename");
+        }
+        return output.fail(result.error_zh + " / " + result.error_en);
+    }
+    output.line((result.replaced ? "已替换 / replaced: " : "已导入 / imported: ") + result.id +
+                "  " + result.folder);
+    if (result.ignored_files > 0) {
+        output.line("有 " + std::to_string(result.ignored_files) +
+                    " 个文件不属于皮肤，没有复制 / " + std::to_string(result.ignored_files) +
+                    " file(s) that are not part of a skin were not copied");
+    }
+    output.line("下一步 / next: zhiyi-skin apply " + result.id);
+    return kExitOk;
+}
+
+int run_remove(const Arguments& args, const Environment& environment, const Output& output) {
+    const std::string& id = args.values[0];
+    const SkinSelection current = current_selection();
+    if (current.skin == id && !id.empty()) {
+        if (!args.reset_first) {
+            return output.fail("这个皮肤正在使用；加 --reset 先恢复内置外观 / the skin is in use; "
+                               "add --reset to go back to the built-in look first");
+        }
+        json patch;
+        patch["skin"] = "";
+        if (!patch_settings(patch, environment, output)) return kExitError;
+    }
+    const SkinRemoveResult result =
+        remove_user_skin(default_skin_roots(), id, environment.recycle);
+    if (!result.ok) return output.fail(result.error_zh + " / " + result.error_en);
+    output.line("已移到回收站 / moved to the Recycle Bin: " + id);
+    return kExitOk;
+}
+
+int run_rename(const Arguments& args, const Output& output) {
+    const SkinRenameResult result =
+        rename_user_skin(default_skin_roots(), args.values[0], args.values[1]);
+    if (!result.ok) return output.fail(result.error_zh + " / " + result.error_en);
+    output.line("已改名 / renamed: " + args.values[0]);
+    return kExitOk;
+}
+
+const char* origin_name(SkinOrigin origin) {
+    return origin == SkinOrigin::kUser       ? "user"
+           : origin == SkinOrigin::kPackaged ? "built-in"
+                                             : "look";
+}
+
+int run_list(const Arguments& args, const Output& output) {
     const SkinRoots roots = default_skin_roots();
-    const std::string current = current_skin();
-    const std::vector<std::string> ids = list_skin_ids(roots);
-    for (const std::string& id : ids) {
-        const std::string folder = find_skin_folder(roots, id);
-        const SkinLoadResult result = load_skin_folder(folder);
-        const bool user =
-            !roots.user.empty() && folder.compare(0, roots.user.size(), roots.user) == 0;
-        std::string line = (id == current ? "* " : "  ") + id + "  " +
-                           (user ? "[用户 user]  " : "[自带 built-in]  ");
-        if (result.ok()) {
-            line += result.light->name;
+    const SkinSelection current = current_selection();
+    const std::string in_use = skin_entry_id(current);
+    const std::vector<SkinEntry> entries = list_skins(roots);
+    if (args.as_json) {
+        json document = json::array();
+        for (const SkinEntry& entry : entries) {
+            document.push_back({{"id", entry.id},
+                                {"name", entry.name},
+                                {"name_en", entry.name_en},
+                                {"origin", origin_name(entry.origin)},
+                                {"ok", entry.ok},
+                                {"base", entry.base},
+                                {"warnings", entry.warnings},
+                                {"in_use", entry.id == in_use}});
+        }
+        output.line(document.dump(2, ' ', false, json::error_handler_t::replace));
+        return kExitOk;
+    }
+    bool found = false;
+    for (const SkinEntry& entry : entries) {
+        std::string line = (entry.id == in_use ? "* " : "  ") + entry.id + "  ";
+        line += entry.origin == SkinOrigin::kUser       ? "[用户 user]  "
+                : entry.origin == SkinOrigin::kPackaged ? "[自带 built-in]  "
+                                                        : "[内置外观 look]  ";
+        if (entry.ok) {
+            line += entry.name;
         } else {
-            line += "(" + summary(count(result.diagnostics, true),
-                                  count(result.diagnostics, false)) + ")";
+            line += "(" + entry.problem_zh + " / " + entry.problem_en + ")";
         }
         output.line(line);
+        found = found || entry.id == in_use;
     }
-    if (ids.empty()) output.line("还没有皮肤 / no skins yet");
-    if (!current.empty() && std::find(ids.begin(), ids.end(), current) == ids.end()) {
-        output.line("* " + current + "  (找不到 / missing)");
-    }
+    if (!found) output.line("* " + in_use + "  (找不到 / missing)");
     return kExitOk;
 }
 
@@ -653,24 +791,33 @@ int run(const std::vector<std::string>& args, const Environment& environment) {
             return command.empty() ? kExitError : kExitOk;
         }
         const bool takes_value = command == "new" || command == "validate" ||
-                                 command == "preview" || command == "apply";
-        if (!takes_value && command != "reset" && command != "list" && command != "where") {
+                                 command == "preview" || command == "apply" ||
+                                 command == "import" || command == "remove";
+        const bool takes_two = command == "rename";
+        if (!takes_value && !takes_two && command != "reset" && command != "list" &&
+            command != "where") {
             output.problem(kUsage);
             return output.fail("不认识的命令 / unknown command " + command);
         }
-        if (parsed.values.size() != (takes_value ? 1u : 0u) ||
-            (takes_value && parsed.values[0].empty())) {
+        const std::size_t wanted = takes_two ? 2u : takes_value ? 1u : 0u;
+        if (parsed.values.size() != wanted ||
+            std::any_of(parsed.values.begin(), parsed.values.end(),
+                        [](const std::string& value) { return value.empty(); })) {
             output.problem(kUsage);
-            return output.fail(takes_value
-                                   ? "需要一个文件夹或皮肤 id / a folder or skin id is needed"
+            return output.fail(takes_two ? "需要皮肤 id 和新名称 / a skin id and the new name are needed"
+                               : takes_value
+                                   ? "需要一个文件夹、zip 或皮肤 id / a folder, a zip or a skin id is needed"
                                    : "这个命令没有参数 / this command takes no argument");
         }
         if (command == "new") return run_new(parsed, output);
         if (command == "validate") return run_validate(parsed, output);
         if (command == "preview") return run_preview(parsed, output);
         if (command == "apply") return run_apply(parsed, environment, output);
-        if (command == "reset") return run_reset(environment, output);
-        if (command == "list") return run_list(output);
+        if (command == "import") return run_import(parsed, environment, output);
+        if (command == "remove") return run_remove(parsed, environment, output);
+        if (command == "rename") return run_rename(parsed, output);
+        if (command == "reset") return run_reset(parsed, environment, output);
+        if (command == "list") return run_list(parsed, output);
         output.line(default_skin_roots().user);
         return kExitOk;
     } catch (const std::exception& e) {

@@ -60,6 +60,17 @@ bool same_caret_position(const RECT& a, const RECT& b) {
     return dx <= kTolerancePx && dy <= kTolerancePx;
 }
 
+HWND context_view_window(ITfContext* context) {
+    ITfContextView* view = nullptr;
+    if (!context || FAILED(context->GetActiveView(&view)) || !view) {
+        return nullptr;
+    }
+    HWND hwnd = nullptr;
+    const HRESULT hr = view->GetWnd(&hwnd);
+    view->Release();
+    return SUCCEEDED(hr) ? hwnd : nullptr;
+}
+
 bool context_view_fallback_rect(ITfContext* context, RECT* out) {
     if (!context || !out) {
         return false;
@@ -311,9 +322,7 @@ bool TextService::_resolve_context_native_caret_rect(ITfContext* context,
     // immediately after Enter/newline. TSF-only framework hosts can report a fake caret
     // elsewhere in the same top-level window; only trust a caret owned by the active
     // context view itself or one of its descendants.
-    if (is_top_level_window(gti.hwndCaret))
-        return false;
-    if (gti.hwndCaret != context_hwnd && !IsChild(context_hwnd, gti.hwndCaret))
+    if (!cxxime_tsf::trusted_context_caret_window(context_hwnd, gti.hwndCaret))
         return false;
 
     RECT rc = gti.rcCaret;
@@ -348,36 +357,61 @@ bool TextService::_caret_is_guess() const {
     return !IsRectEmpty(&_guessedCaretRect) && EqualRect(&normalized, &_guessedCaretRect);
 }
 
+// User decision A5 (2026-12-06): the application's real caret from any source first; a guess
+// (the view's or the window's corner, an earlier guess) only when no source reports one. The
+// order is cxxime_tsf::CaretSource's; each source is asked only when the ones before it gave
+// nothing that would be chosen. The foreground thread's caret obeys the native-caret guard
+// (trusted_context_caret_window): with no TSF answer here, a fake caret of a TSF-only host on
+// the top-level window or another child window must not count as the real caret.
 RECT TextService::_resolve_caret_rect(ITfContext* pic) {
+    using cxxime_tsf::CaretSource;
+    cxxime_tsf::CaretSourceResults sources;
     RECT rc = {};
-
-    if (_resolve_native_caret_rect(&rc))
-        return rc;
-
-    if (_caretRectTargetGeneration == _uiTargetGeneration &&
-        cxxime_tsf::is_valid_caret_rect(_caretRect)) {
-        return _caretRect;
-    }
-
-    if (resolve_viewport_caret(nullptr, nullptr, false, &rc) !=
-        cxxime_tsf::CaretViewportFallback::None) {
-        note_caret_guess(rc, true);
-        return rc;
-    }
-
-    if (context_view_fallback_rect(pic, &rc)) {
-        note_caret_guess(rc, true);
-        return rc;
-    }
-
     HWND foreground = GetForegroundWindow();
-    if (foreground && GetWindowRect(foreground, &rc)) {
-        LONG x = rc.left + 24;
-        LONG y = rc.top + 24;
-        SetRect(&rc, x, y, x + 1, y + kUnknownCaretHeightPx);
-        note_caret_guess(rc, true);
-        return rc;
+
+    if (_resolve_native_caret_rect(&rc)) {
+        sources.set(CaretSource::kNativeCaret, rc);
+    } else {
+        const bool remembered = _caretRectTargetGeneration == _uiTargetGeneration &&
+                                cxxime_tsf::is_valid_caret_rect(_caretRect);
+        const bool remembered_guess = remembered && _caret_is_guess();
+        if (remembered) {
+            sources.set(remembered_guess ? CaretSource::kRememberedGuess : CaretSource::kRemembered,
+                        _caretRect);
+        }
+        if (!remembered || remembered_guess) {
+            HWND focus = nullptr;
+            if (cxxime_tsf::context_foreground_caret_rect(foreground, context_view_window(pic),
+                                                          &rc, &focus)) {
+                sources.set(CaretSource::kForegroundCaret, rc);
+            } else if (cxxime_tsf::imm_candidate_caret_rect(focus ? focus : foreground, &rc)) {
+                sources.set(CaretSource::kImmCandidateForm, rc);
+            }
+        }
+        if (!remembered && !sources.has(CaretSource::kForegroundCaret) &&
+            !sources.has(CaretSource::kImmCandidateForm)) {
+            if (resolve_viewport_caret(nullptr, nullptr, false, &rc) !=
+                cxxime_tsf::CaretViewportFallback::None) {
+                sources.set(CaretSource::kViewport, rc);
+            } else if (context_view_fallback_rect(pic, &rc)) {
+                sources.set(CaretSource::kViewOrigin, rc);
+            } else if (foreground && GetWindowRect(foreground, &rc)) {
+                LONG x = rc.left + 24;
+                LONG y = rc.top + 24;
+                SetRect(&rc, x, y, x + 1, y + kUnknownCaretHeightPx);
+                sources.set(CaretSource::kWindowOrigin, rc);
+            }
+        }
     }
 
-    return rc;
+    const cxxime_tsf::CaretChoice choice = cxxime_tsf::choose_caret_source(sources);
+    if (!choice.found) {
+        return RECT{};
+    }
+    note_caret_guess(choice.rect, choice.guessed);
+    if (choice.source != CaretSource::kNativeCaret && choice.source != CaretSource::kRemembered) {
+        trace_caret_event("fallback_source", cxxime_tsf::caret_source_name(choice.source), true,
+                          &choice.rect, choice.guessed ? S_FALSE : S_OK, choice.guessed);
+    }
+    return choice.rect;
 }

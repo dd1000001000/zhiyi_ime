@@ -8,8 +8,10 @@
 #include <string>
 #include <unordered_set>
 
+#include <cxxime/aux_code.h>
 #include <cxxime/dict.h>
 #include <cxxime/query_budget.h>
+#include <cxxime/translation_result.h>
 
 namespace cxxime {
 
@@ -19,6 +21,7 @@ struct SpanMemoEntry {
     std::vector<uint32_t> ids;
     std::vector<Candidate> candidates;
     bool has_prefix = false;
+    bool aux_constrained = false;  // the last syllable's span under an aux code (its matches only)
 };
 
 struct SpanEdge {
@@ -104,10 +107,10 @@ bool result_better(const ComposedResult& left, const ComposedResult& right) {
 }
 
 SpanMemoEntry* find_memo(std::vector<SpanMemoEntry>& memo, const std::vector<uint32_t>& ids,
-                         size_t start, size_t end) {
+                         size_t start, size_t end, bool aux_constrained = false) {
     const size_t count = end - start;
     for (auto& entry : memo) {
-        if (entry.ids.size() == count &&
+        if (entry.ids.size() == count && entry.aux_constrained == aux_constrained &&
             std::equal(entry.ids.begin(), entry.ids.end(), ids.begin() + start)) {
             return &entry;
         }
@@ -323,10 +326,12 @@ std::vector<Candidate>
 PinyinComposer::compose(const std::string& input, const std::vector<CompositionPath>& paths,
                         size_t requested_candidates, const QueryDeadline& query_deadline,
                         const CompositionLimits& limits, CompositionStats& stats,
-                        SpanScorer* scorer) const {
+                        SpanScorer* scorer, const AuxConstraint* aux) const {
     stats = CompositionStats{};
+    // Auxiliary codes: the last syllable's words must end with a matching character.
+    const bool aux_constrained = aux && aux->table && !aux->aux.empty();
     // The scorer's model calls (prepare) move the deadline back by the time they take: the
-    // search keeps the budget a composition without the model has (a key's 30 ms would
+    // search keeps the budget a composition without the model has (a key's deadline would
     // otherwise go to the model on the CPU, and the beam stop before any sentence).
     QueryDeadline deadline = query_deadline;
     // Rank every path's sentences before choosing: the requested few would otherwise all be
@@ -343,12 +348,18 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
     lookup_limits.max_entry_scans = limits.max_entry_scans;
     lookup_limits.max_results = limits.max_span_candidates;
     lookup_limits.max_candidates_per_range = limits.max_candidates_per_range;
+    SpanLookupLimits aux_lookup_limits = lookup_limits;
+    aux_lookup_limits.max_candidates_per_range =
+        (std::max)(limits.max_candidates_per_range, kAuxSpanCandidates);
     SpanLookupStats lookup_stats;
     std::vector<SpanMemoEntry> memo;
     memo.reserve(limits.max_range_queries);
     std::vector<ComposedResult> results;
     results.reserve(result_capacity);
     uint32_t result_sequence = 0;
+    // The whole input reads as one syllable (no apostrophe typed): see the paths' loop.
+    const bool one_syllable_input =
+        input.find('\'') == std::string::npos && dict_.syllable_to_id(input) != UINT32_MAX;
 
     for (const auto& path : paths) {
         if (!path.ids || !path.syllables || path.ids->empty() ||
@@ -393,15 +404,38 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
             break;
         }
         // An ambiguous joint splits what also reads as one syllable (xi|a of "xia", xi|an of
-        // "xian"). A word boundary may not fall there ("nikanxia" would also give 你看洗啊); a word
-        // spanning it (西安) costs kAmbiguousJointPenalty, so the plain reading leads.
+        // "xian"). Every word over it costs kAmbiguousJointPenalty: one spanning it (西安) and,
+        // since the user's report of 2026-12-09, one starting at it (你|按照 on ni:an:zhao), so
+        // the split reading pays ln 0.1 per joint whichever way its words fall and the plain
+        // reading leads ("nikanxia" stays 你看下, 你看洗啊 has a word and a joint more).
+        // Until then no word could start there (1.0.4): "nianzhao" never offered 你按照, nor
+        // "quanzhuang" 去安装, nor "niaoye" 你熬夜, however common the phrase.
+        // A joint typed with an apostrophe ("ni'anzhao") is the typist's own boundary: the
+        // input has no one-syllable reading there, so no penalty either way.
         const auto& syllables = *path.syllables;
         std::vector<uint8_t> ambiguous_joint(ids.size() + 1, 0);
         if (path.kind == CompositionPathKind::kNormal) {
+            const std::vector<uint16_t>* lengths =
+                path.input_lengths && path.input_lengths->size() == ids.size() ? path.input_lengths
+                                                                               : nullptr;
+            size_t offset = 0;
             for (size_t joint = 1; joint < ids.size(); ++joint) {
+                if (lengths) offset += (*lengths)[joint - 1];
+                const bool typed_separator =
+                    lengths && offset > 0 && offset <= input.size() && input[offset - 1] == '\'';
                 ambiguous_joint[joint] =
+                    !typed_separator &&
                     dict_.syllable_to_id(syllables[joint - 1] + syllables[joint]) != UINT32_MAX;
             }
+        }
+        // An input that is itself one syllable, split at ambiguous joints (pi|e of "pie", nv|e of
+        // "nve", ni|ao and ni|a|o of "niao"), composes no sentence, as before 2026-12-09 (a word
+        // had to span such a joint, and one word over the whole input is a dictionary
+        // candidate): by the penalty alone 皮饿 / 女饿 / 你傲 / 你啊哦 went ahead of the syllable's
+        // own characters (僻 霹 痞; check_pages "nve"). Typed with an apostrophe ("pi'e") the
+        // joint is the typist's and composes.
+        if (path.kind == CompositionPathKind::kNormal && one_syllable_input) {
+            continue;
         }
 
         std::vector<SpanEdge> edges;
@@ -413,12 +447,25 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                                         ? start + 1
                                         : ids.size();
             for (size_t end = start + 1; end <= last_end; ++end) {
-                SpanMemoEntry* memo_entry = find_memo(memo, ids, start, end);
+                const bool constrained = aux_constrained && end == ids.size();
+                SpanMemoEntry* memo_entry = find_memo(memo, ids, start, end, constrained);
                 if (!memo_entry) {
                     SpanMemoEntry entry;
                     entry.ids.assign(ids.begin() + start, ids.begin() + end);
+                    entry.aux_constrained = constrained;
                     entry.has_prefix = dict_.lookup_exact_span(
-                        ids, start, end, lookup_limits, deadline, entry.candidates, lookup_stats);
+                        ids, start, end, constrained ? aux_lookup_limits : lookup_limits, deadline,
+                        entry.candidates, lookup_stats);
+                    if (constrained) {
+                        // The matches first filtered, then counted (below) like any span's words.
+                        entry.candidates.erase(
+                            std::remove_if(entry.candidates.begin(), entry.candidates.end(),
+                                           [&](const Candidate& c) {
+                                               return !aux->table->match(c.text, aux->aux, aux->scheme,
+                                                                          AuxMatchMode::kLast).matched;
+                                           }),
+                            entry.candidates.end());
+                    }
                     memo.push_back(std::move(entry));
                     memo_entry = &memo.back();
                 }
@@ -439,6 +486,8 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                                            top_frequency))) {
                         break;
                     }
+                    // The constrained span was looked up wider: as many as a span takes.
+                    if (memo_entry->aux_constrained && taken >= limits.max_candidates_per_range) break;
                     ++taken;
                     if (edges.size() >= span_capacity) {
                         stats.truncated = true;
@@ -448,6 +497,9 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                     SpanEdge edge;
                     edge.end = static_cast<uint16_t>(end);
                     edge.score = word_score(candidate.source_frequency);
+                    if (ambiguous_joint[start]) {
+                        edge.score += kAmbiguousJointPenalty;  // a word starting at the joint
+                    }
                     for (size_t joint = start + 1; joint < end; ++joint) {
                         if (ambiguous_joint[joint]) {
                             edge.score += kAmbiguousJointPenalty;
@@ -485,7 +537,9 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                 }
             }
             bool hit = false;
-            const auto found = sequential_compose(ids.size(), by_start, &ambiguous_joint, *scorer,
+            // No ambiguous_joint: a word starting at one is allowed and its edge carries the
+            // penalty (above).
+            const auto found = sequential_compose(ids.size(), by_start, nullptr, *scorer,
                                                   result_capacity, deadline, hit);
             if (hit) {
                 stats.deadline_exceeded = true;
@@ -544,8 +598,8 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
         bool node_limit_hit = false;
 
         for (size_t start = 0; start < ids.size() && !node_limit_hit; ++start) {
-            if (beams[start].empty() || ambiguous_joint[start]) {
-                continue;
+            if (beams[start].empty()) {
+                continue;  // (a word may start at an ambiguous joint: its edge pays for it)
             }
             for (uint32_t parent_index : beams[start]) {
                 for (uint32_t edge_index : edges_by_start[start]) {
@@ -631,7 +685,17 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
     };
     bool chain_open = true;
     size_t last = 0;
-    for (size_t i = 0; i < results.size() && candidates.size() < sentence_limit; ++i) {
+    std::vector<uint8_t> chosen(results.size(), 0);
+    size_t chosen_count = 0;
+    const auto shown = [&](uint16_t rank) {
+        return std::find(paths_shown.begin(), paths_shown.end(), rank) != paths_shown.end();
+    };
+    const auto choose = [&](size_t i) {
+        chosen[i] = 1;
+        ++chosen_count;
+        if (!shown(results[i].path_rank)) paths_shown.push_back(results[i].path_rank);
+    };
+    for (size_t i = 0; i < results.size() && chosen_count < sentence_limit; ++i) {
         if (results[i].kind != results[0].kind) {
             break;
         }
@@ -644,18 +708,70 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                 chain_open = false;
             }
         }
-        if (!take && std::find(paths_shown.begin(), paths_shown.end(), results[i].path_rank) ==
-                         paths_shown.end()) {
+        if (!take && !shown(results[i].path_rank)) {
             take = distance(results[0], results[i]) <= limits.path_cutoff;
         }
         if (take) {
             last = i;
-            if (std::find(paths_shown.begin(), paths_shown.end(), results[i].path_rank) ==
-                paths_shown.end()) {
-                paths_shown.push_back(results[i].path_rank);
-            }
-            candidates.push_back(std::move(results[i].candidate));
+            choose(i);
         }
+    }
+    // User 2026-12-09: the leading path's homophones may have taken every place ("nianzhao":
+    // 年找 年照 年招 年赵 念找, all nian:zhao); the best sentence of each other path within
+    // path_cutoff (你按照 on ni:an:zhao) still comes, up to max_path_sentences more, so every
+    // reading of the input reaches the page and the model (which composes only along the
+    // readings it finds there).
+    const auto close_to_best = [&](size_t i) {
+        return results[0].aggregate_score - results[i].aggregate_score <= limits.path_margin &&
+               distance(results[0], results[i]) <= limits.path_cutoff;
+    };
+    // Not on a long input (limits.max_path_sentence_syllables, counted on the best sentence).
+    const auto syllable_count = [](const std::string& joined) {
+        return joined.empty() ? size_t{0}
+                              : static_cast<size_t>(std::count(joined.begin(), joined.end(), ':')) + 1;
+    };
+    if (!results.empty() &&
+        syllable_count(results[0].candidate.syllables) <= limits.max_path_sentence_syllables) {
+        size_t extra = 0;
+        for (size_t i = 1; i < results.size() && extra < limits.max_path_sentences; ++i) {
+            if (results[i].kind != results[0].kind) break;
+            if (chosen[i] || shown(results[i].path_rank)) continue;
+            if (!close_to_best(i)) continue;
+            choose(i);
+            ++extra;
+        }
+    }
+    // The order: the best sentence, then the best of each other path close to it (one per
+    // reading, close_to_best), then the rest by score (the leading path's other homophones). The word choice judges only the first sentences
+    // (laya_rerank.cc kMaxSentenceOptions) and the page shows five (engine.cc
+    // move_extra_sentences_back): a reading behind eight homophones of the first would never be
+    // seen. The translator orders the sentences by frequency, so each one's is kept below the one
+    // before it (composed_score, the composer's own score, stays as it was).
+    std::vector<size_t> order;
+    if (!results.empty() && chosen[0]) order.push_back(0);
+    std::vector<uint16_t> represented;
+    if (!order.empty()) represented.push_back(results[0].path_rank);
+    for (size_t i = 1; i < results.size(); ++i) {
+        if (!chosen[i] || !close_to_best(i) ||
+            std::find(represented.begin(), represented.end(), results[i].path_rank) != represented.end()) {
+            continue;
+        }
+        represented.push_back(results[i].path_rank);
+        order.push_back(i);
+    }
+    for (size_t i = 0; i < results.size(); ++i) {
+        if (chosen[i] && std::find(order.begin(), order.end(), i) == order.end()) order.push_back(i);
+    }
+    // Never below kSentenceBase (= kCompletionBase): a sentence there reads as an extension word
+    // (candidate_tiers.h scores_as_extension) and goes to the end of the list. A long input's
+    // sentences all sit at that floor ("nianzhao" x 8: about -271 nats); there they stay equal and
+    // the translator keeps this order among them (insert_by_score).
+    for (size_t i : order) {
+        Candidate& candidate = results[i].candidate;
+        if (!candidates.empty() && candidate.frequency >= candidates.back().frequency) {
+            candidate.frequency = (std::max)(kSentenceBase, candidates.back().frequency - 1);
+        }
+        candidates.push_back(std::move(candidate));
     }
     stats.candidate_count = static_cast<uint32_t>(candidates.size());
     return candidates;

@@ -92,7 +92,10 @@ ProcessResult WubiProcessor::process_key(const KeyEvent& event, Context& context
 
     // Letter keys: append to buffer
     if (vk >= 'A' && vk <= 'Z') {
-        char ch = static_cast<char>(vk - 'A' + 'a');
+        // User 2026-12-08: Shift+letter while composing types an uppercase letter, a literal letter
+        // (Engine::translate_literal_letters).
+        const bool upper = event.is_shift() && !event.is_caps_lock() && context.is_composing();
+        char ch = upper ? static_cast<char>(vk) : static_cast<char>(vk - 'A' + 'a');
         context.insert_preedit(ch);
         return ProcessResult::ACCEPTED;
     }

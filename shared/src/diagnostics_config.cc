@@ -1,6 +1,7 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 
 #include <cxxime/diagnostics_config.h>
+#include <cxxime/utf8_path.h>
 
 #include <algorithm>
 #include <cctype>
@@ -156,16 +157,10 @@ bool load_diagnostics_config(const std::string& path, DiagnosticsConfig* config)
     if (path.empty() || !config)
         return false;
 
-    std::ifstream file(path);
-    if (!file.is_open())
+    std::string text;  // UTF-8 path through the wide API (#55)
+    if (!read_text_file_utf8(path, &text))
         return false;
-
-    try {
-        nlohmann::json j = nlohmann::json::parse(file);
-        return apply_json(j, config);
-    } catch (const nlohmann::json::exception&) {
-        return false;
-    }
+    return load_diagnostics_config_json(text, config);
 }
 
 bool load_diagnostics_config_json(const std::string& json_text, DiagnosticsConfig* config) {

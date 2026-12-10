@@ -456,6 +456,10 @@ private:
         candidate_window_.set_letter_labels(
             (current.preedit_presentation_flags &
              cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels)) != 0);
+        candidate_window_.set_aux_code(
+            has_flag(current, cxxime::UiSnapshotFlag::kHasPreedit) ? current.aux_suffix_bytes : 0,
+            (current.preedit_presentation_flags &
+             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError)) != 0);
         candidate_window_.update(cxxime::candidate_page_from_snapshot(current));
         candidate_window_.show();
         applied.candidate_visible = candidate_window_.is_visible();

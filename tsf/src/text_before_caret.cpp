@@ -109,10 +109,12 @@ public:
             return E_FAIL;
         }
         buffer.resize((std::min)(static_cast<size_t>(length), buffer.size()));
-        // Embedded objects (TS_CHAR_EMBEDDED) and region markers carry no text.
+        // Embedded objects (TS_CHAR_EMBEDDED) and region markers (TS_CHAR_REGION, a NUL) carry no text.
         buffer.erase(std::remove_if(buffer.begin(), buffer.end(),
                                     [](wchar_t c) { return c == TS_CHAR_EMBEDDED || c == TS_CHAR_REGION; }),
                      buffer.end());
+        // ShiftStart may stop inside a surrogate pair: its low half alone is no character.
+        if (!buffer.empty() && buffer.front() >= 0xDC00 && buffer.front() <= 0xDFFF) buffer.erase(buffer.begin());
         text = std::move(buffer);
         result = TextBeforeCaret::kRead;
         return S_OK;
@@ -136,8 +138,10 @@ bool context_is_imm_document(ITfContext* context) {
 }
 
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text, bool check_private_imm) {
-    if (!context || client_id == TF_CLIENTID_NULL || max_chars == 0) return TextBeforeCaret::kUnavailable;
+                                       std::wstring* text, bool check_private_imm, bool* asked) {
+    if (asked) *asked = false;
+    // max_chars 0 (F4: every context number 0) still asks: a chosen plugin must know of a private box.
+    if (!context || client_id == TF_CLIENTID_NULL) return TextBeforeCaret::kUnavailable;
     // Classic Win32 edit boxes: a read "succeeds" with no text, so none is read. Only with a model
     // plugin on are they asked whether the box is private (a plugin must get nothing from one).
     const bool imm = context_is_imm_document(context);
@@ -149,6 +153,7 @@ TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id
     TextBeforeCaret result = TextBeforeCaret::kUnavailable;
     if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) {
         result = session->result;
+        if (asked) *asked = true;
         if (text) *text = std::move(session->text);
     }
     session->Release();

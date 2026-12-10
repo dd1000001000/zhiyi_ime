@@ -21,15 +21,18 @@ std::string local_file(const char* name) {
     return folder.empty() ? std::string() : folder + name;
 }
 
-// The theme color under a skin's box (color schemes hold 0x00BBGGRR).
+// The theme color under a skin's box (color schemes hold 0x00BBGGRR). User 2026-12-09: the
+// frozen base the skin's colours come from (skin_base_scheme), not the glass themes.json now
+// has, so the crash guard's flattened colours stay what they were.
 cxxime::SkinColor base_background(const cxxime::Config& config,
                                   const cxxime::SkinPackage& package) {
+    const cxxime::Config::SchemeColors* frozen = cxxime::skin_base_scheme(package.base);
     const auto base = config.preset_color_schemes.find(package.base);
-    if (base == config.preset_color_schemes.end()) {
-        const std::uint8_t level = package.dark ? 32 : 255;
+    if (!frozen && base == config.preset_color_schemes.end()) {
+        const std::uint8_t level = package.base == "moon_dark" ? 32 : 255;
         return {level, level, level, 255};
     }
-    const int value = base->second.back_color;
+    const int value = frozen ? frozen->back_color : base->second.back_color;
     return {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8),
             static_cast<std::uint8_t>(value >> 16), 255};
 }
@@ -91,20 +94,17 @@ void SkinLoader::apply(cxxime::Config* config) {
 
         cxxime::SkinLoadResult result =
             cxxime::load_skin(cxxime::default_skin_roots(), id);
-        // The parser reads only the images' headers: those of the appearance in use are decoded
-        // here, and one that cannot be is an error like any other. Not those the crash guard
-        // keeps off.
-        const bool dark = config->theme == "moon_dark";
+        // The parser reads only the images' headers: the skin's are decoded here, and one that
+        // cannot be is an error like any other. Not those the crash guard keeps off.
         if (result.ok() && image_check_) {
-            const auto package = result.package(dark);
+            const auto& package = result.package;
             std::string failed;
             if (!package->image_signature.empty() && package->image_signature != crashed_ &&
                 !image_check_(*package, &failed)) {
                 result.diagnostics.push_back(
                     {true, "", "图片解不开（文件损坏？）：" + failed,
                      "an image cannot be decoded (a damaged file?): " + failed});
-                result.light.reset();
-                result.dark.reset();
+                result.package.reset();
             }
         }
         cxxime::SkinStatus status;
@@ -124,7 +124,7 @@ void SkinLoader::apply(cxxime::Config* config) {
             }
         }
         if (use) {
-            auto package = use->package(dark);
+            auto package = use->package;
             // Keeps the earlier version's pixels while the files are broken.
             std::string unused;
             if (status.using_last_good && image_check_ && package->image_signature != crashed_) {

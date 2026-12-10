@@ -21,6 +21,9 @@ private:
     HFONT preedit_font_ = nullptr;
     HFONT nav_font_ = nullptr;
     HFONT gloss_font_ = nullptr;  // learning mode translations
+    // The glass look's smaller labels and annotations (on the candidates' baseline).
+    HFONT label_font_ = nullptr;
+    HFONT annotation_font_ = nullptr;
     HBRUSH bg_brush_ = nullptr;
     HBRUSH hl_brush_ = nullptr;
     HBRUSH hover_brush_ = nullptr;

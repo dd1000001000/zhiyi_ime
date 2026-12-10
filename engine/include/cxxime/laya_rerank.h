@@ -24,6 +24,18 @@ class SpanScorer;
 // What a translation's continuation scorer still needs from the model (laya_rerank.cc).
 struct ContinuationWork;
 
+// What the built-in model has to do, from the settings alone (the three scenarios are independent,
+// engine/include/cxxime/model_provider.h): a scenario a plugin serves needs nothing from the model.
+struct LayaNeeds {
+    bool words = false;      // laya.enable && no rank plugin chosen: word scoring (pinyin / Wubi), English ranking
+    bool sentences = false;  // laya.enable && no compose plugin chosen: sentence scoring in apply, the lattice
+                             // SpanScorer, promote_model_sentence, the continuation work
+    bool next = false;       // laya.enable && laya.next_words && no next plugin chosen: the next-word decoder
+    bool any() const { return words || sentences || next; }
+};
+// Defined in model_provider.cc (compiled into the x86 build too).
+LayaNeeds laya_needs(const Config& config);
+
 struct LayaApplyOptions {
     // The typed pinyin goes to the model as slots (a unified model reads it); off for Wubi
     // candidates, which the model judges by the context alone.
@@ -39,7 +51,13 @@ struct LayaApplyOptions {
     // When given, receives the model's score (as combined with the prior and the n-gram) of each
     // candidate it compared, by text; left alone when the model did not score them (a rank
     // plugin that adds to them, plugin_rank.h).
-    std::vector<std::pair<std::string, double>>* scores = nullptr;
+    std::vector<std::pair<std::string, double>>* scores = nullptr;  // tools only: the engine passes nullptr
+    // Which kinds of candidate the model may judge and move: dictionary words (everything that is not a
+    // composed sentence) and composed sentences. Both (the default) is the one pass over the page as it
+    // always was; one of them: the page must be led by that kind (the first candidate covering the input),
+    // and only the covering candidates of that kind are compared. Neither: the model does not run.
+    bool score_words = true;
+    bool score_sentences = true;
 };
 
 struct LayaRerankStats {
@@ -49,6 +67,7 @@ struct LayaRerankStats {
     long long reordered = 0;
     double last_ms = 0.0;
     bool ngram_ready = false;  // laya.ngram loaded with the model
+    bool unloaded = false;     // no scenario uses the model (LayaRerank::configure): it is not loaded
 };
 
 class LayaRerank {
@@ -72,16 +91,29 @@ public:
     // dictionary words. The best of them by ln P + model_sentence_ngram_weight * ln P_ngram
     // goes first among the candidates for the whole input, recommended, when it beats the first
     // of them, scored the same way, by more than model_sentence_margin; a first candidate the
-    // head did not read keeps its place. `spells_exactly` (laya.exact_pinyin_first; empty =
-    // none): a sentence that does not may not displace one that does. True when it moved one.
+    // head did not read keeps its place. A decoder-composing model (zhen-feather-1206): the sentences
+    // prepare_sentences collected, scored by compose_lm; a first candidate not among them is beaten.
+    // `spells_exactly` (laya.exact_pinyin_first; empty = none): a sentence that does not may not
+    // displace one that does. True when it moved one.
     bool promote_model_sentence(const Config& config, const std::string& input, TranslationResult& result,
                                 SpanScorer& scorer,
                                 const std::function<bool(const Candidate&)>& spells_exactly = {});
 
     // Long pinyin: a scorer for the composer's lattice (pinyin_composer.h) reading `context`,
     // for one translation. nullptr when config.laya.continuation is off, the model is not
-    // loaded, or it has no continuation head.
-    std::unique_ptr<SpanScorer> span_scorer(const Config& config, const std::string& context);
+    // loaded, or it has no continuation head. `erhua_key`: the key that types the erhua 儿 in the
+    // pinyin scheme in use (PinyinResourceSet::erhua_key: r, a shuangpin scheme's r initial key; 0:
+    // none), for the slots of a 儿 (laya/slots.h, F8 §6.5).
+    std::unique_ptr<SpanScorer> span_scorer(const Config& config, const std::string& context, char erhua_key = 'r');
+
+    // A model that composes by its decoder (zhen-feather-1206; scorer.lattice() is false): after the translation,
+    // the syllable paths of the candidates for the whole input (page order, at most laya.continuation_paths, the
+    // first also with its last syllable as a prefix) and, per path, the decoder's sentences (compose_lm): from the
+    // cache, else noted for the background (take_continuation_work) or, not in the background, written now; the
+    // same way the page's candidates covering the input that a path did not write, scored on it on the same scale
+    // (DecoderComposer::score_texts). promote_model_sentence then reads them. `model_pinyin` as in apply. False when `scorer` is not such a scorer.
+    bool prepare_sentences(const Config& config, const std::string& input, const std::string& model_pinyin,
+                           const TranslationResult& result, SpanScorer& scorer);
 
     // In the background (the server): a key never waits for the continuation model. The
     // scorer reads its scores from a cache only and notes the syllable paths it lacks; the
@@ -92,8 +124,11 @@ public:
     // What `scorer` (from span_scorer) still needs; nullptr when nothing.
     std::shared_ptr<const ContinuationWork> take_continuation_work(SpanScorer& scorer);
     // Computes `work` into the cache (blocks for the model calls). False when the model is not
-    // ready or has no continuation head.
-    bool compute_continuation(const Config& config, const ContinuationWork& work);
+    // ready or has no continuation head, or when `stale` (may be empty) said the work went stale: it is
+    // asked before each syllable path and, for a decoder-composing model, between its search and its
+    // language model; the paths finished before stay cached, a half-finished one is not.
+    bool compute_continuation(const Config& config, const ContinuationWork& work,
+                              const std::function<bool()>& stale = {});
 
     // English word mode: moves the model's pick among the completions of `typed` (dictionary
     // order: exact match first, then by frequency) to the front; the pick maximizes
@@ -110,14 +145,25 @@ public:
 
     // Next words (联想, config.laya.next_words): after a commit, the words most likely to follow
     // `context` in `lang` ("zh" in Chinese mode, with the word n-gram; "en" in English mode), at most
-    // k, best first, those below config.laya.next_min_probability left out (laya/next_words.h).
+    // k, best first, those below min(config.laya.next_min_probability, next_relative_probability x the
+    // list's best) left out (laya/next_words.h).
+    // Chinese: one list of config.laya.next_min_chars..next_max_chars characters (min 1: the decoder's
+    // any mode, single characters and words ranked together).
     // Blocks for the model: call it off the key path. Empty when the model has no next-word
     // decoder, is not loaded yet, or does not write `lang`.
     std::vector<std::string> next_words(const Config& config, const std::string& context, const std::string& lang,
                                         size_t k);
     bool has_next_words() const;  // the loaded model has the decoder
-    // Starts loading the model in the background (no-op when already loaded or loading).
+    // Starts loading the model in the background (no-op when already loaded or loading, or when no
+    // scenario needs it: laya_needs(config).any()).
     void preload(const Config& config);
+    // The settings changed (SessionManager::apply_config; tools, tests): when a scenario needs the
+    // model, clears `unloaded` and starts the background load (= preload); otherwise unloads it
+    // (weights, n-gram, next-word decoder, all caches; a loader in flight is abandoned) and keeps it
+    // unloaded until a configure() with needs. Never blocks on the model: a session still holding the
+    // old model finishes with it, the memory goes when the last one lets go. Until the model is ready
+    // every call sees "no model" = the translator's order.
+    void configure(const Config& config);
 
     LayaRerankStats stats() const;
 

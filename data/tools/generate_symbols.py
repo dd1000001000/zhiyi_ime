@@ -143,7 +143,33 @@ def load_catalog(path):
     emoji_code = root.get("emoji_words")
     if emoji_code is not None and emoji_code not in codes:
         raise ValueError(f"emoji_words names no category: {emoji_code!r}")
+    symbol_words(root)
     return root, categories
+
+
+def symbol_words(catalog):
+    """The catalog's hand-written "symbol_words" (issue #59): Chinese word -> plain symbols,
+    in the catalog's order, offered before the word's emoji. Written by Zhiyi, not derived from
+    CLDR, so they are kept apart from emoji_words; {} when the catalog has none."""
+    words = catalog.get("symbol_words", {})
+    if not isinstance(words, dict):
+        raise ValueError("symbol_words must be an object")
+    for word, texts in words.items():
+        if not isinstance(word, str) or not CHINESE_WORD.fullmatch(word):
+            raise ValueError(f"symbol_words needs Chinese words: {word!r}")
+        if not isinstance(texts, list) or not texts:
+            raise ValueError(f"symbol_words needs a nonempty list: {word}")
+        for text in texts:
+            if (
+                not isinstance(text, str)
+                or not text
+                or "\0" in text
+                or len(text.encode("utf-8", "strict")) >= 256
+            ):
+                raise ValueError(f"unusable symbol for {word}: {text!r}")
+        if len(set(texts)) != len(texts):
+            raise ValueError(f"duplicate symbol for {word}")
+    return words
 
 
 def emoji_words(emoji):
@@ -188,6 +214,7 @@ def generate(catalog_path, output_path):
     if Path(catalog_path).resolve() == Path(output_path).resolve():
         raise ValueError("output must not overwrite symbol catalog")
     catalog, categories = load_catalog(catalog_path)
+    symbols = symbol_words(catalog)
     words = None
     if catalog.get("emoji_words"):
         words = emoji_words(next(c["candidates"] for c in categories
@@ -223,6 +250,13 @@ def generate(catalog_path, output_path):
                 stream.write(f"        {json.dumps(word, ensure_ascii=False)}: ")
                 stream.write(json.dumps(texts, ensure_ascii=False))
                 stream.write(",\n" if index + 1 < len(words) else "\n")
+            stream.write("    }")
+        if symbols:
+            stream.write(',\n    "symbol_words": {\n')
+            for index, (word, texts) in enumerate(symbols.items()):
+                stream.write(f"        {json.dumps(word, ensure_ascii=False)}: ")
+                stream.write(json.dumps(texts, ensure_ascii=False))
+                stream.write(",\n" if index + 1 < len(symbols) else "\n")
             stream.write("    }")
         stream.write("\n}\n")
     return categories

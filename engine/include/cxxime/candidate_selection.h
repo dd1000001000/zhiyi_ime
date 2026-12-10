@@ -53,6 +53,9 @@ struct TextSelectionAction {
     std::size_t consumed_input_bytes = 0;
     std::vector<CandidateCanonicalVariant> variants;
     std::size_t primary_variant = 0;
+    // F2 中英混输: where the preedit separates the input for this candidate (byte offsets of the
+    // active input, ascending; an English word is one piece). Empty: the syllable path decides.
+    std::vector<std::size_t> preedit_boundaries;
 };
 
 struct ReplaceActiveInputAction {

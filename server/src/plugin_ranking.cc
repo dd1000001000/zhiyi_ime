@@ -13,12 +13,39 @@ constexpr std::size_t kMaxAnswers = 1024;
 
 }  // namespace
 
-Ranking::Ranking(Host& host) : host_(host) {}
+Ranking::Ranking(Host& host, Capability capability) : host_(host), capability_(capability) {}
 
-bool Ranking::active() const { return host_.usable(Capability::kRank); }
+void Ranking::follow(const Config::PluginsConfig& settings) {
+    const std::string& id = capability_ == Capability::kCompose ? settings.compose : settings.rank;
+    const std::string wanted =
+        settings.enable && valid_plugin_id(id) ? id + '#' + std::to_string(settings.generation) : std::string();
+    std::lock_guard<std::mutex> lock(mutex_);
+    follows_ = true;
+    wanted_ = wanted;
+}
 
-std::string Ranking::key_of(const PluginRankQuery& query, std::uint64_t epoch) {
-    std::string key = std::to_string(epoch) + '\x1f' + query.scheme + '\x1f' + query.input + '\x1f' +
+std::string Ranking::identity() const {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (follows_) return wanted_;
+    }
+    return host_.identity(capability_);
+}
+
+bool Ranking::active() const {
+    if (!host_.usable(capability_)) return false;
+    std::string wanted;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!follows_) return true;
+        wanted = wanted_;
+    }
+    return host_.identity(capability_) == wanted;
+}
+
+std::string Ranking::key_of(const PluginRankQuery& query, std::uint64_t epoch,
+                            const std::string& identity) {
+    std::string key = std::to_string(epoch) + '\x1f' + identity + '\x1f' + query.scheme + '\x1f' + query.input + '\x1f' +
                       query.pinyin + '\x1f' + query.context;
     for (const PluginRankCandidate& candidate : query.candidates) {
         key += candidate.sentence ? '\x1e' : '\x1f';
@@ -28,7 +55,7 @@ std::string Ranking::key_of(const PluginRankQuery& query, std::uint64_t epoch) {
 }
 
 std::optional<PluginRankAnswer> Ranking::cached(const PluginRankQuery& query) {
-    const std::string key = key_of(query, host_.epoch());
+    const std::string key = key_of(query, host_.epoch(), identity());
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = answers_.find(key);
     if (found == answers_.end()) return std::nullopt;
@@ -37,12 +64,15 @@ std::optional<PluginRankAnswer> Ranking::cached(const PluginRankQuery& query) {
 
 bool Ranking::ask(const PluginRankQuery& query) {
     const std::uint64_t epoch = host_.epoch();
-    const std::string key = key_of(query, epoch);
+    const std::string identity = this->identity();
+    const std::string key = key_of(query, epoch, identity);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto found = answers_.find(key);
-        if (found != answers_.end()) return !found->second.scores.empty();
+        if (found != answers_.end()) return !found->second.scores.empty() || !found->second.sentences.empty();
     }
+    // The host still runs another plugin than the settings choose (see follow): it is not asked.
+    if (!active()) return false;
     RankRequest request;
     request.scheme = query.scheme;
     request.input = query.input;
@@ -51,18 +81,21 @@ bool Ranking::ask(const PluginRankQuery& query) {
     for (const PluginRankCandidate& candidate : query.candidates) {
         request.candidates.push_back({candidate.text, candidate.sentence});
     }
-    RankResult result = host_.rank_blocking(std::move(request));
+    RankResult result = capability_ == Capability::kCompose ? host_.compose_blocking(std::move(request))
+                                                            : host_.rank_blocking(std::move(request));
     PluginRankAnswer answer;
     if (result.status == Status::kOk) {
         const bool any = std::any_of(result.scores.begin(), result.scores.end(),
                                      [](const std::optional<double>& score) { return score.has_value(); });
         if (any) answer.scores = std::move(result.scores);
-        answer.combine_add = result.combine_add;
+        for (RankSentence& sentence : result.sentences) {
+            answer.sentences.push_back({std::move(sentence.text), sentence.score});
+        }
     } else if (result.status != Status::kAbstain) {
         return false;  // not answered: asked again the next time
     }
     if (host_.epoch() != epoch) return false;  // the settings changed meanwhile
-    const bool scored = !answer.scores.empty();
+    const bool scored = !answer.scores.empty() || !answer.sentences.empty();
     std::lock_guard<std::mutex> lock(mutex_);
     if (answers_.size() >= kMaxAnswers) answers_.clear();
     answers_[key] = std::move(answer);

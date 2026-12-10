@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -26,14 +27,6 @@ const CpuInfo& cached_cpu_info();
 
 inline constexpr int kFontPt = 14;
 inline constexpr int kNavFontPt = kFontPt + 1;
-inline constexpr int kWordListPanel = 4;  // page index of Word lists
-inline constexpr int kPhrasePanel = 5;    // page index of Custom phrases
-inline constexpr int kVoicePanel = 6;     // page index of Voice input
-inline constexpr int kLearningPanel = 7;  // page index of Learning
-inline constexpr int kAdvancedPanel = 8;  // page index of Advanced (U mode, V mode)
-inline constexpr int kPrivacyPanel = 9;   // page index of Privacy
-inline constexpr int kUpdatePanel = 10;   // page index of Updates
-inline constexpr int kAboutPanel = 11;    // page index of About
 // Makes the Word lists page again after an import or a removal (posted from its buttons).
 inline constexpr UINT kRebuildWordListsMessage = WM_APP + 90;
 // The Custom phrases page made again after a change (not from inside the click).
@@ -43,8 +36,14 @@ inline constexpr UINT kRebuildPhrasesMessage = WM_APP + 92;
 // COMCTL32).
 inline constexpr UINT kRebuildUiMessage = WM_APP + 91;
 // A model plugin was picked in a drop-down list (wparam: the list's id); posted so that the consent
-// dialog does not open inside the list's notification.
+// dialog does not open inside the list's notification. Delivered to on_models_import_done() like
+// the messages below.
 inline constexpr UINT kPluginChosenMessage = WM_APP + 93;
+// Messages of the Custom models page (editor_models_panel.cc), from WM_APP + 110: the window
+// procedure hands every one of them to EditorApp::on_models_import_done(wparam, lparam) with the
+// message number in EditorApp::models_message_. 110..112 are the import job's (progress, done, ...).
+inline constexpr UINT kModelsMessageFirst = WM_APP + 110;
+inline constexpr UINT kModelsMessageLast = WM_APP + 119;
 // One number each: a phrase page rebuild taken for the whole window's lost the phrase being edited.
 static_assert(kRebuildWordListsMessage != kRebuildPhrasesMessage &&
                   kRebuildWordListsMessage != kRebuildUiMessage &&
@@ -141,11 +140,10 @@ constexpr int kPrivacyDocLinkId = 5004;  // docs/privacy*.md on GitHub (ui strin
 constexpr int kReleaseLinkId = 5005;     // the latest release on GitHub (update::kReleasesPage)
 constexpr int kOfflinePackagesLinkId = 5007;  // the offline packages' page (update::kOfflinePackagesUrl, issue #52)
 constexpr int kPluginDocLinkId = 5008;  // docs/model-plugins*.md on GitHub (ui string plugins.doc_url)
-// The data location row on the General page (editor_data_folder.cc).
+// The data location row on the Dictionary page (editor_data_folder.cc).
 constexpr int kDataChangeId = 5010;
 constexpr int kDataDefaultId = 5011;
-// Offline translation on the Learning page (editor_translator.cc).
-constexpr int kTranslatorId = 5020;
+// Offline translation under the Models page's translation row (editor_translator.cc); 5020 was its "on" box.
 constexpr int kTranslatorDeviceId = 5021;
 constexpr int kTranslatorActionId = 5022;
 constexpr int kTranslatorRemoveId = 5023;
@@ -185,6 +183,37 @@ void set_check(HWND control, bool checked);
 bool pick_offline_package(HWND owner, update::PackageKind want, update::OfflinePackage* package);
 // "{0} / {1} MB" while a package is copied in (learning.importing) instead of learning.downloading.
 std::wstring offline_progress_text(bool importing, std::uint64_t done_mb, std::uint64_t total_mb);
+
+// ---- Shared page helpers (editor_controls.cc) ----
+
+// A row of radio buttons after a label in the label column `labels` (a card at x0), first one
+// starting a group; `handles` receive the buttons in order. Spaced S(110) apart when that fits,
+// else each as wide as its text. Returns the x where the buttons start; the caller adds kRowH.
+int radio_row(HWND panel, int x0, int labels, int y, const char* label_key,
+              std::initializer_list<std::pair<int, const char*>> items,
+              std::initializer_list<HWND*> handles);
+
+// Push buttons in a row from x, wrapped to the next row when they do not fit the card. Returns
+// the y under the last row (without a gap).
+struct ButtonSpec {
+    int id;
+    const wchar_t* text;
+    bool primary;
+    HWND* handle;  // may be null
+};
+int layout_button_row(HWND panel, int x, int y, std::initializer_list<ButtonSpec> buttons);
+
+// The wheel over a list box that has no scroll bar of its own (all rows visible) scrolls the page;
+// with more rows than fit it scrolls the list.
+void scroll_page_on_wheel_unless_list_scrolls(HWND list);
+
+// Skins and plugins are imported from a .zip file only. The Windows file dialog starts in the
+// Downloads folder; false when cancelled.
+bool pick_zip_file(HWND owner, std::wstring* path);
+// A modal box with one line of text to edit (`text` is the start value and gets the result,
+// trimmed; OK is off while it is empty). `max_chars` > 0 limits the length.
+bool prompt_text(HWND owner, const wchar_t* title, const wchar_t* caption, std::wstring* text,
+                 int max_chars);
 
 LRESULT CALLBACK PanelForwardProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam,
                                   UINT_PTR subclass_id, DWORD_PTR reference_data);

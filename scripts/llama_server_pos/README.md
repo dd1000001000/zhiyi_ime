@@ -35,5 +35,6 @@ python <知意>\scripts\llama_server_pos\apply_patch.py .
 - `build.bat`：Visual Studio + Ninja 编译 `llama-server`，只用其中的 `llama-server.exe`、`llama-server-impl.dll`、
   `llama-common.dll`、`mtmd.dll`；`llama.dll`、`ggml*.dll`（Vulkan 与各 CPU 版本）仍用官方 b11480 发布的。
 - `make_runtime.py`：把这四个文件和 VC 运行库换进官方运行库包，得到 `llama-b11480-zhiyi-pos-vulkan-x64.zip`。
+- `add_pos_head.py`：把模型发布里的 `pos_head/`（`pos_head.json`、`pos_head.safetensors`）写进 GGUF 的副本。
 
 翻译模型、词性头的训练和数据不在仓库里；模型和词性头见 GitHub 的 `translator` 发布。

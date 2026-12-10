@@ -27,12 +27,14 @@ build it are in https://github.com/dd1000001000/zhiyi_ime (scripts/llama_server_
 those of llama.cpp's release llama-b11480-bin-win-vulkan-x64.zip. msvcp140.dll, vcruntime140.dll and
 vcruntime140_1.dll are the Microsoft Visual C++ runtime, redistributed with the program.
 
-It runs the Zhiyi translation model v4-1026 (zhiyi-mt-v4-1026-Q4_K_M.gguf, downloaded beside this archive):
+It runs the Zhiyi translation model V5-1209 (zhiyi-mt-v5-1209-Q4_K_M.gguf, downloaded beside this archive):
 NiuTrans LMT-60-0.6B (https://huggingface.co/NiuTrans/LMT-60-0.6B, Apache License 2.0) with 20 of its 28
-layers, distilled from translations made by Tencent Hy-MT2-7B (https://huggingface.co/tencent/Hy-MT2-7B)
-and Hy-MT2-30B-A3B (https://huggingface.co/tencent/Hy-MT2-30B-A3B), both Apache License 2.0, quantized
-to Q4_K_M, with its part-of-speech head. Licensed under the Apache License 2.0 (LICENSE-zhiyi-mt.txt; the
-LMT-60 and Hy-MT2 licenses are in LICENSE-LMT-60.txt, LICENSE-Hy-MT2.txt and LICENSE-Hy-MT2-30B-A3B.txt).
+layers, trained on translations made by Tencent Hy-MT2-7B (https://huggingface.co/tencent/Hy-MT2-7B),
+Hy-MT2-30B-A3B (https://huggingface.co/tencent/Hy-MT2-30B-A3B) and Hy-MT3-7B
+(https://huggingface.co/tencent/Hy-MT3-7B) and by Qwen3.8-27B, all Apache License 2.0, quantized to Q4_K_M,
+with its part-of-speech head. Licensed under the Apache License 2.0 (LICENSE-zhiyi-mt.txt, which says what it
+was trained on; the LMT-60, Hy-MT2 and Hy-MT3 licenses are in LICENSE-LMT-60.txt, LICENSE-Hy-MT2.txt,
+LICENSE-Hy-MT2-30B-A3B.txt and LICENSE-Hy-MT3.txt).
 """
 
 

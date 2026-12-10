@@ -379,7 +379,9 @@ bool resolve_caret_rect_from_places(TextService* service,
         return false;
 
     const RangeCaretResult& result = results[chosen];
-    remember_range_caret(service, result);
+    // An unlaid composition start is not the caret: the viewport memory keeps the last real one.
+    if (!result.unlaid_composition_start)
+        remember_range_caret(service, result);
     if (out)
         *out = result.rect;
     if (source_out)

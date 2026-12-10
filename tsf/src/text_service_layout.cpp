@@ -113,14 +113,23 @@ void TextService::update_candidate_position(const RECT& rc,
         trace_caret_event("move", "composition_restart_pending", false, &rc, S_FALSE, true);
         return;
     }
-    // Not the caret (edit_session.cpp, RangeCaretResult): stay at a known position, or keep
-    // waiting for the first layout (its timeout still shows the provisional one).
-    if (unlaid_composition_start &&
-        (_candidatePresentation.initial_layout_pending() ||
-         (_caretRectTargetGeneration == _uiTargetGeneration &&
-          cxxime_tsf::is_valid_caret_rect(_caretRect)))) {
-        trace_caret_event("move", "unlaid_composition_start", false, &rc, S_FALSE);
-        return;
+    // Not the caret (edit_session.cpp, RangeCaretResult): keep waiting for the first layout (its
+    // timeout still shows the provisional position), or stay at a known real position, for
+    // kCaretSampleMaxWait at most. A guessed position or a longer dwell moves to the composition
+    // start, so a host that never lays it out does not hold the window there.
+    if (unlaid_composition_start) {
+        if (_candidatePresentation.initial_layout_pending() ||
+            (_caretRectTargetGeneration == _uiTargetGeneration &&
+             cxxime_tsf::is_valid_caret_rect(_caretRect) && !_caret_is_guess() &&
+             _unlaid_dwell_continues())) {
+            trace_caret_event("move", "unlaid_composition_start", false, &rc, S_FALSE);
+            return;
+        }
+        // Manual checks (Edge, VS Code) look for this: the window leaves its position for the
+        // composition start (dwell over, a guessed position, or none known).
+        trace_caret_event("move", "unlaid_composition_start_taken", true, &rc, S_FALSE, true);
+    } else {
+        _end_unlaid_dwell();  // a laid-out answer
     }
 
     RECT final_rect = rc;
@@ -359,6 +368,17 @@ void TextService::note_caret_guess(const RECT& rc, bool guessed) {
     } else if (EqualRect(&normalized, &_guessedCaretRect)) {
         _guessedCaretRect = {};
     }
+}
+
+bool TextService::_unlaid_dwell_continues() {
+    const auto now = cxxime_tsf::CandidatePresentation::Clock::now();
+    if (!_unlaidDwellSince) {
+        _unlaidDwellSince = now;
+        _unlaidDwellTimeoutRequested = false;
+        _update_state_poll_timer();  // the 30 ms poll ends the dwell if nothing else does
+        return true;
+    }
+    return now - *_unlaidDwellSince < cxxime_tsf::CandidatePresentation::kCaretSampleMaxWait;
 }
 
 bool TextService::_caret_is_guess() const {

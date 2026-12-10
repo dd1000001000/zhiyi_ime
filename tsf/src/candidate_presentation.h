@@ -133,11 +133,13 @@ public:
     bool external_window_expected() const;
     bool should_show_external_window(bool composing) const;
 
-private:
     // Some hosts briefly report a stale text extent while layout catches up. Require a later
     // sample before moving the window and bound provisional coordinates to avoid a stalled UI.
-    static constexpr auto kCaretSampleConfirmDelay = std::chrono::milliseconds(30);
+    // TextService bounds its unlaid-composition dwell (PR #60) by the same wait.
     static constexpr auto kCaretSampleMaxWait = std::chrono::milliseconds(90);
+
+private:
+    static constexpr auto kCaretSampleConfirmDelay = std::chrono::milliseconds(30);
 
     void advance_generation();
     void reset_position_state();

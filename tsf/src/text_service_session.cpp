@@ -296,7 +296,7 @@ void TextService::_update_state_poll_timer() {
 
     const bool track_candidate =
         _inputFocused && _candidatePresentation.external_window_expected() &&
-        _candidatePresentation.caret_poll_pending();
+        (_candidatePresentation.caret_poll_pending() || _unlaid_dwell_timeout_pending());
     const UINT interval = track_candidate ? kStatePollFastIntervalMs : kIpcHeartbeatIntervalMs;
     if (_statePollTimer && _statePollIntervalMs == interval)
         return;
@@ -371,6 +371,19 @@ void TextService::_poll_runtime_state() {
         } else if (++_runtimeTargetValidationFailures >= kEditTargetValidationFailureLimit) {
             _clear_effective_edit_target("runtime_target_validation", true);
             return;
+        }
+    }
+
+    // PR #60: the host still has not laid out the composition when the candidate window's dwell
+    // runs out (the user stopped typing). Ask once more: the answer moves the window.
+    if (_candidatePresentation.external_window_expected() && _unlaid_dwell_timeout_pending() &&
+        cxxime_tsf::CandidatePresentation::Clock::now() - *_unlaidDwellSince >=
+            cxxime_tsf::CandidatePresentation::kCaretSampleMaxWait) {
+        _unlaidDwellTimeoutRequested = true;
+        ITfContext* context = _current_edit_context_for_composition();
+        if (context) {
+            _request_candidate_position_update(context, "unlaid_dwell_timeout");
+            context->Release();
         }
     }
 

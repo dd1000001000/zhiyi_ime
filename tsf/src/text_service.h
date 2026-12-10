@@ -170,7 +170,11 @@ public:
                                               size_t aux_error_start_utf16 = 0,
                                               size_t aux_error_end_utf16 = 0);
     ITfComposition* get_composition() const { return _composition; }
-    void set_composition(ITfComposition* comp) { _composition = comp; }
+    void set_composition(ITfComposition* comp) {
+        if (comp != _composition)
+            _end_unlaid_dwell();  // a new composition (or none) starts without a dwell
+        _composition = comp;
+    }
     ITfContext* get_composition_context() const { return _compositionContext; }
     bool is_composing() const { return _composing; }
     bool is_immersive_mode() const {
@@ -204,6 +208,7 @@ public:
         _caretRect = rc;
         _caretRectTargetGeneration = _uiTargetGeneration;
         ++_caretSampleSerial;
+        _end_unlaid_dwell();
     }
     // Remembers a caret rectangle that is only a guess (a viewport or window fallback), and
     // forgets it when the application reports that place itself: the server is told, to keep a
@@ -416,6 +421,19 @@ private:
     void _follow_native_caret();
     bool _resolve_native_caret_rect(RECT* out) const;
     bool _caret_is_guess() const;  // _caretRect is one of note_caret_guess's
+    // PR #60: the candidate window stays put while the host answers an unlaid composition start
+    // (edit_session.cpp, RangeCaretResult), for at most CandidatePresentation::kCaretSampleMaxWait
+    // in a row; then it moves to the composition start. Starts the dwell when none is running;
+    // false once it has lasted that long.
+    bool _unlaid_dwell_continues();
+    void _end_unlaid_dwell() {
+        _unlaidDwellSince.reset();
+        _unlaidDwellTimeoutRequested = false;
+    }
+    // A dwell the 30 ms poll still has to end (by a position update) when it runs out.
+    bool _unlaid_dwell_timeout_pending() const {
+        return _composing && _unlaidDwellSince && !_unlaidDwellTimeoutRequested;
+    }
     bool _resolve_context_native_caret_rect(ITfContext* context,
                                             RECT* out,
                                             HWND* context_window = nullptr) const;
@@ -630,6 +648,8 @@ private:
     std::uint64_t _caretRectTargetGeneration = 0;
     RECT _guessedCaretRect = {};  // normalized; empty: none
     std::uint64_t _caretSampleSerial = 0;
+    std::optional<std::chrono::steady_clock::time_point> _unlaidDwellSince;
+    bool _unlaidDwellTimeoutRequested = false;  // the poll asked for the position after the dwell
     cxxime_tsf::CaretViewportTracker _caretViewportTracker;
 
     cxxime::UiChannelClient _uiChannel;

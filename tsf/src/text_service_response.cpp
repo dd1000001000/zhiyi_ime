@@ -280,10 +280,15 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
                         caret_resolved = caret_session->get_caret_rect(caret_rect);
                         caret_uses_viewport_fallback =
                             caret_session->caret_uses_viewport_fallback();
-                        // Not the caret yet: keep the displayed position until the layout change.
-                        if (caret_resolved && caret_session->caret_is_unlaid_composition_start() &&
-                            can_retain_candidate_position()) {
-                            caret_resolved = false;
+                        // Not the caret yet: keep the displayed real position until the layout
+                        // change, for kCaretSampleMaxWait at most (update_candidate_position).
+                        if (caret_resolved && caret_session->caret_is_unlaid_composition_start()) {
+                            if (can_retain_candidate_position() && !_caret_is_guess() &&
+                                _unlaid_dwell_continues()) {
+                                caret_resolved = false;
+                            }
+                        } else if (caret_resolved) {
+                            _end_unlaid_dwell();  // a laid-out answer
                         }
                     }
                     trace_caret_event("show_query", "sync_edit", caret_resolved,

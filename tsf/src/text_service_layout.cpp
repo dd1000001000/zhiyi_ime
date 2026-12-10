@@ -100,7 +100,8 @@ void TextService::update_candidate_position(const RECT& rc,
                                             ITfContext* context,
                                             bool from_layout_change,
                                             uint64_t expected_generation,
-                                            bool viewport_fallback) {
+                                            bool viewport_fallback,
+                                            bool unlaid_composition_start) {
     if (expected_generation != 0 &&
         (!_candidatePresentation.generation_matches(expected_generation) ||
          !_context_matches_effective_edit_target(context))) {
@@ -110,6 +111,15 @@ void TextService::update_candidate_position(const RECT& rc,
     if (_candidatePresentation.waiting_for_caret() &&
         !_candidatePresentation.caret_resolution_allowed()) {
         trace_caret_event("move", "composition_restart_pending", false, &rc, S_FALSE, true);
+        return;
+    }
+    // Not the caret (edit_session.cpp, RangeCaretResult): stay at a known position, or keep
+    // waiting for the first layout (its timeout still shows the provisional one).
+    if (unlaid_composition_start &&
+        (_candidatePresentation.initial_layout_pending() ||
+         (_caretRectTargetGeneration == _uiTargetGeneration &&
+          cxxime_tsf::is_valid_caret_rect(_caretRect)))) {
+        trace_caret_event("move", "unlaid_composition_start", false, &rc, S_FALSE);
         return;
     }
 

@@ -222,7 +222,8 @@ public:
                                    ITfContext* context = nullptr,
                                    bool from_layout_change = false,
                                    uint64_t expected_generation = 0,
-                                   bool viewport_fallback = false);
+                                   bool viewport_fallback = false,
+                                   bool unlaid_composition_start = false);
     bool composition_edit_request_is_current(
         uint64_t expected_generation, uintptr_t expected_context_identity) const;
     uint64_t begin_composition_edit_request();

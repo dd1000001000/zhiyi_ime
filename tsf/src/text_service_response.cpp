@@ -280,6 +280,11 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
                         caret_resolved = caret_session->get_caret_rect(caret_rect);
                         caret_uses_viewport_fallback =
                             caret_session->caret_uses_viewport_fallback();
+                        // Not the caret yet: keep the displayed position until the layout change.
+                        if (caret_resolved && caret_session->caret_is_unlaid_composition_start() &&
+                            can_retain_candidate_position()) {
+                            caret_resolved = false;
+                        }
                     }
                     trace_caret_event("show_query", "sync_edit", caret_resolved,
                                       caret_resolved ? &caret_rect : nullptr,

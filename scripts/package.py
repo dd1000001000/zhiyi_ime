@@ -1030,8 +1030,8 @@ def build_nsis(
         print(f"  Installer created: {dest}")
     else:
         raise RuntimeError("NSIS completed without producing the expected installer")
-    # Signing the update manifest (latest.json) is not part of packaging: the maintainer's
-    # scripts/finish_release.py does it after checking the release workflow's installer.
+    # Signing the update manifest (latest.json) is not part of packaging: the release workflow's
+    # job sign does it for the verified installer (scripts/update_signing.py ci-sign).
     return dest
 
 

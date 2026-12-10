@@ -13,16 +13,25 @@ a release is made, how you can check one, and how you can build the installer yo
 | `dist-v<version>.zip` | the same run | every file the installer was compiled from (the NSIS input) |
 | `build-info.json` | the same run | the commit, build time and the exact tools (MSVC, Windows SDK, VC runtime, NSIS, Python) |
 | `SHA256SUMS` | the same run | SHA-256 of the three files above (`sha256sum --check` format) |
-| `latest.json`, `latest.json.sig` | the maintainer, after checking the run | the update manifest that Settings > Updates reads, signed with the update key |
+| `latest.json`, `latest.json.sig` | the same run (job `sign`, approved by the maintainer after the checks below) | the update manifest that Settings > Updates reads, signed with the update key |
 
-The first four files carry a build provenance attestation. The workflow attaches them to a draft
-release; the maintainer adds `latest.json` and `latest.json.sig` to that draft and publishes it.
+The workflow attaches the first four files to a draft release. The maintainer checks the draft on
+their own computer (below), and only then approves the signing; the workflow adds `latest.json` and
+`latest.json.sig` to the draft, and the maintainer publishes it by hand. The first four files carry
+a build provenance attestation; from 1.8.1 on, `latest.json` and `latest.json.sig` do too.
 
-The update signing key is **not** on GitHub (not in the repository and not in the workflow's
-secrets). It stays on the maintainer's computer; the program carries its public half
-(`update/src/update_public_key.inc`) and installs an update only when `latest.json` verifies and the
-installer's SHA-256 matches it. The key file is protected by a passphrase, because the maintainer
-installs and tests the CI build on that computer before signing.
+From 1.8.1 on, `latest.json` is signed by the workflow. The update signing key is never in the
+repository: the key file, encrypted with a passphrase, and the passphrase are secrets of the GitHub
+environment `release`. That environment only accepts `v*` tags and needs the maintainer's approval
+for every run; only the job `sign` uses it, it runs only for a pushed tag, after the job `verify`
+and the draft, and only one step of it gets the two secrets; the key file it writes is deleted when
+the job ends. Because a signature can not be taken back, the maintainer approves the job only after
+the rebuild, the comparison and the end-to-end tests on this installer passed; a build that fails
+them is never signed. The program carries the public half of the key
+(`update/src/update_public_key.inc`) and installs an update only when `latest.json` verifies and
+the installer's SHA-256 matches it. (1.8.0 was signed on the maintainer's computer;
+`finish_release.py --sign-local` remains the fallback for a draft that gets no `latest.json` from
+the workflow.)
 
 ## Checking a release
 
@@ -41,13 +50,19 @@ installs and tests the CI build on that computer before signing.
    `sha256sum -c --ignore-missing SHA256SUMS` checks the files you downloaded against the
    `SHA256SUMS` of the release page.
 
-2. The update manifest (needs Python 3 and `pip install cryptography`), in a checkout of the tag:
+2. The update manifest (needs Python 3 and `pip install cryptography`), in a checkout of the
+   release's tag (`check` compares with the release notes and the public key of that checkout):
 
    ```
    python scripts\update_signing.py verify-pub latest.json latest.json.sig
+   python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.1-setup.exe --version 1.8.1
    ```
 
-   Then compare the `sha256` in `latest.json` with `certutil -hashfile zhiyi-v1.8.0-setup.exe SHA256`.
+   The first checks the signature with the public key the program ships; the second also checks
+   that `latest.json` is exactly the manifest of that installer (version, address, size, SHA-256,
+   release notes). From 1.8.1 on, `latest.json` and `latest.json.sig` are attested like the other
+   files (`gh attestation verify latest.json ...` as above): they were made by the job `sign` of
+   the run that built the installer.
 
 ## How a release is made
 
@@ -60,8 +75,7 @@ installs and tests the CI build on that computer before signing.
    packages (job `build`, read-only). Job `attest` checks `SHA256SUMS` and attests the four files.
    Job `verify`, on a clean runner, verifies the attestations and that the installer holds exactly
    the files of the dist archive. Job `draft-release` creates a **draft** release with the four
-   files. Each job has only the permissions it needs; only `draft-release` may write to the
-   repository, and only on a tag.
+   files. Job `sign` then waits for the maintainer's approval (environment `release`, step 4).
 4. On the maintainer's computer, [scripts/finish_release.py](scripts/finish_release.py):
    - downloads the draft's files and verifies their four attestations (signer workflow, tag,
      commit, GitHub-hosted runner),
@@ -70,15 +84,46 @@ installs and tests the CI build on that computer before signing.
    - runs NSIS again on the dist archive: the result must be the released installer, byte for byte,
    - waits until the maintainer has installed **this installer**, then runs the end-to-end and
      smoke tests (a local hook),
-   - signs `latest.json` for this installer, checks the signature with the public key of the tagged
-     source, and adds `latest.json` and `latest.json.sig` to the draft (`gh release upload --clobber`).
-5. The maintainer checks the draft and publishes it by hand.
+   - asks the maintainer to approve the job `sign` now, and waits.
+5. Job `sign` checks the installer again (the one `verify` checked, `SHA256SUMS`, `build-info.json`,
+   the tag still at the run's commit, the release notes), signs `latest.json` for it
+   (`scripts/update_signing.py ci-sign`) and checks the signature with the public key of the tagged
+   source; without the secrets it fails and signs nothing. Job `attest-manifest` attests
+   `latest.json` and `latest.json.sig`, and job `add-manifest` adds them to the draft (it never
+   replaces a `latest.json` the draft has). Each job has only the permissions it needs; only
+   `draft-release` and `add-manifest` may write to the repository, and only on a tag.
+6. `finish_release.py` downloads the two files, verifies their attestations, and checks that the
+   signature verifies with the public key of the tagged source and that the manifest is byte for
+   byte the one `update_signing.py` makes for this installer (only the signing day may differ). It
+   uploads nothing. When the workflow adds no `latest.json` (1.8.0, or the job `sign` failed or was
+   rejected), `--sign-local` signs on the maintainer's computer instead and adds the two files to
+   the draft (`gh release upload --clobber`).
+7. The maintainer checks the draft and publishes it by hand.
 
 A manual run of the workflow (Run workflow) is a rehearsal: it builds and attests, and makes no
 release, also when it is started on a tag. Only a pushed tag makes the draft.
 
-A tag may be deleted and pushed again only while its release is a draft (delete the draft first).
-After it is published, a fix gets a new version number.
+A tag may be deleted and pushed again only while its release is a draft and nothing was signed
+for it (delete the draft first). Once `latest.json` is signed, or the release is published, a fix
+gets a new version number. The runs of one tag share a concurrency group that cancels nothing: a
+run of the re-pushed tag queues behind an earlier run whose job `sign` still waits for approval.
+Reject that approval (or cancel the old run) first.
+
+### The approval of the job `sign`
+
+- GitHub keeps a pending approval open for at most 30 days. After that the job `sign` fails and
+  nothing is signed: re-run it from the run's page once the checks passed (it waits for approval
+  again), or sign with `finish_release.py --sign-local`.
+- Before `--sign-local`, reject a job `sign` of the tag that still waits for approval (Review
+  deployments, Reject): approved later, it would sign the same version a second time.
+- `ZHIYI_UPDATE_KEY_PEM` and `ZHIYI_UPDATE_KEY_PASSPHRASE` exist only as secrets of the environment
+  `release`, never as repository or organization secrets of the same names. A workflow that names
+  a deleted environment re-creates it without protection rules; repository or organization secrets
+  of those names would then reach the job `sign` without any approval.
+- `finish_release.py` stops at step 1 when the draft holds `latest.json` before its checks ran
+  (the job was approved too early). Delete both files from the draft, run the script again and
+  re-run the job `sign` when it asks for the approval, or continue knowingly with
+  `--manifest-only` if an earlier run in the same work folder passed the end-to-end tests first.
 
 ## Building the installer yourself
 

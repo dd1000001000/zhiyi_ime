@@ -36,6 +36,7 @@ RELEASE_FILES = (
     "scripts/*.bat",
     "scripts/README.md",
     "scripts/*.json",
+    "scripts/*.txt",
     "scripts/*.nsi",
     "scripts/nsis/*.nsh",
     "scripts/package_checks/*.py",

@@ -71,11 +71,20 @@ gh attestation verify zhiyi-v1.8.0-setup.exe --repo dd1000001000/zhiyi_ime ^
   --signer-workflow dd1000001000/zhiyi_ime/.github/workflows/release-installer.yml ^
   --source-ref refs/tags/v1.8.0 --source-digest <提交 SHA>
 python scripts\update_signing.py verify-pub latest.json latest.json.sig
+python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.0-setup.exe --version 1.8.0
 ```
 
 `<提交 SHA>` 是 release 页面说明里写的那个提交。加上它，才能排除同一个 tag 早先被删掉的那次构建
 （tag 在 draft 阶段可以重打）。下载的文件以 release 页面上的 `SHA256SUMS` 为准。
 
 第一条证明安装包来自本仓库的 release-installer.yml、在 GitHub 的机器上构建；第二条用程序内置的公钥
-检查更新清单的签名（需要 `pip install cryptography`），再核对 `latest.json` 里的 `sha256` 和安装包一致。
-更新签名的私钥只在维护者电脑上，不在 GitHub。
+检查更新清单的签名（需要 `pip install cryptography`）；第三条再核对 `latest.json` 正好是这个安装包的清单
+（版本、下载地址、大小、`sha256`、发布说明）。后两条要在**这个版本的 tag 的源码检出**里运行
+（`git checkout v1.8.0`）：它们用检出里的公钥和 `docs/release-notes` 比较。
+
+从 1.8.1 起，`latest.json` 由同一次 workflow 的 `sign` 任务签名（1.8.0 是在维护者电脑上签的）。签名私钥
+（加了口令的密钥文件）和口令是 GitHub 环境 `release` 的两个 secret：这个环境只接受 `v*` tag，每次运行都要
+维护者在网页上批准；只有 `sign` 任务用它，只在推送 tag 时、`verify` 通过并建好 draft 之后运行，只有其中一步
+拿到 secret，写出的密钥文件在任务结束时删除。签名撤不回，所以维护者先在自己电脑上重建比较、装上这个安装包
+跑完端到端测试，通过之后才批准签名，然后手动发布 release。从 1.8.1 起，`latest.json` 和 `latest.json.sig`
+也有 attestation，可以用上面第一条命令同样验证。

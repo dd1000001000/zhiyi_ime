@@ -78,6 +78,7 @@ gh attestation verify zhiyi-v1.8.0-setup.exe --repo dd1000001000/zhiyi_ime ^
   --signer-workflow dd1000001000/zhiyi_ime/.github/workflows/release-installer.yml ^
   --source-ref refs/tags/v1.8.0 --source-digest <commit SHA>
 python scripts\update_signing.py verify-pub latest.json latest.json.sig
+python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.0-setup.exe --version 1.8.0
 ```
 
 `<commit SHA>` is the commit the release page names. With it, a build of an earlier push of the
@@ -86,5 +87,17 @@ on the release page is the reference for the downloaded files.
 
 The first proves the installer was built by this repository's release-installer.yml on a
 GitHub-hosted runner; the second checks the update manifest's signature with the public key the
-program ships (needs `pip install cryptography`). Then compare the `sha256` in `latest.json` with the
-installer. The update signing key stays on the maintainer's computer; it is not on GitHub.
+program ships (needs `pip install cryptography`); the third checks that `latest.json` is exactly the
+manifest of that installer (version, download address, size, `sha256`, release notes). Run the last
+two in a **checkout of the release's tag** (`git checkout v1.8.0`): they compare with the public key
+and the `docs/release-notes` of that checkout.
+
+From 1.8.1 on, `latest.json` is signed by the job `sign` of the same workflow run (1.8.0 was signed
+on the maintainer's computer). The signing key (a passphrase-protected key file) and its passphrase
+are two secrets of the GitHub environment `release`, which only accepts `v*` tags and needs the
+maintainer's approval for every run; only the job `sign` uses it, only for a pushed tag, after the
+job `verify` and the draft, only one of its steps gets the secrets, and the key file it writes is
+deleted when the job ends. A signature can not be taken back, so the maintainer approves the signing
+only after rebuilding and comparing the build and running the end-to-end tests on this installer on
+their own computer, and then publishes the release by hand. From 1.8.1 on, `latest.json` and
+`latest.json.sig` are attested too (the first command above works for them).

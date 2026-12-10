@@ -17,8 +17,8 @@
 | `toolchain_info.py`、`toolchain.lock.json` | 记录构建工具版本（`build-info.json`）并和正式版要求的版本比较 |
 | `source_date.py` | 构建时间（`SOURCE_DATE_EPOCH`，默认提交时间），让同一提交重建出相同的文件 |
 | `check_installer.py` | 核对安装包里的文件和 dist 归档一致，`SHA256SUMS` 和文件一致 |
-| `finish_release.py` | 维护者发版收尾：下载 Actions 建的 draft release 的文件、验证来源证明、本地重建比较、装上后跑 e2e、签名 `latest.json` 并传到 draft（不发布） |
-| `update_signing.py` | 更新签名：`verify-pub` 只用公钥验签；签名需要只在维护者电脑上的私钥 |
+| `finish_release.py` | 维护者发版收尾：下载 Actions 建的 draft release 的文件、验证来源证明、本地重建比较、装上后跑 e2e；都通过后请维护者批准 workflow 的签名任务，等 `latest.json(.sig)` 进 draft 后核对（不上传、不发布）；`--manifest-only` 只做最后的核对；`--sign-local` 是 workflow 没签时的后备：本地签名并传到 draft |
+| `update_signing.py` | 更新签名：`ci-sign` 是 release workflow 的签名步骤（私钥和口令是 GitHub 环境 `release` 的 secret）；`verify-pub` 只用公钥验签，`check` 再核对清单正好是那个安装包的 |
 | `dictionary_bundle_layout.py` | 运行时词典文件与 manifest 角色的共享清单 |
 | `prepare_dictionary_bundle.py` | 并行准备拼音、五笔运行时词典并生成 manifest |
 | `build_pinyin_topn.py` | 生成供 `topn_builder` 使用的拼音 Top-N 中间索引 |

@@ -3,14 +3,23 @@ name: Release installer
 # The official Windows installer (RELEASING.md). A pushed tag v<VERSION> builds it with the public
 # packaging scripts (package_laya.bat -> scripts/package.py), attests the build provenance of the
 # installer, the dist archive it was compiled from, build-info.json and SHA256SUMS, and puts them
-# into a DRAFT release. The maintainer then checks the draft on their own computer, runs the e2e
-# tests on this very installer, signs the update manifest there (the signing key is not on GitHub)
-# and adds latest.json + latest.json.sig to the draft (scripts/finish_release.py). Publishing the
-# draft is done by hand.
+# into a DRAFT release. The maintainer then checks the draft on their own computer: rebuild and
+# comparison, the end-to-end tests on this very installer (scripts/finish_release.py). Only then
+# does the maintainer approve the job sign, which signs the update manifest latest.json for this
+# installer; add-manifest puts latest.json + latest.json.sig into the draft, finish_release.py
+# checks them, and the maintainer publishes the draft by hand.
+#
+# The update signing key is the secrets ZHIYI_UPDATE_KEY_PEM (the passphrase-protected key file)
+# and ZHIYI_UPDATE_KEY_PASSPHRASE of the environment "release", which the owner protects (required
+# reviewer: every signing run waits for the owner's approval; only v* tags). Only the job sign names
+# that environment, it runs for a pushed tag only, after the job verify and the draft, and only one
+# step of it gets the secrets; the key file it writes is deleted when the job ends, also when it
+# failed. Without the secrets (or without the approval) the draft stays without latest.json: it
+# can not be published as an update (finish_release.py --sign-local is the fallback).
 #
 # Started by hand (Run workflow) it is a rehearsal: built and attested the same way, but no
-# release is made, also when it is started on a tag (draft-release runs only for a tag push);
-# finish_release.py accepts such a run only with --dry-run.
+# release is made and nothing is signed, also when it is started on a tag (the jobs after verify
+# run only for a tag push); finish_release.py accepts such a run only with --dry-run.
 #
 # Only the job that needs a permission has it. Nothing here runs for pull requests.
 
@@ -151,6 +160,8 @@ jobs:
     permissions:
       contents: read
       attestations: read
+    outputs:
+      installer_sha256: ${{ steps.contents.outputs.installer_sha256 }}
     env:
       PYTHONUTF8: "1"
 
@@ -186,7 +197,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "attestation of $($file.Name) failed" }
           }
 
+      # The installer's SHA-256 goes to the jobs after this one: sign signs only this installer, and
+      # add-manifest adds the manifest only to a draft that holds it.
       - name: Check installer contents and tools
+        id: contents
         shell: pwsh
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
@@ -195,6 +209,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "installer contents differ" }
           python scripts/toolchain_info.py show release/build-info.json --strict
           if ($LASTEXITCODE -ne 0) { throw "build-info.json differs from scripts/toolchain.lock.json" }
+          $sha = (Get-FileHash "release/zhiyi-v$version-setup.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "installer_sha256=$sha" >> $env:GITHUB_OUTPUT
 
   draft-release:
     name: Draft release
@@ -243,16 +259,20 @@ jobs:
             echo "---"
             echo
             echo "Windows 10/11 x64. Install with \`zhiyi-v$version-setup.exe\`."
-            echo "\`dist-v$version.zip\` holds every file the installer was compiled from (RELEASING.md);"
-            echo "\`latest.json\` and \`latest.json.sig\` (the signed update manifest) are added by the maintainer"
-            echo "after checking this build and running the end-to-end tests on this installer."
+            echo "\`dist-v$version.zip\` holds every file the installer was compiled from (RELEASING.md)."
+            echo "\`latest.json\` and \`latest.json.sig\` are the update manifest. They are signed by this workflow"
+            echo "(job sign) only after the maintainer checked the build on their own computer, including the"
+            echo "end-to-end tests on this installer, and approved the signing; the maintainer then publishes this release."
             echo
             echo "Source of the program (GPL-3.0-only): the \"Source code\" archives of this release (tag $TAG)."
             echo "Third-party components and their addresses: THIRD_PARTY_NOTICES.txt."
             echo
             echo "Verify: \`sha256sum -c --ignore-missing SHA256SUMS\` and"
             echo "\`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release-installer.yml --source-ref refs/tags/$TAG --source-digest $GITHUB_SHA\`"
-            echo "(the commit $GITHUB_SHA pins this very build: an earlier run of a tag that was pushed again does not pass)."
+            echo "(the commit $GITHUB_SHA pins this very build: an earlier run of a tag that was pushed again does not pass;"
+            echo "\`latest.json\` and \`latest.json.sig\` are attested the same way)."
+            echo "Update manifest, in a checkout of the tag: \`python scripts/update_signing.py check latest.json --installer zhiyi-v$version-setup.exe --version $version\`"
+            echo "(the signature with the public key the program ships, and that it is exactly this installer's manifest)."
             echo
             echo '```'
             cat release/SHA256SUMS
@@ -268,3 +288,243 @@ jobs:
           options=(--draft --verify-tag --latest=false --title "知意输入法 $version" --notes-file notes.md)
           if [[ "$TAG" == v*-* ]]; then options+=(--prerelease); fi
           gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" "${options[@]}"
+
+  # Signs latest.json for the verified installer (scripts/update_signing.py ci-sign: the same
+  # manifest finish_release.py --sign-local makes, checked with the public key of this commit).
+  # It runs after the draft exists and waits for the maintainer's approval (environment release).
+  # The maintainer approves only after scripts/finish_release.py has rebuilt and compared this
+  # build and passed the end-to-end tests on this installer: a signature can not be taken back, so
+  # nothing is signed for an installer that was not checked. The signed manifest leaves this job
+  # only as job outputs (never as a downloadable artifact) and reaches the draft through
+  # attest-manifest and add-manifest.
+  sign:
+    name: Sign the update manifest
+    needs:
+      - verify
+      - draft-release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      latest_json: ${{ steps.result.outputs.latest_json }}
+      latest_json_sig: ${{ steps.result.outputs.latest_json_sig }}
+      latest_json_sha256: ${{ steps.result.outputs.latest_json_sha256 }}
+      latest_json_sig_sha256: ${{ steps.result.outputs.latest_json_sig_sha256 }}
+    env:
+      PYTHONUTF8: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+    steps:
+      - name: Check out the signing script, public key and release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            VERSION
+            docs/release-notes
+            scripts/update_signing.py
+            scripts/sign-requirements.txt
+            update/src/update_public_key.inc
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13.5"
+
+      - name: Install cryptography (pinned by SHA-256)
+        run: |
+          python -m pip install --require-hashes --only-binary :all: --no-deps -r scripts/sign-requirements.txt
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zhiyi-windows-release
+          path: release
+
+      # The approval may come days after the build: the installer must still be the one the job
+      # verify checked, and the tag must still point at this run's commit (a tag pushed again
+      # while this job waited is not signed for).
+      - name: Check the installer and the tag
+        env:
+          TAG: ${{ github.ref_name }}
+          VERIFIED_SHA256: ${{ needs.verify.outputs.installer_sha256 }}
+        run: |
+          version="${TAG#v}"
+          (cd release && sha256sum --check --strict SHA256SUMS)
+          installer_sha256="$(sha256sum "release/zhiyi-v$version-setup.exe" | cut -d' ' -f1)"
+          if [[ -z "$VERIFIED_SHA256" || "$installer_sha256" != "$VERIFIED_SHA256" ]]; then
+            echo "::error::the installer is $installer_sha256, the job verify checked '$VERIFIED_SHA256'"
+            exit 1
+          fi
+          remote="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          commit="$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref {print $1}' <<<"$remote")"
+          if [[ -z "$commit" ]]; then commit="$(awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}' <<<"$remote")"; fi
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::the tag $TAG is now '$commit', this run built $GITHUB_SHA: nothing is signed"
+            exit 1
+          fi
+          echo "installer $installer_sha256, tag $TAG at $commit"
+
+      # The only step with the secrets. The key file lives in RUNNER_TEMP for this step and is removed
+      # when it ends; the passphrase reaches update_signing.py through its environment only.
+      - name: Sign latest.json
+        env:
+          ZHIYI_UPDATE_KEY_PEM: ${{ secrets.ZHIYI_UPDATE_KEY_PEM }}
+          ZHIYI_UPDATE_KEY_PASSPHRASE: ${{ secrets.ZHIYI_UPDATE_KEY_PASSPHRASE }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set +x
+          if [[ -z "$ZHIYI_UPDATE_KEY_PEM" || -z "$ZHIYI_UPDATE_KEY_PASSPHRASE" ]]; then
+            echo "::error::the secrets ZHIYI_UPDATE_KEY_PEM and ZHIYI_UPDATE_KEY_PASSPHRASE of the environment release are not set: nothing is signed"
+            exit 1
+          fi
+          version="${TAG#v}"
+          key_dir="$RUNNER_TEMP/update-key"
+          trap 'rm -rf "$key_dir"' EXIT
+          umask 077
+          mkdir -p "$key_dir"
+          printf '%s\n' "$ZHIYI_UPDATE_KEY_PEM" >"$key_dir/update-signing.pem"
+          unset ZHIYI_UPDATE_KEY_PEM
+          mkdir -p manifest
+          python scripts/update_signing.py --key "$key_dir/update-signing.pem" ci-sign \
+            --installer "release/zhiyi-v$version-setup.exe" --version "$version" \
+            --sums release/SHA256SUMS --build-info release/build-info.json --out manifest
+
+      - name: Remove the key file
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/update-key"
+
+      - name: Check the signature with the program's public key
+        id: result
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          python scripts/update_signing.py verify-pub manifest/latest.json manifest/latest.json.sig
+          python scripts/update_signing.py check manifest/latest.json \
+            --installer "release/zhiyi-v$version-setup.exe" --version "$version"
+          {
+            echo "latest_json=$(base64 -w0 manifest/latest.json)"
+            echo "latest_json_sig=$(base64 -w0 manifest/latest.json.sig)"
+            echo "latest_json_sha256=$(sha256sum manifest/latest.json | cut -d' ' -f1)"
+            echo "latest_json_sig_sha256=$(sha256sum manifest/latest.json.sig | cut -d' ' -f1)"
+          } >>"$GITHUB_OUTPUT"
+          {
+            echo "### Update manifest"
+            echo
+            echo "| File | SHA-256 |"
+            echo "|---|---|"
+            for file in latest.json latest.json.sig; do
+              echo "| $file | \`$(sha256sum "manifest/$file" | cut -d' ' -f1)\` |"
+            done
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  attest-manifest:
+    name: Attest the update manifest
+    needs: sign
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: The signed manifest
+        env:
+          LATEST_JSON: ${{ needs.sign.outputs.latest_json }}
+          LATEST_JSON_SIG: ${{ needs.sign.outputs.latest_json_sig }}
+          LATEST_JSON_SHA256: ${{ needs.sign.outputs.latest_json_sha256 }}
+          LATEST_JSON_SIG_SHA256: ${{ needs.sign.outputs.latest_json_sig_sha256 }}
+        run: |
+          mkdir -p manifest
+          base64 -d <<<"$LATEST_JSON" >manifest/latest.json
+          base64 -d <<<"$LATEST_JSON_SIG" >manifest/latest.json.sig
+          printf '%s  %s\n' "$LATEST_JSON_SHA256" manifest/latest.json "$LATEST_JSON_SIG_SHA256" manifest/latest.json.sig \
+            | sha256sum --check --strict
+
+      - name: Attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: manifest/*
+
+  # Adds the signed manifest to the draft the job draft-release made. Never replaces a latest.json
+  # the draft already has (gh release upload without --clobber), never touches a published release.
+  add-manifest:
+    name: Add the update manifest to the draft
+    needs:
+      - verify
+      - sign
+      - attest-manifest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: The signed manifest
+        env:
+          LATEST_JSON: ${{ needs.sign.outputs.latest_json }}
+          LATEST_JSON_SIG: ${{ needs.sign.outputs.latest_json_sig }}
+          LATEST_JSON_SHA256: ${{ needs.sign.outputs.latest_json_sha256 }}
+          LATEST_JSON_SIG_SHA256: ${{ needs.sign.outputs.latest_json_sig_sha256 }}
+        run: |
+          mkdir -p manifest
+          base64 -d <<<"$LATEST_JSON" >manifest/latest.json
+          base64 -d <<<"$LATEST_JSON_SIG" >manifest/latest.json.sig
+          printf '%s  %s\n' "$LATEST_JSON_SHA256" manifest/latest.json "$LATEST_JSON_SIG_SHA256" manifest/latest.json.sig \
+            | sha256sum --check --strict
+
+      - name: Add latest.json and latest.json.sig to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERIFIED_SHA256: ${{ needs.verify.outputs.installer_sha256 }}
+        run: |
+          version="${TAG#v}"
+          installer="zhiyi-v$version-setup.exe"
+          remote="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          commit="$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref {print $1}' <<<"$remote")"
+          if [[ -z "$commit" ]]; then commit="$(awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}' <<<"$remote")"; fi
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::the tag $TAG is now '$commit', this run built $GITHUB_SHA"
+            exit 1
+          fi
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)"
+          if [[ "$(jq -r .isDraft <<<"$release")" != "true" ]]; then
+            echo "::error::the release $TAG is not a draft any more"
+            exit 1
+          fi
+          digest() { jq -r --arg name "$1" '.assets[] | select(.name == $name) | .digest // ""' <<<"$release"; }
+          if [[ "$(digest "$installer")" != "sha256:$VERIFIED_SHA256" ]]; then
+            echo "::error::the draft's $installer is '$(digest "$installer")', this run verified sha256:$VERIFIED_SHA256"
+            exit 1
+          fi
+          upload=()
+          for file in latest.json latest.json.sig; do
+            have="$(digest "$file")"
+            want="sha256:$(sha256sum "manifest/$file" | cut -d' ' -f1)"
+            if [[ -z "$have" ]]; then
+              upload+=("manifest/$file")
+            elif [[ "$have" != "$want" ]]; then
+              echo "::error::the draft has another $file ($have): it is not replaced"
+              exit 1
+            fi
+          done
+          if (( ${#upload[@]} )); then
+            gh release upload "$TAG" "${upload[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)"
+          for file in latest.json latest.json.sig; do
+            if [[ "$(digest "$file")" != "sha256:$(sha256sum "manifest/$file" | cut -d' ' -f1)" ]]; then
+              echo "::error::the draft's $file is '$(digest "$file")' after the upload"
+              exit 1
+            fi
+          done
+          echo "latest.json and latest.json.sig are in the draft $TAG"

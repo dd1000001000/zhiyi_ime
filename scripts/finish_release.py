@@ -2,25 +2,41 @@
 # Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 """Maintainer's last steps of a release, after the release workflow built the installer (RELEASING.md).
 
-  python scripts/finish_release.py v1.8.0     # check, rebuild, compare, e2e, sign, add the manifest
-                                              # to the draft release
-  python scripts/finish_release.py v1.8.0 --dry-run --no-e2e --run-id <id>
+  python scripts/finish_release.py v1.8.1     # check, rebuild, compare, e2e; then wait while the
+                                              # maintainer approves the workflow's job sign, and
+                                              # check the latest.json it adds; uploads nothing
+  python scripts/finish_release.py v1.8.1 --manifest-only
+                                              # steps 8 and 9 only, after an earlier run passed the
+                                              # e2e tests and stopped waiting for the approval
+  python scripts/finish_release.py v1.8.0 --sign-local
+                                              # fallback for a draft that gets no latest.json from the
+                                              # workflow (1.8.0, or the job sign failed or was
+                                              # rejected): sign here and add the manifest;
+                                              # reject a job sign still waiting for approval on
+                                              # the web first
+  python scripts/finish_release.py v1.8.1 --dry-run --no-e2e --run-id <id>
                                               # trial on a manually started run: signs with a
                                               # throwaway key, uploads nothing
   python scripts/finish_release.py v1.8.0 --upload-only
-                                              # step 9 again after a failed upload: re-checks the
-                                              # files the earlier run signed, then uploads them
+                                              # --sign-local's step 9 again after a failed upload:
+                                              # re-checks the files the earlier run signed, uploads them
 
 The release workflow (.github/workflows/release-installer.yml) builds the tag and creates a DRAFT
-release with the installer, the dist archive, build-info.json and SHA256SUMS. This script never
-creates or publishes a release: it only adds latest.json and latest.json.sig to that draft.
+release with the installer, the dist archive, build-info.json and SHA256SUMS. Its job sign then
+waits for the maintainer's approval (environment "release"). The maintainer approves only after
+steps 1-7 of this script passed: a signature can not be taken back, so nothing is signed for an
+installer that was not rebuilt, compared and tested here. The job sign signs latest.json for the
+installer, the job add-manifest adds latest.json + latest.json.sig to the draft, and step 8 checks
+them. This script never creates or publishes a release and, by default, uploads nothing.
 
 Steps (the exit code is the number of the step that stopped):
   1  preflight: the tag on origin is the local tag, VERSION and release notes at it, the tag's
-     release is still a draft and has no latest.json yet, nothing signed yet for this version in
-     the work folder, the signing key file exists and is passphrase-protected (only its PEM
-     header is read)
-  2  download the draft release's files (a trial: the workflow run's artifact)
+     release is still a draft without latest.json(.sig) (the job sign is approved only after
+     step 7; a manifest there already means it was approved too early: the script stops and
+     names the ways on; --manifest-only expects them) (with --sign-local also: nothing signed yet
+     for this version in the work folder, the signing key file exists and is passphrase-protected;
+     only its PEM header is read)
+  2  download the draft release's four files (a trial: the workflow run's artifact)
   3  gh attestation verify for the installer, the dist archive, build-info.json and SHA256SUMS;
      SHA256SUMS, the dist archive and the files inside the installer agree; build-info matches
      scripts/toolchain.lock.json as it is in the tagged commit
@@ -29,11 +45,20 @@ Steps (the exit code is the number of the step that stopped):
   6  run makensis again on the CI dist archive: the result must be the CI installer, byte for byte
   7  e2e and smoke tests on the CI installer: the script waits until the maintainer has installed
      that installer, checks that the installed files are the CI dist's files (SHA-256 of every
-     file in install-manifest.json), then runs the maintainer's hook (ZHIYI_RELEASE_HOOKS)
-  8  sign latest.json for the CI installer with the update key; check it with the public key that
-     the tagged source builds into the program (update/src/update_public_key.inc)
-  9  check that the draft still holds the CI installer, then upload latest.json and latest.json.sig
-     to it (gh release upload --clobber); publishing stays a manual step
+     file in install-manifest.json), then runs the maintainer's hook (ZHIYI_RELEASE_HOOKS);
+     the result is saved in finish-report.json (--manifest-only continues from it)
+  8  the workflow's latest.json: names the run and asks the maintainer to approve its job sign,
+     then waits (--wait minutes) until the draft holds latest.json + latest.json.sig; downloads
+     them, gh attestation verify (made by the same workflow for this tag and commit), and checks:
+     the signature verifies with the public key that the tagged source builds into the program
+     (update/src/update_public_key.inc), and latest.json is byte for byte the manifest
+     update_signing.py makes for the CI installer (version, file, url, size, sha256, the release
+     notes of the tag; "published" is the day the workflow signed: a date, not before the build,
+     not in the future). With --sign-local: sign latest.json here with the update key and check
+     it the same way.
+  9  check that the draft still holds the CI installer and the checked latest.json(.sig); upload
+     nothing. With --sign-local: upload latest.json and latest.json.sig to the draft (gh release
+     upload --clobber). Publishing stays a manual step.
 
 Comparison rules (step 5):
   identical      downloaded files (models, n-gram, VAD, language packs, ONNX Runtime, DirectML),
@@ -53,9 +78,10 @@ The installer itself is shown to come from the CI dist by step 6, not by a local
 
 Environment:
   ZHIYI_RELEASE_WORK   work folder (default: %TEMP%\\zhiyi-release\\v<version>)
-  ZHIYI_UPDATE_KEY     the update signing key (default %USERPROFILE%\\.zhiyi-release\\update-signing.pem),
-                       passphrase-protected (scripts/update_signing.py protect-key); the passphrase
-                       is asked for in step 8, or taken from ZHIYI_UPDATE_KEY_PASSPHRASE
+  ZHIYI_UPDATE_KEY     --sign-local only: the update signing key (default
+                       %USERPROFILE%\\.zhiyi-release\\update-signing.pem), passphrase-protected
+                       (scripts/update_signing.py protect-key); the passphrase is asked for in step 8,
+                       or taken from ZHIYI_UPDATE_KEY_PASSPHRASE
   ZHIYI_RELEASE_HOOKS  a .cmd the maintainer keeps outside the repository; called as
                        "<hooks> e2e <installer>" after that installer was installed: runs the e2e
                        and smoke tests, exit code 0 = passed
@@ -77,6 +103,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -92,6 +119,9 @@ WORKFLOW = "release-installer.yml"
 WORKFLOW_NAME = "Release installer"  # the name: line of .github/workflows/release-installer.yml
 SIGNER_WORKFLOW = f"{REPO}/.github/workflows/{WORKFLOW}"
 ARTIFACT = "zhiyi-windows-release"
+# The update manifest the release workflow's jobs sign + add-manifest add to the draft.
+MANIFEST_FILES = ("latest.json", "latest.json.sig")
+POLL_SECONDS = 30  # step 8: how often the draft is looked at while the job sign waits
 # Our programs (the build's own output): compared byte for byte only with the same toolchain.
 PROGRAM_FILES = {
     "zhiyi_tsf_x64.dll": "x64", "zhiyi_ime_x64.ime": "x64", "zhiyi-resources.dll": "x64",
@@ -124,8 +154,9 @@ def say(message: str) -> None:
 
 
 def run(cmd: list[str], step: int, capture: bool = False, cwd: str | None = None,
-        env: dict | None = None, check: bool = True) -> subprocess.CompletedProcess:
-    say("  $ " + subprocess.list2cmdline(cmd))
+        env: dict | None = None, check: bool = True, echo: bool = True) -> subprocess.CompletedProcess:
+    if echo:
+        say("  $ " + subprocess.list2cmdline(cmd))
     result = subprocess.run(cmd, cwd=cwd, env=env, capture_output=capture, text=True,
                             encoding="utf-8", errors="replace")
     if check and result.returncode != 0:
@@ -368,6 +399,10 @@ class Release:
         self.key = Path(args.key or os.environ.get("ZHIYI_UPDATE_KEY")
                         or Path.home() / ".zhiyi-release" / "update-signing.pem")
         self.commit = ""
+        # Sign here (the fallback) or check what the release workflow signed (the default).
+        self.sign_local = bool(args.sign_local or args.resign or args.upload_only)
+        self.ci_manifest = False  # step 8 checks the workflow's latest.json (set in step 2)
+        self.ci_info: dict = {}
         self.run_id = args.run_id
         self.source: Path | None = None
         self.worktree_added = False
@@ -411,12 +446,32 @@ class Release:
         if not a.dry_run:
             draft = self.draft_release(1)
             names = {asset["name"] for asset in draft.get("assets", [])}
-            if "latest.json" in names and not (a.resign or a.upload_only):
-                raise Stop(1, f"the draft {self.tag} has a latest.json already (--resign replaces it)")
+            if self.sign_local:
+                say("  --sign-local: reject the pending sign run of this tag on the web first, if one is still "
+                    "waiting (Review deployments -> Reject): approved later, it would sign this version again")
+                if "latest.json" in names and not (a.resign or a.upload_only):
+                    raise Stop(1, f"the draft {self.tag} has a latest.json already (signed by the release "
+                                  "workflow: run without --sign-local to check it; --resign replaces it with a "
+                                  "local signature)")
+            elif a.manifest_only:
+                if all(name in names for name in MANIFEST_FILES):
+                    say("  the draft has latest.json + latest.json.sig already (the job sign ran): step 8 checks them")
+            elif any(name in names for name in MANIFEST_FILES):
+                # The job sign may be approved only after steps 1-7 of this run passed: a signature can
+                # not be taken back. A manifest on the draft now means it was approved before them.
+                raise Stop(1, f"the draft {self.tag} has latest.json(.sig) already, before this run's steps 1-7: "
+                              "the job sign was approved before the rebuild, the comparison and the e2e tests "
+                              "(wrong order; that signature exists now, whatever these steps find). Either delete "
+                              f"both from the draft (gh release delete-asset {self.tag} latest.json --repo {REPO} "
+                              "--yes; the same for latest.json.sig), run this script again and, when it asks for "
+                              "the approval after step 7, re-run the job sign of the workflow run and approve it "
+                              "then; or, only if an earlier run of this script in the same work folder passed the "
+                              "e2e tests for this tag before you approved, continue from it knowingly: "
+                              f"python scripts/finish_release.py {self.tag} --manifest-only")
             missing_files = [name for name in self.release_files() if name not in names]
             if missing_files:
                 raise Stop(1, f"the draft {self.tag} lacks {', '.join(missing_files)}")
-            if not a.upload_only:
+            if self.sign_local and not a.upload_only:
                 import update_signing
 
                 # Only the path and the PEM header: the key itself is read in step 8.
@@ -430,7 +485,11 @@ class Release:
         if a.upload_only:
             if not (self.release / "latest.json").exists():
                 raise Stop(1, f"--upload-only: nothing signed in {self.release} yet")
-        elif (self.release / "latest.json").exists() and not a.resign:
+        elif self.sign_local and (self.release / "latest.json").exists() and not a.resign:
+            if self.earlier_report().get("steps", {}).get("signed", {}).get("by") == "release workflow":
+                raise Stop(1, f"{self.release / 'latest.json'} is the release workflow's, checked by an earlier "
+                              "run: --sign-local would replace it with a local signature; only --resign does "
+                              "that (GitHub and mirrors must then all get the new pair)")
             raise Stop(1, f"{self.release / 'latest.json'} exists: {self.version} is signed already "
                           "(--upload-only uploads it again after a failed upload; --resign makes new "
                           "signature bytes, and GitHub and mirrors must then all get the new pair)")
@@ -438,13 +497,25 @@ class Release:
         self.report["commit"] = self.commit
         say(f"  commit {self.commit}")
 
+    def earlier_report(self) -> dict:
+        """finish-report.json of an earlier run in this work folder ({} when there is none)."""
+        try:
+            return json.loads((self.work / "finish-report.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def save_report(self) -> None:
+        self.work.mkdir(parents=True, exist_ok=True)
+        (self.work / "finish-report.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + "\n",
+                                                      encoding="utf-8")
+
     def release_files(self) -> list[str]:
         return [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
 
-    def draft_release(self, step: int) -> dict:
+    def draft_release(self, step: int, echo: bool = True) -> dict:
         """The tag's release as the workflow made it: it must exist and still be a draft."""
         result = run(["gh", "release", "view", self.tag, "--repo", REPO, "--json", "isDraft,assets,tagName"],
-                     step, capture=True, check=False)
+                     step, capture=True, check=False, echo=echo)
         if result.returncode != 0:
             raise Stop(step, f"no release {self.tag} on GitHub: the release workflow's draft-release job "
                              "has not run (or failed)")
@@ -464,10 +535,11 @@ class Release:
                 raise Stop(2, "--ci-dir is for trials only (--dry-run)")
             source = Path(a.ci_dir)
             self.ci.mkdir(parents=True)
-            for name in self.release_files():
+            for name in self.release_files() + list(MANIFEST_FILES):
                 if (source / name).is_file():
                     shutil.copyfile(source / name, self.ci / name)
             say(f"  dry run: files from {source}")
+            self.choose_manifest_mode()
             return
         if not a.dry_run:
             cmd = ["gh", "release", "download", self.tag, "--repo", REPO, "--dir", str(self.ci)]
@@ -475,6 +547,7 @@ class Release:
                 cmd += ["--pattern", name]
             run(cmd, 2)
             say(f"  downloaded the draft release's files to {self.ci}")
+            self.choose_manifest_mode()
             return
         # A trial: the artifact of a manually started run (rehearsals make no release).
         if not self.run_id:
@@ -496,6 +569,25 @@ class Release:
             raise Stop(2, f"run {self.run_id}: commit {view['headSha'][:12]}, {view['conclusion']}")
         run(["gh", "run", "download", str(self.run_id), "--repo", REPO, "-n", ARTIFACT, "-D", str(self.ci)], 2)
         self.report["run_id"] = self.run_id
+        self.choose_manifest_mode()
+
+    def choose_manifest_mode(self) -> None:
+        """Step 8 checks the workflow's latest.json, or (--sign-local) signs one here."""
+        present = [name for name in MANIFEST_FILES if (self.ci / name).is_file()]
+        if self.sign_local:
+            for name in present:
+                (self.ci / name).unlink()
+            return
+        if not self.args.dry_run:
+            # The job sign runs only after the maintainer approved it, after step 7: step 8 fetches it.
+            self.ci_manifest = True
+            return
+        if len(present) == len(MANIFEST_FILES):
+            self.ci_manifest = True
+            return
+        # A rehearsal (Run workflow) never signs: a trial then signs with a throwaway key.
+        say("  dry run: no latest.json + .sig from the workflow (a rehearsal does not sign); step 8 signs with "
+            "a throwaway key instead")
 
     def ci_file(self, name: str) -> Path:
         path = self.ci / name
@@ -508,22 +600,10 @@ class Release:
         say("[3] Provenance")
         a = self.args
         subjects = [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
-        attestation_dir = self.work / "attestation"
-        attestation_dir.mkdir(parents=True, exist_ok=True)
-        if a.skip_attestation:
-            if not a.dry_run:
-                raise Stop(3, "--skip-attestation is for trials only (--dry-run)")
-            say("  dry run: attestation NOT verified (--skip-attestation)")
-        else:
-            for name in subjects:
-                cmd = ["gh", "attestation", "verify", str(self.ci_file(name)), "--repo", REPO,
-                       "--signer-workflow", SIGNER_WORKFLOW, "--source-digest", self.commit,
-                       "--deny-self-hosted-runners", "--format", "json"]
-                if not a.dry_run:
-                    cmd += ["--source-ref", f"refs/tags/{self.tag}"]
-                result = run(cmd, 3, capture=True)
-                (attestation_dir / f"{name}.json").write_text(result.stdout, encoding="utf-8")
-                say(f"  attested: {name}")
+        if self.ci_manifest and a.dry_run:
+            # A trial on files that hold a manifest already (--ci-dir); a release gets it in step 8.
+            subjects += list(MANIFEST_FILES)
+        self.attest(subjects, 3)
         work = self.work / "check"
         try:
             count = check_installer.check(self.ci_file(self.installer_name), self.ci_file(self.dist_zip_name),
@@ -556,6 +636,33 @@ class Release:
         self.ci_info = info
         self.ci_dist = dist
         say(f"  SHA256SUMS, the dist archive, the installer's {count} files and build-info.json agree")
+
+    def attest(self, names: list[str], step: int) -> None:
+        """gh attestation verify: made by this repository's release workflow on a GitHub-hosted
+        runner, for the tagged commit (a release: and for the tag)."""
+        a = self.args
+        attestation_dir = self.work / "attestation"
+        attestation_dir.mkdir(parents=True, exist_ok=True)
+        if a.skip_attestation:
+            if not a.dry_run:
+                raise Stop(step, "--skip-attestation is for trials only (--dry-run)")
+            say("  dry run: attestation NOT verified (--skip-attestation)")
+            return
+        for name in names:
+            cmd = ["gh", "attestation", "verify", str(self.ci_file(name)), "--repo", REPO,
+                   "--signer-workflow", SIGNER_WORKFLOW, "--source-digest", self.commit,
+                   "--deny-self-hosted-runners", "--format", "json"]
+            if not a.dry_run:
+                cmd += ["--source-ref", f"refs/tags/{self.tag}"]
+            result = run(cmd, step, capture=True, check=False)
+            if result.returncode != 0:
+                detail = ((result.stderr or "") + (result.stdout or "")).strip()[-1500:]
+                if name in MANIFEST_FILES:
+                    raise Stop(step, f"{name} of the draft is not attested by {WORKFLOW} for {self.commit[:12]} "
+                                     f"(not made by the job sign of this tag's run): {detail}")
+                raise Stop(step, f"command failed ({result.returncode}): gh attestation verify {name} {detail}")
+            (attestation_dir / f"{name}.json").write_text(result.stdout, encoding="utf-8")
+            say(f"  attested: {name}")
 
     def file_at_commit(self, name: str, step: int) -> str:
         """A file as it is in the tagged commit (a trial with --source-dir: in that tree)."""
@@ -776,8 +883,159 @@ class Release:
         self.report["steps"]["installed_files"] = {"location": str(location), "checked": count}
         run(["cmd", "/d", "/c", hooks, "e2e", str(installer)], 7)
         self.report["steps"]["e2e"] = "passed"
+        self.report["ci_files"] = {name: sha256(self.ci_file(name)) for name in self.release_files()}
+        self.save_report()  # --manifest-only continues from here
 
     # 8
+    def public_key_inc(self, step: int) -> Path:
+        """The public key the tagged program is built with (a trial may name another one)."""
+        if self.args.public_key_inc:
+            if not self.args.dry_run:
+                raise Stop(step, "--public-key-inc is for trials only (--dry-run)")
+            return Path(self.args.public_key_inc)
+        return (self.source or ROOT) / "update" / "src" / "update_public_key.inc"
+
+    def manifest_problems(self, public_key_inc: Path) -> list[str]:
+        """update_signing.check_manifest on <work>/release/latest.json(.sig) for the CI installer."""
+        import update_signing
+
+        epoch = int(self.ci_info["source_date_epoch"])
+        built = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc).date()
+        return update_signing.check_manifest(
+            (self.release / "latest.json").read_bytes(),
+            (self.release / "latest.json.sig").read_text(encoding="ascii"),
+            self.release / self.installer_name, self.version,
+            (self.source or ROOT) / "docs" / "release-notes", public_key_inc,
+            earliest=built - datetime.timedelta(days=1))
+
+    def release_run(self) -> dict | None:
+        """The workflow run that built this tag (pushed tag, this commit), newest first."""
+        cmd = ["gh", "run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--event", "push", "--json",
+               "databaseId,headSha,headBranch,status,conclusion,url,createdAt", "--limit", "50"]
+        result = run(cmd, 8, capture=True, check=False)
+        if result.returncode != 0:
+            return None
+        runs = [r for r in json.loads(result.stdout or "[]")
+                if r.get("headBranch") == self.tag and r.get("headSha") == self.commit]
+        return sorted(runs, key=lambda r: r.get("createdAt", ""))[-1] if runs else None
+
+    def run_state(self, run_id) -> dict:
+        result = run(["gh", "run", "view", str(run_id), "--repo", REPO, "--json", "status,conclusion"], 8,
+                     capture=True, check=False, echo=False)
+        return json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
+
+    def wait_for_manifest(self) -> None:
+        """Step 8, a release: the job sign signs only after the maintainer approved it, which the
+        maintainer does now that steps 1-7 passed. Waits until the draft holds both files."""
+        draft = self.draft_release(8)
+        names = {asset["name"] for asset in draft.get("assets", [])}
+        if all(name in names for name in MANIFEST_FILES):
+            return
+        workflow_run = self.release_run()
+        where = workflow_run["url"] if workflow_run else (f"https://github.com/{REPO}/actions/workflows/{WORKFLOW} "
+                                                           f"(the run of {self.tag})")
+        say("  Steps 1-7 passed. Now approve the signing in the browser:")
+        say(f"    {where}")
+        say(f"    Review deployments -> release -> Approve and deploy (check first: tag {self.tag}, "
+            f"commit {self.commit[:12]})")
+        say("  The job sign then signs latest.json for this installer, add-manifest adds it to the draft.")
+        wait = max(0, int(self.args.wait))
+        resume = f"python scripts/finish_release.py {self.tag} --manifest-only"
+        local = (f"to sign here instead, reject the waiting job sign on the web first (Review deployments -> "
+                 f"Reject), then: python scripts/finish_release.py {self.tag} --sign-local")
+        say("  GitHub keeps the approval open for at most 30 days; then the job sign fails (Re-run it, or sign "
+            "here with --sign-local).")
+        if wait == 0:
+            raise Stop(8, f"not waiting (--wait 0); after the approval: {resume}; {local}")
+        say(f"  waiting up to {wait} min for latest.json + latest.json.sig in the draft (Ctrl+C stops; "
+            f"later: {resume})")
+        deadline = time.monotonic() + wait * 60
+        try:
+            while True:
+                time.sleep(POLL_SECONDS)
+                # The run's state first, then the draft: a run that had finished before the draft was
+                # looked at has added the manifest already (add-manifest is its last job).
+                state = self.run_state(workflow_run["databaseId"]) if workflow_run else {}
+                draft = self.draft_release(8, echo=False)
+                names = {asset["name"] for asset in draft.get("assets", [])}
+                if all(name in names for name in MANIFEST_FILES):
+                    say("  the draft has latest.json + latest.json.sig")
+                    return
+                if state.get("status") == "completed":
+                    raise Stop(8, f"the workflow run finished ({state.get('conclusion')}) and the draft has no "
+                                  "latest.json(.sig): the signing was rejected or failed (secrets of the environment "
+                                  f"release?). Fix it and re-run the failed jobs, then: {resume}; or sign here "
+                                  f"(no job sign of this tag may still be waiting for approval: reject it on the "
+                                  f"web first): python scripts/finish_release.py {self.tag} --sign-local")
+                if time.monotonic() >= deadline:
+                    raise Stop(8, f"no latest.json(.sig) in the draft after {wait} min; after the approval: "
+                                  f"{resume}; {local}")
+        except KeyboardInterrupt:
+            raise Stop(8, f"stopped waiting; after the approval: {resume}; {local}")
+
+    def fetch_ci_manifest(self) -> None:
+        """Step 8, a release: wait for the workflow's latest.json(.sig), download and attest them."""
+        self.wait_for_manifest()
+        for name in MANIFEST_FILES:
+            (self.ci / name).unlink(missing_ok=True)
+        cmd = ["gh", "release", "download", self.tag, "--repo", REPO, "--dir", str(self.ci)]
+        for name in MANIFEST_FILES:
+            cmd += ["--pattern", name]
+        run(cmd, 8)
+        # Made by this tag's run of the workflow (the job attest-manifest), not uploaded by anyone
+        # else who holds the key.
+        self.attest(list(MANIFEST_FILES), 8)
+
+    def resume_after_e2e(self) -> None:
+        """--manifest-only: an earlier run of this tag passed steps 1-7 in this work folder."""
+        say("[2-7] From the earlier run (--manifest-only)")
+        report = self.earlier_report()
+        report_path = self.work / "finish-report.json"
+        if not report:
+            raise Stop(8, f"no {report_path}: run without --manifest-only first")
+        if report.get("commit") != self.commit or report.get("tag") != self.tag or report.get("dry_run"):
+            raise Stop(8, f"{report_path} is for {report.get('tag')} {str(report.get('commit'))[:12]}"
+                          f"{' (a trial)' if report.get('dry_run') else ''}")
+        if report.get("steps", {}).get("e2e") != "passed":
+            raise Stop(8, f"{report_path}: the e2e tests did not pass in the earlier run")
+        recorded = report.get("ci_files") or {}
+        for name in self.release_files():
+            if recorded.get(name) != sha256(self.ci_file(name)):
+                raise Stop(8, f"{self.ci / name} is not the file the earlier run checked")
+        self.ci_info = json.loads(self.ci_file("build-info.json").read_text(encoding="utf-8"))
+        # The release notes and the public key as they are in the tagged commit.
+        tag_files = self.work / "tag-files"
+        shutil.rmtree(tag_files, ignore_errors=True)
+        for name in ("update/src/update_public_key.inc",
+                     f"docs/release-notes/{self.version}.zh-CN.md", f"docs/release-notes/{self.version}.en-US.md"):
+            (tag_files / name).parent.mkdir(parents=True, exist_ok=True)
+            (tag_files / name).write_bytes(self.file_at_commit(name, 8).encode("utf-8"))
+        self.source = tag_files
+        self.report = report
+        self.report.setdefault("steps", {}).pop("signed", None)
+        self.ci_manifest = True
+        say(f"  {report_path}: e2e passed for the same four files")
+
+    def check_ci_manifest(self) -> None:
+        say("[8] Check the latest.json the release workflow signed")
+        if not self.args.dry_run:
+            self.fetch_ci_manifest()
+        self.release.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.ci_file(self.installer_name), self.release / self.installer_name)
+        for name in MANIFEST_FILES:
+            shutil.copyfile(self.ci_file(name), self.release / name)
+        public_key_inc = self.public_key_inc(8)
+        problems = self.manifest_problems(public_key_inc)
+        if problems:
+            raise Stop(8, "the draft's latest.json is not good: " + "; ".join(problems))
+        data = json.loads((self.release / "latest.json").read_text(encoding="utf-8"))
+        say(f"  latest.json.sig verifies with {public_key_inc}; latest.json is exactly the manifest of "
+            f"{self.installer_name} (published {data['published']}, signed by the workflow)")
+        self.report["steps"]["signed"] = {"by": "release workflow", "public_key": str(public_key_inc),
+                                          "published": data["published"],
+                                          "latest_json_sha256": sha256(self.release / "latest.json"),
+                                          "latest_json_sig_sha256": sha256(self.release / "latest.json.sig")}
+
     def sign(self) -> None:
         say("[8] Sign latest.json")
         import update_signing
@@ -786,7 +1044,7 @@ class Release:
         installer = self.release / self.installer_name
         shutil.copyfile(self.ci_file(self.installer_name), installer)
         source = self.source or ROOT
-        public_key_inc = source / "update" / "src" / "update_public_key.inc"
+        public_key_inc = self.public_key_inc(8)
         key = self.key
         if self.args.dry_run:
             # A trial never touches the release key: a throwaway key in the work folder, and its own
@@ -811,14 +1069,12 @@ class Release:
                                                  public_key_inc=public_key_inc,
                                                  notes_dir=source / "docs" / "release-notes",
                                                  passphrase=passphrase)
-        if not update_signing.verify_file(manifest, self.release / "latest.json.sig", public_key_inc):
-            raise Stop(8, "latest.json.sig does not verify with the public key")
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        expected_url = f"{update_signing.DOWNLOAD_PREFIX}{self.tag}/{self.installer_name}"
-        if data["sha256"] != sha256(self.ci_file(self.installer_name)) or data["url"] != expected_url:
-            raise Stop(8, f"latest.json names {data['url']} / {data['sha256']}")
+        # The same check as for the workflow's manifest (step 8 without --sign-local).
+        problems = self.manifest_problems(public_key_inc)
+        if problems:
+            raise Stop(8, "; ".join(problems))
         say(f"  {manifest} + .sig, checked with {public_key_inc}")
-        self.report["steps"]["signed"] = {"public_key": str(public_key_inc),
+        self.report["steps"]["signed"] = {"by": "local key", "public_key": str(public_key_inc),
                                           "latest_json_sha256": sha256(manifest)}
 
     # 9 again (--upload-only)
@@ -839,6 +1095,9 @@ class Release:
         if not self.args.dry_run and steps.get("e2e") != "passed":
             raise Stop(8, f"{report_path}: the e2e tests did not pass in the earlier run")
         signed = steps.get("signed", {})
+        if signed.get("by") == "release workflow":
+            raise Stop(8, f"{report_path}: the earlier run checked the release workflow's latest.json; there is "
+                          "nothing of this computer's to upload")
         if signed.get("latest_json_sha256") != sha256(self.release / "latest.json"):
             raise Stop(8, f"{self.release / 'latest.json'} is not the one the earlier run signed")
         if self.args.dry_run:
@@ -871,6 +1130,18 @@ class Release:
             raise Stop(9, "the installer in the release folder is not the CI installer")
         (self.work / "finish-report.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + "\n",
                                                       encoding="utf-8")
+        if self.ci_manifest:
+            if self.args.dry_run:
+                say("  dry run: the workflow's latest.json + .sig checked; nothing to upload")
+                return
+            # The draft must still be a draft and still hold exactly the files checked above.
+            draft = self.draft_release(9)
+            for name in (self.installer_name,) + MANIFEST_FILES:
+                self.check_draft_asset(draft, name)
+            say(f"  the draft {self.tag} holds the checked installer, latest.json and latest.json.sig; "
+                "nothing uploaded")
+            self.next_steps()
+            return
         manifest = [str(self.release / "latest.json"), str(self.release / "latest.json.sig")]
         upload = ["gh", "release", "upload", self.tag, "--repo", REPO, "--clobber"] + manifest
         if self.args.dry_run:
@@ -879,20 +1150,30 @@ class Release:
             return
         # The draft must still be a draft and still hold the very installer checked above.
         draft = self.draft_release(9)
-        asset = next((x for x in draft.get("assets", []) if x.get("name") == self.installer_name), None)
-        if asset is None:
-            raise Stop(9, f"the draft {self.tag} has no {self.installer_name} any more")
-        digest = (asset.get("digest") or "").removeprefix("sha256:")
-        if digest and digest != installer_sha:
-            raise Stop(9, f"the draft's {self.installer_name} is {digest}, the checked one is {installer_sha}")
-        if not digest and asset.get("size") != (self.release / self.installer_name).stat().st_size:
-            raise Stop(9, f"the draft's {self.installer_name} has another size than the checked one")
+        self.check_draft_asset(draft, self.installer_name)
         if self.args.no_upload:
             say("  not uploaded (--no-upload); to add the manifest to the draft:")
             say("    " + subprocess.list2cmdline(upload))
         else:
             run(upload, 9)
             say(f"  latest.json and latest.json.sig added to the draft {self.tag}")
+        self.next_steps()
+
+    def check_draft_asset(self, draft: dict, name: str) -> None:
+        """The draft's asset name is the file checked in <work>/release (SHA-256, or the size when
+        gh reports no digest)."""
+        path = self.release / name
+        asset = next((x for x in draft.get("assets", []) if x.get("name") == name), None)
+        if asset is None:
+            raise Stop(9, f"the draft {self.tag} has no {name} any more")
+        checked = sha256(path)
+        digest = (asset.get("digest") or "").removeprefix("sha256:")
+        if digest and digest != checked:
+            raise Stop(9, f"the draft's {name} is {digest}, the checked one is {checked}")
+        if not digest and asset.get("size") != path.stat().st_size:
+            raise Stop(9, f"the draft's {name} has another size than the checked one")
+
+    def next_steps(self) -> None:
         say("  next, by hand, in the order of the maintainer's release checklist (mirror files first,")
         say("  then publish the draft, then the mirror's manifest):")
         say(f"    gh release view {self.tag} --repo {REPO}")
@@ -915,29 +1196,49 @@ def main(argv: list[str] | None = None) -> int:
                         help="step 7: the CI installer is installed already (no question)")
     parser.add_argument("--no-upload", action="store_true",
                         help="step 9: only print the gh release upload command")
-    parser.add_argument("--resign", action="store_true", help="sign again although latest.json exists")
+    parser.add_argument("--wait", type=int, default=120, metavar="MINUTES",
+                        help="step 8: how long to wait for the approved job sign (default 120; 0: do not wait)")
+    parser.add_argument("--manifest-only", action="store_true",
+                        help="steps 8 and 9 only: an earlier run in the same work folder passed the e2e tests "
+                             "and stopped while waiting for the approval of the job sign")
+    parser.add_argument("--sign-local", action="store_true",
+                        help="fallback for a draft that gets no latest.json from the workflow (1.8.0, or the job "
+                             "sign failed or was rejected): step 8 signs with the local update key, step 9 uploads "
+                             "latest.json(.sig). Reject the pending sign run on the web first (Review deployments "
+                             "-> Reject), so that no second signature is made for this version later")
+    parser.add_argument("--resign", action="store_true",
+                        help="--sign-local although latest.json exists (on the draft or in the work folder); "
+                             "replaces it with new signature bytes")
     parser.add_argument("--upload-only", action="store_true",
-                        help="after a failed upload: re-check what the earlier run signed (work folder) "
-                             "and upload it; nothing is rebuilt or signed again")
+                        help="after a failed --sign-local upload: re-check what the earlier run signed (work "
+                             "folder) and upload it; nothing is rebuilt or signed again")
     parser.add_argument("--keep-worktree", action="store_true", help="keep the rebuild's git worktree")
     trial = parser.add_argument_group("trials (only with --dry-run; the result can never be released)")
     trial.add_argument("--dry-run", action="store_true",
-                       help="accept a manually started run, sign with a throwaway key, upload nothing")
+                       help="accept a manually started run; check its latest.json(.sig) if it has them, else "
+                            "sign with a throwaway key; upload nothing")
     trial.add_argument("--no-e2e", action="store_true", help="skip the e2e hook")
     trial.add_argument("--skip-attestation", action="store_true", help="artifacts not from GitHub")
     trial.add_argument("--ci-dir", help="a folder with the four release files already on disk")
     trial.add_argument("--source-dir", help="a source tree to rebuild in instead of a git worktree")
     trial.add_argument("--commit", help="commit the artifacts are for (default: the tag's)")
     trial.add_argument("--skip-rebuild", action="store_true", help="compare with an earlier rebuild in <work>/local")
+    trial.add_argument("--public-key-inc", help="step 8: check with this public key file instead of the tag's")
     args = parser.parse_args(argv)
     if args.upload_only and args.resign:
         parser.error("--upload-only uploads what is signed; --resign signs again: not both")
+    if args.manifest_only and (args.sign_local or args.resign or args.upload_only or args.dry_run):
+        parser.error("--manifest-only checks the workflow's latest.json of a release: not with --sign-local, "
+                     "--resign, --upload-only or --dry-run")
     release = Release(args)
     started = datetime.datetime.now()
     try:
         release.preflight()
         if args.upload_only:
             release.recheck_signed()
+        elif args.manifest_only:
+            release.resume_after_e2e()
+            release.check_ci_manifest()
         else:
             release.download()
             release.verify_provenance()
@@ -945,7 +1246,10 @@ def main(argv: list[str] | None = None) -> int:
             release.compare()
             release.remake_installer()
             release.e2e()
-            release.sign()
+            if release.ci_manifest:
+                release.check_ci_manifest()
+            else:
+                release.sign()
         release.upload()
     except Stop as stop:
         say(f"\nSTOPPED at step {stop.step}: {stop}")

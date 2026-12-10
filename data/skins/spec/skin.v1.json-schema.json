@@ -53,7 +53,7 @@
     "glass": {
       "type": "boolean",
       "default": false,
-      "description": "Puts the box on the Windows backdrop (acrylic blur), as the built-in light and dark themes. The skin's colors, geometry and images stay; the background color is the tint over the backdrop (its alpha, else 86%). Without the backdrop (transparency effects off, high contrast, Windows 10 before 1803, GDI) the skin looks as without this key."
+      "description": "Puts the box on the Windows backdrop (acrylic blur), as the built-in light and dark themes. The skin's colors, geometry and images stay; the background color is the tint over the backdrop (its alpha; an opaque color gives 70% in light mode, 75% in dark mode). Without the backdrop (transparency effects off, high contrast, remote desktop, battery saver, Windows 10 before 1803, GDI) the skin looks as without this key."
     },
     "candidate": {
       "anyOf": [

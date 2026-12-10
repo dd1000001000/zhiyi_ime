@@ -99,7 +99,7 @@ UTF-8，不超过 64 KB。机器可读的格式定义：
 | `name` | 必填，最多 40 个字符 |
 | `name_en`、`version`、`author`、`description`、`license`、`$schema` | 可选 |
 | `base` | 没给的颜色取自哪个内置主题：`moon_light`（默认）或 `moon_dark`。选中皮肤时，候选框的浅色 / 深色模式也设为它。取的是 1.8.0 以前这两个主题的颜色（之后内置外观改成了毛玻璃，皮肤不受影响，画出来和以前一样） |
-| `glass` | 可选，`true` 时候选框放到系统模糊的背景上（Windows 10 1803 起的普通模糊，和内置外观一样；窗口按皮肤的 `round_corner_ex` 圆角裁剪），`colors.background` 的不透明度就是盖在上面的那层颜色有多浓（不透明时用 70%）。透明效果关闭、高对比度、远程桌面、省电模式下没有毛玻璃，皮肤照原样画。默认 `false` |
+| `glass` | 可选，`true` 时候选框放到系统模糊的背景上（Windows 10 1803 起的普通模糊，和内置外观一样；窗口按皮肤的 `round_corner_ex` 圆角裁剪），`colors.background` 的不透明度就是盖在上面的那层颜色有多浓（不透明时浅色用 70%、深色用 75%）。透明效果关闭、高对比度、远程桌面、省电模式下没有毛玻璃，皮肤照原样画。默认 `false` |
 | `candidate` | 候选框的外观（下面） |
 
 合并顺序：`candidate` → `candidate.layouts.horizontal` / `vertical`（按候选排列）。对象逐键合并，其他值和

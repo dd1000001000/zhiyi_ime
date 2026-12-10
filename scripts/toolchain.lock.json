@@ -1,12 +1,12 @@
 {
-  "comment": "The toolchain an official installer is built with (scripts/toolchain_info.py). The release workflow fails when the runner's tools do not match; a runner image update is taken by editing this file, never silently. null = recorded in build-info.json but not checked (fill in the exact value after the first release-workflow run). Local rebuilds are compared with what CI recorded (RELEASING.md).",
+  "comment": "The toolchain an official installer is built with (scripts/toolchain_info.py). The release workflow fails when the runner's tools do not match; a runner image update is taken by editing this file, never silently. null = recorded in build-info.json but not checked (filled in from the first release-workflow run, 2026-12-10, image win22 20261129.381.1). Local rebuilds are compared with what CI recorded (RELEASING.md).",
   "schema": 1,
   "cmake_toolset": "v143",
   "msvc_tools_version_prefix": "14.44.",
   "cl_version_prefix": "19.44.",
-  "cl_version": null,
-  "link_version": null,
-  "windows_sdk_version": null,
+  "cl_version": "19.44.35230.0",
+  "link_version": "14.44.35230.0",
+  "windows_sdk_version": "10.0.26100.0",
   "vc_redist_version": "14.44.35112",
   "nsis_version": "v3.13",
   "python_version_prefix": "3.13."

@@ -77,6 +77,21 @@ bool composition_text_rect(TextService* service, TfEditCookie ec, ITfContextView
     return true;
 }
 
+// Whether a collapsed range lies after the start of the text being composed.
+bool range_after_composition_start(TextService* service, TfEditCookie ec, ITfRange* range) {
+    ITfComposition* composition =
+        service && service->is_composing() ? service->get_composition() : nullptr;
+    ITfRange* composition_range = nullptr;
+    if (!range || !composition || FAILED(composition->GetRange(&composition_range)) ||
+        !composition_range)
+        return false;
+    LONG order = 0;
+    const bool after =
+        SUCCEEDED(range->CompareStart(ec, composition_range, TF_ANCHOR_START, &order)) && order > 0;
+    composition_range->Release();
+    return after;
+}
+
 struct RangeCaretResult {
     RECT rect = {};
     RECT view_rect = {};
@@ -86,6 +101,8 @@ struct RangeCaretResult {
     // candidate window (cxxime_tsf::caret_source_is_guess).
     bool guessed = false;
     bool remember_visible = false;
+    // The host has not laid out the caret yet; the rect is the composition's first character.
+    bool unlaid_composition_start = false;
 };
 
 bool get_range_caret_rect(TextService* service,
@@ -227,6 +244,14 @@ bool get_range_caret_rect(TextService* service,
         out->viewport_fallback = choice.source == cxxime_tsf::CaretSource::kViewport;
         out->guessed = choice.guessed;
         out->remember_visible = !out->viewport_fallback && has_view_rect && clipped == FALSE;
+        // Chromium (Edge, Chrome, Electron) answers TS_E_NOLAYOUT for the characters just written
+        // into the composition and reports a layout change once it has laid them out; the whole
+        // composition then answers the first character only. Followed as the caret, the candidate
+        // window jumped to the start of the composition and back at every key.
+        out->unlaid_composition_start =
+            text_ext_hr == TS_E_NOLAYOUT &&
+            choice.source == cxxime_tsf::CaretSource::kCompositionText &&
+            range_after_composition_start(service, ec, caret_range);
     }
 
     caret_range->Release();
@@ -328,7 +353,8 @@ bool resolve_caret_rect_from_places(TextService* service,
                                     size_t count,
                                     RECT* out,
                                     const char** source_out,
-                                    bool* viewport_fallback_out) {
+                                    bool* viewport_fallback_out,
+                                    bool* unlaid_out = nullptr) {
     constexpr size_t kMaxPlaces = 4;
     RangeCaretResult results[kMaxPlaces];
     cxxime_tsf::CaretChoice choices[kMaxPlaces];
@@ -361,6 +387,8 @@ bool resolve_caret_rect_from_places(TextService* service,
                                                : places[chosen].name;
     if (viewport_fallback_out)
         *viewport_fallback_out = result.viewport_fallback;
+    if (unlaid_out)
+        *unlaid_out = result.unlaid_composition_start;
     return true;
 }
 
@@ -380,8 +408,10 @@ void update_caret_rect(TextService* service, ITfContext* context, TfEditCookie e
         {range, TF_ANCHOR_START, "range_start", "range_start_viewport"},
     };
     RECT rc = {};
+    bool unlaid = false;  // keep the displayed position until the layout change
     if (resolve_caret_rect_from_places(service, context, ec, places, ARRAYSIZE(places), &rc,
-                                       nullptr, nullptr)) {
+                                       nullptr, nullptr, &unlaid) &&
+        !unlaid) {
         service->set_caret_rect(rc);
     }
     if (selection)
@@ -393,7 +423,8 @@ bool resolve_current_caret_rect(TextService* service,
                                 TfEditCookie ec,
                                 RECT* out,
                                 const char** source_out = nullptr,
-                                bool* viewport_fallback_out = nullptr) {
+                                bool* viewport_fallback_out = nullptr,
+                                bool* unlaid_out = nullptr) {
     ITfRange* selection = default_selection_range(context, ec);
     ITfComposition* composition =
         service && service->is_composing() ? service->get_composition() : nullptr;
@@ -411,8 +442,9 @@ bool resolve_current_caret_rect(TextService* service,
     RECT rc = {};
     bool viewport_fallback = false;
     const char* source = "none";
+    bool unlaid = false;
     const bool resolved = resolve_caret_rect_from_places(
-        service, context, ec, places, ARRAYSIZE(places), &rc, &source, &viewport_fallback);
+        service, context, ec, places, ARRAYSIZE(places), &rc, &source, &viewport_fallback, &unlaid);
     if (composition_range)
         composition_range->Release();
     if (selection)
@@ -425,6 +457,8 @@ bool resolve_current_caret_rect(TextService* service,
         *out = rc;
     if (viewport_fallback_out)
         *viewport_fallback_out = viewport_fallback;
+    if (unlaid_out)
+        *unlaid_out = unlaid;
     return true;
 }
 
@@ -978,7 +1012,7 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
         const char* source = "none";
         bool viewport_fallback = false;
         if (resolve_current_caret_rect(_service, _context, ec, &rc, &source,
-                                       &viewport_fallback)) {
+                                       &viewport_fallback, &_resultUnlaidCompositionStart)) {
             _resultRect = rc;
             _resultValid = true;
             _resultUsesViewportFallback = viewport_fallback;
@@ -993,7 +1027,7 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
         const char* source = "none";
         bool viewport_fallback = false;
         if (resolve_current_caret_rect(_service, _context, ec, &rc, &source,
-                                       &viewport_fallback)) {
+                                       &viewport_fallback, &_resultUnlaidCompositionStart)) {
             _resultRect = rc;
             _resultValid = true;
             _resultUsesViewportFallback = viewport_fallback;
@@ -1002,7 +1036,8 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                 _service->update_candidate_position(rc, _context,
                                                     _positionUpdateFromLayoutChange,
                                                     _candidatePresentationGeneration,
-                                                    viewport_fallback);
+                                                    viewport_fallback,
+                                                    _resultUnlaidCompositionStart);
             }
         } else if (_service) {
             _service->trace_caret_event("layout_update", source, false, nullptr, E_FAIL, true);

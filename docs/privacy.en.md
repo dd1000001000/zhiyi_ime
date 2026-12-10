@@ -145,7 +145,8 @@ Windows' machine identifier) and `plugin_status.json` (state, request counts and
 the plugin's data folder `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\` is what the plugin itself wrote to its
 error output (about 1 MB at most); what is in it is up to the plugin. Files a plugin keeps for itself belong
 in that folder too. With a
-chosen data folder these files are in the matching places under `<data folder>\zhiyi`.
+data location chosen in Settings > Dictionary, these files (and `plugin-data\<id>\`) are in
+`<data location>\zhiyi\local\`.
 
 ## Offline translation (not part of this program)
 

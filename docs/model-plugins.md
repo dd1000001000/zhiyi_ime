@@ -31,7 +31,7 @@ SenseVoice-Small、Qwen3-ASR-0.6B，后面写着未下载 / 已下载的版本 /
 （插件列了的话），否则语音条提示“插件不支持该语言”。翻译插件可选的目标语言按清单的 `translate.targets` 列出。
 
 1. 点“导入…”，选插件的 zip 文件（`plugin.json` 要直接放在 zip 的最上层）。插件装进 `%USERPROFILE%\zhiyi\plugins\<id>\`
-   （选了数据文件夹时是 `<数据文件夹>\zhiyi\plugins\<id>\`）；`<id>` 取自 zip 文件名，只能用小写字母、数字、
+   （在“设置 > 词库”里改了数据位置时是 `<数据位置>\zhiyi\plugins\<id>\`）；`<id>` 取自 zip 文件名，只能用小写字母、数字、
    `.`、`_`、`-`，以字母或数字开头，最长 64 个字符。导入只检查并复制文件，不运行任何东西。
    也可以自己把文件夹放进这个位置，再点“重新加载”。
 2. 在三个场景的下拉框里选这个插件（只列出清单里声明了该能力的插件）。**第一次选它时**会弹出确认对话框，
@@ -40,10 +40,12 @@ SenseVoice-Small、Qwen3-ASR-0.6B，后面写着未下载 / 已下载的版本 /
    正在用它的场景照旧用新版，不用重新选；新版的文件和确认时有任何不同都会再请你确认，不确认的话那些场景改回“知意内置”。
 4. **删除**：选中列表里的插件，点“删除”；用到它的场景会改回“知意内置”，文件夹移到回收站，
    它的数据文件夹（见下一条）也一起移到回收站。
-5. **数据文件夹**：选中列表里的插件，点“打开插件数据文件夹”，打开 `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\`。
+5. **数据文件夹**：选中列表里的插件，点“打开插件数据文件夹”，打开 `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\`
+   （改了数据位置时是 `<数据位置>\zhiyi\local\plugin-data\<id>\`）。
    插件的日志 `plugin.log` 和插件自己保存的东西都在这里；它不属于插件包，里面的文件改了不用重新确认。
 
-确认记录在本机的 `%LOCALAPPDATA%\zhiyi\plugin_consent.json`，不进备份；确认只在这台电脑上有效。
+确认记录在本机的 `%LOCALAPPDATA%\zhiyi\plugin_consent.json`（改了数据位置时是
+`<数据位置>\zhiyi\local\plugin_consent.json`），不进备份；确认只在这台电脑上有效。
 **确认覆盖整个插件包**：插件文件夹里任何文件增加、删除、改名或内容改变（脚本、程序、模型、`plugin.json`），
 或者程序换了路径，都要重新确认（更新时会自动问，手动改文件后点“重新加载”）。导入的插件和自己放进文件夹的插件都一样。
 只有名为 `__pycache__` 的文件夹（Python 的字节码缓存）不算。插件文件夹里不能有链接（junction、符号链接），
@@ -94,11 +96,11 @@ SenseVoice-Small、Qwen3-ASR-0.6B，后面写着未下载 / 已下载的版本 /
 - 工作目录是插件文件夹；环境变量在后台服务的基础上加 `PYTHONUTF8=1`、`PYTHONUNBUFFERED=1`、
   `PYTHONPYCACHEPREFIX=<数据文件夹>\pycache` 和 `env`：Python 的字节码缓存写在数据文件夹里，只有第一次启动要编译。
 - **插件不能往自己的文件夹里写东西**（缓存、日志、下载的模型、用户数据）：一写就要重新确认。要写的放到插件的数据文件夹
-  `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\`（`initialize` 里的 `data_dir`，知意会建好）。
+  `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\`（改了数据位置时是 `<数据位置>\zhiyi\local\plugin-data\<id>\`；
+  即 `initialize` 里的 `data_dir`，知意会建好）。
 - 没有窗口，优先级低于正常；插件和它启动的子进程在后台服务退出时一起结束。
 - 第一次需要时才启动，10 分钟没有请求就停止。
-- **标准输出只能写协议消息**，日志写到标准错误输出（保存为数据文件夹里的 `plugin.log`，即
-  `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\plugin.log`，约 1 MB 封顶）。
+- **标准输出只能写协议消息**，日志写到标准错误输出（保存为上面这个数据文件夹里的 `plugin.log`，约 1 MB 封顶）。
 - 停止时会收到 `shutdown` 通知，随后标准输入关闭；约 2 秒后仍未退出会被结束。
 - 启动后 120 秒内要答复 `initialize`；有请求在等而 60 秒没有任何答复，按卡死处理并结束。
   没有别的时间限制：答得慢只是结果出现得晚。
@@ -224,5 +226,6 @@ SenseVoice-Small、Qwen3-ASR-0.6B，后面写着未下载 / 已下载的版本 /
 
 ## 状态
 
-“设置 > 模型”页显示插件的状态，来自 `%LOCALAPPDATA%\zhiyi\plugin_status.json`（状态、最近的错误、请求次数、
+“设置 > 模型”页显示插件的状态，来自 `%LOCALAPPDATA%\zhiyi\plugin_status.json`（改了数据位置时是
+`<数据位置>\zhiyi\local\plugin_status.json`；状态、最近的错误、请求次数、
 耗时中位数和 95 分位；确认已撤销而仍在运行时也会注明），其中不含输入内容。改了插件后点“重新加载”。

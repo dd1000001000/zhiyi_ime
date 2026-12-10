@@ -117,7 +117,7 @@ Unknown keys give a warning and are ignored. Lengths are in DIP (pixels at 100 %
 | `name` | Required, at most 40 characters |
 | `name_en`, `version`, `author`, `description`, `license`, `$schema` | Optional |
 | `base` | The built-in theme that supplies colors you do not give: `moon_light` (default) or `moon_dark`. Choosing the skin also sets the candidate window's light / dark mode to it. The colors are those of the two themes before 1.8.0 (the built-in look became glass then; skins are not affected and draw as before) |
-| `glass` | Optional. `true` puts the candidate window on the system's blur of what is behind it (the plain blur from Windows 10 1803, as the built-in look; the window is cut to the skin's `round_corner_ex` corners); the opacity of `colors.background` is how strong the tint over it is (an opaque color gives 70% in light mode, 75% in dark mode). With transparency effects off, high contrast, remote desktop or battery saver there is no backdrop and the skin draws as usual. Default `false` |
+| `glass` | Optional. `true` puts the candidate window on the system's blur of what is behind it (the plain blur from Windows 10 1803, as the built-in look; the window is cut to the skin's `geometry.corner_radius` corners, or your layout's when the skin leaves it out); the opacity of `colors.background` is how strong the tint over it is (an opaque color gives 70% in light mode, 75% in dark mode). With transparency effects off, high contrast, remote desktop or battery saver there is no backdrop and the skin draws as usual. Default `false` |
 | `candidate` | The look of the candidate window (below) |
 
 Merge order: `candidate` → `candidate.layouts.horizontal` / `vertical` (by candidate layout).

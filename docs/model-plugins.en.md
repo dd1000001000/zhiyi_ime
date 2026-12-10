@@ -43,7 +43,7 @@ next words show **nothing**. The built-in model works only for the scenarios tha
 run and uses no memory. English word completion belongs to word choice: with a word-choice plugin, that plugin orders it (a `rank` request with `scheme` `"english"`, see "English word completion" below); when it cannot answer the words stay in frequency order and the built-in model is never used instead.
 
 1. Click "Import…" and choose the plugin's .zip file (with `plugin.json` directly at the top level of the zip). The plugin is put
-   at `%USERPROFILE%\zhiyi\plugins\<id>\` (with a chosen data folder, `<data folder>\zhiyi\plugins\<id>\`).
+   at `%USERPROFILE%\zhiyi\plugins\<id>\` (with a data location chosen in Settings > Dictionary, `<data location>\zhiyi\plugins\<id>\`).
    The `<id>` comes from the zip file name: lower-case letters, digits, `.`, `_` and `-`, starting with a
    letter or digit, 64 characters at most. Importing only checks and copies files; nothing is run. You can
    also put the folder there yourself and click "Reload".
@@ -57,10 +57,12 @@ run and uses no memory. English word completion belongs to word choice: with a w
 4. **Delete**: select the plugin in the list and click "Delete"; the scenarios that used it go back to
    "Zhiyi built-in" and its folder goes to the Recycle Bin, and so does its data folder (next item).
 5. **Data folder**: select the plugin in the list and click "Open plugin data folder" to open
-   `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\`. The plugin's log `plugin.log` and what the plugin saves are
+   `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\` (with a changed data location,
+   `<data location>\zhiyi\local\plugin-data\<id>\`). The plugin's log `plugin.log` and what the plugin saves are
    there; it is not part of the plugin package, so changing files there needs no new confirmation.
 
-The confirmation is kept on this computer (`%LOCALAPPDATA%\zhiyi\plugin_consent.json`), not in backups, and
+The confirmation is kept on this computer (`%LOCALAPPDATA%\zhiyi\plugin_consent.json`; with a changed data
+location, `<data location>\zhiyi\local\plugin_consent.json`), not in backups, and
 holds on this computer only. **It covers the whole plugin package**: any file in the plugin's folder added,
 removed, renamed or changed (scripts, programs, models, `plugin.json`), or another program path, needs a new
 confirmation (asked automatically on an update; after editing files by hand click "Reload"). This holds alike
@@ -118,11 +120,12 @@ characters) cannot be confirmed; its `plugin.json` is refused when it is read ("
   cache in the data folder, so only the first start compiles.
 - **A plugin must not write into its own folder** (caches, logs, downloaded models, user data): any write
   there needs a new confirmation. Write into the plugin's data folder
-  `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\` instead (`data_dir` in `initialize`, made by Zhiyi).
+  `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\` instead (with a changed data location,
+  `<data location>\zhiyi\local\plugin-data\<id>\`; `data_dir` in `initialize`, made by Zhiyi).
 - No window, below-normal priority; the plugin and its child processes end when the service does.
 - Started when first needed, stopped after 10 minutes without requests.
 - **Standard output carries protocol messages only.** Log to standard error (kept as `plugin.log` in
-  the data folder, `%LOCALAPPDATA%\zhiyi\plugin-data\<id>\plugin.log`, about 1 MB at most).
+  that data folder, about 1 MB at most).
 - To stop it the service sends `shutdown` and closes standard input; after about 2 seconds it is
   ended.
 - `initialize` must be answered within 120 seconds of the start. A request waiting 60 seconds without
@@ -277,5 +280,6 @@ order, and no next words are shown.
 ## Status
 
 "Settings > Models" shows how the plugins are doing, from
-`%LOCALAPPDATA%\zhiyi\plugin_status.json` (state, last error, request count, median and 95th
+`%LOCALAPPDATA%\zhiyi\plugin_status.json` (with a changed data location,
+`<data location>\zhiyi\local\plugin_status.json`; state, last error, request count, median and 95th
 percentile time; also whether its consent was withdrawn while it still runs); nothing you typed is in it. After changing a plugin click "Reload".

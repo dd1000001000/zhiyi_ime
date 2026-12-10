@@ -15,6 +15,11 @@ $skin = Join-Path $zhiyi 'zhiyi-skin.exe'
 & $skin help
 ```
 
+On a Mac: the macOS version of Zhiyi IME is not released and there is no macOS `zhiyi-skin`. You
+can edit `skin.json` and the pictures; a JSON Schema check does not read the pictures or check
+every limit; `validate`, `preview` and `apply` need Windows. Say so, and do not report the skin
+as checked.
+
 ## The loop
 
 Run these in this folder, and repeat until the user is happy.
@@ -49,6 +54,8 @@ long candidates and the vertical layout, and no picture over the line being type
   `decorations` around the box; and a `shadow`.
 - `candidate.layouts.horizontal` / `vertical`: merged over `candidate` for that layout (objects merge,
   other values replace, `null` removes).
+- `glass` (top level, `true` / `false`): the box sits on the system's blur, tinted by
+  `colors.background` as strongly as its alpha says. `preview` draws it without the blur.
 
 ## What it cannot change
 
@@ -64,13 +71,17 @@ candidate order and anything about behavior. No animation, no scripts, no networ
   a text or background color with alpha `00`. Nothing checks contrast: look at the preview.
 - A font family name must be shorter than 32 characters (a Windows limit); a longer one is always
   "not installed". Write the 31-character name Windows shows instead.
+- Windows font names (`Microsoft YaHei`, `KaiTi`, `Consolas`) are not macOS fonts. For a skin
+  that should also suit the coming macOS version (not released), add Mac families to `fallback`
+  after the Windows ones: `PingFang SC`, `Songti SC`, `Kaiti SC`, `Menlo`.
 - A skin is ONE look: there is no light/dark variant (a `variants` key is ignored with a warning;
   make a second skin for a second look). `base` (`moon_light` or `moon_dark`) says which built-in
   theme supplies the colors you do not give, and choosing the skin sets the input box's mode to it:
   for a dark skin write `"base": "moon_dark"` and give every color that matters.
 - `recommend_start` and `recommend_end` are the gradient of the sparkle and of a recommended
   candidate: derive them from the skin's accent color (the highlight), not the default blue and
-  purple.
+  purple. Without `highlight_image` a selected candidate that is also recommended is filled with
+  that gradient instead of `highlight_background`: `highlight_text` must read on it too.
 - Pictures: PNG or RGB JPEG inside this folder, relative paths with `/`, at most 4 MB and
   2048x2048 each, 16 files and 32 MB decoded in total; every picture is read completely, a cut-off
   or damaged one is an error. `scale` is source pixels per DIP (2 for art drawn at twice the size;
@@ -78,8 +89,12 @@ candidate order and anything about behavior. No animation, no scripts, no networ
   `[top, right, bottom, left]` in source pixels, and opposite sides together may not exceed the
   picture. Without `slice` the whole background picture is stretched, corners too (a warning).
   When a decoration or `preedit_icon` gives `width` or `height`, its `scale` is not used.
+  Write `src` with the file's exact letter case and name the file `skin.json` in lower case:
+  Windows does not mind, a case-sensitive file system does.
 - EXIF orientation is honoured: a photo is drawn upright and its size is the turned one (`slice`
-  too). ICC profiles and gAMA are ignored; an APNG shows its first frame. PNG alpha is straight:
+  too). ICC profiles and gAMA are ignored, so export pictures in sRGB (Display P3 exports and
+  macOS screenshots look different). A DPI tag (144 dpi) does nothing: write `scale` 2. An APNG
+  shows its first frame. PNG alpha is straight:
   keep the RGB under transparent pixels close to the edge colors, or edges get a dark fringe. A JPEG
   or an opaque PNG decoration is drawn as a rectangle (no warning).
 - The decorations of one layout may take at most 1000x1000 DIP together: the AREAS (width x

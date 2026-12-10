@@ -387,7 +387,7 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 1. **取 2 页**：第一页先取 `laya_candidate_count()` 个候选（`laya.max_candidates`，0 即每页候选数的 2 倍）。
 2. **只比覆盖整个输入的候选**：其中拼出全部输入的候选参与比较（显示 / 西安市、今天 / 今天是），只覆盖一部分输入的
    （`piaol` 的 飘）留在原位；**手动固定的词不参与，也不动**。可比较的候选少于 `laya.min_candidates`（2）时不调整。
-3. **打分**：模型按光标前的文字（最多 `laya.context_chars` = 128 字）和所打拼音给这些候选打分，再加上：
+3. **打分**：模型按光标前的文字（最多“模型”页“选词”一行的“上文”字数，`context.rank`，默认 128 字，内置模型最多读 512 字）和所打拼音给这些候选打分，再加上：
    - 原来顺序的先验（`laya.rank_prior_weight`，中文默认 0）；
    - 词语 n-gram 的 ln P(候选 | 前文)（`laya.ngram_weight`）；有 n-gram 时光标前没有文字也照常推荐（`laya.ngram_without_context`）；
    - 候选是组出的长句（至少 `laya.sentence_min_chars` 个字）时，组句器的分数（`laya.sentence_score_weight`）。

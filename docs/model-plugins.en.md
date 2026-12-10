@@ -4,7 +4,8 @@
 
 A plugin is a **separate program** started by Zhiyi's background service `zhiyi-server.exe` to
 suggest **next words** (`next`), to **reorder candidate words** (`rank`) or to **score, or write, whole
-sentences** (`compose`). It exchanges JSON-RPC 2.0
+sentences** (`compose`), and also to **translate** candidates in learning mode (`translate`) or **recognize speech** (`voice`; the
+protocol of these two is in section 7 of the SDK's `protocol.en.md`). It exchanges JSON-RPC 2.0
 messages with the service over standard input and output, so any language will do. Off by default;
 the protocol is version 0 and may change incompatibly.
 
@@ -158,7 +159,7 @@ Called after a word is committed.
 ```
 
 - `lang` is `"zh"` or `"en"`; `context` is the text before the caret (line breaks are `\n`), no longer
-  than set in Settings; `count` is how many words at most (1–10, the candidates per page).
+  than the "Context" of the Next words row (`context.next`, 256 by default); `count` is how many words at most (1–10, the candidates per page).
 - `words` are best first. Each is an object `{"text":…,"p":…}`: `p` is the probability (0 to 1), optional, left out when unknown (a plain
   string is still accepted for compatibility, but a new plugin should use objects only); with a `p` under
   `laya.next_min_probability` a word is dropped. Words over 32 UTF-16 units, with control characters
@@ -184,8 +185,8 @@ composed sentence (that is `compose`'s job). Word choice only **reorders** dicti
 
 - `scheme` is `"pinyin"`, `"wubi"` or `"english"`; `input` is the typed code (the typed letters for `english`); `pinyin` is the full pinyin of the
   first candidate covering the whole code (syllables separated by `'`; empty for Wubi; absent for `english`).
-- `context` is at most the smaller of the Settings value and `laya.context_chars` (default 128)
-  characters; unlike for next words, its line breaks may be `\r\n` or `\r`.
+- `context` is at most the "Context" of the Word choice row (`context.rank`, 0–1024, 128 by default; for `compose` the
+  Sentences row's `context.compose`) characters, whatever the built-in model's window; unlike for next words, its line breaks may be `\r\n` or `\r`.
 - `candidates` are those covering the whole code (up to two pages by default), without pinned words, in the **default order** (dictionary /
   frequency), not an order made by the built-in model;
   `kind` is `"word"` (a dictionary word; composed sentences go to `compose`, but older versions sent

@@ -85,12 +85,14 @@ as the recommendation model's.
 
 ## Context read by the recommendation model (not part of this program)
 
-To recommend candidates by context, the IME reads up to 256 characters before the caret when you
-start typing and gives them to the recommendation model running on your computer. The text is only
+To recommend candidates by context, the IME reads the text before the caret when you
+start typing and gives it to the recommendation model running on your computer; as many characters as the
+largest "Context" of the Models page's rows that is in use (256 at most by default, up to 1024; the built-in
+model reads at most 512 for word choice, 640 for sentences). The text is only
 used in memory: **nothing is sent over the network or written to a file**; only tier 2 writes it to
 `laya_context` as listed above. Password fields and fields marked private are never read. Turning
-the recommendation model off (`laya.enable`) stops the reading too (unless a model plugin is in use,
-see below).
+the recommendation model off (`laya.enable`) stops the reading too (unless a model plugin is chosen, see below, or
+learning mode uses the built-in translation model).
 When a graphics card is chosen as the device on the General page, the model runs on it through
 Microsoft's DirectML component; the text is still only processed in this computer's memory and
 video memory. The IME turns off ONNX Runtime's own usage events; under its license terms DirectML
@@ -100,10 +102,10 @@ feedback" settings control. It does not go through the IME and does not contain 
 ## Model plugins (experimental, off by default; not part of this program)
 
 "Settings > Models" lets a program you installed (a plugin, see
-[model-plugins.en.md](model-plugins.en.md)) suggest next words or choose among candidates or composed
-sentences. A plugin
+[model-plugins.en.md](model-plugins.en.md)) choose among candidates or composed sentences, suggest next
+words, translate candidates or recognize speech. A plugin
 replaces the built-in model for the scenario it is chosen for: that scenario does not go through the built-in model, and when the plugin gives no answer the default order is shown (no next words for next words). A plugin
-runs only after you choose it for a scenario under Settings > Models and confirm it in the dialog.
+runs only after you choose it for a scenario under Settings > Models and confirm it in the dialog (a voice plugin needs a second confirmation).
 
 A plugin receives:
 
@@ -114,16 +116,20 @@ A plugin receives:
   for it** (up to 16), and the text before the caret; the plugin may write sentences of its own, and Zhiyi shows only those that read as the typed pinyin.
 - **For next words**: after each commit, the text before the caret and the language (Chinese or
   English).
-- The text before the caret is at most as long as set (32 characters by default, 256 at most, or
-  "None"); for word choice and composition also no more than `laya.context_chars` (128 by default; for English completion `laya.english_context_chars`, 192 by default), and one reading of
-  the box carries about 510 bytes at most (some 170 Chinese characters). It is read from
+- **For translation**: the candidates on a learning-mode page that the language pack has no gloss for (one
+  page at most, words you added included), their language and the target language, and the text before the caret.
+- **For voice**: the microphone recording when you end it (or streamed while you speak, by the plugin's mode);
+  **not** the text before the caret.
+- The text before the caret is at most as long as the "Context" of that row on the Models page
+  (`context.rank` / `compose` / `next` / `translate`, 0–1024 characters, 0 = none; 128 / 128 / 256 / 32 by
+  default); programs that are already open read more than about 170 Chinese characters only once reopened. It is read from
   the input box, so it may contain text not typed with Zhiyi, and it **includes what you have just
   committed** (picked candidates, the text of custom phrases); **it is read even when the
   recommendation model is off**.
 
 A plugin does **not** receive program names, window titles, your settings, lexicon files or records,
 and it is not told which candidate you picked (though committed text is part of the text before the
-caret it gets later). Nothing is sent from a field the program marks as password or private; there a scenario with a plugin has no model
+caret it gets later). Nothing is sent from a field the program marks as password or private, and a voice plugin gets no recording there; there a scenario with a plugin has no model
 either (default order for word choice and composition, no next words).
 Programs opened before Zhiyi was updated still use the old input method component: **they mark
 password fields only once reopened**.
@@ -143,8 +149,8 @@ chosen data folder these files are in the matching places under `<data folder>\z
 
 ## Offline translation (not part of this program)
 
-With the Zhiyi translation model chosen in the Translation row of Settings > Models, candidates the language pack lacks and up to 32
-characters before the caret are given to the translation model running on this computer
+With the Zhiyi translation model chosen in the Translation row of Settings > Models, candidates the language pack lacks and the text before
+the caret (the Translation row's "Context", 32 characters by default, at most 120 for the built-in model) are given to the translation model running on this computer
 (llama.cpp's `llama-server.exe`, listening on 127.0.0.1 only with a random key). The text is only
 processed in this computer's memory and video memory, **never sent over the network**; translations
 are remembered in memory only, not written to a file. The model and its runtime are downloaded from

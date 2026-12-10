@@ -2,7 +2,7 @@
 
 After the pinyin, press the **lead key** and type a few **shape-code** letters of the character you want: the candidates whose character has a code starting with those letters move to the front, and the other candidates with that reading follow in their usual order. Nothing is removed. It helps with syllables that have many characters (`ji`, `yi`, `zhang`) without paging.
 
-Off by default; turn it on in Settings > Advanced > Auxiliary codes (setting `advanced.aux_code`). 中文：[辅助码](aux-code.md).
+Off by default; turn on "Aux codes" on the General page of Settings and choose the scheme under "Shape code" just below it (setting `advanced.aux_code`); the lead key, "Which character", "Show the code after single-character candidates" and "My code table" are in the "Aux codes" card of the Advanced page. 中文：[辅助码](aux-code.md).
 
 ## Typing
 
@@ -36,7 +36,7 @@ While this is on, the lead key no longer commits `·` (backtick) or `/` while yo
 
 ## Shape codes
 
-Choose one under "Shape code":
+The switch and the scheme are on the General page of Settings (the "Aux codes" switch; once it is on, the "Shape code" row below it: the list, "Import..." and "Manage..."); the lead key, which character, showing the code and the code data are on the Advanced page. Choose one under "Shape code":
 
 | Scheme | Code | Examples |
 |---|---|---|
@@ -83,8 +83,8 @@ Lines that do not parse are skipped; the card shows "N characters read, M lines 
 
 | Setting | Key | Default |
 |---|---|---|
-| Pick characters by auxiliary code | `advanced.aux_code` | off |
-| Shape code | `advanced.aux_code_scheme`: `components` `wubi` `strokes` `user` | `components` |
+| Aux codes (General page; the main switch: when off, "Show the code…" does nothing either) | `advanced.aux_code` | off |
+| Shape code (General page) | `advanced.aux_code_scheme`: `components` `wubi` `strokes` `user`, or an imported `custom:<id>` | `components` |
 | Lead key | `advanced.aux_code_key`: `` ` `` or `/` | `` ` `` |
 | Which character | `advanced.aux_code_match`: `last` the last character, `any` any character | `last` |
 | Show the code after single-character candidates | `advanced.aux_code_show`: a character's first code after it, also without aux codes typed | off |

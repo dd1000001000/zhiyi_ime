@@ -2,7 +2,7 @@
 
 拼音打完以后，按一下**引导键**，再打想要的那个字的几个**形码**字母：形码以这些字母开头的候选排到最前面，其他同音的候选照常排在后面，一个也不删。常用于同音字多的音节（`ji`、`yi`、`zhang`），不用翻页找字。
 
-默认关闭，在“设置 > 高级 > 辅助码”打开（配置文件 `advanced.aux_code`）。English: [Auxiliary codes](aux-code.en.md)。
+默认关闭，在设置的“常规”页打开“辅助码”，再在它下面的“形码方案”选方案（配置文件 `advanced.aux_code`）；引导键、看哪个字、单字候选后显示辅助码和我的码表在“高级”页的“辅助码”卡片。English: [Auxiliary codes](aux-code.en.md)。
 
 ## 怎么打
 
@@ -36,7 +36,7 @@ ma`mz       马（独体字：读音首字母 m + 第一笔 折 z）
 
 ## 形码方案
 
-开关和方案在设置的“常规”页（“辅助码”一行：开启 + 方案下拉 + “导入…”）；引导键、看哪个字、显示码、形码数据在“高级”页。在方案下拉里选一种：
+开关和方案在设置的“常规”页（“辅助码”开关；打开后下面一行“形码方案”：方案下拉 + “导入…”“管理…”）；引导键、看哪个字、显示码、形码数据在“高级”页。在方案下拉里选一种：
 
 | 方案 | 码 | 例子 |
 |---|---|---|
@@ -88,7 +88,7 @@ ma`mz       马（独体字：读音首字母 m + 第一笔 折 z）
 | 设置 | 配置项 | 默认 |
 |---|---|---|
 | 辅助码（“常规”页，总开关：关掉时“显示辅助码”也不起作用） | `advanced.aux_code` | 关 |
-| 辅助码方案（“常规”页） | `advanced.aux_code_scheme`：`components` `wubi` `strokes` `user`，或导入的 `custom:<id>` | `components` |
+| 形码方案（“常规”页） | `advanced.aux_code_scheme`：`components` `wubi` `strokes` `user`，或导入的 `custom:<id>` | `components` |
 | 引导键 | `advanced.aux_code_key`：`` ` `` 或 `/` | `` ` `` |
 | 看哪个字 | `advanced.aux_code_match`：`last` 最后一个字、`any` 任意一个字 | `last` |
 | 单字候选后显示辅助码 | `advanced.aux_code_show`：平时也在单字候选后面写出它的第一个码 | 关 |

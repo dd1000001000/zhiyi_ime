@@ -354,6 +354,12 @@ struct IPCRequest {
     // context_head_offset on whenever the head starts inside the bytes it copied
     // (cxxime::request_field_bytes, context_wire.h). A SET_CONTEXT that needs such a field must send
     // its head after the grown struct.
+    // Issue #63, PROCESS_KEY: the characters on either side of the caret, read by the client for
+    // pairing symbols (docs/punctuation.md, CaretText below). An older client sends 0: no pairing.
+    uint32_t caret_text_flags = 0;  // kCaretTextRead
+    uint32_t caret_char_before = 0;
+    uint32_t caret_char_after = 0;
+    uint32_t caret_reserved = 0;
 };
 
 static_assert(std::is_standard_layout<IPCRequest>::value,
@@ -374,9 +380,39 @@ static_assert(offsetof(IPCRequest, client_capabilities) == IPC_REQUEST_BASELINE_
               "IPCRequest 0.5 extension moved into the 0.4 baseline");
 static_assert(offsetof(IPCRequest, context_head_offset) == IPC_REQUEST_BASELINE_SIZE + 16,
               "IPCRequest F4 head fields must follow candidate_revision");
-static_assert(sizeof(IPCRequest) == IPC_REQUEST_BASELINE_SIZE + 24, "IPCRequest size changed");
+static_assert(offsetof(IPCRequest, caret_text_flags) == IPC_REQUEST_BASELINE_SIZE + 24,
+              "IPCRequest caret fields must follow the F4 head fields");
+static_assert(sizeof(IPCRequest) == IPC_REQUEST_BASELINE_SIZE + 40, "IPCRequest size changed");
 // The longest head a SET_CONTEXT may carry after the struct.
 constexpr uint32_t kMaxContextHeadBytes = 4096;
+
+// Issue #63: IPCRequest::caret_text_flags. The client read the text around the caret (an input
+// box whose text it can read: not an IMM document, not a password box, nothing selected).
+constexpr uint32_t kCaretTextRead = 1u << 0;
+
+// The characters on either side of the caret (UTF-16 units; while composing, on either side of
+// the composition). 0: the start or the end of the text. `readable` false: not read, no pairing.
+struct CaretText {
+    bool readable = false;
+    uint32_t before = 0;
+    uint32_t after = 0;
+};
+
+inline void set_caret_text(IPCRequest& request, const CaretText& caret) {
+    request.caret_text_flags = caret.readable ? kCaretTextRead : 0;
+    request.caret_char_before = caret.readable ? caret.before : 0;
+    request.caret_char_after = caret.readable ? caret.after : 0;
+}
+
+inline CaretText caret_text(const IPCRequest& request) {
+    CaretText caret;
+    caret.readable = (request.caret_text_flags & kCaretTextRead) != 0;
+    if (caret.readable) {
+        caret.before = request.caret_char_before;
+        caret.after = request.caret_char_after;
+    }
+    return caret;
+}
 
 struct IPCResponse {
     IPCStatus status = IPCStatus::OK;
@@ -424,6 +460,10 @@ struct IPCResponse {
     // Aux codes: bytes at the end of preedit that are the lead key and letters (the flag AuxSuffix),
     // 0 otherwise.
     uint32_t aux_suffix_bytes = 0;
+    // Issue #63: after commit_text goes in, the caret moves this many UTF-16 units (negative: to
+    // the left, back between a pair just typed; positive: to the right, over a closing symbol;
+    // with no commit_text that is all the key does). Only with composing 0.
+    int32_t caret_shift = 0;
 };
 
 static_assert(std::is_standard_layout<IPCResponse>::value,
@@ -470,6 +510,9 @@ static_assert(offsetof(IPCResponse, candidate_comments) == IPC_RESPONSE_BASELINE
 static_assert(offsetof(IPCResponse, aux_suffix_bytes) ==
                   offsetof(IPCResponse, predicting) + sizeof(uint32_t),
               "IPCResponse aux-code extension must follow predicting");
+static_assert(offsetof(IPCResponse, caret_shift) ==
+                  offsetof(IPCResponse, aux_suffix_bytes) + sizeof(uint32_t),
+              "IPCResponse caret_shift must follow aux_suffix_bytes");
 
 // GET_SCHEME_NAME: the names into commit_text (Chinese) and preedit (English), each cut on a
 // UTF-8 character boundary to fit with its terminating zero.

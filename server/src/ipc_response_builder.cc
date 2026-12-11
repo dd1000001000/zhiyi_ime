@@ -88,6 +88,7 @@ void fill_process_response_fields(const ProcessKeyResult& result,
         return;
     }
     response->predicting = result.predicting && !result.composing ? 1u : 0u;
+    response->caret_shift = result.composing ? 0 : result.caret_shift;  // only after a whole commit
     if (!result.composing && !result.predicting) {
         return;
     }

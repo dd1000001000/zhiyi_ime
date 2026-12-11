@@ -2236,7 +2236,8 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
 }
 
 ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent& event,
-                                             uint32_t visible_candidate_count) {
+                                             uint32_t visible_candidate_count,
+                                             const cxxime::CaretText& caret) {
     // Two-phase lock: lookup session and copy shared_ptr, then lock session
     std::shared_ptr<SessionEntry> entry;
     {
@@ -2284,6 +2285,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // 2. derive OutputOptions
     auto opts = cxxime::OutputOptions::from(s.ime_status);
     opts.punct_mapping = resources.punct_mapping.get();
+    // Issue #63: symbols typed in pairs, where the client read the text around the caret.
+    opts.auto_pair = resources.runtime && resources.runtime->config().punctuation_auto_pair;
+    opts.caret = caret;
 
     // 3. set trace
     engine.set_trace_session_id(id);
@@ -2378,6 +2382,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     ret.status = cxxime::IPCStatus::OK;
     ret.result = result;
     ret.voice_request = engine.take_voice_request();
+    // A pair typed or a closer stepped over: the key is the IME's even with nothing committed.
+    ret.caret_shift = engine.take_caret_shift();
+    if (ret.caret_shift != 0) ret.key_handled = true;
 
     // Handle toggle results and return updated ImeStatus.
     if (result == cxxime::ProcessResult::TOGGLE_SHAPE) {
@@ -2421,7 +2428,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
         ret.composing = engine.context().is_composing();
         const bool chinese = s.ime_status.chinese_mode();
-        if (!ret.composing && commit_brings_next_words(raw, source, chinese)) next_lang = chinese ? "zh" : "en";
+        // No next words with the caret inside a pair just typed (they would follow its closing half).
+        if (!ret.composing && ret.caret_shift == 0 && commit_brings_next_words(raw, source, chinese)) {
+            next_lang = chinese ? "zh" : "en";
+        }
     } else if (result == cxxime::ProcessResult::TOGGLE_PUNCT
             || result == cxxime::ProcessResult::TOGGLE_SHAPE
             || result == cxxime::ProcessResult::TOGGLE_ENGLISH_STYLE

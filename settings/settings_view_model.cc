@@ -100,6 +100,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(advanced.aux_code_match);
     KEEP_PAGE_EDIT(advanced.aux_code_show);
     KEEP_PAGE_EDIT(punctuation);
+    KEEP_PAGE_EDIT(punctuation_auto_pair);
     KEEP_PAGE_EDIT(plugins.enable);
     KEEP_PAGE_EDIT(plugins.next);
     KEEP_PAGE_EDIT(plugins.rank);

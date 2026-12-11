@@ -62,10 +62,10 @@ bool is_chromium_document(ITfContext* context) {
            wcsncmp(name, L"Chrome_", 7) == 0;  // Chrome_RenderWidgetHostHWND, Chrome_WidgetWin_1
 }
 
-// max_chars 0: only the input scope is asked (the result stays kUnavailable unless private).
-class ReadSession : public ITfEditSession {
+// The IUnknown part of the read sessions below.
+class ReadSessionBase : public ITfEditSession {
 public:
-    ReadSession(ITfContext* context, size_t max_chars) : _context(context), _max(max_chars) {}
+    virtual ~ReadSessionBase() = default;
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_INVALIDARG;
@@ -83,6 +83,15 @@ public:
         if (ref == 0) delete this;
         return ref;
     }
+
+private:
+    LONG _ref = 1;
+};
+
+// max_chars 0: only the input scope is asked (the result stays kUnavailable unless private).
+class ReadSession : public ReadSessionBase {
+public:
+    ReadSession(ITfContext* context, size_t max_chars) : _context(context), _max(max_chars) {}
 
     STDMETHODIMP DoEditSession(TfEditCookie ec) override {
         TF_SELECTION selection = {};
@@ -124,9 +133,60 @@ public:
     std::wstring text;
 
 private:
-    LONG _ref = 1;
     ITfContext* _context;
     size_t _max;
+};
+
+// The UTF-16 unit just before `range` (forward false) or just after it; 0 at the start or end of
+// the text, or for a character that is no text (an embedded object).
+bool unit_beside(TfEditCookie ec, ITfRange* range, bool forward, uint32_t* unit) {
+    com_ptr<ITfRange> side;
+    if (FAILED(range->Clone(&side)) || !side) return false;
+    LONG shifted = 0;
+    const HRESULT hr = forward ? side->Collapse(ec, TF_ANCHOR_END) : side->Collapse(ec, TF_ANCHOR_START);
+    if (FAILED(hr)) return false;
+    if (FAILED(forward ? side->ShiftEnd(ec, 1, &shifted, nullptr) : side->ShiftStart(ec, -1, &shifted, nullptr))) {
+        return false;
+    }
+    WCHAR character = 0;
+    ULONG fetched = 0;
+    if (shifted != 0 && FAILED(side->GetText(ec, 0, &character, 1, &fetched))) return false;
+    *unit = fetched == 1 && character != TS_CHAR_EMBEDDED ? character : 0;
+    return true;
+}
+
+// Issue #63: the characters on either side of the caret, or of `composition`.
+class NeighborSession : public ReadSessionBase {
+public:
+    NeighborSession(ITfContext* context, ITfComposition* composition)
+        : _context(context), _composition(composition) {}
+
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+        com_ptr<ITfRange> range;
+        if (_composition) {
+            if (FAILED(_composition->GetRange(&range)) || !range) return E_FAIL;
+        } else {
+            TF_SELECTION selection = {};
+            ULONG fetched = 0;
+            if (FAILED(_context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+                fetched == 0 || !selection.range) {
+                return E_FAIL;
+            }
+            range.Attach(selection.range);
+            BOOL empty = FALSE;
+            if (FAILED(range->IsEmpty(ec, &empty)) || !empty) return S_OK;  // a selection: as before
+        }
+        if (range_is_private(_context, ec, range.Get())) return S_OK;
+        caret.readable = unit_beside(ec, range.Get(), false, &caret.before) &&
+                         unit_beside(ec, range.Get(), true, &caret.after);
+        return S_OK;
+    }
+
+    cxxime::CaretText caret;
+
+private:
+    ITfContext* _context;
+    ITfComposition* _composition;
 };
 
 }  // namespace
@@ -135,6 +195,19 @@ bool context_is_imm_document(ITfContext* context) {
     TF_STATUS status = {};
     return context && SUCCEEDED(context->GetStatus(&status)) &&
            (status.dwStaticFlags & TF_SS_TRANSITORY) != 0 && !is_chromium_document(context);
+}
+
+cxxime::CaretText read_caret_neighbors(ITfContext* context, TfClientId client_id, ITfComposition* composition) {
+    // Classic Win32 edit boxes (IMM): their document holds only the composition, nothing to read.
+    if (!context || client_id == TF_CLIENTID_NULL || context_is_imm_document(context)) return {};
+    NeighborSession* session = new (std::nothrow) NeighborSession(context, composition);
+    if (!session) return {};
+    HRESULT session_hr = E_FAIL;
+    const HRESULT hr = context->RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READ, &session_hr);
+    cxxime::CaretText caret;
+    if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) caret = session->caret;
+    session->Release();
+    return caret;
 }
 
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,

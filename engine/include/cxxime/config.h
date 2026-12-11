@@ -503,6 +503,9 @@ struct Config {
     // differently from data/punctuation.json, one entry per key. Written as one JSON array so a
     // settings file replaces the whole list.
     std::vector<PunctuationKeyConfig> punctuation;
+    // Issue #63 ("punctuation": {"auto_pair"}, auto_pair.h): an opening symbol is typed with its
+    // closing one, the caret between them, where the text around the caret can be read.
+    bool punctuation_auto_pair = false;
 
     // Color scheme loaded from themes.json.
     // Fields default to -1 = "not set" (resolved to Weasel-style fallbacks in load_themes).

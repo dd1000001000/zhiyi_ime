@@ -178,6 +178,8 @@ struct ProcessKeyResult {
     bool key_handled = false;
     // The voice key or Esc while recording (Engine::take_voice_request).
     cxxime::Engine::VoiceRequest voice_request = cxxime::Engine::VoiceRequest::kNone;
+    // Issue #63: how far the caret moves after commit_text (Engine::take_caret_shift).
+    int caret_shift = 0;
 };
 
 class ContinuationWorker;
@@ -242,8 +244,10 @@ public:
     cxxime::IPCStatus sync_ascii_mode(uint32_t id, bool ascii_mode);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> sync_caps_lock(uint32_t id, bool caps_lock);
 
+    // caret: the text around the caret the client read with the key (issue #63, pairing symbols).
     ProcessKeyResult process_key(uint32_t id, const cxxime::KeyEvent& event,
-                                 uint32_t visible_candidate_count = 0);
+                                 uint32_t visible_candidate_count = 0,
+                                 const cxxime::CaretText& caret = {});
     cxxime::CandidatePage search_candidates(const std::string& input);
     bool record_search_result(const std::string& input, const std::string& result);
     ProcessKeyResult select_candidate(uint32_t id, int index,

@@ -155,7 +155,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
 }
 
 HRESULT TextService::insert_text(const std::wstring& text, bool sync,
-                                 uint64_t* request_generation) {
+                                 uint64_t* request_generation, LONG caret_shift) {
     const uint64_t generation = begin_composition_edit_request();
     if (request_generation) {
         *request_generation = generation;
@@ -183,6 +183,7 @@ HRESULT TextService::insert_text(const std::wstring& text, bool sync,
     }
 
     edit_session->set_action(EditSession::Action::INSERT_TEXT, text);
+    edit_session->set_caret_shift(caret_shift);
     edit_session->set_composition_edit_request(generation, _effectiveEditTarget.context_identity);
 
     HRESULT edit_hr = E_FAIL;
@@ -211,9 +212,10 @@ HRESULT TextService::insert_text(const std::wstring& text, bool sync,
 HRESULT TextService::_commit_text(ITfContext* context,
                                    const std::wstring& text,
                                    bool sync,
-                                   uint64_t* request_generation) {
+                                   uint64_t* request_generation,
+                                   LONG caret_shift) {
     if (!context) {
-        return insert_text(text, sync, request_generation);
+        return insert_text(text, sync, request_generation, caret_shift);
     }
 
     const uint64_t generation = begin_composition_edit_request();
@@ -226,6 +228,7 @@ HRESULT TextService::_commit_text(ITfContext* context,
     }
 
     edit_session->set_action(EditSession::Action::COMMIT_COMPOSITION, text);
+    edit_session->set_caret_shift(caret_shift);
     edit_session->set_composition_edit_request(generation, _effectiveEditTarget.context_identity);
 
     HRESULT edit_hr = E_FAIL;
@@ -261,6 +264,34 @@ HRESULT TextService::_commit_text(ITfContext* context,
         return FAILED(request_hr) ? request_hr : edit_hr;
     }
     return final_action_hr == E_PENDING ? edit_hr : final_action_hr;
+}
+
+bool TextService::_shift_caret(ITfContext* context, LONG units) {
+    EditSession* edit_session = context ? new (std::nothrow) EditSession(this, context) : nullptr;
+    if (!edit_session) return false;
+    edit_session->set_action(EditSession::Action::SHIFT_CARET);
+    edit_session->set_caret_shift(units);
+    HRESULT edit_hr = E_FAIL;
+    const DWORD flags = TF_ES_READWRITE | ordered_composition_edit_mode(TF_ES_SYNC);
+    const HRESULT request_hr = context->RequestEditSession(_clientId, edit_session, flags, &edit_hr);
+    const HRESULT action_hr = edit_session->action_result();
+    edit_session->Release();
+    // Queued behind a commit (asynchronous): it moves the caret when it runs.
+    return SUCCEEDED(request_hr) && (edit_hr == TF_S_ASYNC || action_hr == S_OK);
+}
+
+bool TextService::_delete_auto_pair(ITfContext* context, wchar_t open, wchar_t close) {
+    EditSession* edit_session = context ? new (std::nothrow) EditSession(this, context) : nullptr;
+    if (!edit_session) return false;
+    edit_session->set_action(EditSession::Action::DELETE_PAIR);
+    edit_session->set_pair(open, close);
+    HRESULT edit_hr = E_FAIL;
+    // Only now: a Backspace that waited would delete whatever is around the caret by then.
+    const HRESULT request_hr =
+        context->RequestEditSession(_clientId, edit_session, TF_ES_READWRITE | TF_ES_SYNC, &edit_hr);
+    const HRESULT action_hr = edit_session->action_result();
+    edit_session->Release();
+    return SUCCEEDED(request_hr) && SUCCEEDED(edit_hr) && action_hr == S_OK;
 }
 
 HRESULT TextService::_commit_then_restart_composition(ITfContext* context,

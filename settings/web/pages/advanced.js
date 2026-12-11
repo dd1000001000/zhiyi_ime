@@ -22,10 +22,12 @@
       row({ anchor: "aux-show", attrs: ' data-on="advanced.aux_code_show"', title: esc(label("advanced.aux_code_show")), ctl: U.sw("advanced.aux_code_show") }) +
       row({ anchor: "aux-user", title: esc(label("advanced.aux_code_user")), desc: '<span id="aux-user-status"></span>', descCls: "status-line",
         ctl: U.btn(t("advanced.aux_code_user_open"), "aux-open-folder") }));
-    // The section names it; the row says what is changed, the button opens the table.
+    // The section names it; the row says what is changed, the button opens the table. Then the
+    // paired symbols (issue #63).
     var punct = U.card(
       row({ anchor: "punctuation", title: '<span class="adv-punct-state" id="punct-state"></span>', desc: esc(t("punct.hint")),
-        ctl: U.btn(t("punct.edit"), "punct-open") }));
+        ctl: U.btn(t("punct.edit"), "punct-open") }) +
+      row({ anchor: "auto-pair", title: esc(label("punct.auto_pair")), desc: esc(t("punct.auto_pair_hint")), ctl: U.sw("punctuation.auto_pair") }));
     return U.pageHead(p) +
       U.section(t("advanced.card"), modes) +
       U.section(t("advanced.aux_code_card"), aux) +
@@ -287,6 +289,7 @@
     { id: "aux-show", title: "advanced.aux_code_show", path: "advanced.aux_code_show", keywords: "辅助码 显示编码 aux show auxiliary code" },
     { id: "aux-user", title: "advanced.aux_code_user", options: ["advanced.aux_code_user_open"], keywords: "辅助码 我的码表 码表 aux_user.tsv auxiliary code" },
     { id: "punctuation", title: "punct.card", desc: "punct.hint", path: "punctuation.keys", options: ["punct.edit", "punct.reset_all"], keywords: "标点 符号 全角 半角 自定义标点 punctuation" },
+    { id: "auto-pair", title: "punct.auto_pair", desc: "punct.auto_pair_hint", path: "punctuation.auto_pair", keywords: "成对 括号 引号 书名号 自动补全 配对 光标 pair bracket quote" },
   ];
 
   window.ZhiyiPages.register({ id: "advanced", render: render, options: options, update: update, mount: mount, unmount: unmount, search: search });

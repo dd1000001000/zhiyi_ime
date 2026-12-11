@@ -623,6 +623,8 @@
     "punct.join_page_key": "Page key",
     "punct.open": "Custom punctuation…",
     "punct.edit": "Edit…",
+    "punct.auto_pair": "Auto-pair brackets and quotes",
+    "punct.auto_pair_hint": "An opening bracket, quote or 《 is typed with its closing half and the caret between them; when the closing half is right after the caret, typing it just steps over it; Backspace right after a pair deletes both halves. With Chinese and English punctuation and in English mode, in input boxes whose text the IME can read (browsers, Word); other programs type as before. Turn it off for vim in a terminal inside a browser or editor.",
     "punct.all_default": "All keys at their defaults",
     "punct.changed": "Keys changed: {count}",
     "punct.table_hint": "Click a Half width or Full width cell to change it: what the key types; two values with a space between make a pair (left and right in turn); the key itself is English. Click In pinyin to switch it. Right-click a cell for its default (on Key: the whole row). Changed cells are blue. A gray In pinyin cell is a page key: with candidates shown it turns the page and the cell does not apply (Keys > Candidate pages changes it).",

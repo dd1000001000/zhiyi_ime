@@ -247,7 +247,7 @@ bool IpcClient::end_session(uint32_t session_id) {
 
 bool IpcClient::process_key(uint32_t session_id, uint32_t key_code, uint32_t modifiers,
                             IPCResponse& response, bool is_key_up,
-                            CandidateUiContext candidate_ui) {
+                            CandidateUiContext candidate_ui, const CaretText& caret) {
     IPCRequest req = {};
     req.command = IPCCommand::PROCESS_KEY;
     req.session_id = session_id;
@@ -255,6 +255,7 @@ bool IpcClient::process_key(uint32_t session_id, uint32_t key_code, uint32_t mod
     req.modifiers = modifiers;
     req.is_key_up = is_key_up;
     req.candidate_ui = candidate_ui;
+    set_caret_text(req, caret);
     return send_request(req, response);
 }
 

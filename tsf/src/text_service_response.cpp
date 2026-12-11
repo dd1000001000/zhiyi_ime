@@ -22,6 +22,14 @@ bool response_has_ime_status(cxxime::IPCStatus status) {
            status == cxxime::IPCStatus::ERR_STALE_CANDIDATE;
 }
 
+// Issue #63: how far the caret moves after a commit of `commit_length` UTF-16 units: back into the
+// commit (between a pair) or one unit on (over a closer); 0 for anything else.
+LONG caret_shift_after_commit(const cxxime::IPCResponse& response, size_t commit_length) {
+    if (response.composing) return 0;
+    const LONG shift = response.caret_shift;
+    return shift == 1 || (shift < 0 && static_cast<size_t>(-shift) <= commit_length) ? shift : 0;
+}
+
 } // namespace
 
 // Next words (docs/next-words.md): the candidate window at the caret with the words that may follow
@@ -110,15 +118,20 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
             _end_reading_ui_element("hide:commit_reading");
             const uintptr_t commit_context = _effectiveEditTarget.context_identity;
             uint64_t commit_generation = 0;
+            const LONG caret_shift = caret_shift_after_commit(response, commit_text.size());
             const HRESULT commit_result =
-                context ? _commit_text(context, commit_text, true, &commit_generation)
-                        : insert_text(commit_text, true, &commit_generation);
+                context ? _commit_text(context, commit_text, true, &commit_generation, caret_shift)
+                        : insert_text(commit_text, true, &commit_generation, caret_shift);
             if (FAILED(commit_result)) {
                 handle_composition_edit_failure(commit_generation, commit_context);
                 return false;
             }
             _composing = false;
             clear_applied_inline_composition_text();
+            // A pair with one-unit halves, the caret between them: Backspace next deletes both.
+            if (caret_shift == -1 && commit_text.size() >= 2) {
+                _autoPair = {commit_context, commit_text[commit_text.size() - 2], commit_text.back()};
+            }
         }
         *eaten = TRUE;
         if (trace) {
@@ -396,6 +409,10 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         }
         _composing = false;
         clear_applied_inline_composition_text();
+        // Issue #63: a closing symbol right after the caret stepped over (nothing typed).
+        if (!was_composing && caret_shift_after_commit(response, 0) == 1 && context) {
+            _shift_caret(context, 1);
+        }
         if (was_composing || response.key_handled) {
             *eaten = TRUE;
         }

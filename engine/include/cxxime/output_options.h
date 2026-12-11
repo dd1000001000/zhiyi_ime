@@ -25,6 +25,10 @@ struct OutputOptions {
     bool full_shape = false;
     bool chinese_punct = true;  // Effective Chinese punctuation (not raw preference)
     const PunctMapping* punct_mapping = nullptr;  // Punctuation mapping table (read-only)
+    // Issue #63 (auto_pair.h): punctuation.auto_pair, and the characters around the caret the
+    // client read with this key. Pairing needs both.
+    bool auto_pair = false;
+    CaretText caret;
 
     static OutputOptions from(const ImeStatus& status) {
         OutputOptions opts;

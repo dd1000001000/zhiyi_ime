@@ -31,7 +31,10 @@ public:
         COMMIT_AND_RESTART_COMPOSITION,
         COMMIT_COMPOSITION,
         QUERY_CARET,
-        UPDATE_CANDIDATE_POSITION
+        UPDATE_CANDIDATE_POSITION,
+        // Issue #63 (caret_edit.h): the caret over a closing symbol, or Backspace deleting a pair.
+        SHIFT_CARET,
+        DELETE_PAIR
     };
     void set_action(Action action, const std::wstring& text = L"");
     void set_end_composition_action(ITfComposition* composition);
@@ -56,6 +59,14 @@ public:
         _compositionEditContextIdentity = context_identity;
     }
     void set_commit_before_preedit(const std::wstring& text) { _commitBeforePreedit = text; }
+    // Issue #63: INSERT_TEXT / COMMIT_COMPOSITION then move the caret this many UTF-16 units (a
+    // failed move leaves it after the text); SHIFT_CARET only moves it.
+    void set_caret_shift(LONG units) { _caretShift = units; }
+    // DELETE_PAIR: the halves around the caret (action_result S_FALSE when they are not there).
+    void set_pair(wchar_t open, wchar_t close) {
+        _pairOpen = open;
+        _pairClose = close;
+    }
     // F1 aux codes: the last `suffix_utf16` units of the composition text are the lead key and
     // letters; `error`: they match no candidate (the input-error display attribute).
     void set_aux_display(size_t suffix_utf16, bool error) {
@@ -96,6 +107,9 @@ private:
     bool _focusedConverted = false;
     size_t _auxSuffixUtf16 = 0;
     bool _auxError = false;
+    LONG _caretShift = 0;
+    wchar_t _pairOpen = 0;
+    wchar_t _pairClose = 0;
     std::optional<std::wstring> _hostTerminationText;
     RECT _resultRect = {};
     bool _resultValid = false;

@@ -14,6 +14,7 @@
 
 #include <windows.h>
 
+#include <cxxime/auto_pair.h>
 #include <cxxime/aux_code.h>
 #include <cxxime/commit_learning.h>
 #include <cxxime/context_budget.h>
@@ -767,6 +768,7 @@ ProcessResult Engine::process_key(const KeyEvent& event) {
 
 ProcessResult Engine::process_key(const KeyEvent& event, const OutputOptions& opts,
                                   int visible_candidate_count) {
+    caret_shift_ = 0;
     const bool was_composing = context_.is_composing();
     const ProcessResult result = process_key_event(event, opts, visible_candidate_count);
     // Holding Backspace or Delete stops where the typed code runs out (issue #64): the press
@@ -1243,9 +1245,9 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
             return ProcessResult::COMMITTED;
         }
 
-        // Other keys: reject (pass through to app)
+        // Other keys: reject (pass through to app), but for a symbol to pair (issue #63)
         record_total_us(trace_, total_start, trace_enabled_);
-        return ProcessResult::REJECTED;
+        return type_english_auto_pair(event, opts) ? ProcessResult::COMMITTED : ProcessResult::REJECTED;
     }
 
     bool wubi_continuation_commit = false;
@@ -1398,6 +1400,8 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
             result = ProcessResult::COMMITTED;
         } else if (handle_full_shape(event, context_, opts)) {
             result = ProcessResult::COMMITTED;
+        } else if (type_english_auto_pair(event, opts)) {
+            result = ProcessResult::COMMITTED;  // English punctuation to pair (issue #63)
         }
     }
 
@@ -1570,6 +1574,9 @@ bool Engine::handle_punctuation(const KeyEvent& event, Context& context,
         std::isdigit(static_cast<unsigned char>(context.last_committed_char))) {
         // The period right after a number is a decimal point (3.14, issue #32).
         output = opts.full_shape ? OutputComposer::to_full_width('.') : std::string(".");
+    } else if ((output != key || context.is_composing()) &&
+               commit_key_auto_pair(context, *normalized, opts)) {
+        return true;  // issue #63: with its pair, or over the closer after the caret
     } else {
         output = punctuation_text(*entry, key, context, true);
     }
@@ -1610,7 +1617,9 @@ ProcessResult Engine::type_into_composition(char ch, bool literal, const OutputO
         }
         return ProcessResult::ACCEPTED;
     }
-    commit_with_punctuation(context_, key_value(ch, opts, context_, true));
+    if (!commit_key_auto_pair(context_, ch, opts)) {
+        commit_with_punctuation(context_, key_value(ch, opts, context_, true));
+    }
     return ProcessResult::COMMITTED;
 }
 
@@ -1644,10 +1653,44 @@ bool Engine::handle_full_shape(const KeyEvent& event, Context& context, const Ou
     // Step 3: full-width conversion
     std::string output = OutputComposer::to_full_width(ch);
 
-    // Step 4: commit
-    commit_with_punctuation(context, output);
+    // Step 4: commit (issue #63: with its pair, or over the closer after the caret)
+    if (!commit_auto_pair(context, output, std::string(), opts)) {
+        commit_with_punctuation(context, output);
+    }
     CXXIME_LOG(L"handle_full_shape: '%c' -> full-width", ch);
     return true;
+}
+
+bool Engine::commit_auto_pair(Context& context, const std::string& value, const std::string& entry_close,
+                              const OutputOptions& opts) {
+    if (!opts.auto_pair || !opts.caret.readable || context.aux_error()) return false;
+    // A composition is committed first: a word then stands before the symbol.
+    const bool word_before = context.is_composing() || is_word_unit(opts.caret.before);
+    const std::optional<AutoPair> pair = auto_pair(value, entry_close, word_before, opts.caret.after);
+    if (!pair) return false;
+    commit_with_punctuation(context, pair->open);  // the candidate or the code first, as before
+    if (context.is_composing()) return true;       // not all of it went in: the open half alone
+    context.committed_text += pair->close;
+    caret_shift_ = pair->caret_shift;
+    CXXIME_LOG(L"auto pair: '%S' '%S' caret %d", pair->open.c_str(), pair->close.c_str(), caret_shift_);
+    return true;
+}
+
+bool Engine::commit_key_auto_pair(Context& context, char ch, const OutputOptions& opts) {
+    const PunctEntry* entry = punctuation_entry(ch, opts);
+    if (entry && entry->type == PunctType::ALTERNATIVES) return false;
+    const std::string entry_close =
+        entry && entry->type == PunctType::PAIR && entry->pair.size() == 2 ? entry->pair[1] : std::string();
+    return commit_auto_pair(context, key_value(ch, opts, context, false), entry_close, opts);
+}
+
+bool Engine::type_english_auto_pair(const KeyEvent& event, const OutputOptions& opts) {
+    if (event.is_key_up || event.is_ctrl() || event.is_alt() || context_.is_composing() ||
+        is_numpad_text_key(event.keycode)) {
+        return false;
+    }
+    const std::optional<char> ch = normalize_ascii_key(event);
+    return ch && is_ascii_symbol(*ch) && commit_auto_pair(context_, std::string(1, *ch), std::string(), opts);
 }
 
 const Context& Engine::context() const {
@@ -3166,7 +3209,14 @@ std::optional<ProcessResult> Engine::process_english_key(const KeyEvent& event, 
         const CandidateEntry* entry = *ch >= '0' && *ch <= '9' ? nullptr : context_.candidate_entry(h);
         const std::string word = entry ? entry->candidate.text : typed;
         learn_english_commit(typed, word);
-        return commit_english(word + *ch);
+        // Issue #63: the symbol with its pair, or over the closer after the caret (a word before it).
+        const std::optional<AutoPair> pair = opts.auto_pair && opts.caret.readable
+                                                 ? auto_pair(std::string(1, *ch), {}, true, opts.caret.after)
+                                                 : std::nullopt;
+        if (!pair) return commit_english(word + *ch);
+        const ProcessResult committed = commit_english(word + pair->open + pair->close);
+        caret_shift_ = pair->caret_shift;
+        return committed;
     }
     return ProcessResult::ACCEPTED;  // other non-text keys are ignored while a word is open
 }

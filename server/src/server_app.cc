@@ -537,8 +537,8 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
                 : 0;
         const std::uint32_t visible_candidate_count =
             cxxime::candidate_ui_visible_count(request.candidate_ui, server_visible_count);
-        auto r =
-            session_mgr_.process_key(request.session_id, event, visible_candidate_count);
+        auto r = session_mgr_.process_key(request.session_id, event, visible_candidate_count,
+                                          cxxime::caret_text(request));
 
         fill_process_response(r, &response);
         response.key_handled =

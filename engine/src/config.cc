@@ -576,9 +576,12 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             config.advanced.aux_code_match = defaults.aux_code_match;
     }
 
-    if (j.contains("punctuation") && j["punctuation"].is_object() &&
-        j["punctuation"].contains("keys") && j["punctuation"]["keys"].is_array()) {
-        load_punctuation(j["punctuation"]["keys"], config.punctuation);
+    if (j.contains("punctuation") && j["punctuation"].is_object()) {
+        auto& punctuation = j["punctuation"];
+        if (punctuation.contains("keys") && punctuation["keys"].is_array()) {
+            load_punctuation(punctuation["keys"], config.punctuation);
+        }
+        load_bool(punctuation, "auto_pair", config.punctuation_auto_pair);
     }
 
     if (j.contains("english") && j["english"].is_object()) {
@@ -1068,6 +1071,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
         if (custom.join_code) item["join_code"] = *custom.join_code;
         j["punctuation"]["keys"].push_back(std::move(item));
     }
+    j["punctuation"]["auto_pair"] = config.punctuation_auto_pair;
 
     j["english"]["mixed_in_chinese"] = config.english.mixed_in_chinese;
     j["english"]["min_input"] = config.english.min_input;

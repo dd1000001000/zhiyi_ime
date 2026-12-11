@@ -8,6 +8,7 @@
 
 #include <cxxime/diagnostics_config.h>
 
+#include "caret_edit.h"
 #include "edit_target.h"
 #include "globals.h"
 #include "text_service.h"
@@ -908,6 +909,9 @@ void EditSession::set_composition_action(Action action, const std::wstring& text
 STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
     if (_action == Action::INSERT_TEXT && !_text.empty()) {
         _actionResult = insert_at_selection(_context, ec, _text);
+        if (SUCCEEDED(_actionResult) && _caretShift != 0) {
+            shift_caret(_context, ec, _caretShift);  // issue #63: between the pair
+        }
         if (FAILED(_actionResult) && _service) {
             _service->handle_composition_edit_failure(
                 _compositionEditGeneration, _compositionEditContextIdentity);
@@ -1005,10 +1009,17 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
         }
     } else if (_action == Action::COMMIT_COMPOSITION) {
         _actionResult = commit_to_context(_service, _context, ec, _text);
+        if (SUCCEEDED(_actionResult) && _caretShift != 0) {
+            shift_caret(_context, ec, _caretShift);  // issue #63: between the pair, or over the closer
+        }
         if (FAILED(_actionResult)) {
             _service->handle_composition_edit_failure(
                 _compositionEditGeneration, _compositionEditContextIdentity);
         }
+    } else if (_action == Action::SHIFT_CARET) {
+        _actionResult = shift_caret(_context, ec, _caretShift);
+    } else if (_action == Action::DELETE_PAIR) {
+        _actionResult = delete_pair_around_caret(_context, ec, _pairOpen, _pairClose);
     } else if (_action == Action::QUERY_CARET) {
         RECT rc = {};
         const char* source = "none";

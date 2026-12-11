@@ -188,6 +188,9 @@ CapsLock 支持 `code`、`candidate`、`clear`、`append`、`noop`。`append` �
 - 两者都可以在设置的"按键"页改成其他组合或清空；切换键之间不能重复。
 - 其他 Ctrl、Alt 组合默认交给应用，不能修改活动 preedit。
 - 持久 ASCII 模式空闲时，字母和空格直接输出；Enter 交给应用。
+- 打开“成对符号自动补全”（`punctuation.auto_pair`）时，持久 ASCII 模式空闲时的 `(` `[` `{` `"` `'` 只在 TSF 读到光标前后字符的输入框里由
+  输入法打出一对（光标在中间），光标后正好是右半边时右半边只是跳过；其他情况和读不到文字的程序（IMM、终端）照旧交给应用，
+  见 [自定义标点](punctuation.md#成对符号自动补全)。
 
 即使持久 ASCII 模式已经开启，已有活动 preedit 仍优先由 Engine 完整处理。
 

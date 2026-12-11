@@ -8,8 +8,8 @@
 //   engine.fuzzy_pinyin, engine.fuzzy_groups (the ten pairs' bits), voice.key_mode,
 //   shortcuts.page_up / page_down, advanced.u_mode / v_mode / aux_code_key / aux_code_match /
 //   aux_code_show, privacy.experience_program / collect_input, update.notify, punctuation.keys,
-//   and the five switch keys shortcuts.ascii_toggle / english_style / punct_toggle /
-//   shape_toggle / voice_input (a tapped modifier goes to ascii_composer.switch_key).
+//   punctuation.auto_pair, and the five switch keys shortcuts.ascii_toggle / english_style /
+//   punct_toggle / shape_toggle / voice_input (a tapped modifier goes to ascii_composer.switch_key).
 // Messages:
 //   keys.captureStart {slot} -> {hooked}   a box waits for a key; hooked: the program reads the keys
 //                                          (event keys.captured {slot, ...capture}) and the page

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Reads the text before the caret of an input box, for the context the recommendation model
-// uses (sent to the server with SET_CONTEXT when a composition starts).
+// uses (sent to the server with SET_CONTEXT when a composition starts), and the characters on
+// either side of the caret for pairing symbols (issue #63).
 
 #ifndef ZHIYI_TSF_TEXT_BEFORE_CARET_H_
 #define ZHIYI_TSF_TEXT_BEFORE_CARET_H_
@@ -10,6 +11,8 @@
 
 #include <cstddef>
 #include <string>
+
+#include <cxxime/ipc_protocol.h>
 
 enum class TextBeforeCaret {
     kRead,         // `text` holds up to max_chars characters before the caret (or the selection)
@@ -29,5 +32,10 @@ bool context_is_imm_document(ITfContext* context);
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
                                        std::wstring* text, bool check_private_imm = false,
                                        bool* asked = nullptr);
+
+// Issue #63 (pairing symbols): the characters on either side of the caret, or of `composition` when
+// one is given, in a synchronous read-only edit session. Not readable (readable false) in an IMM
+// document, a password / private box, with text selected, or when the app does not let us read.
+cxxime::CaretText read_caret_neighbors(ITfContext* context, TfClientId client_id, ITfComposition* composition);
 
 #endif  // ZHIYI_TSF_TEXT_BEFORE_CARET_H_

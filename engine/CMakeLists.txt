@@ -64,6 +64,7 @@ add_library(cxxime-engine STATIC
     src/short_code_cache.cc
     src/output_composer.cc
     src/punctuation.cc
+    src/auto_pair.cc
     src/symbol_processor.cc
     src/symbol_table.cc
 )

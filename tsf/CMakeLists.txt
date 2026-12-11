@@ -51,6 +51,7 @@ add_library(cxxime-tsf SHARED
     src/text_service_config.cpp
     src/text_service_activation.cpp
     src/text_before_caret.cpp
+    src/caret_edit.cpp
     src/text_service_trace.cpp
     src/ui_presentation_batch.cpp
     src/ui_presentation_bridge.cpp

@@ -124,8 +124,9 @@ public:
     STDMETHODIMP SetResult(BSTR query, BSTR application_id, BSTR result) override;
 
     // Helper
+    // caret_shift: the caret then moves that many UTF-16 units (issue #63, pairing symbols).
     HRESULT insert_text(const std::wstring& text, bool sync = false,
-                        uint64_t* request_generation = nullptr);
+                        uint64_t* request_generation = nullptr, LONG caret_shift = 0);
     bool select_candidate_from_ui(UINT index, uint64_t candidate_revision);
     bool navigate_candidate_page_from_ui(bool previous);
     // The server's candidates changed without a key (UiCommandType::kRefreshCandidates).
@@ -361,7 +362,11 @@ private:
     bool _register_display_attribute_atom();
     HRESULT _end_composition(ITfContext* pic, bool sync = false);
     HRESULT _commit_text(ITfContext* pic, const std::wstring& text, bool sync = false,
-                         uint64_t* request_generation = nullptr);
+                         uint64_t* request_generation = nullptr, LONG caret_shift = 0);
+    // Issue #63: the caret over a closing symbol (nothing committed), and Backspace right after a
+    // pair deleting both halves (_autoPair). True when it was done.
+    bool _shift_caret(ITfContext* pic, LONG units);
+    bool _delete_auto_pair(ITfContext* pic, wchar_t open, wchar_t close);
     HRESULT _commit_then_restart_composition(ITfContext* pic,
                                              const std::wstring& commit_text,
                                              const std::wstring& preedit,
@@ -609,6 +614,14 @@ private:
     std::wstring _lastInlineCompositionText;
     std::wstring _reportedInputTarget;  // program + window title last sent to the server
     uintptr_t _contextReadTarget = 0;   // the input box the context was last read from
+    // Issue #63: the pair just typed, the caret between its halves (one UTF-16 unit each), in the
+    // edit target `context`: a Backspace right after it deletes both. Any other key forgets it.
+    struct AutoPairMark {
+        uintptr_t context = 0;
+        wchar_t open = 0;
+        wchar_t close = 0;
+    };
+    AutoPairMark _autoPair;
     bool _contextReportedPrivate = false;  // the last SET_CONTEXT told the server of a private box
     std::optional<std::wstring> _hostTerminationCompositionText;
     cxxime_tsf::CandidatePresentation _candidatePresentation;

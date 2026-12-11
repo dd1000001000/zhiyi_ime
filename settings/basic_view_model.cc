@@ -39,6 +39,7 @@ auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.f
     if (path == "advanced.u_mode") return &config.advanced.u_mode;
     if (path == "advanced.v_mode") return &config.advanced.v_mode;
     if (path == "advanced.aux_code_show") return &config.advanced.aux_code_show;
+    if (path == "punctuation.auto_pair") return &config.punctuation_auto_pair;
     if (path == "privacy.experience_program") return &config.experience_program;
     if (path == "update.notify") return &config.update_notify;
     return nullptr;
@@ -52,7 +53,7 @@ const std::vector<std::string>& paths() {
         "shortcuts.page_up",       "shortcuts.page_down",        "advanced.u_mode",
         "advanced.v_mode",         "advanced.aux_code_key",      "advanced.aux_code_match",
         "advanced.aux_code_show",  "privacy.experience_program", "privacy.collect_input",
-        "update.notify",
+        "update.notify",           "punctuation.auto_pair",
     };
     return list;
 }

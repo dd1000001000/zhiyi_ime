@@ -167,6 +167,13 @@ public:
     // sentence first, when the composition is still `key`'s and nothing moved on its first page
     // (no other page, no other highlight). True when it did.
     bool refresh_continuation(const std::string& key);
+    // Issue #63 (auto_pair.h): how far the caret moves after this key's commit (UTF-16 units;
+    // negative: back between a pair just typed, positive: over a closing symbol), once.
+    int take_caret_shift() {
+        const int shift = caret_shift_;
+        caret_shift_ = 0;
+        return shift;
+    }
     // After COMMIT_TRANSLATION: the candidate whose translation Ctrl+1..9 asked for, once.
     std::optional<int> take_translation_request() {
         auto index = translation_request_;
@@ -534,6 +541,7 @@ private:
     uint32_t swallow_repeat_key_ = 0;
     std::optional<CandidatePick> last_pick_;
     std::optional<int> translation_request_;
+    int caret_shift_ = 0;  // take_caret_shift
     // Set while a swapped Ctrl+number (learning.digits_type_translation) is handled as the
     // number, so that it picks the candidate instead of asking for its translation.
     bool picking_by_ctrl_digit_ = false;
@@ -565,6 +573,15 @@ private:
     bool handle_full_shape(const KeyEvent& event, Context& context, const OutputOptions& opts);
     void commit_with_punctuation(Context& context, const std::string& output);
     ProcessResult type_into_composition(char ch, bool literal, const OutputOptions& opts);
+    // Issue #63: commit_with_punctuation with the pair of `value`, or stepping over the closer after
+    // the caret (auto_pair.h). False when there is nothing to pair: nothing is done.
+    bool commit_auto_pair(Context& context, const std::string& value, const std::string& entry_close,
+                          const OutputOptions& opts);
+    // The same for a printable key, by what it types now (its punctuation's alternation kept).
+    bool commit_key_auto_pair(Context& context, char ch, const OutputOptions& opts);
+    // A symbol key that would go to the program (English punctuation, nothing composed): typed by
+    // the IME only to pair it or step over a closer.
+    bool type_english_auto_pair(const KeyEvent& event, const OutputOptions& opts);
 };
 
 } // namespace cxxime

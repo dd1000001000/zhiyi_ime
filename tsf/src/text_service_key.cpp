@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 #include <cxxime/context_budget.h>
 #include <cxxime/diagnostics_config.h>
@@ -14,6 +15,7 @@
 
 #include "config_coordinator.h"
 #include "globals.h"
+#include "text_before_caret.h"
 #include "tsf_trace.h"
 
 namespace {
@@ -40,6 +42,34 @@ bool can_start_text_input(WPARAM key, uint32_t modifiers) {
     }
     switch (key) {
     case VK_SPACE:
+    case VK_OEM_1:
+    case VK_OEM_PLUS:
+    case VK_OEM_COMMA:
+    case VK_OEM_MINUS:
+    case VK_OEM_PERIOD:
+    case VK_OEM_2:
+    case VK_OEM_3:
+    case VK_OEM_4:
+    case VK_OEM_5:
+    case VK_OEM_6:
+    case VK_OEM_7:
+    case VK_OEM_8:
+    case VK_OEM_102:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// A main-keyboard key that types a symbol: one that may open or close a pair (issue #63). Shift+9
+// and Shift+0 are ( and ); the numeric keypad types its own characters.
+bool types_symbol(WPARAM key, uint32_t modifiers) {
+    constexpr uint32_t kShift = 0x01;
+    constexpr uint32_t kControlOrAlt = 0x02 | 0x04;
+    if ((modifiers & kControlOrAlt) != 0) return false;
+    if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) return false;  // a Win shortcut
+    if (key >= '0' && key <= '9') return (modifiers & kShift) != 0;
+    switch (key) {
     case VK_OEM_1:
     case VK_OEM_PLUS:
     case VK_OEM_COMMA:
@@ -276,6 +306,7 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lParam,
 
 bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     *pfEaten = FALSE;
+    const AutoPairMark pair_typed = std::exchange(_autoPair, {});  // only the next key may use it
     _hostTraceSession.begin_input(static_cast<uint32_t>(wParam), lParam);
     if (wParam < _passThroughKeyUps.size()) {
         _passThroughKeyUps.reset(wParam);
@@ -373,13 +404,27 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     };
     send_text_before_caret();
 
+    // Issue #63: Backspace right after a pair was typed deletes both halves (the server is not asked).
+    if (wParam == VK_BACK && pair_typed.close != 0 && !_composing && !_voicePolling &&
+        (modifiers & (0x02 | 0x04)) == 0 && pair_typed.context == _effectiveEditTarget.context_identity &&
+        _delete_auto_pair(pic, pair_typed.open, pair_typed.close)) {
+        *pfEaten = TRUE;
+        return true;
+    }
+    // Issue #63: the characters around the caret, for the server to pair a symbol; only symbol keys,
+    // only with the switch on. Not read (no pairing) in IMM documents and password boxes.
+    const cxxime::CaretText caret =
+        _config.punctuation_auto_pair && !status_key && !_voicePolling && types_symbol(wParam, modifiers)
+            ? read_caret_neighbors(pic, _clientId, _composing ? _composition : nullptr)
+            : cxxime::CaretText{};
+
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;
     auto process_key = [&]() {
         ++engine_calls;
         return _client.process_key(
             _sessionId, static_cast<uint32_t>(wParam), modifiers, response, false,
-            _candidate_ui_context());
+            _candidate_ui_context(), caret);
     };
     auto ipc_start = std::chrono::steady_clock::now();
     bool ok = _ensure_ipc_session() && process_key();

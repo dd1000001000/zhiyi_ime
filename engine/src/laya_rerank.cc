@@ -448,6 +448,28 @@ std::string join_syllables(const std::vector<std::string>& syllables) {
     return out;
 }
 
+// The model's units of `syllables` as typed in `code` (laya::slot_units, `erhua` its 儿 slots); when the
+// code does not spell them so (shuangpin keys, a fuzzy reading): every syllable as typed in full.
+std::vector<laya::Unit> units_or_full(const std::vector<std::string>& syllables, const std::string& code,
+                                      uint32_t* erhua, char erhua_key) {
+    std::vector<laya::Unit> units = laya::slot_units(syllables, code, erhua, erhua_key);
+    if (units.empty()) {
+        for (const auto& s : syllables) units.push_back({'f', s});
+    }
+    return units;
+}
+
+// The last unit typed in full read as a prefix too (p:zu: every syllable it starts, for 座 zuo): true, and
+// `units` ends in that p: unit, when the prefix reads more than the syllable does (zhong starts no other).
+bool read_last_as_prefix(const laya::UnifiedVocab& vocab, std::vector<laya::Unit>& units) {
+    if (units.empty() || units.back().kind != 'f') return false;
+    const int64_t full = vocab.unit_id(units.back());
+    const int64_t prefix = vocab.unit_id({'p', units.back().text});
+    if (!full || !prefix || vocab.allowed(prefix) == vocab.allowed(full)) return false;
+    units.back().kind = 'p';
+    return true;
+}
+
 // Fuzzy pinyin: the penalty units of a candidate's reading of the input it covers (0: read as typed, or
 // fuzzy pinyin off).
 double fuzzy_units(const FuzzyPinyin* fuzzy, const CandidateEntry& entry, const std::string& input) {
@@ -682,10 +704,7 @@ public:
         // characters being all those an expansion can start with.
         const std::string code = letters_only(path.input_code ? *path.input_code : input);
         uint32_t erhua = 0;  // the slots of a 儿 typed as r (huar)
-        std::vector<laya::Unit> units = laya::slot_units(*path.syllables, code, &erhua, erhua_key_);
-        if (units.empty()) {  // shuangpin keys, a fuzzy reading: every syllable as typed in full
-            for (const auto& s : *path.syllables) units.push_back({'f', s});
-        }
+        std::vector<laya::Unit> units = units_or_full(*path.syllables, code, &erhua, erhua_key_);
         const std::string key = continuation_key(context_, units);
         auto it = cache_.find(key);
         if (it == cache_.end()) {
@@ -778,10 +797,7 @@ private:
         if (erhua) scores = only_er_child(scores, erhua);
         if (!scores) return;
         PathSentences ps;
-        for (const auto& s : *path.syllables) {
-            if (!ps.syllables.empty()) ps.syllables += ':';
-            ps.syllables += s;
-        }
+        ps.syllables = join_syllables(*path.syllables);
         ps.code = path.input_code ? *path.input_code : input;
         if (path.input_code) ps.input_code = *path.input_code;
         ps.scores = scores;
@@ -795,12 +811,7 @@ private:
     // composition (in the background as the paths'), not counted in laya.continuation_paths.
     void add_prefix_reading(const CompositionPath& path, const std::string& input, std::vector<laya::Unit> units,
                             uint32_t erhua) {
-        if (units.empty() || units.back().kind != 'f') return;
-        const laya::UnifiedVocab& vocab = *model_->vocab();
-        const int64_t full = vocab.unit_id(units.back());
-        const int64_t prefix = vocab.unit_id({'p', units.back().text});
-        if (!full || !prefix || vocab.allowed(prefix) == vocab.allowed(full)) return;  // zhong starts no other
-        units.back().kind = 'p';
+        if (!read_last_as_prefix(*model_->vocab(), units)) return;
         const std::string key = continuation_key(context_, units);
         SlotScores scores = cached_continuation(key);
         if (!scores && background_) {
@@ -888,10 +899,7 @@ public:
             return false;
         }
         const std::string code = letters_only(path.input_code ? *path.input_code : input);
-        std::vector<laya::Unit> units = laya::slot_units(*path.syllables, code, nullptr, erhua_key_);
-        if (units.empty()) {
-            for (const auto& s : *path.syllables) units.push_back({'f', s});
-        }
+        std::vector<laya::Unit> units = units_or_full(*path.syllables, code, nullptr, erhua_key_);
         const std::string key = continuation_key(context_, units);
         auto it = cache_.find(key);
         if (it == cache_.end()) {
@@ -1049,32 +1057,21 @@ public:
             const std::string code =
                 letters_only(!c.input_code.empty() ? c.input_code : model_pinyin.empty() ? input : model_pinyin);
             uint32_t erhua = 0;  // the slots of a 儿 typed as r (huar)
-            std::vector<laya::Unit> units = laya::slot_units(syllables, code, &erhua, erhua_key_);
-            if (units.empty()) {
-                erhua = 0;
-                for (const auto& s : syllables) units.push_back({'f', s});
-            }
+            std::vector<laya::Unit> units = units_or_full(syllables, code, &erhua, erhua_key_);
             const std::string key = compose_key(context_, units, erhua, settings_);
             if (!seen.insert(key).second) continue;
             PathSentences ps;
-            for (const auto& s : syllables) {
-                if (!ps.syllables.empty()) ps.syllables += ':';
-                ps.syllables += s;
-            }
+            ps.syllables = join_syllables(syllables);
             ps.code = c.code.empty() ? input : c.code;
             ps.input_code = c.input_code;
             const bool first = paths++ == 0;
             add_path(key, units, erhua, ps);
             // The first path's last syllable typed in full may be unfinished ("...zu" for 座 zuo); in full pinyin
             // only (above).
-            const laya::UnifiedVocab& vocab = *model_->vocab();
-            if (!first || !model_pinyin.empty() || units.back().kind != 'f' ||
-                (erhua & (1u << ((units.size() - 1) & 31))))
+            if (!first || !model_pinyin.empty() || (erhua & (1u << ((units.size() - 1) & 31))) ||
+                !read_last_as_prefix(*model_->vocab(), units)) {
                 continue;
-            const int64_t full = vocab.unit_id(units.back());
-            const int64_t prefix = vocab.unit_id({'p', units.back().text});
-            if (!full || !prefix || vocab.allowed(prefix) == vocab.allowed(full)) continue;
-            units.back().kind = 'p';
+            }
             const std::string prefix_key = compose_key(context_, units, erhua, settings_);
             if (seen.insert(prefix_key).second) add_path(prefix_key, units, erhua, ps);
         }

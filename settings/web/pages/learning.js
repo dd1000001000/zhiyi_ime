@@ -74,8 +74,9 @@
 
   // ---- the preview: the sample candidates with their glosses, as the candidate window shows them in
   // the chosen layout (style.layout, set on the Skin page): vertical, the gloss on the right of its
-  // candidate; horizontal, the candidates side by side, each gloss under its candidate, wrapped and
-  // never cut (learning.css; ui/src/layout.cc calculate_horizontal_layout, docs/learning-mode.md).
+  // candidate; horizontal, the candidates side by side, each gloss under its candidate from the left
+  // edge of its number, wrapped and never cut (learning.css; ui/src/layout.cc
+  // calculate_horizontal_layout, docs/learning-mode.md).
   // As there, a part of speech stays with its word and " · " with the word before it.
   function keepTogether(gloss) {
     return gloss.replace(/ \u00b7 /g, "\u00a0\u00b7 ").replace(/(^|\u00b7 )([a-z]+\.) /g, "$1$2\u00a0");

@@ -14,11 +14,13 @@
 .lp-num { width: 14px; flex: none; color: var(--text-2); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .lp-word { flex: none; color: var(--text); }
 .lp-gloss { min-width: 0; color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Horizontal (style.layout): the candidates side by side, each translation under its candidate in
-   lines at most ten of its line heights wide, never cut (ui/src/layout.cc, docs/learning-mode.md). */
+/* Horizontal (style.layout): the candidates side by side, each translation under its candidate from
+   the left edge of its number, in lines at most ten of its line heights wide, never cut
+   (ui/src/layout.cc, docs/learning-mode.md). */
 .lp-preview.horizontal .lp-cands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; }
-.lp-preview.horizontal .lp-cands li { display: grid; grid-template-columns: auto auto; gap: 0 6px; align-items: baseline; }
-.lp-preview.horizontal .lp-gloss { grid-column: 2; max-width: 10lh; line-height: 1.35; white-space: normal; overflow: visible; }
+.lp-preview.horizontal .lp-cands li { display: block; }
+.lp-preview.horizontal .lp-num { display: inline-block; width: auto; margin-right: 6px; text-align: left; }
+.lp-preview.horizontal .lp-gloss { display: block; max-width: 10lh; line-height: 1.35; white-space: normal; overflow: visible; }
 .lp-preview.off .lp-word { color: var(--text-2); }
 .lp-preview-off { margin-top: 6px; font-size: 12px; color: var(--text-2); }
 

@@ -333,7 +333,8 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
             // Room for the renderer: DirectWrite draws a little wider than GDI measures.
             if (gloss_w > 0) gloss_w += text_slack + gloss_w / 20;
         }
-        int total_w = label_w + cfg.hilite_spacing + (std::max)(text_w, gloss_w);
+        // The translation starts under the number, so the candidate is as wide as the wider of the two.
+        int total_w = (std::max)(label_w + cfg.hilite_spacing + text_w, gloss_w);
 
         // Non-first candidate doesn't fit → stop (first candidate always added)
         if (x > cfg.margin_x && x + total_w + cfg.candidate_spacing > max_w + cfg.margin_x)
@@ -363,7 +364,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
             }
             cr.gloss_line_height = gloss_line_h;
             const int lines = static_cast<int>(gloss.size());
-            cr.gloss_rect = {text_left, y + rh, text_left + gloss_w, y + rh + lines * gloss_line_h};
+            cr.gloss_rect = {x, y + rh, x + gloss_w, y + rh + lines * gloss_line_h};
             gloss_lines = (std::max)(gloss_lines, lines);
         }
         RECT bounds = {cr.label_rect.left, y,

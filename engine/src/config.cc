@@ -661,6 +661,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
     }
     load_bool(j, "theme_follow_system", config.theme_follow_system);
     load_string(j, "skin", config.skin);
+    load_string(j, "skin_light", config.skin_light);
+    load_string(j, "skin_dark", config.skin_dark);
     if (j.contains("plugins") && j["plugins"].is_object()) {
         auto& p = j["plugins"];
         load_bool(p, "enable", config.plugins.enable);
@@ -1121,6 +1123,8 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["theme"] = config.theme;
     j["theme_follow_system"] = config.theme_follow_system;
     j["skin"] = config.skin;
+    j["skin_light"] = config.skin_light;
+    j["skin_dark"] = config.skin_dark;
     j["plugins"]["enable"] = config.plugins.enable;
     j["plugins"]["next"] = config.plugins.next;
     j["plugins"]["rank"] = config.plugins.rank;

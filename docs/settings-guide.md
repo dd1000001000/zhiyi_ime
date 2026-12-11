@@ -83,6 +83,8 @@
 
 | 选项 | 说明 |
 |------|------|
+| 候选框颜色 | 不用皮肤时，候选框用浅色、深色，或跟随 Windows 的浅色 / 深色模式（`theme`、`theme_follow_system`） |
+| 浅色模式时 / 深色模式时 | 候选框颜色跟随系统时，Windows 为浅色 / 深色模式时各用哪个皮肤，选内置外观就是不用皮肤（默认）。系统切换时候选框跟着换。不跟随系统或选用了皮肤时不可选（`skin_light`、`skin_dark`） |
 | 字号 | 小 / 中 / 大（`style.font_point`） |
 | 候选排列 | 竖排（默认）或横排；学习模式的翻译竖排时在候选右边，横排时在候选下面（`style.layout`） |
 | 在候选框内显示拼音 | 默认关。打开后，中文模式下候选框在候选词上面多一行，显示正在输入的拼音（按引擎切分的音节分开，和程序里带下划线的那段一样；已选好的前半段显示成汉字），横排、竖排都有；程序里的输入文字不变。联想词（没有在输入的拼音）和英文模式不显示这一行。没有候选时（打英文、编码没有对应的字）这一行本来就显示（`style.pinyin_in_candidates`） |
@@ -430,9 +432,10 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `style.render_backend` | d2d | 候选窗口渲染：d2d 或 gdi |
 | `style.pinyin_in_candidates` | false | 中文模式下候选框在候选词上面多一行显示正在输入的拼音（issue #61；“皮肤”页“候选框”卡片的“在候选框内显示拼音”）。颜色用皮肤的编码行颜色（`preedit_*`），和候选词的间距是 `layout.spacing` 或皮肤的 `preedit_gap`。程序里的输入文字不受影响 |
 | `theme` | moon_light | **候选框**的深浅配色（`moon_light` / `moon_dark`；`themes.json` 中还有其他预设）。“皮肤”页选内置外观或皮肤时写入；不影响设置窗口 |
-| `theme_follow_system` | false | 候选框的深浅跟随 Windows 的应用模式（设置 → 个性化 → 颜色），系统切换时立刻跟着变；这时 `theme` 只在关掉跟随后用。用了皮肤时不跟随（皮肤只有一种外观）。读配置时 `"theme": "system"` 等于打开它。见 [候选框](candidate-window.md) |
+| `theme_follow_system` | false | 候选框的深浅跟随 Windows 的应用模式（设置 → 个性化 → 颜色），系统切换时立刻跟着变；这时 `theme` 只在关掉跟随后用。用了皮肤时不跟随（皮肤只有一种外观），想跟随就用 `skin_light` / `skin_dark`。读配置时 `"theme": "system"` 等于打开它。见 [候选框](candidate-window.md) |
 | `style.candidate_backdrop` | auto | 候选框的毛玻璃用哪种系统背景：`auto`、`system`、`accent`、`opaque`，可加 `:不透明度百分比`（如 `system:70`）。只在排查问题时改，见 [候选框](candidate-window.md) |
 | `skin` | 空 | 候选框皮肤的文件夹名（见 [皮肤](skins.md)）；空表示不用皮肤，只用 `theme`（“知意浅色 / 深色”） |
+| `skin_light` / `skin_dark` | 空 | `theme_follow_system` 打开且 `skin` 为空时，Windows 为浅色 / 深色模式时用的皮肤（文件夹名）；空表示用这个模式的内置外观。系统切换模式时输入法后台按新的模式重新套用 |
 | `ui.language` | auto | 界面语言：auto、zh-CN、en-US |
 | `ui.settings_theme` | 空（= `system`） | **设置窗口**自己的主题：`system` 跟随 Windows 的应用模式（默认）、`light` 浅色、`dark` 深色；空（新安装或以前没写过）和其他值都按 `system` 算，不再按 `theme` 定；保存时一定写成这三个值之一 |
 | `plugins.next` / `rank` / `compose` | 空 | 联想 / 选词 / 组句用哪个插件（文件夹名），空 = 知意内置模型（页面上的“知意内置”）；三项互相独立，选了插件的那一项不再用内置模型 |

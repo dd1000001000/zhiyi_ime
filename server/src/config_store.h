@@ -45,6 +45,8 @@ public:
                         unsigned long* error_code);
     bool commit_update(const PreparedConfigUpdate& update, unsigned long* error_code);
     const std::string& user_config_json() const { return user_config_json_; }
+    // The skin was chosen by Windows' app mode, which has changed since (SkinLoader).
+    bool skin_mode_outdated() const { return skin_loader_.mode_outdated(); }
 
 private:
     bool build_effective_config(const std::string& user_config_json,

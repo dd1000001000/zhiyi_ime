@@ -53,6 +53,8 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(shuangpin_scheme);
     KEEP_PAGE_EDIT(theme);  // the candidate box's look: the Skin page keeps these in step
     KEEP_PAGE_EDIT(skin);
+    KEEP_PAGE_EDIT(skin_light);  // the Skin page's skins for Windows' light / dark mode
+    KEEP_PAGE_EDIT(skin_dark);
     KEEP_PAGE_EDIT(theme_follow_system);  // the Skin page's box look (follow / light / dark)
     KEEP_PAGE_EDIT(settings_theme);  // the Settings window's own
     KEEP_PAGE_EDIT(font_size);

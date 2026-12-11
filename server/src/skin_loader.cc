@@ -10,6 +10,7 @@
 #include <optional>
 #include <utility>
 
+#include <cxxime/candidate_glass.h>
 #include <cxxime/config_skin.h>
 #include <cxxime/data_path.h>
 #include <cxxime/problem_log.h>
@@ -67,7 +68,16 @@ std::shared_ptr<const cxxime::SkinPackage> without_images(const cxxime::SkinPack
 void SkinLoader::apply(cxxime::Config* config) {
     if (!config) return;
     try {
-        const std::string id = config->skin;
+        // Following Windows' app mode without a skin: the skin chosen for the current mode.
+        Mode mode = Mode::kNone;
+        if (config->skin.empty() && config->theme_follow_system &&
+            !(config->skin_light.empty() && config->skin_dark.empty())) {
+            mode = cxxime::system_apps_use_light_theme() ? Mode::kLight : Mode::kDark;
+        }
+        mode_ = mode;
+        const std::string id = mode == Mode::kLight  ? config->skin_light
+                               : mode == Mode::kDark ? config->skin_dark
+                                                     : config->skin;
         const bool first = !applied_;
         const bool selected = applied_ && id != last_id_;
         applied_ = true;
@@ -159,6 +169,12 @@ void SkinLoader::apply(cxxime::Config* config) {
     } catch (const std::exception& e) {
         cxxime::log_problem("skin", std::string("cannot load the skin: ") + e.what());
     }
+}
+
+bool SkinLoader::mode_outdated() const {
+    const Mode mode = mode_;
+    return mode != Mode::kNone &&
+           (mode == Mode::kLight) != cxxime::system_apps_use_light_theme();
 }
 
 void SkinLoader::write_status(cxxime::SkinStatus status) {

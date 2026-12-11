@@ -802,6 +802,13 @@ LRESULT CALLBACK ServerApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_HOTKEY && app && app->input_method_hotkey_.handle(wp)) {
         return 0;
     }
+    // Windows' app mode changed and the skin was chosen by it (skin_light / skin_dark): build the
+    // configuration again; "{}" changes no setting. Then on to DefWindowProc.
+    if (msg == WM_SETTINGCHANGE && app && lp &&
+        lstrcmpiW(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0 &&
+        app->config_store_.skin_mode_outdated()) {
+        app->config_writer_.enqueue_patch("{}");
+    }
     if (msg == WM_QUERYENDSESSION) {
         return TRUE;
     }

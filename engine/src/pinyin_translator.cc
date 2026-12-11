@@ -632,11 +632,7 @@ bool PinyinTranslator::lookup_query_cache(const std::string& input, int page_ind
             entry.page_index == page_index &&
             entry.candidate_offset == candidate_offset &&
             entry.page_size == page_size &&
-            entry.user_dict_version == versions.user_dict &&
-            entry.candidate_preference_version == versions.candidate_preference &&
-            entry.manual_candidate_order_version == versions.manual_candidate_order &&
-            entry.disabled_system_entry_version == versions.disabled_system_entry &&
-            entry.fuzzy_picks_version == versions.fuzzy_picks) {
+            entry.versions == versions) {
             entry.sequence = ++query_cache_sequence_;
             page = entry.page;
             if (trace) {
@@ -670,23 +666,13 @@ void PinyinTranslator::store_query_cache(const std::string& input, int page_inde
         return;
 
     const QueryCacheVersions current_versions = query_cache_versions();
-    if (current_versions.user_dict != versions.user_dict ||
-        current_versions.candidate_preference != versions.candidate_preference ||
-        current_versions.manual_candidate_order != versions.manual_candidate_order ||
-        current_versions.disabled_system_entry != versions.disabled_system_entry ||
-        current_versions.fuzzy_picks != versions.fuzzy_picks) {
-        return;
-    }
+    if (!(current_versions == versions)) return;
     for (auto& entry : query_cache_) {
         if (entry.input == input &&
             entry.page_index == page_index &&
             entry.candidate_offset == candidate_offset &&
             entry.page_size == page_size &&
-            entry.user_dict_version == versions.user_dict &&
-            entry.candidate_preference_version == versions.candidate_preference &&
-            entry.manual_candidate_order_version == versions.manual_candidate_order &&
-            entry.disabled_system_entry_version == versions.disabled_system_entry &&
-            entry.fuzzy_picks_version == versions.fuzzy_picks) {
+            entry.versions == versions) {
             entry.page = page;
             entry.sequence = ++query_cache_sequence_;
             return;
@@ -707,11 +693,7 @@ void PinyinTranslator::store_query_cache(const std::string& input, int page_inde
     entry.page_index = page_index;
     entry.candidate_offset = candidate_offset;
     entry.page_size = page_size;
-    entry.user_dict_version = versions.user_dict;
-    entry.candidate_preference_version = versions.candidate_preference;
-    entry.manual_candidate_order_version = versions.manual_candidate_order;
-    entry.disabled_system_entry_version = versions.disabled_system_entry;
-    entry.fuzzy_picks_version = versions.fuzzy_picks;
+    entry.versions = versions;
     entry.sequence = ++query_cache_sequence_;
     entry.page = page;
     query_cache_.push_back(std::move(entry));
@@ -2488,11 +2470,7 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
             for (auto& entry : aux_cache_) {
                 if (entry.input == request.input && entry.aux == aux.aux && entry.scheme == aux.scheme &&
                     entry.mode == aux.mode && entry.table_version == table_version &&
-                    entry.versions.user_dict == pool->versions.user_dict &&
-                    entry.versions.candidate_preference == pool->versions.candidate_preference &&
-                    entry.versions.manual_candidate_order == pool->versions.manual_candidate_order &&
-                    entry.versions.disabled_system_entry == pool->versions.disabled_system_entry &&
-                    entry.versions.fuzzy_picks == pool->versions.fuzzy_picks) {
+                    entry.versions == pool->versions) {
                     cached = &entry;
                     break;
                 }
@@ -2628,11 +2606,7 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
                                                             QueryTrace* trace, bool* from_cache) {
     const QueryCacheVersions versions = query_cache_versions();
     for (auto& pool : aux_pool_cache_) {
-        if (pool.input == input && pool.versions.user_dict == versions.user_dict &&
-            pool.versions.candidate_preference == versions.candidate_preference &&
-            pool.versions.manual_candidate_order == versions.manual_candidate_order &&
-            pool.versions.disabled_system_entry == versions.disabled_system_entry &&
-            pool.versions.fuzzy_picks == versions.fuzzy_picks) {
+        if (pool.input == input && pool.versions == versions) {
             pool.sequence = ++aux_pool_sequence_;
             *from_cache = true;
             return &pool;

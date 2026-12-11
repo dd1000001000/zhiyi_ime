@@ -115,25 +115,26 @@ private:
         bool complete_index_hit = false;
         std::vector<Candidate> candidates;
     };
-    struct QueryCacheEntry {
-        std::string input;
-        int page_index = 0;
-        int candidate_offset = 0;
-        int page_size = 0;
-        uint64_t user_dict_version = 0;
-        uint64_t candidate_preference_version = 0;
-        uint64_t manual_candidate_order_version = 0;
-        uint64_t disabled_system_entry_version = 0;
-        uint64_t fuzzy_picks_version = 0;
-        uint64_t sequence = 0;
-        CandidatePage page;
-    };
     struct QueryCacheVersions {
         uint64_t user_dict = 0;
         uint64_t candidate_preference = 0;
         uint64_t manual_candidate_order = 0;
         uint64_t disabled_system_entry = 0;
         uint64_t fuzzy_picks = 0;  // Dict::fuzzy_picks(): the fuzzy pinyin costs
+        bool operator==(const QueryCacheVersions& other) const {
+            return user_dict == other.user_dict && candidate_preference == other.candidate_preference &&
+                   manual_candidate_order == other.manual_candidate_order &&
+                   disabled_system_entry == other.disabled_system_entry && fuzzy_picks == other.fuzzy_picks;
+        }
+    };
+    struct QueryCacheEntry {
+        std::string input;
+        int page_index = 0;
+        int candidate_offset = 0;
+        int page_size = 0;
+        QueryCacheVersions versions;
+        uint64_t sequence = 0;
+        CandidatePage page;
     };
     IndexedFastResult lookup_indexed_fast(const std::string& key, int limit,
                                           QueryTrace* trace) const;

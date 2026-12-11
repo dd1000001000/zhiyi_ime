@@ -175,13 +175,91 @@ static std::string truncate_middle(HDC hdc, const std::string& text, HFONT hf,
                    wide_text.substr(text_length - best_suffix));
 }
 
+// The no-break space that keeps a sense's label with its word, and the dot between senses.
+constexpr wchar_t kNoBreakSpace = L'\u00A0';
+constexpr wchar_t kSenseDot = L'\u00B7';
+
+// Chinese characters, kana and CJK punctuation: Chinese and Japanese have no spaces, so a line
+// may break before or after any of them.
+static bool breaks_around(wchar_t ch) {
+    return (ch >= 0x3000 && ch <= 0x30FF) || (ch >= 0x3400 && ch <= 0x9FFF) ||
+           (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0xFF00 && ch <= 0xFFEF);
+}
+
+static std::wstring without_trailing_spaces(std::wstring text) {
+    while (!text.empty() && text.back() == L' ') text.pop_back();
+    return text;
+}
+
+std::vector<std::wstring> wrap_gloss_lines(HDC hdc, HFONT font, const std::wstring& text,
+                                           int width) {
+    // The pieces a line may end after: a word with its space, or one CJK character. A no-break
+    // space keeps a label with its word (U+00A0: "v. develop", "v. 发"), and the " · " between
+    // senses stays with the word before it, so no line starts with the dot.
+    std::vector<std::wstring> pieces;
+    std::wstring piece;
+    for (wchar_t ch : text) {
+        if (breaks_around(ch)) {
+            if (!piece.empty() && piece.back() != kNoBreakSpace) {
+                pieces.push_back(piece);
+                piece.clear();
+            }
+            piece += ch;
+            pieces.push_back(piece);
+            piece.clear();
+            continue;
+        }
+        piece += ch;
+        if (ch == L' ') {
+            if ((piece == L" " || piece == std::wstring{kSenseDot, L' '}) && !pieces.empty()) {
+                pieces.back() += piece;
+            } else {
+                pieces.push_back(piece);
+            }
+            piece.clear();
+        }
+    }
+    if (!piece.empty()) pieces.push_back(piece);
+
+    const auto fits = [&](const std::wstring& line) {
+        return measure_wstr(hdc, font, without_trailing_spaces(line)).cx <= width;
+    };
+    std::vector<std::wstring> lines;
+    std::wstring line;
+    for (const std::wstring& next : pieces) {
+        if (fits(line + next)) {
+            line += next;
+            continue;
+        }
+        if (!line.empty()) lines.push_back(without_trailing_spaces(line));
+        line.clear();
+        if (fits(next)) {
+            line = next;
+            continue;
+        }
+        // One word wider than a line: broken where it must be (a surrogate pair stays whole).
+        for (std::size_t i = 0; i < next.size(); ++i) {
+            std::wstring ch(1, next[i]);
+            if (IS_HIGH_SURROGATE(next[i]) && i + 1 < next.size()) ch += next[++i];
+            if (!line.empty() && !fits(line + ch)) {
+                lines.push_back(without_trailing_spaces(line));
+                line.clear();
+            }
+            line += ch;
+        }
+    }
+    line = without_trailing_spaces(line);
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
 // ===== Horizontal layout (Weasel-style) =====
 
 LayoutResult calculate_horizontal_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
     const LayoutConfig& cfg, int page_total, UINT dpi, bool letter_labels,
-    const GlassLayout& glass) {
+    const GlassLayout& glass, int min_gloss_lines) {
     LayoutResult result;
     LayoutFont font(font_name, font_size, dpi);
     const HFONT hf = font.get();
@@ -217,6 +295,15 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
         min_w = max_w;
     }
 
+    // Learning mode translations: under the candidate in the smaller font, in lines at most ten
+    // times the gloss line height wide (200 px at 14 pt and 96 DPI, following the font size and
+    // the DPI), where most translations fit on one line (docs/learning-mode.md).
+    LayoutFont gloss_font(font_name, gloss_font_point(font_size), dpi);
+    const HFONT gf = gloss_font.get();
+    const int gloss_line_h = get_font_height(hdc, gf);
+    const int gloss_wrap_w = gloss_line_h * 10;
+    int gloss_lines = (std::max)(0, min_gloss_lines);
+
     int x = cfg.margin_x, y = cfg.margin_y;
 
     for (int i = 0; i < (int)candidates.size(); ++i) {
@@ -228,7 +315,25 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
 
         const int mark_w = candidates[i].recommended ? recommendation_mark_width(rh) : 0;
         int label_w = lsz.cx, text_w = text_size.cx + comment_size.cx + text_slack + mark_w;
-        int total_w = label_w + cfg.hilite_spacing + text_w;
+
+        // All senses, never cut: a long translation takes more lines.
+        std::vector<std::wstring> gloss;
+        int gloss_w = 0;
+        if (!candidates[i].gloss.empty()) {
+            std::wstring shown;
+            for (const GlossPart& part : decode_candidate_gloss(candidates[i].gloss)) {
+                if (!shown.empty()) shown += std::wstring{L' ', kSenseDot, L' '};
+                if (!part.label.empty()) shown += to_wstr(part.label) + kNoBreakSpace;
+                shown += to_wstr(part.text);
+            }
+            gloss = wrap_gloss_lines(hdc, gf, shown, gloss_wrap_w);
+            for (const std::wstring& line : gloss) {
+                gloss_w = (std::max)(gloss_w, static_cast<int>(measure_wstr(hdc, gf, line).cx));
+            }
+            // Room for the renderer: DirectWrite draws a little wider than GDI measures.
+            if (gloss_w > 0) gloss_w += text_slack + gloss_w / 20;
+        }
+        int total_w = label_w + cfg.hilite_spacing + (std::max)(text_w, gloss_w);
 
         // Non-first candidate doesn't fit → stop (first candidate always added)
         if (x > cfg.margin_x && x + total_w + cfg.candidate_spacing > max_w + cfg.margin_x)
@@ -251,13 +356,30 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
 
         const int content_right = candidate_content_right(cr);
         cr.mark_rect = {content_right, y, content_right + mark_w, y + rh};
-        RECT bounds = {cr.label_rect.left, y, content_right + mark_w, y + rh};
+        if (!gloss.empty()) {
+            for (const std::wstring& line : gloss) {
+                if (!cr.gloss.empty()) cr.gloss += '\n';
+                cr.gloss += to_utf8(line);
+            }
+            cr.gloss_line_height = gloss_line_h;
+            const int lines = static_cast<int>(gloss.size());
+            cr.gloss_rect = {text_left, y + rh, text_left + gloss_w, y + rh + lines * gloss_line_h};
+            gloss_lines = (std::max)(gloss_lines, lines);
+        }
+        RECT bounds = {cr.label_rect.left, y,
+                       (std::max)(content_right + mark_w, static_cast<int>(cr.gloss_rect.right)),
+                       y + rh};
         cr.highlight_rect = bounds;
         InflateRect(&cr.highlight_rect, cfg.hilite_padding_x, cfg.hilite_padding_y);
 
         result.rects.push_back(cr);
         x += total_w + cfg.candidate_spacing;
     }
+
+    // Every candidate's box takes the page's gloss lines, its own translation at their top.
+    const int gloss_h = gloss_lines * gloss_line_h;
+    for (CandidateRect& cr : result.rects) cr.highlight_rect.bottom += gloss_h;
+    result.gloss_lines = gloss_lines;
 
     // Middle truncation: single candidate that exceeds available width
     if (result.rects.size() == 1) {
@@ -280,15 +402,17 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
             const int mark_w = cr.mark_rect.right - cr.mark_rect.left;
             cr.mark_rect.left = candidate_content_right(cr);
             cr.mark_rect.right = cr.mark_rect.left + mark_w;
-            cr.highlight_rect.right = cr.mark_rect.right + cfg.hilite_padding_x;
+            cr.highlight_rect.right =
+                (std::max)(cr.mark_rect.right, cr.gloss_rect.right) + cfg.hilite_padding_x;
         }
     }
 
     // Final width: last candidate's right edge + margin, capped to max_w
     int content_w = cfg.margin_x;
     if (!result.rects.empty())
-        content_w = (std::max)(candidate_content_right(result.rects.back()),
-                               static_cast<int>(result.rects.back().mark_rect.right)) +
+        content_w = (std::max)({candidate_content_right(result.rects.back()),
+                                static_cast<int>(result.rects.back().mark_rect.right),
+                                static_cast<int>(result.rects.back().gloss_rect.right)}) +
                     cfg.candidate_spacing;
     result.width = content_w + cfg.margin_x;
     if (glass.enabled && !result.rects.empty()) {
@@ -299,7 +423,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
     if (result.width < min_w) result.width = min_w;
     // Add back nav space for window sizing
     result.width += nav_extra;
-    result.height = rh + cfg.margin_y * 2;
+    result.height = rh + gloss_h + cfg.margin_y * 2;
     return result;
 }
 

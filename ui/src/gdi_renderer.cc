@@ -421,9 +421,10 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
             SetTextColor(target_dc,
                          hl ? hl_comment
                             : glass(ctx) ? clr(ctx.theme->glass.gloss) : comment_color_);
-            DrawTextW(target_dc, to_wstr(cr.gloss).c_str(), -1,
-                      const_cast<RECT*>(&cr.gloss_rect),
-                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            for (auto [line, line_rect] : gloss_lines(cr)) {
+                DrawTextW(target_dc, to_wstr(line).c_str(), -1, &line_rect,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
             SelectObject(target_dc, row_font);
         }
     }

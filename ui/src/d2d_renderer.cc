@@ -493,15 +493,17 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
             }
         }
         if (!cr.gloss.empty() && fmt_gloss_) {
-            auto wg = dec(cr.gloss);
-            D2D1_RECT_F gloss_rect = {
-                (float)cr.gloss_rect.left, (float)cr.gloss_rect.top,
-                (float)cr.gloss_rect.right, (float)cr.gloss_rect.bottom,
-            };
             ID2D1SolidColorBrush* brush = hl ? on_pill : comment_brush_;
             if (glass && !hl) brush = scratch(ctx.theme->glass.gloss);
-            render_target_->DrawText(wg.c_str(), (UINT32)wg.length(), fmt_gloss_, gloss_rect,
-                                     brush);
+            for (const auto& [line, line_rect] : gloss_lines(cr)) {
+                auto wg = dec(line);
+                D2D1_RECT_F gloss_rect = {
+                    (float)line_rect.left, (float)line_rect.top,
+                    (float)line_rect.right, (float)line_rect.bottom,
+                };
+                render_target_->DrawText(wg.c_str(), (UINT32)wg.length(), fmt_gloss_, gloss_rect,
+                                         brush);
+            }
         }
         if (recommended) {
             draw_sparkle(cr.mark_rect, ctx.sparkle_t, gradient_highlight, skin,

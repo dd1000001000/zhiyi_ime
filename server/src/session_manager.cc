@@ -307,9 +307,10 @@ bool next_words_settings_differ(const cxxime::Config& before, const cxxime::Conf
            before.page_size != after.page_size;
 }
 
+// Learning mode: a target language; both layouts show the translations (horizontal: under the
+// candidates, since 2026-12-11).
 bool learning_mode_shown(const cxxime::Config& config) {
-    return (!config.chinese_gloss_target.empty() || !config.english_gloss_target.empty()) &&
-           config.layout != "horizontal";
+    return !config.chinese_gloss_target.empty() || !config.english_gloss_target.empty();
 }
 
 // The plugin whose translations count, empty = the offline model's (MachineTranslator::cached).
@@ -369,7 +370,7 @@ std::string shown_gloss(const cxxime::Config& config, const cxxime::Candidate& c
 }
 
 // Learning mode (docs/learning-mode.md): the translation of each candidate on the page, shown
-// by the vertical candidate window.
+// by the candidate window (vertical: on the right; horizontal: under the candidate).
 void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& page) {
     if (!entry.resources.runtime) return;
     const cxxime::Config& config = entry.resources.runtime->config();

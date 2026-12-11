@@ -51,8 +51,8 @@ nlohmann::json value(const Config& config, const std::string& path, const Offers
 // The number-keys switch needs a translation to type: grayed while both lists say Off.
 bool enabled(const Config& config, const std::string& path, const Offers& offers);
 // A target must be "" or one of glossary_targets(source) that can be chosen (kBadValue: not downloaded).
-// Choosing one turns the candidate window vertical (translations show there only); both lists Off turns
-// the number keys back to the candidates.
+// Both lists Off turns the number keys back to the candidates. The layout stays: the vertical window
+// shows the translations on the right, the horizontal one under the candidates.
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value, const Offers& offers);
 // [{v: "", off: true}, {v: "ja", offered, installed, byPlugin}, ...] for view.options[path].
 nlohmann::json target_options(const Config& config, const std::string& source, const Offers& offers);

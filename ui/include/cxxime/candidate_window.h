@@ -143,6 +143,7 @@ public:
         return render_ctx_.preedit_runs;
     }
     int highlighted_for_test() const { return render_ctx_.highlighted; }
+    const std::vector<CandidateRect>& candidate_rects_for_test() const { return candidate_rects_; }
 
 private:
     void rebuild_render_context(const LayoutConfig& cfg, int window_width);
@@ -272,6 +273,8 @@ private:
 
     int page_current_ = 1, page_total_ = 1;
     int visible_candidate_count_ = 0;
+    // Horizontal learning mode: the most gloss lines a page had since the window was last hidden.
+    int kept_gloss_lines_ = 0;
     // Laya recommendation mark: restarts its twinkle when the recommended word changes.
     std::string sparkle_text_;
     unsigned long long sparkle_start_ms_ = 0;

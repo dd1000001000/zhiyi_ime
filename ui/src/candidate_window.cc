@@ -1117,6 +1117,7 @@ void CandidateWindow::hide() {
         ShowWindow(hwnd_, SW_HIDE);
     set_owner(nullptr);
     visible_candidate_count_ = 0;
+    kept_gloss_lines_ = 0;
 }
 
 // Another program can minimize the window (screen capture tools hide windows
@@ -1628,17 +1629,23 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     glass_layout.enabled = theme_.glass_style;
     // The padding outside the pills: what the scaled margin leaves beside the pill's padding.
     glass_layout.edge = (std::max)(0, cfg.margin_x - cfg.hilite_padding_x);
+    // Horizontal learning mode: the translations' lines under the candidates never shrink while
+    // the window shows, and one is kept from the start, so typing does not make the window jump.
+    const bool learning_mode = !config_->chinese_gloss_target.empty() ||
+                               !config_->english_gloss_target.empty();
+    const int min_gloss_lines = (std::max)(kept_gloss_lines_, learning_mode ? 1 : 0);
     auto calculate_layout = [&]() {
         if (layout_orientation_ == "horizontal") {
             return calculate_horizontal_layout(
                 hdc, page.candidates, config_->font_name, config_->font_size, cfg, page_total_,
-                window_dpi, letter_labels_, glass_layout);
+                window_dpi, letter_labels_, glass_layout, min_gloss_lines);
         }
         return calculate_vertical_layout(
             hdc, page.candidates, config_->font_name, config_->font_size, cfg, window_dpi,
             letter_labels_, glass_layout);
     };
     LayoutResult lr = calculate_layout();
+    kept_gloss_lines_ = (std::max)(kept_gloss_lines_, lr.gloss_lines);
     if (page.extent.known_count > 0 ||
         page.extent.state != CandidateExtentState::kExhausted) {
         int visible_count = static_cast<int>(lr.rects.size());

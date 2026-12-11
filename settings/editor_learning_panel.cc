@@ -770,10 +770,6 @@ bool EditorApp::handle_learning_command(int control_id, int notification) {
         if (combo_index(hChineseTarget_) <= 0 && combo_index(hEnglishTarget_) <= 0) {
             set_check(hDigitsTranslation_, false);
         }
-        if (index > 0 && hVertical_) {  // translations show in the vertical layout
-            set_check(hVertical_, true);
-            set_check(hHorizontal_, false);
-        }
         InvalidateRect(hGlossPreview_, nullptr, TRUE);
         return true;
     }

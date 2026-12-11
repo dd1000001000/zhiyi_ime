@@ -20,6 +20,7 @@ struct LayoutResult {
     int width = 0;
     int height = 0;
     int row_height = 0;  // measured font height in pixels
+    int gloss_lines = 0;  // horizontal: lines of learning mode translations under the candidates
 };
 
 struct PageNavigationMetrics {
@@ -48,11 +49,19 @@ int calculate_auto_candidate_window_max_width(int work_area_width, float dpi_sca
 
 // Weasel-style: measure label + text separately, compute sub-rects, highlight = Inflate(text_bounds, hilite_padding)
 // page_total: when > 1, reserve space for page nav buttons in horizontal layout
+// Learning mode translations go under their candidates, wrapped onto more lines when long; the
+// page gets the lines its longest one needs, at least `min_gloss_lines` (the window keeps the
+// height while typing). No translation on the page and min_gloss_lines 0: no gloss lines.
 LayoutResult calculate_horizontal_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
     const LayoutConfig& cfg, int page_total = 1, UINT dpi = USER_DEFAULT_SCREEN_DPI,
-    bool letter_labels = false, const GlassLayout& glass = {});
+    bool letter_labels = false, const GlassLayout& glass = {}, int min_gloss_lines = 0);
+
+// A learning mode translation in lines at most `width` pixels wide in `font`: broken after a
+// space or around a CJK character, inside a word only when the word alone is wider.
+std::vector<std::wstring> wrap_gloss_lines(HDC hdc, HFONT font, const std::wstring& text,
+                                           int width);
 
 LayoutResult calculate_vertical_layout(HDC hdc,
     const std::vector<Candidate>& candidates,

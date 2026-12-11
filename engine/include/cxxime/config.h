@@ -155,7 +155,7 @@ struct Config {
     // style
     std::string font_name = "Microsoft YaHei UI";
     int font_size = 14;
-    std::string layout = "vertical";  // vertical | horizontal (no translations)
+    std::string layout = "vertical";  // vertical | horizontal (translations under the candidates)
     std::string render_backend = "d2d";  // gdi | d2d
     // What is typed is shown in the document, underlined (pinyin with syllable boundaries,
     // the English word being typed). Always on, not a setting: the popup-only mode left a

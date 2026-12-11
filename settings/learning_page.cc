@@ -78,8 +78,6 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         const std::string target = value.get<std::string>();
         if (!target.empty() && !offered(config, source, target, offers)) return general::SetError::kBadValue;
         target_member(config, source) = target;
-        // Translations show in the vertical candidate window only (Win32: the layout radio follows).
-        if (!target.empty()) config.layout = "vertical";
         // Neither Chinese nor English candidates translated: the number keys have nothing to type.
         if (shown_target(config, "zh", offers).empty() && shown_target(config, "en", offers).empty()) {
             config.digits_type_translation = false;

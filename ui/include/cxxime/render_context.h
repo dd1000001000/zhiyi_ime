@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -96,8 +97,33 @@ struct CandidateRect {
     bool recommended = false;  // Laya's pick: sparkle at the top-right corner
     RECT mark_rect{};          // space reserved after the text for the sparkle
     std::string gloss;         // learning mode translation as shown ("n. now · adv. at present")
-    RECT gloss_rect{};         // a column after the candidates (vertical layout only)
+    // Vertical: a column after the candidates. Horizontal: under the candidate, `gloss` wrapped
+    // into lines split by '\n', each `gloss_line_height` tall (0 in the vertical layout).
+    RECT gloss_rect{};
+    int gloss_line_height = 0;
 };
+
+// Where each line of a candidate's translation is drawn: the vertical layout's one line in
+// gloss_rect, or the horizontal layout's lines one under another.
+inline std::vector<std::pair<std::string, RECT>> gloss_lines(const CandidateRect& rect) {
+    std::vector<std::pair<std::string, RECT>> lines;
+    if (rect.gloss.empty()) return lines;
+    if (rect.gloss_line_height <= 0) {
+        lines.push_back({rect.gloss, rect.gloss_rect});
+        return lines;
+    }
+    RECT line = rect.gloss_rect;
+    std::size_t start = 0;
+    while (start <= rect.gloss.size()) {
+        std::size_t end = rect.gloss.find('\n', start);
+        if (end == std::string::npos) end = rect.gloss.size();
+        line.bottom = line.top + rect.gloss_line_height;
+        lines.push_back({rect.gloss.substr(start, end - start), line});
+        line.top = line.bottom;
+        start = end + 1;
+    }
+    return lines;
+}
 
 // Width reserved after a recommended candidate for its sparkle mark.
 inline int recommendation_mark_width(int row_height) { return row_height * 9 / 20; }

@@ -13,10 +13,9 @@ namespace {
 
 int clamp_chars(int chars) { return std::clamp(chars, 0, kMaxContextChars); }
 
-// Learning mode shows translations: the vertical candidate window with a target language.
+// Learning mode shows translations: a target language (either layout shows them).
 bool learning_mode_shown(const Config& config) {
-    return (!config.chinese_gloss_target.empty() || !config.english_gloss_target.empty()) &&
-           config.layout != "horizontal";
+    return !config.chinese_gloss_target.empty() || !config.english_gloss_target.empty();
 }
 
 }  // namespace

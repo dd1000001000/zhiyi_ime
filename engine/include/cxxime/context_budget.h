@@ -42,7 +42,7 @@ int english_chars(int rank_chars);
 // The user's number for the role, 0..1024: a plugin gets exactly this many characters.
 int role_chars(const Config& config, ContextRole role);
 // The built-in translator wants the text before the caret: it is on (a card chosen) and learning mode
-// shows translations (the vertical candidate window with a target language). The server and the TSF
+// shows translations (a target language, in either layout). The server and the TSF
 // module decide alike.
 bool translation_wants_context(const Config& config);
 // The TSF module should read the text before the caret at the start of a composition: the built-in model,

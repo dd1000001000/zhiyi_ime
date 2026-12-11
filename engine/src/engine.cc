@@ -988,8 +988,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     // (a browser would switch tabs); auto-repeat and the key-up are swallowed too.
     const Config* config = runtime_ ? &runtime_->config() : nullptr;
     const bool learning_keys =
-        config && (!config->chinese_gloss_target.empty() || !config->english_gloss_target.empty()) &&
-        config->layout != "horizontal";
+        config && (!config->chinese_gloss_target.empty() || !config->english_gloss_target.empty());
     const bool swapped_keys = learning_keys && config->digits_type_translation;
     const bool zero_picks = !SymbolProcessor::is_active(context_) &&
                             context_.selectable_candidate_count() >= 10;

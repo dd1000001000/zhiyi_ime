@@ -185,6 +185,7 @@ bool Engine::symbol_input_enabled(const OutputOptions& opts) const {
     const SymbolTable* symbol_table = runtime_ ? runtime_->symbol_table() : nullptr;
     return symbol_table &&
            !symbol_table->empty() &&
+           runtime_->config().slash_symbols &&  // off: / types itself
            opts.chinese_mode &&
            opts.chinese_punct &&
            !opts.full_shape;

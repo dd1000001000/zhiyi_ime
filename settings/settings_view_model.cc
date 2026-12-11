@@ -72,6 +72,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(english.mixed_in_sentence);
     KEEP_PAGE_EDIT(auto_space);
     KEEP_PAGE_EDIT(emoji_candidates);
+    KEEP_PAGE_EDIT(slash_symbols);
     KEEP_PAGE_EDIT(candidate_learning);
     KEEP_PAGE_EDIT(experience_program);
     KEEP_PAGE_EDIT(collect_input);
@@ -174,6 +175,7 @@ const std::vector<Field>& fields() {
         {"engine.auto_space", Kind::kBool, {}},
         {"english.mixed_in_sentence", Kind::kBool, {}},
         {"engine.emoji_candidates", Kind::kBool, {}},
+        {"engine.slash_symbols", Kind::kBool, {}},
         {"laya.enable", Kind::kBool, {}},
         {"laya.exact_pinyin_first", Kind::kBool, {}},
         {"laya.next_words", Kind::kBool, {}},
@@ -200,6 +202,7 @@ auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.a
     if (path == "engine.auto_space") return &config.auto_space;
     if (path == "english.mixed_in_sentence") return &config.english.mixed_in_sentence;
     if (path == "engine.emoji_candidates") return &config.emoji_candidates;
+    if (path == "engine.slash_symbols") return &config.slash_symbols;
     if (path == "laya.enable") return &config.laya.enable;
     if (path == "laya.exact_pinyin_first") return &config.laya.exact_pinyin_first;
     if (path == "laya.next_words") return &config.laya.next_words;

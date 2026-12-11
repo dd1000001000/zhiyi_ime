@@ -83,6 +83,9 @@ struct Config {
     // (上 then ↑, 笑 then 😄; symbols.json "symbol_words" (#59, hand-written, first) and "emoji_words"):
     // no limit per word, at most page_size / 2 a page, the rest open the next page (later_pages.h).
     bool emoji_candidates = true;
+    // engine.slash_symbols: / opens symbol input (Engine::symbol_input_enabled); off, / goes to the
+    // program as the key itself, as under English punctuation.
+    bool slash_symbols = true;
     bool wubi_commit_first_on_fifth_key = true;  // Commit the first choice before code 5.
     bool wubi_restart_on_fifth_after_miss = true;
     bool wubi_code_hint = false;  // Show the shortest remaining Wubi code in candidates.

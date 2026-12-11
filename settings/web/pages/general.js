@@ -57,7 +57,8 @@
       row({ anchor: "english-correction", title: esc(t("general.english_correction")), desc: esc(t("general.english_correction_hint")), ctl: U.sw("english.correction") }) +
       row({ anchor: "auto-space", title: esc(t("general.auto_space")), desc: esc(t("general.auto_space_hint")), ctl: U.sw("engine.auto_space") }) +
       row({ anchor: "english-mixed", title: esc(t("general.english_mixed")), desc: esc(t("general.english_mixed_hint")), ctl: U.sw("english.mixed_in_sentence") }) +
-      row({ anchor: "emoji", title: esc(t("general.emoji_candidates")), desc: esc(t("general.emoji_hint")), ctl: U.sw("engine.emoji_candidates") })
+      row({ anchor: "emoji", title: esc(t("general.emoji_candidates")), desc: esc(t("general.emoji_hint")), ctl: U.sw("engine.emoji_candidates") }) +
+      row({ anchor: "slash", title: esc(t("general.slash_symbols")), desc: esc(t("general.slash_symbols_hint")), ctl: U.sw("engine.slash_symbols") })
     );
     var recommend = U.card(
       row({ anchor: "laya", title: esc(t("general.laya_enable")), desc: esc(t("general.laya_hint")), ctl: U.sw("laya.enable") }) +
@@ -128,6 +129,7 @@
     { id: "auto-space", title: "general.auto_space", desc: "general.auto_space_hint", path: "engine.auto_space", keywords: "空格 space" },
     { id: "english-mixed", title: "general.english_mixed", desc: "general.english_mixed_hint", path: "english.mixed_in_sentence", keywords: "中英混输 混合 mixed english chinese" },
     { id: "emoji", title: "general.emoji_candidates", desc: "general.emoji_hint", path: "engine.emoji_candidates", keywords: "表情 符号 emoji symbol" },
+    { id: "slash", title: "general.slash_symbols", desc: "general.slash_symbols_hint", path: "engine.slash_symbols", keywords: "斜杠 符号输入 表情 slash symbol" },
     { id: "laya", title: "general.laya_enable", desc: "general.laya_hint", path: "laya.enable", keywords: "上文 推荐 模型 组句 整句 智能 model context ai" },
     { id: "exact-pinyin", title: "general.exact_pinyin", desc: "general.exact_pinyin_hint", path: "laya.exact_pinyin_first", keywords: "首位 拼音 exact" },
     { id: "next-words", title: "general.next_words", desc: "general.next_words_hint", path: "laya.next_words", keywords: "联想 续写 预测 next word prediction" },

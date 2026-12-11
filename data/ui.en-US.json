@@ -115,6 +115,8 @@
     "general.emoji": "Emoji and symbols:",
     "general.emoji_candidates": "Emoji and symbol candidates",
     "general.emoji_hint": "e.g. 😄 after 笑 for xiao, ↑ after 上 for shang; /bq lists all emoji",
+    "general.slash_symbols": "Slash opens symbol input",
+    "general.slash_symbols_hint": "/ opens the symbol and emoji menu; off, / types a slash",
     "general.card_input": "Typing",
     "general.card_recommend": "Recommendations by context",
     "general.card_interface": "Window and startup",

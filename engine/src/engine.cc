@@ -580,6 +580,14 @@ CandidateEntry literal_letters_entry(std::string text, std::size_t consumed) {
     return make_text_candidate_entry(std::move(candidate), consumed);
 }
 
+// A full first page makes room for one entry more: its last entry waits for the next pages first
+// (TranslationResult::set_aside).
+void make_room_for_one(TranslationResult& result, int page_size) {
+    if (static_cast<int>(result.entries.size()) < page_size) return;
+    result.set_aside.insert(result.set_aside.begin(), std::move(result.entries.back()));
+    result.entries.pop_back();
+}
+
 // Whether `text` is in the matching block of `aux` (an empty code: every text).
 bool aux_matches(const AuxConstraint& aux, const std::string& text) {
     return aux.aux.empty() || (aux.table && aux.table->match(text, aux.aux, aux.scheme, aux.mode).matched);
@@ -1937,10 +1945,7 @@ TranslationResult Engine::translate_literal_letters(const CompositionState& stat
             result.segment_pages = false;
             if (first_page && result.usable()) {
                 std::string sentence = literal_letters_sentence(state.active().scheme, input, deadline);
-                if (static_cast<int>(result.entries.size()) >= page_size) {
-                    result.set_aside.insert(result.set_aside.begin(), std::move(result.entries.back()));
-                    result.entries.pop_back();
-                }
+                make_room_for_one(result, page_size);
                 result.entries.push_back(literal_letters_entry(std::move(sentence), input.size()));
             }
             return result;
@@ -1964,10 +1969,7 @@ TranslationResult Engine::translate_literal_letters(const CompositionState& stat
                                                                                            input.substr(0, first_letter),
                                                                                            deadline);
         sentence += literal_letters_sentence(state.active().scheme, input.substr(first_letter), deadline);
-        if (static_cast<int>(result.entries.size()) >= page_size) {
-            result.set_aside.insert(result.set_aside.begin(), std::move(result.entries.back()));
-            result.entries.pop_back();
-        }
+        make_room_for_one(result, page_size);
         result.entries.insert(result.entries.begin(), literal_letters_entry(std::move(sentence), input.size()));
         result.highlighted = 0;
         result.aux_error = false;

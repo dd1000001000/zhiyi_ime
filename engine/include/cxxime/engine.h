@@ -23,6 +23,7 @@
 #include <cxxime/context_budget.h>
 #include <cxxime/dict.h>
 #include <cxxime/engine_runtime.h>
+#include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/model_provider.h>
 #include <cxxime/output_options.h>
@@ -370,6 +371,8 @@ private:
     bool finalize_selection(const CandidateEntry& entry);
     bool replace_active_input(const ReplaceActiveInputAction& action,
                               const QueryDeadline& deadline);
+    // Fuzzy pinyin for a translation in `scheme` (fuzzy_pinyin.h): full pinyin with a group on, else none.
+    std::optional<FuzzyPinyin> fuzzy_pinyin(CompositionScheme scheme) const;
     void apply_commit_learning_plan();
     // Backspace right after a commit takes back what it taught (Rime's "forget about last
     // commit"); any other key keeps it.

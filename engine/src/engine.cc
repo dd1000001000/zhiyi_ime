@@ -23,6 +23,7 @@
 #include <cxxime/uv_mode.h>
 #include <cxxime/english_learning.h>
 #include <cxxime/english_lexicon.h>
+#include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/laya_rerank.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/logging.h>
@@ -2163,11 +2164,13 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         aux_tail.assign(std::make_move_iterator(block), std::make_move_iterator(result.entries.end()));
         result.entries.erase(block, result.entries.end());
     }
+    // Fuzzy pinyin in full pinyin: the cost of the fuzzy readings, for the models below (fuzzy_pinyin.h).
+    std::optional<FuzzyPinyin> fuzzy = fuzzy_pinyin(request.scheme);
     // Not in the F1 aux state (the lattice scorer is off there too: its sentences would not keep to the aux code).
     if (span_scorer && !span_scorer->lattice() && !aux_on) {
         LayaRerank::instance().prepare_sentences(runtime_->config(), request.input,
                                                  shuangpin_model_pinyin(request.input, result, shuangpin_input()),
-                                                 result, *span_scorer);
+                                                 result, *span_scorer, fuzzy ? &*fuzzy : nullptr);
     }
     if (span_scorer) {
         if (auto work = LayaRerank::instance().take_continuation_work(*span_scorer)) {
@@ -2229,6 +2232,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         }
         options.score_words = builtin_rank;
         options.score_sentences = builtin_compose;
+        options.fuzzy = fuzzy ? &*fuzzy : nullptr;
         PageStageCall call{*this, state, request, first_page, laya_page, &options,
                            span_scorer.get(), spells_exactly, builtin_rank, builtin_compose};
         // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
@@ -3943,12 +3947,36 @@ std::vector<SlotRequest> Engine::phrase_requests(const std::string& input, bool 
     return requests;
 }
 
+std::optional<FuzzyPinyin> Engine::fuzzy_pinyin(CompositionScheme scheme) const {
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    const PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
+    if (!resources || !policy.enable_fuzzy || scheme != CompositionScheme::kPinyin || shuangpin_input()) return {};
+    return FuzzyPinyin(*resources, policy.fuzzy_groups, runtime_->pinyin_dict().fuzzy_picks().units());
+}
+
 void Engine::apply_commit_learning_plan() {
     CommitLearningPlan plan = context_.take_commit_learning_plan();
     if (!runtime_ || !runtime_->config().candidate_learning || plan.empty()) {
         return;
     }
     last_learning_ = {};
+    // Fuzzy pinyin: the syllables committed through a fuzzy spelling, or typed as read, per group (FuzzyPicks).
+    // Counted in memory only: the candidate preference saver writes learning_fuzzy.txt
+    // (Dict::save_candidate_preferences).
+    if (const std::optional<FuzzyPinyin> fuzzy = fuzzy_pinyin(CompositionScheme::kPinyin)) {
+        FuzzyPicks& picks = runtime_->pinyin_dict().fuzzy_picks();
+        // A sentence picked word by word comes as its words and once more whole (commit_learning.cc): count it
+        // once, as the whole.
+        const bool whole = std::any_of(plan.candidate_preferences.begin(), plan.candidate_preferences.end(),
+                                       [](const CandidatePreferenceLearningEvent& event) {
+                                           return event.candidate.origin == CandidateOrigin::kComposed;
+                                       });
+        for (const CandidatePreferenceLearningEvent& event : plan.candidate_preferences) {
+            if (event.target != LearningTarget::kPinyin || event.candidate.source != CandidateSource::kPinyin) continue;
+            if (whole && event.candidate.origin != CandidateOrigin::kComposed) continue;
+            fuzzy->count_commit(picks, event.typed_code, event.candidate.syllables);
+        }
+    }
     for (const CandidatePreferenceLearningEvent& event : plan.candidate_preferences) {
         Dict* dictionary = nullptr;
         if (event.target == LearningTarget::kPinyin) {

@@ -116,6 +116,7 @@ private:
         uint64_t candidate_preference_version = 0;
         uint64_t manual_candidate_order_version = 0;
         uint64_t disabled_system_entry_version = 0;
+        uint64_t fuzzy_picks_version = 0;
         uint64_t sequence = 0;
         CandidatePage page;
     };
@@ -124,6 +125,7 @@ private:
         uint64_t candidate_preference = 0;
         uint64_t manual_candidate_order = 0;
         uint64_t disabled_system_entry = 0;
+        uint64_t fuzzy_picks = 0;  // Dict::fuzzy_picks(): the fuzzy pinyin costs
     };
     IndexedFastResult lookup_indexed_fast(const std::string& key, int limit,
                                           QueryTrace* trace) const;

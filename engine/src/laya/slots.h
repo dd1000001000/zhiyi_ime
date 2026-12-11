@@ -18,7 +18,10 @@ struct Unit {
   char kind = 'f';   // 'f' a syllable typed in full, 'p' a prefix of one (an initial, or the
                      // unfinished last syllable), 'l' an English letter
   std::string text;  // the syllable, the prefix, or the letter
-  bool operator==(const Unit& o) const { return kind == o.kind && text == o.text; }
+  // A set slot (fuzzy pinyin): the slot writes the characters of these syllables, not kind:text's
+  // (still what the encoder reads). Empty: an ordinary slot.
+  std::vector<std::string> syllables;
+  bool operator==(const Unit& o) const { return kind == o.kind && text == o.text && syllables == o.syllables; }
 };
 
 // p2c_common.slot_units: the unit of each syllable as it was typed in `code` (letters only, no

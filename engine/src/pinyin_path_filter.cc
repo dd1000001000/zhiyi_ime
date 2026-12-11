@@ -55,6 +55,12 @@ bool is_normal_composition_path(const std::string& input, const SegmentedPath& p
 
     size_t input_position = 0;
     for (size_t i = 0; i < path.syllables.size(); ++i) {
+        // A whole syllable by a fuzzy spelling composes too (only with fuzzy pinyin on; the
+        // translator lowers such sentences by their penalty, fuzzy_pinyin.h).
+        if (path.spelling_types[i] == kFuzzySpelling) {
+            input_position += path.input_lengths[i];
+            continue;
+        }
         if (path.spelling_types[i] != kNormalSpelling ||
             !typed_as_syllable(input, input_position, path.input_lengths[i], path.syllables[i])) {
             return false;

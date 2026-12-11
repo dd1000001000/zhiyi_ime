@@ -21,6 +21,7 @@ struct Config;
 struct TranslationResult;
 struct EnglishWord;
 class SpanScorer;
+class FuzzyPinyin;
 // What a translation's continuation scorer still needs from the model (laya_rerank.cc).
 struct ContinuationWork;
 
@@ -58,6 +59,9 @@ struct LayaApplyOptions {
     // and only the covering candidates of that kind are compared. Neither: the model does not run.
     bool score_words = true;
     bool score_sentences = true;
+    // Fuzzy pinyin on (full pinyin, fuzzy_pinyin.h): the model's slots come from the first candidate read as
+    // typed, and a candidate read through fuzzy spellings loses kFuzzyChoiceWeight per penalty unit.
+    const FuzzyPinyin* fuzzy = nullptr;
 };
 
 struct LayaRerankStats {
@@ -112,8 +116,12 @@ public:
     // cache, else noted for the background (take_continuation_work) or, not in the background, written now; the
     // same way the page's candidates covering the input that a path did not write, scored on it on the same scale
     // (DecoderComposer::score_texts). promote_model_sentence then reads them. `model_pinyin` as in apply. False when `scorer` is not such a scorer.
+    // `fuzzy` (fuzzy pinyin on, else null): the candidates read through fuzzy spellings are no paths; the input's
+    // syllables as typed are, and once more as a set reading: each syllable with fuzzy readings a set slot
+    // (laya::Unit::syllables) that may write any of them, its sentences losing kFuzzySentenceWeight per unit of
+    // the readings they take.
     bool prepare_sentences(const Config& config, const std::string& input, const std::string& model_pinyin,
-                           const TranslationResult& result, SpanScorer& scorer);
+                           const TranslationResult& result, SpanScorer& scorer, const FuzzyPinyin* fuzzy = nullptr);
 
     // In the background (the server): a key never waits for the continuation model. The
     // scorer reads its scores from a cache only and notes the syllable paths it lacks; the

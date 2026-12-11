@@ -59,7 +59,7 @@ struct ComposeTokens {
 ComposeTokens compose_tokens(const std::string& tokenizer_json, const UnifiedVocab& vocab, int64_t eos);
 
 // The characters each slot may write, Simplified (UnitMasks.row(0, u): the readings of the first 6163
-// characters), 儿 only in the slots of `erhua`.
+// characters), 儿 only in the slots of `erhua`, a set slot's (Unit::syllables) those of its syllables.
 std::vector<std::vector<uint8_t>> slot_masks(const UnifiedVocab& vocab, const std::vector<Unit>& units,
                                              uint32_t erhua);
 

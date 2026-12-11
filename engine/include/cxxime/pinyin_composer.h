@@ -33,6 +33,9 @@ struct CompositionPath {
     const std::vector<uint16_t>* input_lengths = nullptr;
     CompositionPathKind kind = CompositionPathKind::kNormal;
     uint16_t rank = 0;
+    // Taken off the score of every sentence on this path (kComposedScoreScale): its fuzzy spellings'
+    // cost (fuzzy_pinyin.h).
+    int64_t penalty = 0;
 };
 
 struct CompositionLimits {

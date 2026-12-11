@@ -43,6 +43,8 @@ struct KnownBackupPath {
     UserBackupComponent component;
     // In backups of older versions only: accepted and left out of what is read.
     bool retired = false;
+    // Added after the first backups: a backup of its component without it is still complete.
+    bool optional = false;
 };
 
 constexpr KnownBackupPath kKnownPaths[] = {
@@ -57,6 +59,8 @@ constexpr KnownBackupPath kKnownPaths[] = {
     // Sentences learned before 1.4.0, now part of learning_pinyin.tsv; not carried over.
     {"learning/learning_composition.tsv", UserBackupComponent::kLearning, true},
     {"learning/learning_english.json", UserBackupComponent::kLearning},
+    // Fuzzy pinyin picks per group: newer than the other learning files, older backups lack it.
+    {"learning/learning_fuzzy.txt", UserBackupComponent::kLearning, false, true},
     {"disabled/disabled_pinyin.tsv", UserBackupComponent::kDisabledSystemLexicon},
     {"disabled/disabled_wubi.tsv", UserBackupComponent::kDisabledSystemLexicon},
     {"wordlists/wordlists.json", UserBackupComponent::kWordLists},
@@ -199,7 +203,7 @@ const KnownBackupPath* find_known_path(const std::string& path) {
 bool components_are_complete(const std::set<std::string>& paths, std::uint32_t components) {
     return std::all_of(std::begin(kKnownPaths), std::end(kKnownPaths),
                        [&](const KnownBackupPath& item) {
-                           return item.retired ||
+                           return item.retired || item.optional ||
                                   (components & user_backup_component_flag(item.component)) == 0 ||
                                   paths.find(item.path) != paths.end();
                        });

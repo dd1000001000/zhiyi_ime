@@ -75,6 +75,15 @@ std::vector<std::vector<uint8_t>> slot_masks(const UnifiedVocab& vocab, const st
     if (i < 32 && (erhua & (1u << i))) {
       out.emplace_back(vocab.char_count(), 0);
       if (er >= 0) out.back()[static_cast<size_t>(er)] = 1;
+    } else if (!units[i].syllables.empty()) {  // a set slot: the characters of any of its syllables
+      std::vector<uint8_t> m(vocab.char_count(), 0);
+      for (const auto& syllable : units[i].syllables) {
+        const int64_t id = vocab.unit_id({'f', syllable});
+        if (!id) continue;
+        const std::vector<uint8_t>& allowed = vocab.allowed(id);
+        for (size_t k = 0; k < m.size() && k < allowed.size(); ++k) m[k] |= allowed[k];
+      }
+      out.push_back(std::move(m));
     } else {
       out.push_back(vocab.allowed(vocab.unit_id(units[i])));
     }

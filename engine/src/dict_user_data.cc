@@ -13,6 +13,7 @@
 #include <cxxime/candidate_preference.h>
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/extension_lexicon.h>
+#include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/user_lexicon.h>
 
@@ -197,7 +198,11 @@ bool Dict::load_candidate_preferences(const std::string& path) {
     return candidate_preference_->load(path);
 }
 
-bool Dict::save_candidate_preferences() { return candidate_preference_->save(); }
+// The fuzzy pinyin picks are saved with them: a commit counts them in memory only (fuzzy_pinyin.h).
+bool Dict::save_candidate_preferences() {
+    const bool preferences_saved = candidate_preference_->save();
+    return fuzzy_picks_->save() && preferences_saved;
+}
 
 bool Dict::merge_candidate_preference_contents(const std::string& imported,
                                                 UserDataMergeResult* result) {
@@ -205,7 +210,8 @@ bool Dict::merge_candidate_preference_contents(const std::string& imported,
 }
 
 bool Dict::save_candidate_preferences_if_due(std::chrono::milliseconds delay) {
-    return candidate_preference_->save_if_due(delay);
+    const bool preferences_saved = candidate_preference_->save_if_due(delay);
+    return fuzzy_picks_->save() && preferences_saved;
 }
 
 void Dict::freeze_candidate_preferences() { candidate_preference_->freeze(); }

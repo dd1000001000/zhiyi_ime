@@ -12,6 +12,7 @@
 #include <cxxime/candidate_preference.h>
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/extension_lexicon.h>
+#include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/logging.h>
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/query_budget.h>
@@ -105,7 +106,8 @@ Dict::Dict(UserDictKind kind)
     , user_lexicon_(std::make_unique<UserLexicon>(kind))
     , candidate_preference_(std::make_unique<CandidatePreference>(kind))
     , manual_candidate_order_(std::make_unique<ManualCandidateOrder>(kind))
-    , disabled_system_lexicon_(std::make_unique<DisabledSystemLexicon>(kind)) {}
+    , disabled_system_lexicon_(std::make_unique<DisabledSystemLexicon>(kind))
+    , fuzzy_picks_(std::make_unique<FuzzyPicks>()) {}
 
 Dict::~Dict() { unload_dict(); }
 

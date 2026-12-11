@@ -28,6 +28,7 @@ add_library(cxxime-engine STATIC
     src/manual_candidate_order.cc
     src/wubi_prefix_index.cc
     src/spellings_index.cc
+    src/fuzzy_pinyin.cc
     src/syllabifier.cc
     src/pinyin_composer.cc
     src/pinyin_path_filter.cc

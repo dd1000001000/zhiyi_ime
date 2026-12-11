@@ -43,6 +43,7 @@ struct SpellingMatch {
     int type = kNormalSpelling;
     float credibility = 0.0f;
     uint32_t input_key_len = 0;  // length of input key that produced this match
+    uint16_t fuzzy_groups = 0;   // FuzzyGroup bits a fuzzy spelling needs
 };
 
 #pragma pack(push, 1)

@@ -28,7 +28,7 @@ std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config&, const std::st
 }
 
 bool LayaRerank::prepare_sentences(const Config&, const std::string&, const std::string&, const TranslationResult&,
-                                   SpanScorer&) {
+                                   SpanScorer&, const FuzzyPinyin*) {
     return false;
 }
 

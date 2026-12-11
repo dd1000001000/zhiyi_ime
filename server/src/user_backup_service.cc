@@ -33,6 +33,9 @@ struct UserDataMapping {
     const char* archive_path;
     const char* file_name;
     cxxime::UserBackupComponent component;
+    // Not in older backups (shared/src/user_backup.cc): one without it imports the rest. Empty
+    // (learning_fuzzy.txt without picks): left out of a backup, which then reads in older versions.
+    bool optional = false;
 };
 
 constexpr UserDataMapping kUserDataMappings[] = {
@@ -46,6 +49,8 @@ constexpr UserDataMapping kUserDataMappings[] = {
     {"learning/learning_wubi.tsv", "learning_wubi.tsv", cxxime::UserBackupComponent::kLearning},
     {"learning/learning_english.json", "learning_english.json",
      cxxime::UserBackupComponent::kLearning},
+    {"learning/learning_fuzzy.txt", "learning_fuzzy.txt", cxxime::UserBackupComponent::kLearning,
+     true},
     {"disabled/disabled_pinyin.tsv", "disabled_pinyin.tsv",
      cxxime::UserBackupComponent::kDisabledSystemLexicon},
     {"disabled/disabled_wubi.tsv", "disabled_wubi.tsv",
@@ -200,6 +205,9 @@ make_entries(const std::string& config_json, const std::map<std::string, std::st
         if (contents == user_data.end()) {
             return {};
         }
+        if (mapping.optional && contents->second.empty()) {
+            continue;
+        }
         entries.push_back({mapping.component, mapping.archive_path, contents->second});
     }
     return entries;
@@ -217,7 +225,7 @@ bool required_entries_present(const cxxime::UserBackupArchive& archive, std::uin
     return std::all_of(std::begin(kUserDataMappings), std::end(kUserDataMappings),
                        [&](const UserDataMapping& mapping) {
                            return !includes(components, mapping.component) ||
-                                  find_entry(archive, mapping.archive_path);
+                                  mapping.optional || find_entry(archive, mapping.archive_path);
                        });
 }
 

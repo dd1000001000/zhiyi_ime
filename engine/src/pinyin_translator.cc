@@ -12,10 +12,12 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
 
+#include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/query_budget.h>
@@ -62,6 +64,20 @@ constexpr int kMinCompletionFrequency = 100;
 // Fuzzy pinyin matches (xian -> 想 through an=ang): on top of the fuzzy spelling's ln(0.5), so a
 // fuzzy word counts about a tenth of its frequency and only passes a far less common exact one.
 constexpr float kFuzzyExtraCredibility = -1.6094379f;  // ln(0.2)
+
+// Fuzzy pinyin: what the sentences of a composition path lose (kComposedScoreScale) for the fuzzy
+// spellings it reads the input by.
+int64_t fuzzy_path_penalty(const FuzzyPinyin& fuzzy, const std::string& input, const SegmentedPath& path) {
+    double units = 0.0;
+    size_t position = 0;
+    for (size_t k = 0; k < path.syllables.size() && k < path.spelling_types.size() && k < path.input_lengths.size();
+         ++k) {
+        if (path.spelling_types[k] == kFuzzySpelling)
+            units += fuzzy.syllable_units(input.substr(position, path.input_lengths[k]), path.syllables[k]);
+        position += path.input_lengths[k];
+    }
+    return static_cast<int64_t>(kFuzzyComposerWeight * kComposedScoreScale * units);
+}
 
 enum class PathMatchTier {
     kNormal,
@@ -600,6 +616,7 @@ PinyinTranslator::QueryCacheVersions PinyinTranslator::query_cache_versions() co
             candidate_learning_enabled_ ? dict_->candidate_preference_version() : 0;
         versions.manual_candidate_order = dict_->manual_candidate_order_version();
         versions.disabled_system_entry = dict_->disabled_system_entry_version();
+        versions.fuzzy_picks = dict_->fuzzy_picks().version();
     }
     return versions;
 }
@@ -619,7 +636,8 @@ bool PinyinTranslator::lookup_query_cache(const std::string& input, int page_ind
             entry.user_dict_version == versions.user_dict &&
             entry.candidate_preference_version == versions.candidate_preference &&
             entry.manual_candidate_order_version == versions.manual_candidate_order &&
-            entry.disabled_system_entry_version == versions.disabled_system_entry) {
+            entry.disabled_system_entry_version == versions.disabled_system_entry &&
+            entry.fuzzy_picks_version == versions.fuzzy_picks) {
             entry.sequence = ++query_cache_sequence_;
             page = entry.page;
             if (trace) {
@@ -656,7 +674,8 @@ void PinyinTranslator::store_query_cache(const std::string& input, int page_inde
     if (current_versions.user_dict != versions.user_dict ||
         current_versions.candidate_preference != versions.candidate_preference ||
         current_versions.manual_candidate_order != versions.manual_candidate_order ||
-        current_versions.disabled_system_entry != versions.disabled_system_entry) {
+        current_versions.disabled_system_entry != versions.disabled_system_entry ||
+        current_versions.fuzzy_picks != versions.fuzzy_picks) {
         return;
     }
     for (auto& entry : query_cache_) {
@@ -667,7 +686,8 @@ void PinyinTranslator::store_query_cache(const std::string& input, int page_inde
             entry.user_dict_version == versions.user_dict &&
             entry.candidate_preference_version == versions.candidate_preference &&
             entry.manual_candidate_order_version == versions.manual_candidate_order &&
-            entry.disabled_system_entry_version == versions.disabled_system_entry) {
+            entry.disabled_system_entry_version == versions.disabled_system_entry &&
+            entry.fuzzy_picks_version == versions.fuzzy_picks) {
             entry.page = page;
             entry.sequence = ++query_cache_sequence_;
             return;
@@ -692,6 +712,7 @@ void PinyinTranslator::store_query_cache(const std::string& input, int page_inde
     entry.candidate_preference_version = versions.candidate_preference;
     entry.manual_candidate_order_version = versions.manual_candidate_order;
     entry.disabled_system_entry_version = versions.disabled_system_entry;
+    entry.fuzzy_picks_version = versions.fuzzy_picks;
     entry.sequence = ++query_cache_sequence_;
     entry.page = page;
     query_cache_.push_back(std::move(entry));
@@ -1069,10 +1090,14 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                             return id_sequences[spec.id_sequence_index] ==
                                    id_sequences[id_index];
                         });
+                    // The shuangpin bridge (required_bounds_ set, in every call it makes, its prefixes
+                    // too) composes by the keys' own syllables only: fuzzy pinyin stays with full
+                    // pinyin typed as such.
                     const bool normal_composition_path =
                         pinyin_scheme() == PinyinSchemeKind::kShuangpin
                             ? is_complete_normal_path(pinyin, segmented_path)
-                            : is_normal_composition_path(pinyin, segmented_path);
+                            : is_normal_composition_path(pinyin, segmented_path) &&
+                                  (required_bounds_.empty() || !path_uses_fuzzy(segmented_path));
                     if (normal_composition_path) {
                         has_normal_composition_path = true;
                         if (!duplicate_composition_path &&
@@ -1445,6 +1470,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         !(budget && budget->deadline.expired())) {
         std::vector<CompositionPath> composition_paths;
         composition_paths.reserve(composition_specs.size());
+        std::optional<FuzzyPinyin> fuzzy;
+        if (pinyin_query_policy_.enable_fuzzy && pinyin_resources_ && pinyin_scheme() == PinyinSchemeKind::kFullPinyin)
+            fuzzy.emplace(*pinyin_resources_, pinyin_query_policy_.fuzzy_groups, dict_->fuzzy_picks().units());
         for (const auto& spec : composition_specs) {
             if (spec.id_sequence_index >= id_sequences.size() ||
                 spec.segmented_path_index >= segment_result.paths.size()) {
@@ -1460,6 +1488,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             }
             path.kind = spec.kind;
             path.rank = spec.rank;
+            if (fuzzy) path.penalty = fuzzy_path_penalty(*fuzzy, pinyin, segment_result.paths[spec.segmented_path_index]);
             composition_paths.push_back(path);
         }
 
@@ -2460,7 +2489,8 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
                     entry.versions.user_dict == pool->versions.user_dict &&
                     entry.versions.candidate_preference == pool->versions.candidate_preference &&
                     entry.versions.manual_candidate_order == pool->versions.manual_candidate_order &&
-                    entry.versions.disabled_system_entry == pool->versions.disabled_system_entry) {
+                    entry.versions.disabled_system_entry == pool->versions.disabled_system_entry &&
+                    entry.versions.fuzzy_picks == pool->versions.fuzzy_picks) {
                     cached = &entry;
                     break;
                 }
@@ -2599,7 +2629,8 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
         if (pool.input == input && pool.versions.user_dict == versions.user_dict &&
             pool.versions.candidate_preference == versions.candidate_preference &&
             pool.versions.manual_candidate_order == versions.manual_candidate_order &&
-            pool.versions.disabled_system_entry == versions.disabled_system_entry) {
+            pool.versions.disabled_system_entry == versions.disabled_system_entry &&
+            pool.versions.fuzzy_picks == versions.fuzzy_picks) {
             pool.sequence = ++aux_pool_sequence_;
             *from_cache = true;
             return &pool;

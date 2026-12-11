@@ -31,6 +31,7 @@
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/english_learning.h>
 #include <cxxime/experience_log.h>
+#include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/glossary.h>
 #include <cxxime/input_limits.h>
@@ -155,9 +156,11 @@ const LexiconDataFile* find_lexicon_data_file(const std::string& name) {
 }
 
 constexpr char kEnglishLearningFile[] = "learning_english.json";
+constexpr char kFuzzyLearningFile[] = "learning_fuzzy.txt";  // FuzzyPicks of the pinyin dictionary
 
 bool known_user_data_file(const std::string& name) {
-    return name == kEnglishLearningFile || find_lexicon_data_file(name) != nullptr;
+    return name == kEnglishLearningFile || name == kFuzzyLearningFile ||
+           find_lexicon_data_file(name) != nullptr;
 }
 
 bool valid_lexicon_data_file_contents(const LexiconDataFile& file,
@@ -178,6 +181,9 @@ bool valid_lexicon_data_file_contents(const LexiconDataFile& file,
 bool valid_user_data_file_contents(const std::string& name, const std::string& contents) {
     if (name == kEnglishLearningFile) {
         return cxxime::EnglishLearning::validate_contents(contents);
+    }
+    if (name == kFuzzyLearningFile) {
+        return cxxime::FuzzyPicks::validate_contents(contents);
     }
     const LexiconDataFile* file = find_lexicon_data_file(name);
     return file && valid_lexicon_data_file_contents(*file, contents);
@@ -790,6 +796,10 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
             disabled_system_lexicon_path_for(cxxime::UserDictKind::PINYIN))) {
         CXXIME_LOG(L"SharedResources: disabled pinyin entries load FAILED");
         return false;
+    }
+    // The fuzzy pinyin picks per group (fuzzy_pinyin.h); an unreadable file starts with none.
+    if (!loaded_dict->fuzzy_picks().load(cxxime::user_data_path(kFuzzyLearningFile))) {
+        CXXIME_LOG(L"%s", L"SharedResources: fuzzy pinyin picks unreadable, starting with none");
     }
 
     std::shared_ptr<const cxxime::PinyinResourceSet> loaded_pinyin_resources;
@@ -1503,6 +1513,10 @@ cxxime::IPCStatus SharedResources::clear_candidate_preferences(cxxime::UserDictK
         // English word mode learning is cleared with it (one switch for all self-learning).
         auto english = cxxime::EnglishLearning::shared();
         if (english && !english->clear_and_save()) {
+            return cxxime::IPCStatus::ERR_UNKNOWN_COMMAND;
+        }
+        // And the fuzzy pinyin picks: every fuzzy group costs the default again.
+        if (!dict->fuzzy_picks().clear_and_save()) {
             return cxxime::IPCStatus::ERR_UNKNOWN_COMMAND;
         }
     }
@@ -3200,15 +3214,18 @@ bool SessionManager::snapshot_user_data(const std::vector<std::string>& file_nam
     for (const std::string& name : file_names) {
         const LexiconDataFile* file = find_lexicon_data_file(name);
         const bool english = name == kEnglishLearningFile;
+        const bool fuzzy = name == kFuzzyLearningFile;
         const auto dict = !resources.runtime
                               ? nullptr
                               : file && file->kind == cxxime::UserDictKind::WUBI
                                     ? resources.runtime->wubi_dict_ptr()
                                     : resources.runtime->pinyin_dict_ptr();
-        bool ready = english || file;
+        bool ready = english || fuzzy || file;
         if (ready && english) {
             const auto learning = cxxime::EnglishLearning::shared();
             ready = !learning || learning->flush();
+        } else if (ready && fuzzy) {
+            ready = dict && dict->fuzzy_picks().save();
         } else if (ready && (!file || !dict)) {
             ready = false;
         } else if (ready) {
@@ -3262,6 +3279,17 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
             std::size_t count = 0;
             if (learning && learning->merge_contents_and_save(item.second, &count)) {
                 imported += count;
+            } else {
+                ++skipped;
+            }
+            continue;
+        }
+        if (item.first == kFuzzyLearningFile) {
+            // Per group and count the larger is kept; sessions refresh below for the new costs.
+            std::size_t count = 0;
+            if (dict && dict->fuzzy_picks().merge_contents_and_save(item.second, &count)) {
+                imported += count;
+                changed = changed || count != 0;
             } else {
                 ++skipped;
             }

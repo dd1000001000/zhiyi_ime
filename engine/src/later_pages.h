@@ -61,6 +61,12 @@ inline constexpr int kLeadingExtensionWords = candidate_tiers::kLeadingExtension
 // after everything else, the extension words included.
 bool is_rare_entry(const CandidateEntry& entry);
 
+// A text choice for a part of the input (not the whole of it).
+inline bool reads_part(const CandidateEntry& entry, std::size_t input_bytes) {
+    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    return action && action->consumed_input_bytes < input_bytes;
+}
+
 // The entries a first page's model and plugins do not rank (user, 2026-12-08): the extension words past the
 // first kLeadingExtensionWords (`extensions_before` of them counted already; `shown`, if given: entries not
 // counted, shown already), then the rare characters, taken out of `entries` in order. The translator lists

@@ -247,27 +247,8 @@ public:
         int key_cuts = 0;
     };
     const PagingStats& paging_stats() const { return paging_stats_; }
-    // Tests: the next `cut_builds` pool builds with a deadline count as cut by it; `deadline_passed`:
-    // every key's deadline has passed before it is handled (the deadline must be on).
-    void set_paging_test_hooks(int cut_builds, bool deadline_passed) {
-        paging_cut_builds_ = cut_builds;
-        paging_deadline_passed_ = deadline_passed;
-    }
-    // Diagnostics (laya_smoke): each entry of the page shown: P a part of the input, W the whole of
-    // it (X an extension word), R a rare character (either), e an emoji or symbol, o anything else.
-    std::string candidate_kinds() const;
-    // Diagnostics: the page offset from which long pinyin's later pages read the whole input only (the
-    // sentences past the first few); -1 when not on such pages.
-    int paging_late_begin() const;
-    // Diagnostics: how many entries a complete paging pool holds that the pages shown so far did not show
-    // (`entries`, if given: those entries, in the pool's order). Builds a pool; changes no page. Long pinyin's
-    // later pages (C) count the entries they add that the pool lacks too (the first sentence without its last
-    // word, a part a model or plugin wrote), after the pool's.
-    int unshown_paging_entries(std::vector<CandidateEntry>* entries = nullptr);
-    // Diagnostics: the extension words (later_pages.h is_extension_word) the translator's ordinary lists
-    // of the input hold, limit 8 to 421 by 7 and 800 to 12800, scan effort 0 to 5 (what the pages before
-    // issue #57 could show).
-    std::vector<std::string> listed_extension_words();
+    // The tests' and laya_smoke's look inside (what the pages hold, test hooks): engine_diagnostics.h.
+    friend struct EngineDiagnostics;
 
     // Mode switching
     void switch_mode(InputMode mode);

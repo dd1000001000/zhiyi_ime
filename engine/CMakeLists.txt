@@ -58,6 +58,7 @@ add_library(cxxime-engine STATIC
     src/uv_mode_processor.cc
     src/v_mode.cc
     src/engine.cc
+    src/engine_diagnostics.cc
     src/candidate_tiers.cc
     src/later_pages.cc
     src/engine_runtime.cc

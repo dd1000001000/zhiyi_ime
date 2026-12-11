@@ -2193,6 +2193,9 @@ TranslationResult PinyinTranslator::translate(const TranslationRequest& request)
         TranslationResult bridged;
         if (bridge_translate(request, bridged)) return bridged;
     }
+    // Full pinyin that does not read as pinyin: the typo readings too (issue #64, pinyin_typo.h).
+    TranslationResult corrected;
+    if (typo_translate(request, corrected)) return corrected;
     return translate_scheme(request);
 }
 
@@ -2971,6 +2974,7 @@ void PinyinTranslator::set_shuangpin_bridge(std::shared_ptr<const PinyinResource
     bridge_->set_short_cache(short_cache_);
     bridge_->set_sentence_composition_enabled(sentence_composition_enabled_);
     bridge_->set_candidate_learning_enabled(candidate_learning_enabled_);
+    bridge_->set_typo_correction_enabled(false);  // its readings are the keys' own (initials)
 }
 
 std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpin_bridge_readings(

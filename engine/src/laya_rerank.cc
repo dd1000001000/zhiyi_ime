@@ -27,6 +27,7 @@
 #include <cxxime/english_lexicon.h>
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/pinyin_composer.h>
+#include <cxxime/pinyin_typo.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/translation_result.h>
 
@@ -1035,6 +1036,9 @@ public:
             const Candidate& c = entry.candidate;
             if (!a || a->consumed_input_bytes != input.size() || c.text.empty() || c.syllables.empty()) continue;
             if (fuzzy_units(fuzzy, entry, input) > 0.0) continue;
+            // Issue #64: the decoder writes sentences for the keys as typed only (a typo reading's sentences
+            // come from the dictionary's composer).
+            if (reads_corrected(entry)) continue;
             const std::vector<std::string> syllables = laya::split_syllables(c.syllables);
             if (syllables.size() < min_syllables_ || syllables.size() > max_slots) continue;
             const std::string code =
@@ -1124,7 +1128,7 @@ private:
         for (const CandidateEntry& e : result.entries) {
             const TextSelectionAction* a = text_action(e);
             if (!a || a->consumed_input_bytes != input.size() || e.candidate.text.empty() ||
-                e.candidate.syllables.empty() || fuzzy_units(&fuzzy, e, input) > 0.0)
+                e.candidate.syllables.empty() || fuzzy_units(&fuzzy, e, input) > 0.0 || reads_corrected(e))
                 continue;
             page_typed = laya::split_syllables(e.candidate.syllables);
             if (!laya::slot_units(page_typed, letters, nullptr, erhua_key_).empty()) break;
@@ -1438,6 +1442,9 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     // Fuzzy pinyin: each compared candidate's penalty units (0: read as typed).
     std::vector<double> fuzzy(idx.size(), 0.0);
     for (size_t k = 0; k < idx.size(); ++k) fuzzy[k] = fuzzy_units(options.fuzzy, result.entries[idx[k]], input);
+    // Issue #64 typo correction: a candidate read with a key changed (pinyin_typo.h).
+    std::vector<bool> corrected(idx.size(), false);
+    for (size_t k = 0; k < idx.size(); ++k) corrected[k] = reads_corrected(result.entries[idx[k]]);
 
     // 2. Score with the model (cached).
     const std::string pinyin = options.slots ? pinyin_for_model(model_pinyin.empty() ? input : model_pinyin)
@@ -1453,6 +1460,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         texts.push_back(result.entries[idx[k]].candidate.text);
         key += '\x1f' + texts.back();
         if (fuzzy[k] > 0.0) key += '\x1c' + std::to_string(fuzzy[k]);
+        if (corrected[k]) key += "\x1c~";
     }
     // The composer's score of each candidate (ln, as composed_word_score): a sentence's own, a
     // dictionary word's as a one-word sentence; anything else (a learned or user word) gets the
@@ -1506,7 +1514,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             // as typed (with fuzzy pinyin: the first candidate read as typed). Wubi candidates
             // (options.slots off) go without.
             size_t slots_from = 0;
-            while (slots_from + 1 < idx.size() && fuzzy[slots_from] > 0.0) ++slots_from;
+            while (slots_from + 1 < idx.size() && (fuzzy[slots_from] > 0.0 || corrected[slots_from])) ++slots_from;
             const std::vector<laya::Unit> units =
                 options.slots ? pinyin_units(*model, result.entries[idx[slots_from]].candidate.syllables,
                                              model_pinyin.empty() ? input : model_pinyin)
@@ -1521,7 +1529,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                 mixed[i] = std::log((std::max)(p[i], 1e-9f)) +
                            lc.rank_prior_weight * rank_prior(kRankPriorZh, i) +
                            (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
-                           (ngram ? lc.ngram_weight * ng[i] : 0.0) - kFuzzyChoiceWeight * fuzzy[i];
+                           (ngram ? lc.ngram_weight * ng[i] : 0.0) - kFuzzyChoiceWeight * fuzzy[i] -
+                           (corrected[i] ? kTypoChoiceWeight : 0.0);
             order.resize(p.size());
             std::iota(order.begin(), order.end(), size_t{0});
             std::stable_sort(order.begin(), order.end(),

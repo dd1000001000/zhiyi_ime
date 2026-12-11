@@ -11,6 +11,7 @@
 #include <cxxime/candidate.h>
 #include <cxxime/dict.h>
 #include <cxxime/pinyin_resource.h>
+#include <cxxime/pinyin_typo.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/translation_result.h>
 
@@ -66,6 +67,13 @@ public:
     // `reading` one to one (a pair's syllable; a syllable starting with a single key's initial).
     static bool shuangpin_bridge_spells(const ShuangpinBridgeReading& reading, std::size_t token_count,
                                         const std::string& syllables);
+
+    // Issue #64 step 1 (pinyin_typo.h): the readings of a full-pinyin input with one key changed,
+    // best first; empty when the input reads as typed or is not corrected.
+    std::vector<TypoReading> typo_readings(const std::string& input) const;
+    // On by default (the feature has no setting); off for the shuangpin bridge's translator and in
+    // tests (then the lists are as before).
+    void set_typo_correction_enabled(bool enabled) { typo_correction_ = enabled; }
 
     void clear_query_cache() override {
         query_cache_.clear();
@@ -282,6 +290,9 @@ private:
     std::vector<std::size_t> required_bounds_;
     // The scheme's list and the readings' lists merged (false: the input is not bridged).
     bool bridge_translate(const TranslationRequest& request, TranslationResult& result);
+    // Issue #64: the list as typed with the typo readings' candidates added (false: no reading).
+    bool typo_translate(const TranslationRequest& request, TranslationResult& result);
+    bool typo_correction_ = true;
 };
 
 } // namespace cxxime

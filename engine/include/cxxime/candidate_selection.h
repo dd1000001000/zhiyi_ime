@@ -56,6 +56,9 @@ struct TextSelectionAction {
     // F2 中英混输: where the preedit separates the input for this candidate (byte offsets of the
     // active input, ascending; an English word is one piece). Empty: the syllable path decides.
     std::vector<std::size_t> preedit_boundaries;
+    // Issue #64 typo correction (pinyin_typo.h): the keys of the active input (byte offsets,
+    // ascending) this candidate reads as other letters. Empty: read as typed.
+    std::vector<std::size_t> corrected_keys;
 };
 
 struct ReplaceActiveInputAction {

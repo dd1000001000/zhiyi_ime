@@ -34,6 +34,7 @@ add_library(cxxime-engine STATIC
     src/pinyin_path_filter.cc
     src/pinyin_partial_candidates.cc
     src/pinyin_translator.cc
+    src/pinyin_typo.cc
     src/page_key.cc
     src/pinyin_processor.cc
     src/wubi_translator.cc

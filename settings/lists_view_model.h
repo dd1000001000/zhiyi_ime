@@ -52,6 +52,7 @@ std::string one_line(const std::string& utf8);
 //                        2026-12-09: light or dark written explicitly turns following off)
 //   style.font_point     "small" | "medium" | "large" (12 / 14 / 17 pt, as the Win32 radios)
 //   style.layout         "vertical" | "horizontal"
+//   style.candidate_at_composition_start   bool: the box stays at the composition start
 //   style.pinyin_in_candidates   bool: the typed pinyin on a line above the candidates (#61)
 //   engine.page_size     3 .. 10
 //   phrases.enable, phrases.builtin_date, phrases.builtin_time, phrases.builtin_week   bool

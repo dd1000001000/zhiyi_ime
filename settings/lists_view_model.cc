@@ -133,6 +133,7 @@ std::string one_line(const std::string& utf8) {
 const std::vector<std::string>& paths() {
     static const std::vector<std::string> list = {
         "style.theme",    "style.font_point",     "style.layout",         "engine.page_size",
+        "style.candidate_at_composition_start",
         "phrases.enable", "phrases.builtin_date", "phrases.builtin_time", "phrases.builtin_week",
         "style.pinyin_in_candidates",
     };
@@ -150,6 +151,7 @@ nlohmann::json value(const Config& config, const std::string& path) {
         return "medium";
     }
     if (path == "style.layout") return config.layout == "horizontal" ? "horizontal" : "vertical";
+    if (path == "style.candidate_at_composition_start") return config.candidate_at_composition_start;
     if (path == "style.pinyin_in_candidates") return config.pinyin_in_candidates;
     if (path == "engine.page_size") return std::clamp(config.page_size, kMinPageSize, kMaxPageSize);
     if (path == "phrases.enable") return config.phrases.enable;
@@ -185,6 +187,11 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         if (path == "phrases.builtin_date") config.phrases.builtin_date = on;
         if (path == "phrases.builtin_time") config.phrases.builtin_time = on;
         if (path == "phrases.builtin_week") config.phrases.builtin_week = on;
+        return SetError::kNone;
+    }
+    if (path == "style.candidate_at_composition_start") {
+        if (!value.is_boolean()) return SetError::kWrongType;
+        config.candidate_at_composition_start = value.get<bool>();
         return SetError::kNone;
     }
     if (path == "style.pinyin_in_candidates") {

@@ -43,6 +43,8 @@
         ctl: U.seg("style.layout", [["vertical", "general.vertical"], ["horizontal", "general.horizontal"]]) }) +
       row({ anchor: "pinyin-in-box", title: esc(t("skin.pinyin_in_box")), desc: esc(t("skin.pinyin_in_box_hint")),
         ctl: U.sw("style.pinyin_in_candidates") }) +
+      row({ anchor: "box-at-start", title: esc(t("skin.box_at_start")), desc: esc(t("skin.box_at_start_hint")),
+        ctl: U.sw("style.candidate_at_composition_start") }) +
       row({ anchor: "page-size", title: esc(label("general.page_size")), ctl: U.sel("engine.page_size") }) +
       '<div class="card-foot">' + esc(t("skin.box_hint")) + "</div>"
     );
@@ -212,6 +214,7 @@
     { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.small", "general.medium", "general.large"], keywords: "字号 字体大小 文字大小 font size" },
     { id: "layout", title: "general.layout", desc: "general.layout_hint", path: "style.layout", options: ["general.vertical", "general.horizontal"], keywords: "竖排 横排 排列 方向 layout vertical horizontal" },
     { id: "pinyin-in-box", title: "skin.pinyin_in_box", desc: "skin.pinyin_in_box_hint", path: "style.pinyin_in_candidates", keywords: "拼音 输入码 编码 候选框 显示拼音 上方 预编辑 pinyin preedit composition input code" },
+    { id: "box-at-start", title: "skin.box_at_start", desc: "skin.box_at_start_hint", path: "style.candidate_at_composition_start", keywords: "候选框 位置 固定 光标 跟随 开头 第一个字 position caret follow" },
     { id: "page-size", title: "general.page_size", path: "engine.page_size", keywords: "候选个数 每页 数量 candidates per page" },
   ];
 

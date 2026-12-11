@@ -617,6 +617,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         if (config.preedit_type != "composition" && config.preedit_type != "preview")
             config.preedit_type = "composition";
         load_bool(s, "pinyin_in_candidates", config.pinyin_in_candidates);
+        load_bool(s, "candidate_at_composition_start", config.candidate_at_composition_start);
     }
 
     if (j.contains("layout") && j["layout"].is_object()) {
@@ -1088,6 +1089,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     }
     j["style"]["preedit_type"] = config.preedit_type;
     j["style"]["pinyin_in_candidates"] = config.pinyin_in_candidates;
+    j["style"]["candidate_at_composition_start"] = config.candidate_at_composition_start;
 
     j["layout"]["min_width"] = config.layout_config.min_width;
     j["layout"]["max_width"] = config.layout_config.max_width;

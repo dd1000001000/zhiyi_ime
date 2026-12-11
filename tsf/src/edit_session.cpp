@@ -335,6 +335,22 @@ bool resolve_caret_rect_from_selection(TextService* service,
     return resolved;
 }
 
+// style.candidate_at_composition_start: where the composition starts (its empty start range), kept
+// only when the host has laid it out; an unlaid answer (Chromium's TS_E_NOLAYOUT) or a guess keeps
+// the place measured last for this composition.
+void note_composition_start(TextService* service, ITfContext* context, TfEditCookie ec) {
+    ITfComposition* composition =
+        service && service->candidate_at_composition_start() ? service->get_composition() : nullptr;
+    ITfRange* range = nullptr;
+    if (!composition || FAILED(composition->GetRange(&range)) || !range)
+        return;
+    RangeCaretResult result;
+    if (probe_range_caret(service, context, ec, range, TF_ANCHOR_START, &result) &&
+        result.source == cxxime_tsf::CaretSource::kTextExt)
+        service->note_composition_start_rect(result.rect);
+    range->Release();
+}
+
 // A place where the caret is asked for, in order.
 struct CaretPlace {
     ITfRange* range;
@@ -355,6 +371,7 @@ bool resolve_caret_rect_from_places(TextService* service,
                                     const char** source_out,
                                     bool* viewport_fallback_out,
                                     bool* unlaid_out = nullptr) {
+    note_composition_start(service, context, ec);
     constexpr size_t kMaxPlaces = 4;
     RangeCaretResult results[kMaxPlaces];
     cxxime_tsf::CaretChoice choices[kMaxPlaces];

@@ -284,7 +284,7 @@ void TextService::_publish_ui_presentation() {
     if (candidate_visible) {
         const bool was_pending = _candidatePresentation.caret_jump_pending();
         snapshot.caret = _candidatePresentation.display_caret(
-            _caretRect, _caretSampleSerial, _uiTargetGeneration,
+            _anchored_caret_rect(), _caretSampleSerial, _uiTargetGeneration,
             cxxime_tsf::CandidatePresentation::Clock::now());
         const bool jump_pending = _candidatePresentation.caret_jump_pending();
         if (!was_pending && jump_pending) {

@@ -381,6 +381,21 @@ bool TextService::_unlaid_dwell_continues() {
     return now - *_unlaidDwellSince < cxxime_tsf::CandidatePresentation::kCaretSampleMaxWait;
 }
 
+// style.candidate_at_composition_start: while composing, the box's left edge is the composition
+// start's x; y stays the caret line's, so a composition wrapped onto the next line is not covered.
+// Until the start is measured, and after the commit (next words), the box follows the caret.
+RECT TextService::_anchored_caret_rect() const {
+    RECT rc = _caretRect;
+    if (!candidate_at_composition_start() ||
+        !cxxime_tsf::is_valid_caret_rect(_compositionStartRect) ||
+        !cxxime_tsf::is_valid_caret_rect(rc))
+        return rc;
+    const LONG width = rc.right - rc.left;
+    rc.left = _compositionStartRect.left;
+    rc.right = rc.left + width;
+    return rc;
+}
+
 bool TextService::_caret_is_guess() const {
     RECT normalized = _caretRect;
     normalize_caret_rect_size(&normalized);

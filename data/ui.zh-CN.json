@@ -82,6 +82,8 @@
     "skin.box_theme_hint": "不用皮肤时，候选框用浅色、深色，或跟着 Windows 的浅色 / 深色模式变。用了皮肤时以皮肤为准。",
     "skin.pinyin_in_box": "在候选框内显示拼音",
     "skin.pinyin_in_box_hint": "中文模式下，候选词上面多一行显示正在输入的拼音（按音节分开，和程序里的一样）。程序里的输入文字不变。",
+    "skin.box_at_start": "候选框固定在输入开头",
+    "skin.box_at_start_hint": "打字时候选框的左端一直在第一个字下面，不跟着光标一个键一个键往右挪；上屏后照常跟着光标。微软拼音、小狼毫也是这样。",
     "skin.tag_follow": "跟随系统",
     "skin.preview_first": "知意",
     "skin.preview_second": "输入",

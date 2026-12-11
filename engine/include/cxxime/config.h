@@ -167,6 +167,11 @@ struct Config {
     // Off = the line only where it was before (no candidates, the "preview" style, hosts that
     // draw no composition). The text in the document is the same either way. style.pinyin_in_candidates.
     bool pinyin_in_candidates = false;
+    // While composing, the candidate box's left edge stays under the composition's first character
+    // until it is committed, as Microsoft Pinyin and Weasel place it, instead of moving right with
+    // the caret key by key (text_service_layout.cpp _anchored_caret_rect).
+    // style.candidate_at_composition_start.
+    bool candidate_at_composition_start = false;
 
     // theme
     std::string theme = "moon_light";  // "moon_light" (light) or "moon_dark" (dark)

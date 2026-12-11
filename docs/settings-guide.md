@@ -86,6 +86,7 @@
 | 字号 | 小 / 中 / 大（`style.font_point`） |
 | 候选排列 | 竖排（默认）或横排；学习模式的翻译只在竖排时显示（`style.layout`） |
 | 在候选框内显示拼音 | 默认关。打开后，中文模式下候选框在候选词上面多一行，显示正在输入的拼音（按引擎切分的音节分开，和程序里带下划线的那段一样；已选好的前半段显示成汉字），横排、竖排都有；程序里的输入文字不变。联想词（没有在输入的拼音）和英文模式不显示这一行。没有候选时（打英文、编码没有对应的字）这一行本来就显示（`style.pinyin_in_candidates`） |
+| 候选框固定在输入开头 | 默认关。打开后，打字时候选框的左端一直在组合串第一个字的下面，不跟着光标一个键一个键往右挪，直到上屏；上下仍按光标所在的行。上屏后（联想词）照常跟着光标。微软拼音、小狼毫也是这样放的（`style.candidate_at_composition_start`） |
 | 候选词数 | 每页 3–10 个，默认 7（`engine.page_size`） |
 
 皮肤自带的间距、圆角等尺寸优先于这里的设置。
@@ -426,6 +427,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `learning.digits_type_translation` | false | 学习模式下 1～9 打出翻译、Ctrl+1～9 打出候选本身（默认相反）；没有翻译时都不打字 |
 | `style.render_backend` | d2d | 候选窗口渲染：d2d 或 gdi |
 | `style.pinyin_in_candidates` | false | 中文模式下候选框在候选词上面多一行显示正在输入的拼音（issue #61；“皮肤”页“候选框”卡片的“在候选框内显示拼音”）。颜色用皮肤的编码行颜色（`preedit_*`），和候选词的间距是 `layout.spacing` 或皮肤的 `preedit_gap`。程序里的输入文字不受影响 |
+| `style.candidate_at_composition_start` | false | 打字时候选框的左端固定在组合串第一个字的下面，直到上屏（“皮肤”页“候选框”卡片的“候选框固定在输入开头”）。宿主还没排好版、只能猜光标时，沿用这个组合串上次量到的位置；还没量到时跟着光标 |
 | `theme` | moon_light | **候选框**的深浅配色（`moon_light` / `moon_dark`；`themes.json` 中还有其他预设）。“皮肤”页选内置外观或皮肤时写入；不影响设置窗口 |
 | `theme_follow_system` | false | 候选框的深浅跟随 Windows 的应用模式（设置 → 个性化 → 颜色），系统切换时立刻跟着变；这时 `theme` 只在关掉跟随后用。用了皮肤时不跟随（皮肤只有一种外观）。读配置时 `"theme": "system"` 等于打开它。见 [候选框](candidate-window.md) |
 | `style.candidate_backdrop` | auto | 候选框的毛玻璃用哪种系统背景：`auto`、`system`、`accent`、`opaque`，可加 `:不透明度百分比`（如 `system:70`）。只在排查问题时改，见 [候选框](candidate-window.md) |

@@ -26,7 +26,8 @@
         "render_backend": "d2d",
         "candidate_count": 7,
         "preedit_type": "composition",
-        "pinyin_in_candidates": false
+        "pinyin_in_candidates": false,
+        "candidate_at_composition_start": false
     },
     "layout": {
         "min_width": 160,

@@ -662,7 +662,7 @@ void PinyinTranslator::store_query_cache(const std::string& input, int page_inde
                                          int candidate_offset, int page_size,
                                          const QueryCacheVersions& versions,
                                          const CandidatePage& page) {
-    if (!dict_ || span_scorer_)  // a page composed with the context model is for this context only
+    if (!dict_)
         return;
 
     const QueryCacheVersions current_versions = query_cache_versions();
@@ -826,7 +826,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                                                int page_size, QueryTrace* trace,
                                                const QueryBudget* budget, QueryScratch* scratch,
                                                int candidate_offset,
-                                               bool require_runtime_paths) {
+                                               bool require_runtime_paths,
+                                               const PageOptions& options) {
     CandidatePage page;
     page.page_index = page_index;
     page.page_size = page_size;
@@ -837,10 +838,10 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     int offset = candidate_offset >= 0 ? candidate_offset : page_index * page_size;
     page.page_offset = offset;
     // F1 aux state (translate_aux): two compositions, the model on the constrained one only.
-    const bool aux_on = aux_ && aux_->on();
+    const bool aux_on = options.aux && options.aux->on();
     // Any aux call (the pool's, the full scan's, a code's) composes as the full scan does: even when
     // the words fill the page, and at least kAuxMinSentences asked for (translator.h).
-    const bool aux_call = aux_on || aux_plain_out_ != nullptr;
+    const bool aux_call = aux_on || options.aux_plain_out != nullptr;
     int fetch_limit = page_size;
     const int need = offset + fetch_limit + 1;
     const QueryCacheVersions cache_versions = query_cache_versions();
@@ -848,9 +849,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     // so neither the cache nor the Top-N index.
     const bool bounded = !required_bounds_.empty() && required_bounds_.back() == pinyin.size();
 
-    // With the context model in the composer (span_scorer_) the page depends on the context:
+    // With the context model in the composer (options.span_scorer) the page depends on the context:
     // neither served from the cache nor stored.
-    if (!require_runtime_paths && !span_scorer_ && !bounded &&
+    if (!require_runtime_paths && !options.span_scorer && !bounded &&
         lookup_query_cache(pinyin, page_index, offset, page_size, cache_versions, page, trace)) {
         if (std::getenv("LAYA_TRACE")) std::fprintf(stderr, "[trace] %s: query cache, %zu candidates\n", pinyin.c_str(), page.candidates.size());
         return page;
@@ -988,11 +989,11 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     // ("womenjd": j, d) have a few hundred readings, and the wanted one (jue:de) is not
     // always among the first 64.
     static constexpr size_t kMaxPaths = 128;
-    // With the context model scoring the lattice (span_scorer_), the readings of an
+    // With the context model scoring the lattice (options.span_scorer), the readings of an
     // abbreviation are the model's to choose among: many more paths are composed.
     static constexpr size_t kScoredCompositionPaths = 64;
     static constexpr size_t kPlainCompositionPaths = 8;
-    const size_t kMaxCompositionPaths = span_scorer_ ? kScoredCompositionPaths : kPlainCompositionPaths;
+    const size_t kMaxCompositionPaths = options.span_scorer ? kScoredCompositionPaths : kPlainCompositionPaths;
     static constexpr size_t kMaxIndexedShuangpinPaths = 8;
     auto rank_shuangpin_path = [&](const std::string& query_key,
                                    std::vector<Candidate>& candidates) {
@@ -1306,7 +1307,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     // Capacity = offset + fetch_limit + 1 (extra one to detect next page).
     // Dict-level TopK (max_results_before_merge) limits per-path candidates.
     size_t topk_cap = (size_t)(offset + fetch_limit + 1);
-    TopKCollector merged(topk_cap, paging_);
+    TopKCollector merged(topk_cap, options.paging);
 
     // Seed the collector with fast-path candidates before fallback.
     if (fast.hit) {
@@ -1320,7 +1321,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
 
     // Track processed ID sequences for dedup (small N, linear scan is fine)
     std::vector<std::vector<uint32_t>> processed_ids;
-    // The page left candidates out (aux_plain_out_->cut): a lookup or the merge full, or cut below.
+    // The page left candidates out (options.aux_plain_out->cut): a lookup or the merge full, or cut below.
     bool aux_cut = false;
 
     std::chrono::steady_clock::time_point t_lookup_start, t_lookup_end;
@@ -1412,7 +1413,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
 
     auto sorted = merged.finish();
     if (sorted.size() >= topk_cap) aux_cut = true;
-    if (paging_) {
+    if (options.paging) {
         // The paging pool (issue #57): a total order, so its pools of any size list the same.
         std::sort(sorted.begin(), sorted.end(), [](const Candidate& a, const Candidate& b) {
             if (a.frequency != b.frequency) return a.frequency > b.frequency;
@@ -1447,7 +1448,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         std::fprintf(stderr, "[trace] %s: composition specs %zu, sorted %zu need %d, deadline expired %d\n", pinyin.c_str(),
                      composition_specs.size(), sorted.size(), need, budget && budget->deadline.expired() ? 1 : 0);
     if (sentence_composition_enabled_ && !composition_specs.empty() &&
-        (sorted.size() < static_cast<size_t>(need) || aux_call || paging_) &&
+        (sorted.size() < static_cast<size_t>(need) || aux_call || options.paging) &&
         !(budget && budget->deadline.expired())) {
         std::vector<CompositionPath> composition_paths;
         composition_paths.reserve(composition_specs.size());
@@ -1485,10 +1486,10 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         // eight most common. Only when the most plausible reading (the first path) is long
         // enough: the model scores no shorter path, so a longer, less likely reading ("zhijieyong"
         // as zhi:ji:e:yong) would be the only one composed and 直接用 left out.
-        SpanScorer* const model = span_scorer_ && !composition_paths.empty() &&
+        SpanScorer* const model = options.span_scorer && !composition_paths.empty() &&
                                           composition_paths.front().syllables->size() >=
-                                              span_scorer_->min_syllables()
-                                      ? span_scorer_ : nullptr;
+                                              options.span_scorer->min_syllables()
+                                      ? options.span_scorer : nullptr;
         // F1 aux state: these sentences (the tail's) are composed without the model; the model
         // scores the constrained composition below (the matching block's) only.
         SpanScorer* scorer = aux_on ? nullptr : model;
@@ -1538,27 +1539,27 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         const size_t room = sorted.size() < static_cast<size_t>(need) ? static_cast<size_t>(need) - sorted.size() : 0;
         // The paging pool asks for as many as an aux call (the composer's max_sentences, whatever its size).
         const size_t requested_sentences = aux_call   ? (std::max)(room, kAuxMinSentences)
-                                           : paging_ ? kAuxMinSentences
+                                           : options.paging ? kAuxMinSentences
                                                      : room;
         std::vector<Candidate> composed;
         // The pool's sentences: the same paths and limits, and both asked for more than the composer
         // gives (kAuxMinSentences), so the same sentences.
-        if (aux_on && aux_plain_in_ && aux_plain_in_->valid &&
-            aux_plain_in_->requested >= kAuxMinSentences && requested_sentences >= kAuxMinSentences) {
-            composed = aux_plain_in_->sentences;  // the pool's (translate_aux)
-            composition_stats.truncated = aux_plain_in_->truncated;
+        if (aux_on && options.aux_plain_in && options.aux_plain_in->valid &&
+            options.aux_plain_in->requested >= kAuxMinSentences && requested_sentences >= kAuxMinSentences) {
+            composed = options.aux_plain_in->sentences;  // the pool's (translate_aux)
+            composition_stats.truncated = options.aux_plain_in->truncated;
         } else {
             if (aux_on) ++aux_work_.plain_compositions;
             composed = composer.compose(
                 pinyin, plain_paths, requested_sentences,
                 composition_deadline, composition_limits, composition_stats, scorer);
         }
-        if (aux_plain_out_) {  // the plain list pool's head (aux_pool): kept for the calls with a code
-            aux_plain_out_->ran = true;
-            aux_plain_out_->requested = requested_sentences;
-            aux_plain_out_->sentences = composed;
-            aux_plain_out_->truncated = composition_stats.truncated;
-            aux_plain_out_->valid = !composition_stats.deadline_exceeded;
+        if (options.aux_plain_out) {  // the plain list pool's head (aux_pool): kept for the calls with a code
+            options.aux_plain_out->ran = true;
+            options.aux_plain_out->requested = requested_sentences;
+            options.aux_plain_out->sentences = composed;
+            options.aux_plain_out->truncated = composition_stats.truncated;
+            options.aux_plain_out->valid = !composition_stats.deadline_exceeded;
         }
         if (scorer && composed.size() < kMinScoredSentences) {
             // The composer's own sentences, on a deadline of their own: instead of the model's
@@ -1620,14 +1621,14 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                 ++appended_count;
             }
         }
-        if (aux_on && !aux_->aux.empty()) {
+        if (aux_on && !options.aux->aux.empty()) {
             // F1: the sentences whose last character matches the code (pinyin_composer.h), the
             // model's when it composes; the plain composer may have cut them. Each replaces a
             // plain sentence of its text (a dictionary word stays).
             CompositionStats aux_stats;
             auto constrained = composer.compose(pinyin, composition_paths, requested_sentences,
                                                 composition_deadline, limits_for(model != nullptr, longest_path),
-                                                aux_stats, model, aux_);
+                                                aux_stats, model, options.aux);
             if (model && constrained.size() < kMinScoredSentences) {
                 // As above: the composer's own (constrained) sentences instead of none, after a few.
                 const QueryDeadline fallback_deadline =
@@ -1636,7 +1637,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                 CompositionStats plain_stats;
                 auto plain = composer.compose(pinyin, composition_paths, requested_sentences,
                                               fallback_deadline, limits_for(false, longest_path), plain_stats,
-                                              nullptr, aux_);
+                                              nullptr, options.aux);
                 if (constrained.empty()) {
                     model->discard();
                     aux_stats = plain_stats;
@@ -1715,20 +1716,20 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         // (f:chang ... p:b); a word then spans whole typed syllables.
         SpanScorer* typed_scorer = nullptr;
         std::vector<size_t> slot_offsets;
-        if (span_scorer_ && !aux_on && !segment_result.paths.empty()) {
+        if (options.span_scorer && !aux_on && !segment_result.paths.empty()) {
             const SegmentedPath& typed = segment_result.paths.front();
             CompositionPath typed_path;
             typed_path.syllables = &typed.syllables;
             if (typed.input_lengths.size() == typed.syllables.size() &&
-                typed.syllables.size() >= span_scorer_->min_syllables() &&
-                span_scorer_->prepare(typed_path, pinyin)) {
+                typed.syllables.size() >= options.span_scorer->min_syllables() &&
+                options.span_scorer->prepare(typed_path, pinyin)) {
                 size_t offset = 0;
                 for (uint16_t length : typed.input_lengths) {
                     slot_offsets.push_back(offset);
                     offset += length;
                 }
                 slot_offsets.push_back(offset);
-                if (offset == pinyin.size()) typed_scorer = span_scorer_;
+                if (offset == pinyin.size()) typed_scorer = options.span_scorer;
             }
         }
         auto sentences = compose_typed_spans(pinyin, kMaxTypedSpanSentences, budget, typed_scorer,
@@ -1776,7 +1777,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         sorted.resize(need);
         aux_cut = true;
     }
-    if (aux_plain_out_) aux_plain_out_->typed_spans = typed_span_composed;
+    if (options.aux_plain_out) options.aux_plain_out->typed_spans = typed_span_composed;
 
     remove_oversized_candidates(sorted);
 
@@ -1829,7 +1830,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         sorted.resize(fetch_limit);
         aux_cut = true;
     }
-    if (aux_plain_out_) aux_plain_out_->cut = aux_cut;
+    if (options.aux_plain_out) options.aux_plain_out->cut = aux_cut;
 
     page.candidates = std::move(sorted);
     for (auto& c : page.candidates)
@@ -1837,7 +1838,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     if (!page.candidates.empty())
         page.highlighted = 0;
 
-    if (!require_runtime_paths && !bounded && page.extent.complete) {
+    // A page composed with the context model is for this context only.
+    if (!require_runtime_paths && !bounded && page.extent.complete && !options.span_scorer) {
         store_query_cache(pinyin, page_index, offset, page_size, cache_versions, page);
     }
 
@@ -2151,7 +2153,8 @@ bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& requ
             break;
         }
         const std::string prefix = request.input.substr(0, request.input.size() - cut);
-        CandidatePage page = translate_page(prefix, 0, kLeadingSentenceFetch, nullptr, request.budget, nullptr, 0, false);
+        CandidatePage page = translate_page(prefix, 0, kLeadingSentenceFetch, nullptr, request.budget, nullptr, 0,
+                                            false, {request.span_scorer});
         const auto sentence =
             std::find_if(page.candidates.begin(), page.candidates.end(), [&](const Candidate& candidate) {
                 return candidate_syllable_count(candidate) >= 2 && spells_input(prefix, candidate.syllables);
@@ -2187,14 +2190,9 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
                                                   : TranslationStatus::kFailed;
         return result;
     }
-    struct ScorerForCall {  // the request's model, for this call only
-        SpanScorer*& slot;
-        ~ScorerForCall() { slot = nullptr; }
-    } scorer_for_call{span_scorer_};
-    span_scorer_ = request.span_scorer;
     if (std::getenv("LAYA_TRACE"))
         std::fprintf(stderr, "[trace] translate(%s) partial %d scorer %d page %d/%d\n", request.input.c_str(),
-                     request.policy.allow_partial_selection ? 1 : 0, span_scorer_ ? 1 : 0, request.page_index,
+                     request.policy.allow_partial_selection ? 1 : 0, request.span_scorer ? 1 : 0, request.page_index,
                      request.page_size);
 
     // F1 auxiliary codes: the aux state has a list of its own.
@@ -2210,7 +2208,7 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
                                  pinyin_resources_->has_fuzzy_path(request.input, fuzzy_options());
         CandidatePage page = translate_page(
             request.input, request.page_index, request.page_size, request.trace,
-            request.budget, request.scratch, request.page_offset, fuzzy_paths);
+            request.budget, request.scratch, request.page_offset, fuzzy_paths, {request.span_scorer});
         result = make_translation_result(std::move(page), request.input.size());
         annotate_fuzzy_matches(request.input, result.entries, 0,
                                static_cast<int>(result.entries.size()));
@@ -2247,7 +2245,7 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
         pinyin_resources_->has_fuzzy_path(request.input, fuzzy_options());
     CandidatePage full = translate_page(request.input, 0, fetch_count, effective_request.trace,
                                         request.budget, request.scratch, 0,
-                                        require_runtime_paths);
+                                        require_runtime_paths, {request.span_scorer});
     if (std::getenv("LAYA_TRACE")) {
         std::fprintf(stderr, "[trace] translate %s: %zu full candidates\n", request.input.c_str(), full.candidates.size());
         for (size_t i = 0; i < full.candidates.size() && i < 5; ++i) {
@@ -2360,15 +2358,10 @@ TranslationResult PinyinTranslator::translate_paging(const TranslationRequest& r
     pool_request.budget = &budget;
     pool_request.trace = trace;
 
-    CandidatePage full;
-    {
-        struct ForCall {
-            bool& paging;
-            ~ForCall() { paging = false; }
-        } for_call{paging_};
-        paging_ = true;
-        full = translate_page(input, 0, kPagingPoolMax, trace, &budget, request.scratch, 0, true);
-    }
+    PageOptions options;
+    options.span_scorer = request.span_scorer;
+    options.paging = true;
+    CandidatePage full = translate_page(input, 0, kPagingPoolMax, trace, &budget, request.scratch, 0, true, options);
     std::vector<CandidateEntry> merged;
     merged.reserve(full.candidates.size());
     for (auto& candidate : full.candidates) {
@@ -2466,7 +2459,7 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
     if (!aux.aux.empty() && pool->whole && pool->plain.ran) {
         const std::uint64_t table_version = aux.table_version();
         AuxCacheEntry* cached = nullptr;
-        if (!span_scorer_) {
+        if (!request.span_scorer) {
             for (auto& entry : aux_cache_) {
                 if (entry.input == request.input && entry.aux == aux.aux && entry.scheme == aux.scheme &&
                     entry.mode == aux.mode && entry.table_version == table_version &&
@@ -2487,27 +2480,18 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
                                               pinyin_query_policy_.initials_only);
             }
             trace->scan_budget_truncated = false;
-            {
-                struct ForCall {
-                    const AuxConstraint*& aux;
-                    const AuxPlainComposition*& plain;
-                    ~ForCall() {
-                        aux = nullptr;
-                        plain = nullptr;
-                    }
-                } for_call{aux_, aux_plain_in_};
-                aux_ = &aux;
-                aux_plain_in_ = &pool->plain;
-                CandidatePage page = translate_page(request.input, 0, kAuxFullScanPool, trace,
-                                                    request.budget ? &budget : nullptr, request.scratch, 0,
-                                                    true);
-                constrained = std::move(page.candidates);
-            }
+            PageOptions options;
+            options.span_scorer = request.span_scorer;
+            options.aux = &aux;
+            options.aux_plain_in = &pool->plain;
+            constrained = translate_page(request.input, 0, kAuxFullScanPool, trace,
+                                         request.budget ? &budget : nullptr, request.scratch, 0, true, options)
+                              .candidates;
             // A scan cut short (the initials mode's prefix limit, aux_full_scan_budget) leaves the
             // list incomplete, as a deadline does: not cached, kStableDegraded.
             complete = complete && !trace->deadline_exceeded && !trace->scan_budget_truncated;
             head = &constrained;
-            if (!span_scorer_ && complete) {
+            if (!request.span_scorer && complete) {
                 if (aux_cache_.size() >= kMaxAuxCacheEntries) {
                     auto oldest = std::min_element(aux_cache_.begin(), aux_cache_.end(),
                                                    [](const AuxCacheEntry& a, const AuxCacheEntry& b) {
@@ -2551,18 +2535,11 @@ TranslationResult PinyinTranslator::translate_aux_full_scan(const TranslationReq
         !request.aux.active || !request.aux.table) {
         return {};
     }
-    struct ForCall {
-        SpanScorer*& scorer;
-        const AuxConstraint*& aux;
-        ~ForCall() {
-            scorer = nullptr;
-            aux = nullptr;
-        }
-    } for_call{span_scorer_, aux_};
-    span_scorer_ = request.span_scorer;
-    aux_ = &request.aux;
+    PageOptions options;
+    options.span_scorer = request.span_scorer;
+    options.aux = &request.aux;
     QueryTrace trace;
-    CandidatePage page = translate_page(request.input, 0, kAuxFullScanPool, &trace, nullptr, nullptr, 0, true);
+    CandidatePage page = translate_page(request.input, 0, kAuxFullScanPool, &trace, nullptr, nullptr, 0, true, options);
     std::vector<const Candidate*> list;
     list.reserve(page.candidates.size());
     for (const Candidate& candidate : page.candidates) list.push_back(&candidate);
@@ -2625,22 +2602,10 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
     // scan's. `scan_cut`: a dictionary scan stopped at its budget.
     bool scan_cut = false;
     const auto plain_page = [&](int size) {
-        struct ForCall {
-            SpanScorer*& scorer;
-            const AuxConstraint*& aux;
-            AuxPlainComposition*& plain;
-            SpanScorer* saved_scorer;
-            const AuxConstraint* saved_aux;
-            ~ForCall() {
-                scorer = saved_scorer;
-                aux = saved_aux;
-                plain = nullptr;
-            }
-        } for_call{span_scorer_, aux_, aux_plain_out_, span_scorer_, aux_};
-        span_scorer_ = nullptr;
-        aux_ = nullptr;
+        // No code, no model: the plain list.
         pool.plain = AuxPlainComposition{};
-        aux_plain_out_ = &pool.plain;
+        PageOptions options;
+        options.aux_plain_out = &pool.plain;
         QueryBudget page_budget;
         if (budget) {
             page_budget = size >= kAuxFullScanPool
@@ -2650,7 +2615,8 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
         const bool truncated_before = trace->scan_budget_truncated;
         trace->scan_budget_truncated = false;
         std::vector<Candidate> candidates =
-            translate_page(input, 0, size, trace, budget ? &page_budget : nullptr, nullptr, 0, true).candidates;
+            translate_page(input, 0, size, trace, budget ? &page_budget : nullptr, nullptr, 0, true, options)
+                .candidates;
         scan_cut = trace->scan_budget_truncated;
         trace->scan_budget_truncated = truncated_before || scan_cut;
         return candidates;

@@ -83,17 +83,37 @@ public:
     }
     void set_sentence_composition_enabled(bool enabled) override;
     void set_candidate_learning_enabled(bool enabled) override;
-    // The composer's model (pinyin_composer.h) for the following translate_page calls; translate()
-    // takes it from the request. Not owned; the caller keeps it alive.
-    void set_span_scorer(SpanScorer* scorer) { span_scorer_ = scorer; }
-
     TranslationResult translate(const TranslationRequest& request) override;
+
+    // The plain sentences translate_page composed for a pool's head (PageOptions::aux_plain_out), reused by
+    // the calls with a code for the same input (PageOptions::aux_plain_in): the same paths (the first
+    // kPlainCompositionPaths, without the model). An aux call composes even when the words fill
+    // the page and asks for kAuxMinSentences at least: past the composer's max_sentences, so every
+    // aux call (the head's, the full scan's, a code's) gets the same sentences.
+    struct AuxPlainComposition {
+        bool ran = false;              // the composer was asked (the input composes)
+        bool valid = false;            // composed within the deadline: reusable
+        std::size_t requested = 0;
+        std::vector<Candidate> sentences;
+        bool truncated = false;
+        bool typed_spans = false;      // sentences over the typed letters went in (compose_typed_spans)
+        bool cut = false;              // the page left candidates out (more words or sentences past it)
+    };
+    // What one translate_page call is for beyond the input and the page; the defaults: an ordinary page.
+    struct PageOptions {
+        SpanScorer* span_scorer = nullptr;  // the composer's model (pinyin_composer.h); not owned
+        const AuxConstraint* aux = nullptr;  // F1: the aux state of the call (translate_aux)
+        const AuxPlainComposition* aux_plain_in = nullptr;  // F1: the plain sentences to reuse ...
+        AuxPlainComposition* aux_plain_out = nullptr;       // ... and to keep (the aux pool's head)
+        bool paging = false;                 // the paging pool's (translate_paging)
+    };
     CandidatePage translate_page(const std::string& pinyin, int page_index = 0,
                                  int page_size = 9, QueryTrace* trace = nullptr,
                                  const QueryBudget* budget = nullptr,
                                  QueryScratch* scratch = nullptr,
                                  int candidate_offset = -1,
-                                 bool require_runtime_paths = false);
+                                 bool require_runtime_paths = false,
+                                 const PageOptions& options = {});
 
     // F1 (tests): the aux state's list by the full scan the fast path (translate_aux) stands for:
     // translate_page over every candidate (no cap, no budget, no cache), partitioned the same way.
@@ -163,7 +183,7 @@ private:
     // tail's, without the model, taken from the pool).
     TranslationResult translate_aux(const TranslationRequest& request);
     // Issue #57 §3.2b: the paging pool (request.paging, engine/src/later_pages.h). Every candidate the
-    // scans find (translate_page with paging_: no cap, the exact scans whole, always composed, the
+    // scans find (translate_page with PageOptions::paging: no cap, the exact scans whole, always composed, the
     // learned and manual orders over kPagingPoolMax), then all the parts (32 a reading, none cut over
     // all), shaped as translate() shapes its list; then cut to request.paging whole-input entries.
     // Complete (extent) when no deadline cut it and fewer whole-input entries than request.paging were
@@ -178,20 +198,6 @@ private:
     // The page of the partitioned `list` (aux_partition by tier) the request asks for.
     TranslationResult aux_page(const TranslationRequest& request, std::vector<const Candidate*>& list,
                                bool complete) const;
-    // The plain sentences translate_page composed for a pool's head (aux_plain_out_), reused by
-    // the calls with a code for the same input (aux_plain_in_): the same paths (the first
-    // kPlainCompositionPaths, without the model). An aux call composes even when the words fill
-    // the page and asks for kAuxMinSentences at least: past the composer's max_sentences, so every
-    // aux call (the head's, the full scan's, a code's) gets the same sentences.
-    struct AuxPlainComposition {
-        bool ran = false;              // the composer was asked (the input composes)
-        bool valid = false;            // composed within the deadline: reusable
-        std::size_t requested = 0;
-        std::vector<Candidate> sentences;
-        bool truncated = false;
-        bool typed_spans = false;      // sentences over the typed letters went in (compose_typed_spans)
-        bool cut = false;              // the page left candidates out (more words or sentences past it)
-    };
     static constexpr std::size_t kAuxMinSentences = 64;
     // The aux state's plain list pool (design §4.4): the list the full scan (translate_aux_full_scan
     // without a code) gives, built one of three ways. The ordinary list's first kAuxPoolHead
@@ -249,11 +255,6 @@ private:
     uint64_t aux_cache_sequence_ = 0;
     static constexpr size_t kMaxAuxCacheEntries = 8;
     AuxWork aux_work_;
-    // The aux state of the translate_page call under way (translate_aux), else null.
-    const AuxConstraint* aux_ = nullptr;
-    // The plain sentences for the translate_page call under way to reuse / to keep, else null.
-    const AuxPlainComposition* aux_plain_in_ = nullptr;
-    AuxPlainComposition* aux_plain_out_ = nullptr;
     Dict* dict_ = nullptr;
     std::shared_ptr<const PinyinResourceSet> pinyin_resources_;
     PinyinQueryPolicy pinyin_query_policy_;
@@ -274,10 +275,7 @@ private:
     std::vector<QueryCacheEntry> query_cache_;
     uint64_t query_cache_sequence_ = 0;
     bool sentence_composition_enabled_ = true;
-    SpanScorer* span_scorer_ = nullptr;
     bool candidate_learning_enabled_ = false;
-    // The translate_page call under way is the paging pool's (translate_paging).
-    bool paging_ = false;
     static constexpr size_t kMaxQueryCacheEntries = 64;
 
     // translate() without the shuangpin bridge.

@@ -1828,128 +1828,30 @@ void Engine::reset_composition_state() {
     ascii_composer_.finish_temporary_ascii();
 }
 
-// ---- The model scenarios a first page passes through (model_provider.h) ----
-// Each stage is a thin adaptor over code that already existed: the built-in stages call LayaRerank
-// where translate_composition used to, the plugin stages forward to rank_with_plugin /
-// compose_with_plugin. They keep no state (a plugin's pending question and shown choice stay members of
-// the Engine) and are called in the order translate_composition lists them.
-
-// 选词, the built-in model: THE model pass over the first laya_candidate_count() entries. The name is
-// historic: the pass judges the words when this scenario is the model's (options.score_words), the
-// sentences when 组句 is (score_sentences); the engine calls it when either is.
-class Engine::BuiltinRankStage : public PageStage {
-public:
-    ModelProviderInfo info(const Engine&) const override { return builtin_provider_info(ModelScenario::kRank); }
-    // laya.enable, and no rank plugin chosen (a chosen plugin replaces the model, even while it cannot answer).
-    bool active(const Engine& engine, CompositionScheme) const override {
-        return engine.runtime_ && engine.runtime_->config().laya.enable &&
-               !plugin_chosen(engine.runtime_->config(), ModelScenario::kRank);
-    }
-    void apply(PageStageCall& call, TranslationResult& result) const override {
-        const Engine& engine = call.engine;
-        LayaRerank::instance().apply(
-            engine.runtime_->config(), engine.laya_context(call.state), call.request.input, result,
-            shuangpin_model_pinyin(call.request.input, result, engine.shuangpin_input()), *call.options);
-    }
-};
-
-// 组句, the built-in model: the lattice scorer before the translator; after it the head's own sentence
-// (laya.model_sentences) when the model composes, and the sentences beyond the shown ones moved back
-// (always: it does not depend on a model).
-class Engine::BuiltinComposeStage : public PageStage {
-public:
-    ModelProviderInfo info(const Engine&) const override {
-        return builtin_provider_info(ModelScenario::kCompose);
-    }
-    bool active(const Engine& engine, CompositionScheme) const override {
-        return engine.runtime_ && engine.runtime_->config().laya.enable &&
-               !plugin_chosen(engine.runtime_->config(), ModelScenario::kCompose);
-    }
-    std::unique_ptr<SpanScorer> lattice_scorer(const Engine& engine, const std::string& context) const override {
-        // The scheme's erhua key (F8 §6.5): a shuangpin scheme's r initial key, r in full pinyin.
-        const PinyinResourceSet* pinyin = engine.active_pinyin_resources();
-        return LayaRerank::instance().span_scorer(engine.runtime_->config(), context,
-                                                  pinyin ? pinyin->erhua_key() : 'r');
-    }
-    void apply(PageStageCall& call, TranslationResult& result) const override {
-        // The lattice the model scored, or the sentences a decoder-composing model wrote (prepare_sentences).
-        if (call.builtin_compose && call.span_scorer &&
-            (call.span_scorer->scored() || !call.span_scorer->lattice())) {
-            LayaRerank::instance().promote_model_sentence(call.engine.runtime_->config(), call.request.input,
-                                                          result, *call.span_scorer, call.spells_exactly);
-        }
-        move_extra_sentences_back(call.request.input, result);
-    }
-};
-
-// 组句 by a plugin: the order of the page's sentences, and the sentences it writes itself.
-class Engine::PluginComposeStage : public PageStage {
-public:
-    ModelProviderInfo info(const Engine& engine) const override {
-        return plugin_provider_info(ModelScenario::kCompose,
-                                    engine.runtime_ ? engine.runtime_->config().plugins.compose : std::string());
-    }
-    // Pinyin only: the composer makes the sentences. Chosen by the settings, then usable by the host.
-    bool active(const Engine& engine, CompositionScheme scheme) const override {
-        return scheme == CompositionScheme::kPinyin && engine.runtime_ &&
-               plugin_chosen(engine.runtime_->config(), ModelScenario::kCompose) && engine.plugin_composer_ &&
-               !engine.private_input_ && engine.plugin_composer_->active();
-    }
-    void apply(PageStageCall& call, TranslationResult& result) const override {
-        call.engine.compose_with_plugin(call.state, result, call.spells_exactly, &call.request.aux);
-    }
-    std::shared_ptr<const PluginRankQuery> take_work(Engine& engine, std::string* key) const override {
-        return engine.take_plugin_compose_work(key);
-    }
-};
-
-// 选词 by a plugin: the word to put first (pinyin and Wubi).
-class Engine::PluginRankStage : public PageStage {
-public:
-    ModelProviderInfo info(const Engine& engine) const override {
-        return plugin_provider_info(ModelScenario::kRank,
-                                    engine.runtime_ ? engine.runtime_->config().plugins.rank : std::string());
-    }
-    bool active(const Engine& engine, CompositionScheme) const override {
-        return engine.runtime_ && plugin_chosen(engine.runtime_->config(), ModelScenario::kRank) &&
-               engine.plugin_ranker_ && !engine.private_input_ && engine.plugin_ranker_->active();
-    }
-    void apply(PageStageCall& call, TranslationResult& result) const override {
-        call.engine.rank_with_plugin(call.state, result, call.spells_exactly);
-    }
-    std::shared_ptr<const PluginRankQuery> take_work(Engine& engine, std::string* key) const override {
-        return engine.take_plugin_rank_work(key);
-    }
-};
-
-const Engine::PageStages& Engine::page_stages() {
-    static const BuiltinRankStage builtin_rank;
-    static const BuiltinComposeStage builtin_compose;
-    static const PluginComposeStage plugin_compose;
-    static const PluginRankStage plugin_rank;
-    static const PageStages stages{&builtin_rank, &builtin_compose, &plugin_compose, &plugin_rank};
-    return stages;
-}
+// ---- Who serves word choice and sentence composition (model_provider.h) ----
+// A first page passes through the built-in model's pass, the built-in composition step, the compose
+// plugin and the rank plugin, in that order (translate_composition).
 
 ModelProviderInfo Engine::stage_info(ModelScenario scenario, bool plugin) const {
-    const PageStages& stages = page_stages();
-    switch (scenario) {
-        case ModelScenario::kRank: return (plugin ? stages.plugin_rank : stages.builtin_rank)->info(*this);
-        case ModelScenario::kCompose: return (plugin ? stages.plugin_compose : stages.builtin_compose)->info(*this);
-        case ModelScenario::kNext: break;
+    if (scenario == ModelScenario::kNext || !plugin) return builtin_provider_info(scenario);
+    std::string id;
+    if (runtime_) {
+        id = scenario == ModelScenario::kRank ? runtime_->config().plugins.rank : runtime_->config().plugins.compose;
     }
-    return builtin_provider_info(ModelScenario::kNext);
+    return plugin_provider_info(scenario, id);
 }
 
 bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme scheme) const {
-    const PageStages& stages = page_stages();
-    switch (scenario) {
-        case ModelScenario::kRank: return (plugin ? stages.plugin_rank : stages.builtin_rank)->active(*this, scheme);
-        case ModelScenario::kCompose:
-            return (plugin ? stages.plugin_compose : stages.builtin_compose)->active(*this, scheme);
-        case ModelScenario::kNext: break;
-    }
-    return false;
+    if (!runtime_ || scenario == ModelScenario::kNext) return false;
+    const Config& config = runtime_->config();
+    // The built-in model: laya.enable, and no plugin chosen for the scenario (a chosen plugin replaces the
+    // model, even while it cannot answer).
+    if (!plugin) return config.laya.enable && !plugin_chosen(config, scenario);
+    // A plugin: chosen by the settings, then usable by the host, not in a private box. Compose: pinyin only
+    // (the composer makes the sentences).
+    if (scenario == ModelScenario::kCompose && scheme != CompositionScheme::kPinyin) return false;
+    PluginRanker* host = scenario == ModelScenario::kRank ? plugin_ranker_ : plugin_composer_;
+    return plugin_chosen(config, scenario) && host && !private_input_ && host->active();
 }
 
 ModelProviderInfo Engine::serving_provider(ModelScenario scenario, CompositionScheme) const {
@@ -2145,17 +2047,14 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     const bool first_page = (request.scheme == CompositionScheme::kPinyin ||
                              request.scheme == CompositionScheme::kWubi) &&
                             page_index == 0 && page_offset == 0 && !paging_pool;
-    // The stages a page passes through, in order (model_provider.h): built-in rank, built-in compose,
-    // plugin compose, plugin rank.
-    const PageStages& stages = page_stages();
-    // Who serves each scenario (the three are independent): the built-in model judges words when no rank
-    // plugin is chosen, sentences when no compose plugin is chosen; both only with laya.enable.
-    const bool builtin_rank = stages.builtin_rank->active(*this, request.scheme);
-    const bool builtin_compose = stages.builtin_compose->active(*this, request.scheme);
+    // Who serves each scenario (the two are independent, stage_active): the built-in model judges words
+    // when no rank plugin is chosen, sentences when no compose plugin is chosen; both only with laya.enable.
+    const bool builtin_rank = stage_active(ModelScenario::kRank, false, request.scheme);
+    const bool builtin_compose = stage_active(ModelScenario::kCompose, false, request.scheme);
     // A rank plugin (plugin_rank.h) compares as many, with or without the model; so does a compose
-    // plugin (pinyin only: the composer makes the sentences).
-    const bool plugin_on = first_page && stages.plugin_rank->active(*this, request.scheme);
-    const bool compose_on = first_page && stages.plugin_compose->active(*this, request.scheme);
+    // plugin (pinyin only).
+    const bool plugin_on = first_page && stage_active(ModelScenario::kRank, true, request.scheme);
+    const bool compose_on = first_page && stage_active(ModelScenario::kCompose, true, request.scheme);
     // A first page someone ranks fetches laya_candidate_count() candidates (2 * page_size by default) for
     // them to compare, and keeps page_size after the ranking (the rest: set_aside). Wubi's auto-commit is
     // unchanged: a unique four-key code is one candidate however many are fetched.
@@ -2190,7 +2089,10 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // laya.enable off: the plugin gets those sentences as its hints.
     std::unique_ptr<SpanScorer> span_scorer;
     if (first_page && builtin_compose && request.scheme == CompositionScheme::kPinyin) {
-        span_scorer = stages.builtin_compose->lattice_scorer(*this, laya_context(state));
+        // The scheme's erhua key (F8 §6.5): a shuangpin scheme's r initial key, r in full pinyin.
+        const PinyinResourceSet* pinyin = active_pinyin_resources();
+        span_scorer = LayaRerank::instance().span_scorer(runtime_->config(), laya_context(state),
+                                                         pinyin ? pinyin->erhua_key() : 'r');
         // A model that writes whole sentences itself (lattice() false) does not score the lattice: below, after
         // the translation, it reads the page's syllables instead.
         request.span_scorer = span_scorer && span_scorer->lattice() ? span_scorer.get() : nullptr;
@@ -2287,21 +2189,27 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         options.score_words = builtin_rank;
         options.score_sentences = builtin_compose;
         options.fuzzy = fuzzy ? &*fuzzy : nullptr;
-        PageStageCall call{*this, state, request, first_page, first_page, &options,
-                           span_scorer.get(), spells_exactly, builtin_rank, builtin_compose};
         // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
         std::unordered_set<std::string> bridge_codes;
         if (shuangpin_input()) bridge_codes = shuangpin_bridge_codes(result);
-        // The one model pass, over what the model serves (words, sentences or both).
-        if (builtin_rank || builtin_compose) stages.builtin_rank->apply(call, result);
-        // Long pinyin: the continuation head's own sentence first when it clearly beats the pick
-        // (laya.model_sentences, only when the model composes); the sentences beyond the shown ones go
-        // back (always: the composer's own structure).
-        stages.builtin_compose->apply(call, result);
-        // A plugin's say comes last, before the candidates at fixed places: the sentences' order
+        // 1. The one model pass, over what the model serves (words, sentences or both).
+        if (builtin_rank || builtin_compose) {
+            LayaRerank::instance().apply(runtime_->config(), laya_context(state), request.input, result,
+                                         shuangpin_model_pinyin(request.input, result, shuangpin_input()), options);
+        }
+        // 2. Long pinyin: the continuation head's own sentence first when it clearly beats the pick
+        // (laya.model_sentences, only when the model composes): the lattice the model scored, or the
+        // sentences a decoder-composing model wrote (prepare_sentences).
+        if (builtin_compose && span_scorer && (span_scorer->scored() || !span_scorer->lattice())) {
+            LayaRerank::instance().promote_model_sentence(runtime_->config(), request.input, result, *span_scorer,
+                                                          spells_exactly);
+        }
+        // The sentences beyond the shown ones go back (always: the composer's own structure).
+        move_extra_sentences_back(request.input, result);
+        // 3, 4. A plugin's say comes last, before the candidates at fixed places: the sentences' order
         // when a sentence leads the page, else the word to put first.
-        if (compose_on) stages.plugin_compose->apply(call, result);
-        if (plugin_on) stages.plugin_rank->apply(call, result);
+        if (compose_on) compose_with_plugin(state, result, spells_exactly, &request.aux);
+        if (plugin_on) rank_with_plugin(state, result, spells_exactly);
         result.plugin_ordered = (compose_on && !compose_shown_key_.empty()) || (plugin_on && !plugin_shown_key_.empty());
         shuangpin_bridge_learning_keys(bridge_codes, result);
         if (aux_on) {
@@ -2828,7 +2736,7 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
     // letters. The privacy and host gates are the rank stage's (chosen, a ranker the session may use,
     // not a private box, the host usable).
     if (words.size() < 2 || typed.empty() ||
-        !page_stages().plugin_rank->active(*this, state.active().scheme)) {
+        !stage_active(ModelScenario::kRank, true, state.active().scheme)) {
         return false;
     }
     const Config& config = runtime_->config();
@@ -3210,9 +3118,9 @@ bool reads_part(const CandidateEntry& entry, std::size_t input_bytes) {
 bool Engine::page_plugin_applied() const {
     const CompositionScheme scheme = context_.composition_scheme();
     const std::string key = continuation_key(context_.composition());
-    const PageStages& stages = page_stages();
-    return (!compose_shown_key_.empty() && compose_shown_key_ == key && stages.plugin_compose->active(*this, scheme)) ||
-           (!plugin_shown_key_.empty() && plugin_shown_key_ == key && stages.plugin_rank->active(*this, scheme));
+    return (!compose_shown_key_.empty() && compose_shown_key_ == key &&
+            stage_active(ModelScenario::kCompose, true, scheme)) ||
+           (!plugin_shown_key_.empty() && plugin_shown_key_ == key && stage_active(ModelScenario::kRank, true, scheme));
 }
 
 bool Engine::paging_later_segments() const {

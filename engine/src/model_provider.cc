@@ -93,12 +93,4 @@ const char* model_scenario_name(ModelScenario scenario) {
     return "rank";
 }
 
-std::unique_ptr<SpanScorer> PageStage::lattice_scorer(const Engine&, const std::string&) const {
-    return nullptr;
-}
-
-std::shared_ptr<const PluginRankQuery> PageStage::take_work(Engine&, std::string*) const {
-    return nullptr;
-}
-
 }  // namespace cxxime

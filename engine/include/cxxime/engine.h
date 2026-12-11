@@ -409,19 +409,6 @@ private:
                                                        const TranslationResult& result,
                                                        const std::vector<std::size_t>& compared,
                                                        ContextRole role) const;
-    // The four stages a first page passes through, in call order (model_provider.h); stateless, so
-    // they are shared by all engines. The nested classes are defined in engine.cc.
-    class BuiltinRankStage;
-    class BuiltinComposeStage;
-    class PluginComposeStage;
-    class PluginRankStage;
-    struct PageStages {
-        const PageStage* builtin_rank;
-        const PageStage* builtin_compose;
-        const PageStage* plugin_compose;
-        const PageStage* plugin_rank;
-    };
-    static const PageStages& page_stages();
     PluginRanker* plugin_ranker_ = nullptr;
     PluginRanker* plugin_composer_ = nullptr;
     bool private_input_ = false;

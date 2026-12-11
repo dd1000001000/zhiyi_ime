@@ -16,10 +16,10 @@
 // plugin chosen they go to the plugin (a plugin that does not do English abstains), and the built-in
 // English model is not used, as for pinyin.
 //
-// Rank and compose are served in the engine, as stages a translated first page passes through
-// (PageStage, in the engine's fixed order: built-in rank, built-in compose, plugin compose, plugin
-// rank). Next words are served in the server (server/src/model_providers.h, NextWordsProvider); the
-// engine never sees them.
+// Rank and compose are served in the engine, in the steps a translated first page passes through
+// (Engine::translate_composition, in this order: the built-in model, the built-in composition, the
+// compose plugin, the rank plugin). Next words are served in the server (server/src/model_providers.h,
+// NextWordsProvider); the engine never sees them.
 //
 // No "builtin" id exists in the settings or the protocol: the built-in model is the empty id. A plugin
 // folder called "builtin" is a plugin like any other.
@@ -38,14 +38,7 @@
 
 namespace cxxime {
 
-class CompositionState;
-class Engine;
-class SpanScorer;
-struct Candidate;
 struct Config;
-struct LayaApplyOptions;
-struct TranslationRequest;
-struct TranslationResult;
 
 // 选词, 组句, 联想. NOT the plugin host's Capability numbering (kNext = 0 there): map by a switch, never
 // by a cast.
@@ -93,42 +86,6 @@ bool external_plugin_chosen(const Config& config);
 ModelProviderInfo configured_provider(ModelScenario scenario, const Config& config);
 // "rank", "compose", "next".
 const char* model_scenario_name(ModelScenario scenario);
-
-// What a stage may need on one translated page; built once per translate_composition.
-struct PageStageCall {
-    Engine& engine;
-    const CompositionState& state;
-    const TranslationRequest& request;  // scheme, input
-    bool first_page;                    // the first page of pinyin / Wubi with no longer limit
-    bool laya_page;                     // the first page of pinyin / Wubi, with or without a longer limit
-    LayaApplyOptions* options;          // the built-in model's pass (exact, slots, lattice_scored, score_words / sentences)
-    SpanScorer* span_scorer;            // the built-in lattice scorer of this translation: null unless builtin_compose
-    const std::function<bool(const Candidate&)>& spells_exactly;  // may be empty
-    bool builtin_rank;                  // the built-in model judges words (laya.enable && no rank plugin chosen)
-    bool builtin_compose;               // ... sentences (laya.enable && no compose plugin chosen)
-};
-
-// One contribution to one scenario on a translated page. Stateless: what a stage keeps between keys
-// (a plugin's pending question, the choice shown on the first page) lives in the Engine, which
-// passes itself in. Key thread only, under the session's lock.
-class PageStage {
-public:
-    virtual ~PageStage() = default;
-    virtual ModelProviderInfo info(const Engine& engine) const = 0;
-    // May act on pages now (built-in: laya.enable and no plugin chosen for the scenario; plugin: it is
-    // chosen, the box is not private, the host says it is usable; compose: pinyin only). `scheme` is
-    // the page's scheme.
-    virtual bool active(const Engine& engine, CompositionScheme scheme) const = 0;
-    // Before the translator: a scorer for the composer's lattice reading `context` (only the built-in
-    // compose stage; the others: nullptr).
-    virtual std::unique_ptr<SpanScorer> lattice_scorer(const Engine& engine, const std::string& context) const;
-    // After the translator, in the engine's fixed order. May reorder / mark entries and note work for
-    // the refresh path.
-    virtual void apply(PageStageCall& call, TranslationResult& result) const = 0;
-    // What the stage still needs from a slow answerer, once (plugin stages: the pending question and the
-    // composition it is for); the built-in stages: nothing (their work is the continuation work).
-    virtual std::shared_ptr<const PluginRankQuery> take_work(Engine& engine, std::string* key) const;
-};
 
 }  // namespace cxxime
 

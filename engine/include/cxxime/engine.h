@@ -352,6 +352,8 @@ private:
     // Whether an aux code is in effect, typed either way (the lead key's aux state, or uppercase
     // letters right after the code): the later pages keep its block and its error state.
     bool paging_aux_state() const;
+    // What a seq built now would be for (Context::paging_state); `visible_count`: the page shown.
+    PagingKey paging_key(int visible_count) const;
     bool paging_state_current(int visible_count, int target_offset) const;
     // Issue #57: the first page's sentence without its last word (a dictionary word of 2 to 4
     // syllables, else its last character), as a part of `input` to pick; none for a sentence of

@@ -42,14 +42,23 @@ struct CompositionOrigin {
 // the design). Engine::translate_later_page builds it at the first PageDown from the first page (Wubi's
 // grows); a page is a slice of `seq`, which only grows, so a page shown again is the same. The Context
 // drops it with the pages (reset_pagination, replace_composition, ...).
-struct PagingState {
-    bool built = false;        // seq holds a committed pool (before: only the cuts of this input count)
+// What a paging seq's pool is for (Engine::paging_key): two equal keys, the same pool.
+struct PagingKey {
     uint64_t revision = 0;     // the composition (CompositionState::revision), its input and first page
     std::string input;
-    uint64_t lead_key = 0;     // the first page's entries and how many the window showed
+    uint64_t lead = 0;         // the first page's entries and how many the window showed
     bool arranged = false;     // long pinyin's later pages (C): seq is arrange_later_pages' sequence
-    std::size_t caret = 0;     // ... for this caret (the caret moves without a new revision)
     bool aux = false;          // F1 aux state: seq is the matching block, then the tail
+    bool operator==(const PagingKey& other) const {
+        return revision == other.revision && input == other.input && lead == other.lead &&
+               arranged == other.arranged && aux == other.aux;
+    }
+};
+
+struct PagingState {
+    bool built = false;        // seq holds a committed pool (before: only the cuts of this input count)
+    PagingKey key;
+    std::size_t caret = 0;     // C: seq is arranged for this caret (the caret moves without a new revision)
     int seq_base = 0;          // the page offset of seq[0]
     std::vector<CandidateEntry> seq;
     std::vector<std::uint8_t> in_block;  // F1: per entry of seq, in the matching block

@@ -3137,12 +3137,20 @@ bool Engine::paging_aux_state() const {
     return aux.on();
 }
 
+PagingKey Engine::paging_key(int visible_count) const {
+    PagingKey key;
+    key.revision = context_.composition().revision();
+    key.input = context_.composition().active().input;
+    key.lead = paging_lead_key(context_, visible_count);
+    key.arranged = paging_later_segments();
+    key.aux = paging_aux_state();
+    return key;
+}
+
 bool Engine::paging_state_current(int visible_count, int target_offset) const {
     const PagingState& state = context_.paging_state();
-    const ActiveSegment& active = context_.composition().active();
-    if (!state.built || state.revision != context_.composition().revision() || state.input != active.input ||
-        state.arranged != paging_later_segments() || (state.arranged && state.caret != active.cursor) ||
-        state.aux != paging_aux_state() || state.lead_key != paging_lead_key(context_, visible_count)) {
+    if (!state.built || !(state.key == paging_key(visible_count)) ||
+        (state.key.arranged && state.caret != context_.composition().active().cursor)) {
         return false;
     }
     const int off = target_offset - state.seq_base;
@@ -3194,7 +3202,7 @@ void Engine::commit_paging_pool(const TranslationResult& pool, int size, uint32_
     const bool harder = state.pool_scan_cut && effort < kPagingMostEffort;
     state.pool_complete = !grows || (!larger && !harder);
     if (state.pool_complete && more) ++paging_stats_.capped;
-    if (state.aux) state.aux_error = pool.aux_error;
+    if (state.key.aux) state.aux_error = pool.aux_error;
 }
 
 TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, int visible_count,
@@ -3212,8 +3220,9 @@ TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, in
     const int page_size = (std::max)(1, runtime_->config().page_size);
     const std::string& input = context_.composition().active().input;
     const std::size_t caret = context_.composition().active().cursor;
-    const bool later = paging_later_segments();
-    const bool aux = paging_aux_state();
+    const PagingKey key = paging_key(visible_count);
+    const bool later = key.arranged;
+    const bool aux = key.aux;
     // Only Wubi's pool grows (its snapshot's work grows with the size); pinyin's is the whole table at once.
     const bool grows = context_.composition_scheme() == CompositionScheme::kWubi;
     PagingState& state = context_.paging_state();
@@ -3222,18 +3231,10 @@ TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, in
     if (!paging_state_current(visible_count, target_offset)) {
         // A new seq, from the first page and the pool (long pinyin's also when the caret moved). Cuts of a
         // pool for this very page count on.
-        const uint64_t lead_key = paging_lead_key(context_, visible_count);
-        const bool same = !state.built && state.revision == context_.composition().revision() &&
-                          state.input == input && state.arranged == later && state.aux == aux &&
-                          state.lead_key == lead_key;
-        const int cuts = same ? state.cuts : 0;
+        const int cuts = !state.built && state.key == key ? state.cuts : 0;
         state = PagingState{};
-        state.revision = context_.composition().revision();
-        state.input = input;
-        state.lead_key = lead_key;
-        state.arranged = later;
+        state.key = key;
         state.caret = caret;
-        state.aux = aux;
         state.cuts = cuts;
         const int size = grows ? kPagingPool0 : kPagingPoolAll;
         TranslationResult pool;
@@ -3481,7 +3482,7 @@ void Engine::lay_out_paging_followers(int visible_count, int page_size) {
     const auto followers = followers_of(taken);
     FollowerLayout layout;
     layout.page_size = page_size;  // seq_base is a page's start
-    if (state.aux) {
+    if (state.key.aux) {
         const AuxConstraint aux = effective_aux_constraint(runtime_->config(), context_.composition());
         layout.block_takes_followers = aux.aux.empty();
     }
@@ -3495,9 +3496,9 @@ void Engine::lay_out_paging_followers(int visible_count, int page_size) {
     // Pinyin's seq holds the whole pool (complete when built): the followers left after its last entry fill
     // the pages.
     state.seq = lay_out_followers(std::move(entries), layout, followers, true, &in_block,
-                                  state.arranged ? &late : nullptr);
+                                  state.key.arranged ? &late : nullptr);
     state.in_block = std::move(in_block);
-    if (state.arranged) state.late_begin = late;
+    if (state.key.arranged) state.late_begin = late;
 }
 
 std::string Engine::candidate_kinds() const {
@@ -3525,7 +3526,7 @@ std::string Engine::candidate_kinds() const {
 
 int Engine::paging_late_begin() const {
     const PagingState& state = context_.paging_state();
-    if (!state.built || !state.arranged) return -1;
+    if (!state.built || !state.key.arranged) return -1;
     return state.seq_base + static_cast<int>(state.late_begin);
 }
 

@@ -529,6 +529,9 @@ private:
     InputMode mode_ = InputMode::PINYIN;
     TranslationPolicy translation_policy_;
     uint32_t handled_shortcut_key_ = 0;
+    // Backspace or Delete whose press emptied the composition (issue #64): until the key is
+    // released, its auto-repeat is swallowed, so holding it never deletes the program's text.
+    uint32_t swallow_repeat_key_ = 0;
     std::optional<CandidatePick> last_pick_;
     std::optional<int> translation_request_;
     // Set while a swapped Ctrl+number (learning.digits_type_translation) is handled as the

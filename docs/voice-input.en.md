@@ -31,7 +31,7 @@ with a voice plugin chosen, the recording is handed to the plugin and leaves Zhi
    is held (such as Ctrl+C), this recording is quietly dropped and the combination works as usual; if another switch key is pressed while holding, the voice key is first treated as released (finish and recognize),
    then the switch happens. See [Tap and hold for shortcuts](key-gestures.md).
 5. The recognized text goes into the input box underlined:
-   - **Backspace** or **Esc**: deletes all of it;
+   - **Backspace** or **Esc**: deletes all of it; held down, it still deletes only this text: release it and press again to go on deleting the text before it;
    - **Enter**: confirms it (only confirms: no new line, and no message is sent in a chat program);
    - **any other key**: confirms it, then the key works as usual (for example, you go on typing pinyin); clicking elsewhere also confirms it.
 

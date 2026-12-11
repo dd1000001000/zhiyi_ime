@@ -118,11 +118,20 @@ void TextService::_delete_voice_text(ITfContext* context) {
     if (own) own->Release();
 }
 
-bool TextService::_handle_voice_text_key(ITfContext* context, WPARAM key) {
+bool TextService::_handle_voice_text_key(ITfContext* context, WPARAM key, LPARAM lParam) {
+    // Backspace / Esc held after it deleted the voice text: its auto-repeat (bit 30 of lParam,
+    // the key was down already) is swallowed, so it does not go on to delete the text before
+    // (issue #64). A new press, or any other key, works as usual.
+    if (_voiceUndoKey != 0) {
+        const bool repeat = key == _voiceUndoKey && (lParam & (1 << 30)) != 0;
+        if (repeat) return true;
+        _voiceUndoKey = 0;
+    }
     if (!_voiceComposition) return false;
     const uint32_t modifiers = _get_modifiers() & (0x01 | 0x02 | 0x04);
     if (modifiers == 0 && (key == VK_BACK || key == VK_ESCAPE)) {
         _delete_voice_text(context);
+        _voiceUndoKey = key;
         return true;
     }
     if (modifiers == 0 && key == VK_RETURN) {

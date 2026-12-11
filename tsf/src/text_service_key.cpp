@@ -133,7 +133,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
 
     // The voice text shown: Backspace / Esc delete it, Enter keeps it, other keys keep it and
     // go on.
-    if (_handle_voice_text_key(pic, wParam)) {
+    if (_handle_voice_text_key(pic, wParam, lParam)) {
         *pfEaten = TRUE;
         _fTestKeyDownPending = true;
         return S_OK;
@@ -222,7 +222,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         return S_OK;
     }
     // Some apps call OnKeyDown without OnTestKeyDown (e.g. QQ2012)
-    if (_handle_voice_text_key(pic, wParam)) {
+    if (_handle_voice_text_key(pic, wParam, lParam)) {
         *pfEaten = TRUE;
         return S_OK;
     }

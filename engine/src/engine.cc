@@ -716,6 +716,7 @@ bool Engine::refresh_continuation(const std::string& key) {
 void Engine::finalize() {
     reset_composition_state();
     handled_shortcut_key_ = 0;
+    swallow_repeat_key_ = 0;
     translator_.reset();
     processor_.reset();
     runtime_.reset();
@@ -766,7 +767,16 @@ ProcessResult Engine::process_key(const KeyEvent& event) {
 
 ProcessResult Engine::process_key(const KeyEvent& event, const OutputOptions& opts,
                                   int visible_candidate_count) {
+    const bool was_composing = context_.is_composing();
     const ProcessResult result = process_key_event(event, opts, visible_candidate_count);
+    // Holding Backspace or Delete stops where the typed code runs out (issue #64): the press
+    // that emptied the composition (nothing committed) swallows the key's auto-repeat until the
+    // key is released (process_key_event). A new press then goes to the program as before.
+    const bool erase_key = event.keycode == VK_BACK || event.keycode == VK_DELETE;
+    if (!event.is_key_up && erase_key && was_composing && !context_.is_composing() &&
+        result != ProcessResult::COMMITTED) {
+        swallow_repeat_key_ = event.keycode;
+    }
     // The last character typed, for the period after a number (handle_punctuation): what was
     // committed, or the key passed to the application; another key (an arrow, Backspace, a
     // composition started) forgets it.
@@ -786,6 +796,17 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                                         int visible_candidate_count) {
     CXXIME_LOG(L"Engine::process_key: vk=%u, is_key_up=%d, composing=%d",
                event.keycode, event.is_key_up, context_.is_composing());
+    // Backspace / Delete held after it emptied the composition (process_key): its auto-repeat
+    // is swallowed; releasing it or pressing any other key ends that. Before the commit-learning
+    // check below, so a swallowed key never takes a commit's learning back.
+    if (swallow_repeat_key_ != 0) {
+        if (!event.is_key_up && event.keycode == swallow_repeat_key_) {
+            return ProcessResult::INPUT_MODE_SHORTCUT_HANDLED;
+        }
+        if (!event.is_key_up || event.keycode == swallow_repeat_key_) {
+            swallow_repeat_key_ = 0;
+        }
+    }
     // The voice key as the client read it (docs/key-gestures.md).
     if (event.keycode == kVoiceKeyPress || event.keycode == kVoiceKeyRelease ||
         event.keycode == kVoiceKeyCancel) {
@@ -1747,11 +1768,13 @@ std::string Engine::commit_raw_composition() {
 void Engine::clear() {
     reset_composition_state();
     handled_shortcut_key_ = 0;
+    swallow_repeat_key_ = 0;
 }
 
 void Engine::clear_composition() {
     reset_composition_state();
     handled_shortcut_key_ = 0;
+    swallow_repeat_key_ = 0;
 }
 
 void Engine::reset_composition_state() {

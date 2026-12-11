@@ -335,8 +335,9 @@ private:
     void _commit_voice_text(ITfContext* context);
     void _delete_voice_text(ITfContext* context);
     // A key while the voice text is shown: true when the key was used up (Backspace, Esc,
-    // Enter); otherwise the text is kept and the key goes on as usual.
-    bool _handle_voice_text_key(ITfContext* context, WPARAM key);
+    // Enter); otherwise the text is kept and the key goes on as usual. Also true for the
+    // auto-repeat of the Backspace / Esc that deleted the text (issue #64).
+    bool _handle_voice_text_key(ITfContext* context, WPARAM key, LPARAM lParam);
     // Windows keeps a Chinese/English mode per input box (the IMM layer) and restores it when
     // the box gets focus. Like Microsoft Pinyin, the IME keeps one mode everywhere: such a
     // restore is written back over; a change by a program at another time is applied.
@@ -636,6 +637,7 @@ private:
     std::uint64_t _voiceTargetGeneration = 0;  // the input box it is for (_uiTargetGeneration)
     bool _voiceComposition = false;           // the voice text is shown, underlined
     std::wstring _voiceText;
+    WPARAM _voiceUndoKey = 0;  // the Backspace / Esc that deleted the voice text, while held
     UINT _translationKeyDown = 0;  // a Ctrl+0..9 taken, until its key-up
     std::optional<uint32_t> _modifierOverride;  // modifiers of a key taken by the hook
     std::uint32_t _configSubscriptionId = 0;

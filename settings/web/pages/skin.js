@@ -1,9 +1,12 @@
 // The Skin page (INVENTORY §3.2): the skin list with a preview of each, Use / Import / Rename /
 // Delete / Refresh / Open folder as on the Win32 page (editor_skin_panel.cc), and the candidate box
-// card (font size, layout, the typed pinyin in the box (#61), candidates per page) plus the box's light / dark / follow-Windows look
-// (user 2026-12-09) and, while it follows Windows, a skin for each mode (style.skin_light / skin_dark). The list's actions are immediate (the server applies a skin at once); the card
-// is saved with Apply. Rules and texts: settings/lists_view_model.h, web_api_lists.cc. How a page
-// module is written: the top of ui.js; its search entries: search.js.
+// card (font size, layout, the typed pinyin in the box (#61), candidates per page).
+// Over the list, the switch "follow Windows' light / dark mode" (user 2026-12-11): while it is on,
+// Use becomes "light mode" / "dark mode", which choose the skin of each mode, and the rows are
+// tagged with the mode they are the look of. The list's actions and the switch are immediate (the
+// server applies a skin at once); the card is saved with Apply. Rules and texts:
+// settings/lists_view_model.h, web_api_lists.cc. How a page module is written: the top of ui.js;
+// its search entries: search.js.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -22,26 +25,23 @@
     if (path === "engine.page_size") {
       return ((view.options && view.options[path]) || []).map(function (n) { return { v: n, text: String(n) }; });
     }
-    // The built-in look of the mode and the skins, as {v, text} (web_api_lists.cc).
-    if (path === "style.skin_light" || path === "style.skin_dark") return (view.options && view.options[path]) || [];
     return [];
   }
 
   function render(p) {
     // The section's title and hint over the list (no row repeating the title).
+    // The switch is the page's own control (not a config row: it is applied at once, as Use).
     var list = U.card(
+      row({ anchor: "skin-follow", title: esc(t("skin.follow")), desc: esc(t("skin.follow_hint")),
+        ctl: '<button class="switch" type="button" role="switch" data-skin="follow" aria-checked="false"></button>' }) +
       U.block({ anchor: "skin-list", id: "skin-list", cls: "skin-list" }) +
       '<div class="skin-status" id="skin-status" role="status" aria-live="polite"></div>' +
-      '<div class="toolbar">' + button("use", "skin.use") + button("import", "skin.import") +
+      '<div class="toolbar">' + button("use", "skin.use") + button("light", "skin.use_light") + button("dark", "skin.use_dark") +
+        button("import", "skin.import") +
         button("rename", "skin.rename") + button("delete", "skin.delete", "danger") + '<span class="toolbar-gap"></span>' +
         button("refresh", "skin.refresh") + button("folder", "skin.open_folder") + "</div>"
     );
     var box = U.card(
-      row({ anchor: "box-theme", title: esc(t("skin.box_theme")), desc: esc(t("skin.box_theme_hint")),
-        ctl: U.seg("style.theme", [["system", "general.follow_system"], ["light", "general.light"], ["dark", "general.dark"]]) }) +
-      row({ anchor: "box-skin-light", title: esc(t("skin.box_skin_light")), desc: esc(t("skin.box_skin_mode_hint")),
-        ctl: U.sel("style.skin_light") }) +
-      row({ anchor: "box-skin-dark", title: esc(t("skin.box_skin_dark")), ctl: U.sel("style.skin_dark") }) +
       row({ anchor: "font-size", title: esc(label("general.font_size")),
         ctl: U.seg("style.font_point", [["small", "general.small"], ["medium", "general.medium"], ["large", "general.large"]]) }) +
       row({ anchor: "layout", title: esc(label("general.layout")), desc: esc(t("general.layout_hint")),
@@ -51,10 +51,10 @@
       row({ anchor: "page-size", title: esc(label("general.page_size")), ctl: U.sel("engine.page_size") }) +
       '<div class="card-foot">' + esc(t("skin.box_hint")) + "</div>"
     );
-    return U.pageHead(p) + U.section(t("skin.card"), list, t("skin.hint")) + U.section(t("skin.card_box"), box);
+    return U.pageHead(p) + U.section(t("skin.card"), list, t("skin.card_hint")) + U.section(t("skin.card_box"), box);
   }
 
-  var root = null, rows = [], chosen = "", note = "", picker = null, lastLook = null;
+  var root = null, rows = [], follow = false, chosen = "", note = "", picker = null, lastLook = null;
 
   function rowOf(id) { return rows.find(function (r) { return r.id === id; }) || null; }
 
@@ -74,7 +74,7 @@
     var host = root && root.querySelector("#skin-list");
     if (!host) return;
     if (!rowOf(chosen)) {
-      var used = rows.find(function (r) { return r.inUse; });
+      var used = rows.find(function (r) { return r.inUse || r.forLight; });
       chosen = used ? used.id : (rows[0] ? rows[0].id : "");
     }
     host.innerHTML = U.list({ id: "skins", cols: [{ width: "1fr" }], label: t("skin.list_label"),
@@ -90,7 +90,7 @@
     });
     picker = U.bindList(host.querySelector(".list"), {
       onSelect: function (ids) { if (ids[0]) { chosen = ids[0]; note = ""; status(); } },
-      onActivate: function (id) { chosen = id; useChosen(); },
+      onActivate: function (id) { chosen = id; if (!follow) useChosen(); },
     });
     if (chosen) picker.select([chosen]);
     status();
@@ -101,21 +101,36 @@
     var r = rowOf(chosen);
     var line = root.querySelector("#skin-status");
     if (line) line.textContent = note || (r ? r.status : t("skin.status_pick"));
-    var can = { use: !!(r && r.canUse && !r.inUse), rename: !!(r && r.canRename), delete: !!(r && r.canDelete) };
+    var sw = root.querySelector('[data-skin="follow"]');
+    if (sw) sw.setAttribute("aria-checked", follow ? "true" : "false");
+    // Switch off: Use; on: one button for each mode.
+    var can = { use: !!(r && r.canUse && !r.inUse), light: !!(r && r.canLight && !r.forLight),
+      dark: !!(r && r.canDark && !r.forDark), rename: !!(r && r.canRename), delete: !!(r && r.canDelete) };
+    var shownFor = { use: !follow, light: follow, dark: follow };
     root.querySelectorAll("[data-skin]").forEach(function (b) {
-      if (can[b.dataset.skin] !== undefined) b.disabled = !can[b.dataset.skin];
+      var act = b.dataset.skin;
+      if (shownFor[act] !== undefined) b.hidden = !shownFor[act];
+      if (can[act] !== undefined) b.disabled = !can[act];
     });
   }
 
   function load() {
-    return B.call("skin.list").then(function (r) { rows = r.rows || []; draw(); }, failed);
+    return B.call("skin.list").then(shown, failed);
   }
-  function shown(r) { if (r && r.rows) { rows = r.rows; draw(); } }
+  function shown(r) { if (r && r.rows) { rows = r.rows; follow = !!r.follow; draw(); } }
 
   function useChosen() {
     var r = rowOf(chosen);
     if (!r || !r.canUse) return;
     B.call("skin.use", { id: r.id }).then(function (a) { note = ""; shown(a); }, failed);
+  }
+  function useFor(mode) {
+    var r = rowOf(chosen);
+    if (!r || !(mode === "dark" ? r.canDark : r.canLight)) return;
+    B.call("skin.useFor", { id: r.id, mode: mode }).then(function (a) { note = ""; shown(a); }, failed);
+  }
+  function setFollow(on) {
+    B.call("skin.follow", { on: on }).then(function (a) { note = ""; shown(a); }, failed);
   }
 
   function importFlow() {
@@ -182,6 +197,8 @@
     if (!b || b.disabled) return;
     var act = b.dataset.skin;
     if (act === "use") useChosen();
+    else if (act === "follow") setFollow(!follow);
+    else if (act === "light" || act === "dark") useFor(act);
     else if (act === "import") importFlow();
     else if (act === "rename") renameFlow();
     else if (act === "delete") deleteFlow();
@@ -189,11 +206,9 @@
     else if (act === "folder") B.call("skin.openFolder").then(function (a) { if (a && a.testMode) U.toast(t("web.test_mode_note")); }, failed);
   }
 
-  // The tags "in use" / "follows Windows" follow the box look chosen on this page; a skin's swatches
-  // follow the layout (its vertical colours may differ from the horizontal ones).
+  // A skin's swatches follow the layout (its vertical colours may differ from the horizontal ones).
   function update(view) {
-    var look = JSON.stringify([view.values["style.theme"], view.enabled["style.theme"], view.values["style.layout"],
-      view.values["style.skin_light"], view.values["style.skin_dark"]]);  // the list's tags show the skin of each mode
+    var look = JSON.stringify([view.values["style.layout"]]);
     // After this turn: a click shows its value at once and sends config.set only after this call,
     // so an immediate skin.list would reach the host first and list the old look (app.js setValue).
     if (root && lastLook !== null && look !== lastLook) setTimeout(function () { if (root) load(); }, 0);
@@ -213,10 +228,8 @@
 
   // Settings search (search.js): one entry per row, `id` = the row's anchor (U.row({anchor})).
   var search = [
-    { id: "skin-list", title: "skin.card", desc: "skin.hint", options: ["skin.builtin_light", "skin.builtin_dark", "skin.use", "skin.import", "skin.rename", "skin.delete", "skin.refresh", "skin.open_folder"], keywords: "皮肤 外观 主题 配色 候选框颜色 skin theme color" },
-    { id: "box-theme", title: "skin.box_theme", desc: "skin.box_theme_hint", path: "style.theme", options: ["general.follow_system", "general.light", "general.dark"], keywords: "浅色 深色 暗色 跟随系统 候选框 dark light" },
-    { id: "box-skin-light", title: "skin.box_skin_light", desc: "skin.box_skin_mode_hint", path: "style.skin_light", keywords: "浅色模式 皮肤 跟随系统 light mode skin" },
-    { id: "box-skin-dark", title: "skin.box_skin_dark", desc: "skin.box_skin_mode_hint", path: "style.skin_dark", keywords: "深色模式 暗色 皮肤 跟随系统 dark mode skin" },
+    { id: "skin-follow", title: "skin.follow", desc: "skin.follow_hint", options: ["skin.use_light", "skin.use_dark"], keywords: "浅色 深色 暗色 跟随系统 深色模式 浅色模式 夜间 候选框颜色 dark light mode night" },
+    { id: "skin-list", title: "skin.card", desc: "skin.card_hint", options: ["skin.builtin_light", "skin.builtin_dark", "skin.use", "skin.import", "skin.rename", "skin.delete", "skin.refresh", "skin.open_folder"], keywords: "皮肤 外观 主题 配色 候选框颜色 skin theme color" },
     { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.small", "general.medium", "general.large"], keywords: "字号 字体大小 文字大小 font size" },
     { id: "layout", title: "general.layout", desc: "general.layout_hint", path: "style.layout", options: ["general.vertical", "general.horizontal"], keywords: "竖排 横排 排列 方向 layout vertical horizontal" },
     { id: "pinyin-in-box", title: "skin.pinyin_in_box", desc: "skin.pinyin_in_box_hint", path: "style.pinyin_in_candidates", keywords: "拼音 输入码 编码 候选框 显示拼音 上方 预编辑 pinyin preedit composition input code" },

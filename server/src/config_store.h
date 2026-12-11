@@ -35,6 +35,8 @@ public:
     void set_skin_image_check(SkinLoader::ImageCheck check) {
         skin_loader_.set_image_check(std::move(check));
     }
+    // Windows' app mode for skin_light / skin_dark (skin_loader.h); set before initialize.
+    void set_skin_light_mode(SkinLoader::LightMode light) { skin_loader_.set_light_mode(std::move(light)); }
 
     bool initialize(const std::string& base_config_path, const std::string& user_config_path,
                     const std::string& themes_path, std::shared_ptr<const cxxime::Config>* config,

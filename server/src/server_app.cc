@@ -8,6 +8,7 @@
 #include <optional>
 
 #include <cxxime/candidate.h>
+#include <cxxime/candidate_glass.h>
 #include <cxxime/context_wire.h>
 #include <cxxime/experience_log.h>
 #include <cxxime/data_path.h>
@@ -109,6 +110,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     unsigned long config_error = ERROR_SUCCESS;
     ConfigStoreFailure config_failure = ConfigStoreFailure::kNone;
     config_store_.set_skin_image_check(&prepare_skin);
+    config_store_.set_skin_light_mode(&cxxime::system_apps_use_light_theme);
     if (!config_store_.initialize(config_path_, user_config, themes, &initial_config, &config_error,
                                   &config_failure)) {
         CXXIME_LOG(L"ServerApp: configuration initialization failed source=%d error=%lu",

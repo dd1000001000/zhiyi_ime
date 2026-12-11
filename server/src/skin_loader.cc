@@ -10,7 +10,6 @@
 #include <optional>
 #include <utility>
 
-#include <cxxime/candidate_glass.h>
 #include <cxxime/config_skin.h>
 #include <cxxime/data_path.h>
 #include <cxxime/problem_log.h>
@@ -72,7 +71,7 @@ void SkinLoader::apply(cxxime::Config* config) {
         Mode mode = Mode::kNone;
         if (config->skin.empty() && config->theme_follow_system &&
             !(config->skin_light.empty() && config->skin_dark.empty())) {
-            mode = cxxime::system_apps_use_light_theme() ? Mode::kLight : Mode::kDark;
+            mode = light_mode() ? Mode::kLight : Mode::kDark;
         }
         mode_ = mode;
         const std::string id = mode == Mode::kLight  ? config->skin_light
@@ -135,6 +134,11 @@ void SkinLoader::apply(cxxime::Config* config) {
         }
         if (use) {
             auto package = use->package;
+            // A skin chosen by the mode: the theme is its base, as Use writes it for `skin`, so what
+            // goes by the theme (the voice window, light or dark glass) matches the skin.
+            if (mode != Mode::kNone && config->preset_color_schemes.count(package->base)) {
+                config->theme = package->base;
+            }
             // Keeps the earlier version's pixels while the files are broken.
             std::string unused;
             if (status.using_last_good && image_check_ && package->image_signature != crashed_) {
@@ -174,7 +178,7 @@ void SkinLoader::apply(cxxime::Config* config) {
 bool SkinLoader::mode_outdated() const {
     const Mode mode = mode_;
     return mode != Mode::kNone &&
-           (mode == Mode::kLight) != cxxime::system_apps_use_light_theme();
+           (mode == Mode::kLight) != light_mode();
 }
 
 void SkinLoader::write_status(cxxime::SkinStatus status) {

@@ -23,6 +23,10 @@ public:
     using ImageCheck = std::function<bool(const cxxime::SkinPackage& package, std::string* failed)>;
     // Without one, only the parser's checks. Set before the first apply.
     void set_image_check(ImageCheck check) { image_check_ = std::move(check); }
+    // Windows' app mode is light (cxxime::system_apps_use_light_theme in the server); without one,
+    // light. Set before the first apply.
+    using LightMode = std::function<bool()>;
+    void set_light_mode(LightMode light) { light_mode_ = std::move(light); }
 
     // Reads config->skin and applies it. Never fails: a missing or broken skin leaves the
     // theme, or the version of this skin loaded before in this run.
@@ -33,8 +37,10 @@ public:
 
 private:
     void write_status(cxxime::SkinStatus status);
+    bool light_mode() const { return !light_mode_ || light_mode_(); }
 
     ImageCheck image_check_;
+    LightMode light_mode_;
     std::map<std::string, cxxime::SkinLoadResult> last_good_;  // by skin id
     bool applied_ = false;      // a configuration was seen in this run
     bool reported_ = false;     // skin_status.json describes a skin of this run

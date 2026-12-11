@@ -132,18 +132,13 @@ std::string one_line(const std::string& utf8) {
 
 const std::vector<std::string>& paths() {
     static const std::vector<std::string> list = {
-        "style.theme",    "style.font_point",     "style.layout",         "engine.page_size",
-        "phrases.enable", "phrases.builtin_date", "phrases.builtin_time", "phrases.builtin_week",
-        "style.pinyin_in_candidates", "style.skin_light", "style.skin_dark",
+        "style.font_point",     "style.layout",         "engine.page_size",     "phrases.enable",
+        "phrases.builtin_date", "phrases.builtin_time", "phrases.builtin_week", "style.pinyin_in_candidates",
     };
     return list;
 }
 
 nlohmann::json value(const Config& config, const std::string& path) {
-    if (path == "style.theme") {
-        if (config.theme_follow_system) return "system";
-        return config.theme == "moon_dark" ? "dark" : "light";
-    }
     if (path == "style.font_point") {
         if (config.font_size <= kFontSmall) return "small";
         if (config.font_size >= kFontLarge) return "large";
@@ -151,8 +146,6 @@ nlohmann::json value(const Config& config, const std::string& path) {
     }
     if (path == "style.layout") return config.layout == "horizontal" ? "horizontal" : "vertical";
     if (path == "style.pinyin_in_candidates") return config.pinyin_in_candidates;
-    if (path == "style.skin_light") return config.skin_light;
-    if (path == "style.skin_dark") return config.skin_dark;
     if (path == "engine.page_size") return std::clamp(config.page_size, kMinPageSize, kMaxPageSize);
     if (path == "phrases.enable") return config.phrases.enable;
     if (path == "phrases.builtin_date") return config.phrases.builtin_date;
@@ -162,10 +155,6 @@ nlohmann::json value(const Config& config, const std::string& path) {
 }
 
 bool enabled(const Config& config, const std::string& path) {
-    if (path == "style.theme") return config.skin.empty();
-    if (path == "style.skin_light" || path == "style.skin_dark") {
-        return config.skin.empty() && config.theme_follow_system;
-    }
     if (path == "phrases.builtin_date" || path == "phrases.builtin_time" || path == "phrases.builtin_week") {
         return config.phrases.enable;
     }
@@ -199,21 +188,6 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
     }
     if (!value.is_string()) return SetError::kWrongType;
     const std::string text = value.get<std::string>();
-    if (path == "style.skin_light" || path == "style.skin_dark") {
-        (path == "style.skin_light" ? config.skin_light : config.skin_dark) = text;
-        return SetError::kNone;
-    }
-    if (path == "style.theme") {
-        if (text == "system") {
-            config.theme_follow_system = true;  // the fixed theme stays for when it is turned off
-        } else if (text == "light" || text == "dark") {
-            config.theme = text == "dark" ? "moon_dark" : "moon_light";
-            config.theme_follow_system = false;
-        } else {
-            return SetError::kBadValue;
-        }
-        return SetError::kNone;
-    }
     if (path == "style.font_point") {
         if (text == "small") config.font_size = kFontSmall;
         else if (text == "medium") config.font_size = kFontMedium;
@@ -267,8 +241,16 @@ SkinLook skin_look(const SkinEntry& entry, const Config& config) {
     return {hex(background), hex(border), hex(text), hex(highlight_background), hex(highlight_text)};
 }
 
+bool skin_follows(const Config& config) { return config.skin.empty() && config.theme_follow_system; }
+
+std::string skin_mode_id(const Config& config, bool dark) {
+    const std::string& skin = dark ? config.skin_dark : config.skin_light;
+    if (!skin.empty()) return skin;
+    return dark ? kSkinDarkId : kSkinLightId;
+}
+
 std::string skin_in_use(const Config& config) {
-    if (config.skin.empty() && config.theme_follow_system) return {};
+    if (skin_follows(config)) return {};
     return skin_entry_id(SkinSelection{config.skin, config.theme});
 }
 
@@ -303,14 +285,19 @@ nlohmann::json skin_rows(const std::vector<SkinEntry>& entries, const Config& co
         }
         return -1;
     };
-    // The configured skin stays listed when its folder is gone, so saving does not drop it.
-    if (!config.skin.empty() && index_of(config.skin) < 0) {
+    // The configured skin (or, while following Windows, each mode's) stays listed when its folder
+    // is gone, so saving does not drop it.
+    const bool following = skin_follows(config);
+    std::vector<std::string> configured = {config.skin};
+    if (following) configured = {config.skin_light, config.skin_dark};
+    for (const std::string& id : configured) {
+        if (id.empty() || index_of(id) >= 0) continue;
         Row row;
-        row.entry.id = config.skin;
+        row.entry.id = id;
         row.entry.origin = SkinOrigin::kUser;
         row.entry.ok = false;
         row.missing = true;
-        row.name = one_line(config.skin);
+        row.name = one_line(id);
         rows.push_back(std::move(row));
     }
     // Two skins of one name are told apart by their folder names.
@@ -324,18 +311,19 @@ nlohmann::json skin_rows(const std::vector<SkinEntry>& entries, const Config& co
         }
     }
     const std::string in_use = skin_in_use(config);
-    const bool following = config.skin.empty() && config.theme_follow_system;
+    const std::string light_id = following ? skin_mode_id(config, false) : std::string();
+    const std::string dark_id = following ? skin_mode_id(config, true) : std::string();
     nlohmann::json out = nlohmann::json::array();
     for (const Row& row : rows) {
         const SkinEntry& entry = row.entry;
         const bool builtin = entry.builtin_look();
         nlohmann::json tags = nlohmann::json::array();
         if (entry.id == in_use) tags.push_back({{"text", text("skin.tag_in_use")}, {"kind", "use"}});
-        // While following Windows: each mode's look, built-in or the skin chosen for it.
-        const bool by_mode =
-            builtin ? (entry.id == kSkinDarkId ? config.skin_dark : config.skin_light).empty()
-                    : entry.id == config.skin_light || entry.id == config.skin_dark;
-        if (following && by_mode) tags.push_back({{"text", text("skin.tag_follow")}, {"kind", "use"}});
+        // While following Windows: the look of each mode, built-in or the skin chosen for it.
+        const bool for_light = entry.id == light_id;
+        const bool for_dark = entry.id == dark_id;
+        if (for_light) tags.push_back({{"text", text("skin.tag_light")}, {"kind", "use"}});
+        if (for_dark) tags.push_back({{"text", text("skin.tag_dark")}, {"kind", "use"}});
         if (builtin) tags.push_back({{"text", text("skin.tag_builtin")}, {"kind", "plain"}});
         if (entry.origin == SkinOrigin::kPackaged) tags.push_back({{"text", text("skin.tag_packaged")}, {"kind", "plain"}});
         if (row.missing || (!builtin && !entry.ok)) {
@@ -363,6 +351,7 @@ nlohmann::json skin_rows(const std::vector<SkinEntry>& entries, const Config& co
             }
         }
         const SkinLook look = skin_look(entry, config);
+        const bool can_use = entry.ok && !row.missing;
         out.push_back({
             {"id", entry.id},
             {"name", row.name},
@@ -372,7 +361,12 @@ nlohmann::json skin_rows(const std::vector<SkinEntry>& entries, const Config& co
             {"builtin", builtin},
             {"missing", row.missing},
             {"inUse", entry.id == in_use},
-            {"canUse", entry.ok && !row.missing},
+            {"canUse", can_use},
+            {"forLight", for_light},
+            {"forDark", for_dark},
+            // A built-in look is the look of its own mode only (an empty skin_light / skin_dark).
+            {"canLight", can_use && entry.id != kSkinDarkId},
+            {"canDark", can_use && entry.id != kSkinLightId},
             {"canRename", !row.missing && entry.renamable()},
             {"canDelete", !row.missing && entry.deletable()},
             {"look",
@@ -399,16 +393,29 @@ SkinUse skin_use(const SkinEntry& entry, const Config& config) {
     SkinUse use;
     use.selection = select_skin_entry(entry, SkinSelection{config.skin, config.theme});
     use.patch = skin_selection_patch(use.selection);
-    if (entry.builtin_look()) {
-        use.follow_off = true;
-        use.patch["theme_follow_system"] = false;
-    }
+    use.patch["theme_follow_system"] = false;
     return use;
 }
 
-std::string skin_status_text(bool builtin, bool missing, bool in_use, const SkinLoadResult& skin,
+nlohmann::json skin_mode_patch(const SkinEntry& entry, bool dark) {
+    if (entry.id == (dark ? kSkinLightId : kSkinDarkId)) return nullptr;
+    return {{dark ? "skin_dark" : "skin_light", entry.builtin_look() ? std::string() : entry.id}};
+}
+
+nlohmann::json skin_follow_patch(bool on, const std::vector<SkinEntry>& entries, const Config& config,
+                                 bool system_light) {
+    if (on) return {{"theme_follow_system", true}, {"skin", ""}};
+    const std::string id = skin_mode_id(config, !system_light);
+    SkinEntry entry = builtin_skin_entry(!system_light);
+    for (const SkinEntry& item : entries) {
+        if (item.id == id && item.ok) entry = item;
+    }
+    return skin_use(entry, config).patch;
+}
+
+std::string skin_status_text(bool builtin, bool missing, bool in_use, bool following, const SkinLoadResult& skin,
                              const SkinStatus* reported, bool english, const Text& text) {
-    if (builtin) return text("skin.status_builtin");
+    if (builtin) return text(following ? "skin.status_builtin_mode" : "skin.status_builtin");
     if (missing) return text("skin.status_missing");
     if (!skin.ok()) {
         const auto error = std::find_if(skin.diagnostics.begin(), skin.diagnostics.end(),
@@ -423,6 +430,7 @@ std::string skin_status_text(bool builtin, bool missing, bool in_use, const Skin
     if (!skin.diagnostics.empty()) {
         return fill(text("skin.status_warning"), {{"0", one_line(skin_diagnostic_text(skin.diagnostics.front(), english))}});
     }
+    if (following) return text(in_use ? "skin.status_mode_in_use" : "skin.status_pick_mode");
     return text(in_use ? "skin.status_in_use" : "skin.status_pick");
 }
 

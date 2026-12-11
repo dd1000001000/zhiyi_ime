@@ -6,17 +6,18 @@
 // lists_view_model.h, what needs Windows or zhiyi-server in lists_service.h. Actions on lists are
 // immediate, as on the Win32 pages; the box card and the phrase switches are config rows (Apply).
 //
-// Settings (config.view / config.set): style.theme (system | light | dark), style.font_point
-// (small | medium | large), style.layout, style.pinyin_in_candidates (bool, #61),
-// style.skin_light / style.skin_dark (skin id, "" = built-in; options: that built-in look and the
-// usable skins), engine.page_size (3..10), phrases.enable,
+// Settings (config.view / config.set): style.font_point (small | medium | large), style.layout,
+// style.pinyin_in_candidates (bool, #61), engine.page_size (3..10), phrases.enable,
 // phrases.builtin_date / builtin_time / builtin_week.
 // Messages (answers are {..., view?}; a failure is {code, text} with the text to show):
-//   skin.list -> {rows}            rows: lists::skin_rows + status, renameStart, deleteText
-//   skin.use {id} -> {rows}        the server applies it at once (patch_user_config)
-//   skin.import -> {rows, note, id} | {ask: "exists", token, text} | {cancelled}
+//   skin.list -> {rows, follow}    rows: lists::skin_rows + status, renameStart, deleteText;
+//                                  follow: the switch "follow Windows' light / dark mode"
+//   skin.use {id} -> {rows, follow}    the server applies it at once (patch_user_config)
+//   skin.follow {on} -> {rows, follow} (lists::skin_follow_patch)
+//   skin.useFor {id, mode: "light"|"dark"} -> {rows, follow}  the skin of that mode while following
+//   skin.import -> {rows, follow, note, id} | {ask: "exists", token, text} | {cancelled}
 //   skin.importResolve {token, choice: "replace"|"rename"} -> as skin.import
-//   skin.rename {id, name} -> {rows};  skin.delete {id} -> {rows};  skin.openFolder
+//   skin.rename {id, name} -> {rows, follow};  skin.delete {id} -> {rows, follow};  skin.openFolder
 //   phrases.list -> {list};  phrases.save {index (-1: new), expect?, phrase: {code, position, text}}
 //   phrases.remove {index, expect};  phrases.clear;  phrases.import -> {list, text}
 //   phrases.export -> {text}       (Sogou's UTF-16 phrases.ini, or Rime's .txt by the extension)
@@ -44,7 +45,6 @@
 #include <iterator>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -162,7 +162,6 @@ public:
     std::map<std::string, PendingImport> pending;  // token -> the file a question is about
     int next_token = 1;
     std::vector<std::string> syllabary;           // pinyin.spellings.bin, read once
-    std::optional<std::vector<SkinEntry>> skins;  // the skin list last read (skin_rows_json)
 
     WebApiHost& host() { return api->host(); }
     std::string text(const std::string& key) { return host().text(key); }
@@ -202,12 +201,24 @@ public:
 
     // ------------------------------------------------------------ skins
 
+    // The config keys that name skin `id` (skin, skin_light, skin_dark) in the saved settings.
+    std::vector<std::string> keys_naming(const std::string& id) {
+        std::vector<std::string> keys;
+        if (id == loaded().skin || id == draft().skin) keys.push_back("skin");
+        if (id == loaded().skin_light) keys.push_back("skin_light");
+        if (id == loaded().skin_dark) keys.push_back("skin_dark");
+        return keys;
+    }
+
+    // The skin answers: the list and the switch above it.
+    Json skin_answer() { return {{"rows", skin_rows_json()}, {"follow", lists::skin_follows(draft())}}; }
+
     Json skin_rows_json() {
         const SkinRoots roots = default_skin_roots();
         const std::vector<SkinEntry> entries = list_skins(roots);
-        skins = entries;  // the options of style.skin_light / skin_dark follow the list
         const lists::Text tr = texts();
         Json rows = lists::skin_rows(entries, draft(), english(), tr);
+        const bool following = lists::skin_follows(draft());
         SkinStatus status;
         const bool have_status = read_skin_status(local_data_path(kSkinStatusName), &status);
         for (Json& row : rows) {
@@ -216,24 +227,50 @@ public:
             const bool missing = row["missing"];
             SkinLoadResult skin;
             if (!builtin && !missing) skin = load_skin(roots, id);
-            const bool reported = have_status && !builtin && id == loaded().skin && status.id == id;
-            row["status"] = lists::skin_status_text(builtin, missing, row["inUse"].get<bool>(), skin,
+            const bool named = !keys_naming(id).empty();  // in use, or a mode's skin
+            const bool reported = have_status && !builtin && named && status.id == id;
+            const bool in_use = following ? row["forLight"].get<bool>() || row["forDark"].get<bool>()
+                                          : row["inUse"].get<bool>();
+            row["status"] = lists::skin_status_text(builtin, missing, in_use, following, skin,
                                                     reported ? &status : nullptr, english(), tr);
             const std::string name = row["name"];
             row["renameStart"] = lists::skin_rename_start(name, id);
-            const bool in_use = id == draft().skin || id == loaded().skin;
             std::string question = lists::fill(text("skin.delete_confirm"), {{"0", name}});
+            // "In use" as the tags show it; a mode's skin kept while the switch is off goes silently.
             if (in_use) question += "\n\n" + text("skin.delete_in_use");
             row["deleteText"] = question;
         }
         return rows;
     }
 
-    // The server takes the choice at once; the page's draft and the files then agree.
-    void skin_chosen(const std::string& skin, const std::string& theme, bool follow_off) {
-        draft().skin = loaded().skin = skin;
-        if (!theme.empty()) draft().theme = loaded().theme = theme;
-        if (follow_off) draft().theme_follow_system = loaded().theme_follow_system = false;
+    // The server took `patch` (skin, theme, theme_follow_system, skin_light, skin_dark) at once;
+    // the page's draft and the files then agree.
+    void skin_patched(const Json& patch) {
+        for (Config* config : {&draft(), &loaded()}) {
+            if (patch.contains("skin")) config->skin = patch["skin"];
+            if (patch.contains("theme")) config->theme = patch["theme"];
+            if (patch.contains("theme_follow_system")) config->theme_follow_system = patch["theme_follow_system"];
+            if (patch.contains("skin_light")) config->skin_light = patch["skin_light"];
+            if (patch.contains("skin_dark")) config->skin_dark = patch["skin_dark"];
+        }
+    }
+
+    // Sends a skin patch to the server off the window thread; then the page agrees and gets the list.
+    void skin_patch(const Json& patch, const Reply& reply) {
+        auto services = this->services;
+        const std::string body = patch.dump();
+        background(
+            [services, body] {
+                if (!services->ensure_server()) return false;
+                unsigned long error = 0;
+                return services->patch_config(body, &error);
+            },
+            [patch, reply](Lists& lists, bool saved) {
+                if (!saved) return reply.fail("apply_failed", lists.text("skin.apply_failed"));
+                lists.skin_patched(patch);
+                lists.changed();
+                reply.ok(lists.skin_answer());
+            });
     }
 
     void skin_import(const std::wstring& path, SkinCollision collision, const Reply& reply) {
@@ -258,7 +295,7 @@ public:
                     return reply.fail("import_failed", lists::skin_import_failed_text(result, self.english(), self.texts()));
                 }
                 // A skin in use was replaced: the server reads it again (best effort).
-                if (result.replaced && result.id == self.loaded().skin) {
+                if (result.replaced && !self.keys_naming(result.id).empty()) {
                     std::weak_ptr<Lists> weak = self.weak_from_this();
                     auto services = self.services;
                     services->run_worker([services] {
@@ -266,9 +303,10 @@ public:
                         services->patch_config("{}", &ignored);
                     });
                 }
-                reply.ok({{"rows", self.skin_rows_json()},
-                          {"id", result.id},
-                          {"note", lists::skin_import_done_text(result, self.english(), self.texts())}});
+                Json answer = self.skin_answer();
+                answer["id"] = result.id;
+                answer["note"] = lists::skin_import_done_text(result, self.english(), self.texts());
+                reply.ok(answer);
             });
     }
 
@@ -422,7 +460,7 @@ public:
 
 void register_skin(const std::shared_ptr<Lists>& self) {
     WebApi& api = *self->api;
-    api.on("skin.list", [self](const Json&, const Reply& reply) { reply.ok({{"rows", self->skin_rows_json()}}); });
+    api.on("skin.list", [self](const Json&, const Reply& reply) { reply.ok(self->skin_answer()); });
 
     api.on("skin.use", [self](const Json& args, const Reply& reply) {
         if (self->api->saving()) return reply.fail("busy");
@@ -433,8 +471,7 @@ void register_skin(const std::shared_ptr<Lists>& self) {
             if (item.id == id) entry = std::move(item);
         }
         if (entry.id.empty() || !entry.ok) return reply.fail("bad_request", self->text("skin.status_missing"));
-        const lists::SkinUse use = lists::skin_use(entry, self->draft());
-        nlohmann::json patch = use.patch;
+        Json patch = lists::skin_use(entry, self->draft()).patch;
         // A file without ui.settings_theme keeps the window's look the page shows (as the Win32 page).
         if (!self->loaded().settings_theme.empty()) {
             Config on_disk;
@@ -442,20 +479,33 @@ void register_skin(const std::shared_ptr<Lists>& self) {
                 patch["ui"]["settings_theme"] = self->loaded().settings_theme;
             }
         }
-        auto services = self->services;
-        const std::string body = patch.dump();
-        self->background(
-            [services, body] {
-                if (!services->ensure_server()) return false;
-                unsigned long error = 0;
-                return services->patch_config(body, &error);
-            },
-            [use, reply](Lists& lists, bool saved) {
-                if (!saved) return reply.fail("apply_failed", lists.text("skin.apply_failed"));
-                lists.skin_chosen(use.selection.skin, use.selection.theme, use.follow_off);
-                lists.changed();
-                reply.ok({{"rows", lists.skin_rows_json()}});
-            });
+        self->skin_patch(patch, reply);
+    });
+
+    // The switch "follow Windows' light / dark mode" (user 2026-12-11).
+    api.on("skin.follow", [self](const Json& args, const Reply& reply) {
+        if (self->api->saving()) return reply.fail("busy");
+        const Json on = args.value("on", Json());
+        if (!on.is_boolean()) return reply.fail("bad_request");
+        const Json patch = lists::skin_follow_patch(on.get<bool>(), list_skins(default_skin_roots()), self->draft(),
+                                                    !self->services->system_dark());
+        self->skin_patch(patch, reply);
+    });
+
+    // "Light mode" / "dark mode": the selected row becomes that mode's look while following.
+    api.on("skin.useFor", [self](const Json& args, const Reply& reply) {
+        if (self->api->saving()) return reply.fail("busy");
+        const std::string id = args.value("id", std::string());
+        const std::string mode = args.value("mode", std::string());
+        if (mode != "light" && mode != "dark") return reply.fail("bad_request");
+        SkinEntry entry;
+        for (SkinEntry& item : list_skins(default_skin_roots())) {
+            if (item.id == id) entry = std::move(item);
+        }
+        if (entry.id.empty() || !entry.ok) return reply.fail("bad_request", self->text("skin.status_missing"));
+        const Json patch = lists::skin_mode_patch(entry, mode == "dark");
+        if (patch.is_null()) return reply.fail("bad_request");
+        self->skin_patch(patch, reply);
     });
 
     api.on("skin.import", [self](const Json&, const Reply& reply) {
@@ -492,7 +542,7 @@ void register_skin(const std::shared_ptr<Lists>& self) {
             if (reason.empty()) reason = self->text("skin.rename_failed_unknown");
             return reply.fail("rename_failed", lists::fill(self->text("skin.rename_failed"), {{"0", reason}}));
         }
-        reply.ok({{"rows", self->skin_rows_json()}});
+        reply.ok(self->skin_answer());
     });
 
     api.on("skin.delete", [self](const Json& args, const Reply& reply) {
@@ -504,7 +554,11 @@ void register_skin(const std::shared_ptr<Lists>& self) {
             if (item.id == id) entry = std::move(item);
         }
         if (entry.id.empty() || !entry.deletable()) return reply.fail("bad_request");
-        const bool in_use = id == self->draft().skin || id == self->loaded().skin;
+        // The server keeps the last good version of a skin whose files vanish: the keys that name
+        // this one (skin, skin_light, skin_dark) let go of it first; the box then shows a built-in look.
+        Json let_go = Json::object();
+        for (const std::string& key : self->keys_naming(id)) let_go[key] = "";
+        const bool in_use = !let_go.empty();
         const std::string skin_before = self->loaded().skin;
         const std::string folder = entry.folder;
         auto services = self->services;
@@ -512,44 +566,46 @@ void register_skin(const std::shared_ptr<Lists>& self) {
         struct Deleted {
             bool switched = true;  // a skin in use was let go of first
             SkinRemoveResult result;
-            bool restored = false;
-            std::string restored_skin;
+            Json restored = Json::object();  // what was put back after a failed delete
         };
         self->background(
-            [services, roots, id, in_use, skin_before, folder, recycle] {
+            [services, roots, id, let_go, in_use, skin_before, folder, recycle] {
                 Deleted done;
-                // The server keeps the last good version of a skin whose files vanish: it must let
-                // go of this one first; the box then shows the built-in look of its theme.
                 if (in_use) {
                     unsigned long error = 0;
-                    done.switched = services->ensure_server() && services->patch_config(R"({"skin":""})", &error);
+                    done.switched = services->ensure_server() && services->patch_config(let_go.dump(), &error);
                     if (!done.switched) return done;
                 }
                 done.result = remove_user_skin(roots, id, recycle);
-                if (!done.result.ok) {
+                if (!done.result.ok && in_use) {
                     std::error_code gone;
                     const bool still_there = !folder.empty() && std::filesystem::exists(std::filesystem::path(wide(folder)), gone);
-                    const skins::SkinDeleteUndo undo = skins::failed_skin_delete_undo(id, skin_before, in_use, still_there);
-                    if (undo.restore) {
-                        Json patch = {{"skin", undo.skin}};
-                        unsigned long error = 0;
-                        done.restored = services->patch_config(patch.dump(), &error);
-                        done.restored_skin = undo.skin;
+                    Json back = Json::object();
+                    if (let_go.contains("skin")) {
+                        const skins::SkinDeleteUndo undo = skins::failed_skin_delete_undo(id, skin_before, true, still_there);
+                        if (undo.restore) back["skin"] = undo.skin;
                     }
+                    for (const char* key : {"skin_light", "skin_dark"}) {
+                        if (still_there && let_go.contains(key)) back[key] = id;
+                    }
+                    unsigned long error = 0;
+                    if (!back.empty() && services->patch_config(back.dump(), &error)) done.restored = back;
                 }
                 return done;
             },
-            [in_use, reply](Lists& lists, const Deleted& done) {
+            [let_go, in_use, reply](Lists& lists, const Deleted& done) {
                 if (!done.switched) return reply.fail("apply_failed", lists.text("skin.apply_failed"));
-                if (in_use) lists.skin_chosen("", "", false);
-                if (done.restored) lists.skin_chosen(done.restored_skin, "", false);
-                if (in_use) lists.changed();
+                if (in_use) {
+                    lists.skin_patched(let_go);
+                    lists.skin_patched(done.restored);
+                    lists.changed();
+                }
                 if (!done.result.ok) {
                     std::string reason = lists.english() ? done.result.error_en : done.result.error_zh;
                     if (reason.empty()) reason = lists.text("skin.delete_failed_unknown");
                     return reply.fail("delete_failed", lists::fill(lists.text("skin.delete_failed"), {{"0", reason}}));
                 }
-                reply.ok({{"rows", lists.skin_rows_json()}});
+                reply.ok(lists.skin_answer());
             });
     });
 
@@ -1236,28 +1292,6 @@ void register_lists_handlers(WebApi& api) {
         Json pages = Json::array();
         for (int count = lists::kMinPageSize; count <= lists::kMaxPageSize; ++count) pages.push_back(count);
         view["options"]["engine.page_size"] = pages;
-    });
-    // style.skin_light / skin_dark: the built-in look of that mode (""), then the usable skins, as
-    // named in the list; a chosen skin that is gone keeps its id. The list is read once here, then
-    // again with the Skin page's (view() runs often).
-    api.add_view_part([self](Json& view) {
-        if (!self->skins) self->skins = list_skins(default_skin_roots());
-        const Json rows = lists::skin_rows(*self->skins, self->draft(), self->english(), self->texts());
-        for (const bool dark : {false, true}) {
-            const char* path = dark ? "style.skin_dark" : "style.skin_light";
-            const std::string chosen = dark ? self->draft().skin_dark : self->draft().skin_light;
-            Json items = Json::array();
-            bool listed = chosen.empty();
-            for (const Json& row : rows) {
-                const std::string id = row["id"];
-                const bool builtin = row["builtin"];
-                if (builtin ? id != (dark ? kSkinDarkId : kSkinLightId) : !row["canUse"].get<bool>()) continue;
-                items.push_back({{"v", builtin ? std::string() : id}, {"text", row["name"]}});
-                listed = listed || id == chosen;
-            }
-            if (!listed) items.push_back({{"v", chosen}, {"text", chosen}});
-            view["options"][path] = items;
-        }
     });
 
     register_skin(self);

@@ -51,6 +51,16 @@ bool is_folder(const std::wstring& folder) {
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
+// Windows' app mode is dark: system_look.h system_prefers_dark, read here so that the page tests
+// building this file need not link the window's code.
+bool apps_use_dark_mode() {
+    DWORD light = 1;
+    DWORD size = sizeof(light);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS &&
+           light == 0;
+}
+
 // ---------------------------------------------------------------- the program's
 
 class WindowsListsServices : public ListsServices {
@@ -93,6 +103,8 @@ public:
         }
     }
 
+    bool system_dark() override { return apps_use_dark_mode(); }
+
     bool open_folder(const std::wstring& folder) override {
         // Only a folder that is there: a wrong path would make Windows show "cannot find".
         if (folder.empty() || !is_folder(folder)) return false;
@@ -120,6 +132,8 @@ std::string trim(const std::string& text) {
 // The word lists of a pretend server: what the Win32 pages showed of the real one, kept in memory.
 class TestListsServices : public ListsServices {
 public:
+    bool system_dark() override { return apps_use_dark_mode(); }
+
     TestListsServices() {
         WordListInfo sample;
         sample.id = "wl-test-1";

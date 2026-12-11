@@ -49,6 +49,9 @@ public:
     // How a skin or scheme folder that goes is moved away (skin_manage.h, scheme_manager.h); empty:
     // the Recycle Bin (recycle_path). Test mode and tests remove their own test data for good.
     virtual std::function<bool(const std::wstring&)> recycler() { return {}; }
+    // Windows' app mode is dark (system_look.h): the skin list's switch keeps that mode's look when
+    // it is turned off. The default (tests) is light.
+    virtual bool system_dark() { return false; }
     // Opens an existing folder in Explorer; test mode only says it would.
     virtual bool open_folder(const std::wstring& folder) {
         (void)folder;

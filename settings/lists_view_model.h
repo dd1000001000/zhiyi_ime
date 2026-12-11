@@ -47,21 +47,17 @@ std::string fill(const std::string& text, const std::vector<std::pair<std::strin
 std::string one_line(const std::string& utf8);
 
 // ---------------------------------------------------------------- settings of these pages
-// The candidate box card of the Skin page and the Phrases page's switches, as JSON paths:
-//   style.theme          "system" | "light" | "dark"  (theme_follow_system + theme; user
-//                        2026-12-09: light or dark written explicitly turns following off)
+// The candidate box card of the Skin page and the Phrases page's switches, as JSON paths (the box's
+// look, light / dark / per mode, is chosen in the skin list: skin_use, skin_follow_patch below):
 //   style.font_point     "small" | "medium" | "large" (12 / 14 / 17 pt, as the Win32 radios)
 //   style.layout         "vertical" | "horizontal"
 //   style.pinyin_in_candidates   bool: the typed pinyin on a line above the candidates (#61)
-//   style.skin_light, style.skin_dark   skin id, "" = the built-in look of that mode: the skins
-//                        while following Windows' mode without a skin (skin_light / skin_dark)
 //   engine.page_size     3 .. 10
 //   phrases.enable, phrases.builtin_date, phrases.builtin_time, phrases.builtin_week   bool
 const std::vector<std::string>& paths();
 nlohmann::json value(const Config& config, const std::string& path);
-// style.theme only while no skin is applied (a skin is one look), style.skin_light / skin_dark only
-// while it follows Windows as well; the three built-in phrases only while phrases are on (the
-// Win32 page grayed them; they keep their value).
+// The three built-in phrases only while phrases are on (the Win32 page grayed them; they keep their
+// value).
 bool enabled(const Config& config, const std::string& path);
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value);
 
@@ -79,14 +75,25 @@ struct SkinLook {
 };
 SkinLook skin_look(const SkinEntry& entry, const Config& config);
 
-// The row of the list that is in use: "" while the box follows the system's light / dark mode
-// without a skin (neither built-in look is the one chosen).
+// The switch at the top of the skin list, "follow Windows' light / dark mode" (user 2026-12-11):
+// theme_follow_system without a skin. While it is on, skin_light / skin_dark name the skin of each
+// mode ("" = the built-in look of that mode); a skin chosen while following wins over them.
+bool skin_follows(const Config& config);
+// The row that is the look of Windows' light (`dark` false) or dark mode while following: the
+// mode's skin, else "@light" / "@dark".
+std::string skin_mode_id(const Config& config, bool dark);
+
+// The row of the list that is in use: "" while the switch above is on (the tags "light mode" /
+// "dark mode" show each mode's look instead).
 std::string skin_in_use(const Config& config);
 
 // The rows of the list ({id, name, tags: [{text, kind}], detail, error, builtin, missing, canUse,
-// canRename, canDelete, look}): the two built-in looks named by the page's texts, the user's and
-// the packaged skins, the configured skin kept as a "missing" row when its folder is gone, two of
-// one name told apart by their folders (editor_skin_panel.cc populate_skin and the row drawing).
+// canRename, canDelete, forLight, forDark, canLight, canDark, look}): the two built-in looks named
+// by the page's texts, the user's and the packaged skins, the configured skin (while following:
+// each mode's) kept as a "missing" row when its folder is gone, two of one name told apart by
+// their folders (editor_skin_panel.cc populate_skin and the row drawing). forLight / forDark: the
+// row is that mode's look while following (tagged); canLight / canDark: "light mode" / "dark
+// mode" may choose it (a usable skin, or the built-in look of that mode).
 nlohmann::json skin_rows(const std::vector<SkinEntry>& entries, const Config& config, bool english,
                          const Text& text);
 
@@ -96,20 +103,31 @@ std::string skin_rename_start(const std::string& shown_name, const std::string& 
 // A skin diagnostic as the page shows it: the text in the interface language, then its place.
 std::string skin_diagnostic_text(const SkinDiagnostic& item, bool english);
 
-// What Use writes: the skin and its base theme (skin_manage.h); a built-in look is the light or
-// dark look chosen explicitly, so following the system goes off (user 2026-12-09).
+// What Use writes: the skin and its base theme (skin_manage.h). Use is there while the switch is
+// off, so following Windows stays off (theme_follow_system false; user 2026-12-09 / 12-11).
 struct SkinUse {
     SkinSelection selection;
-    bool follow_off = false;  // theme_follow_system: false as well
-    nlohmann::json patch;     // for patch_user_config
+    nlohmann::json patch;  // for patch_user_config
 };
 SkinUse skin_use(const SkinEntry& entry, const Config& config);
 
+// What "light mode" / "dark mode" (`dark`) writes for a row while following: {"skin_light": id},
+// "" for the built-in look of that mode; null for the other mode's built-in look.
+nlohmann::json skin_mode_patch(const SkinEntry& entry, bool dark);
+
+// What the switch writes. On: {"theme_follow_system": true, "skin": ""}; the per-mode skins are
+// kept. Off: the look Windows' current mode shows (`system_light`) stays the one look, as Use writes
+// it: that mode's skin when it is in `entries` and loads, else the built-in look of the mode.
+nlohmann::json skin_follow_patch(bool on, const std::vector<SkinEntry>& entries, const Config& config,
+                                 bool system_light);
+
 // The line under the list for a row (editor_skin_panel.cc show_skin_status): a built-in look, a
 // missing folder, a skin with errors (the server's last good version when it reported one), the
-// crash guard's message, the first warning, else in use / press Use. `skin` is load_skin's result;
-// `reported` the server's skin_status.json when it is about this skin and the saved one, else null.
-std::string skin_status_text(bool builtin, bool missing, bool in_use, const SkinLoadResult& skin,
+// crash guard's message, the first warning, else in use / press Use. While `following` (the switch
+// on) the built-in, in-use (a mode's look) and press lines speak of the per-mode buttons. `skin` is
+// load_skin's result; `reported` the server's skin_status.json when it is about this skin and the
+// saved one, else null.
+std::string skin_status_text(bool builtin, bool missing, bool in_use, bool following, const SkinLoadResult& skin,
                              const SkinStatus* reported, bool english, const Text& text);
 // Why an import failed: the first error, else the archive's problem, else skin.import_unknown.
 std::string skin_import_failed_text(const SkinImportResult& result, bool english, const Text& text);

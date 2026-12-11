@@ -39,33 +39,20 @@ std::size_t utf16_units(const std::string& text) {
     return units;
 }
 
-}  // namespace
-
-std::optional<std::size_t> pick_plugin_candidate(const PluginRankAnswer& answer,
-                                                 const std::vector<bool>& exact) {
-    const std::size_t size = answer.scores.size();
-    auto spells = [&](std::size_t i) { return i < exact.size() && exact[i]; };
-    bool any_exact = false;
-    for (std::size_t i = 0; i < size; ++i) any_exact = any_exact || spells(i);
-
-    std::optional<std::size_t> best;
-    double best_value = 0.0;
-    for (std::size_t i = 0; i < size; ++i) {
-        if (!has_opinion(answer.scores[i]) || (any_exact && !spells(i))) continue;
-        if (!best || *answer.scores[i] > best_value) {
-            best = i;
-            best_value = *answer.scores[i];
-        }
+// The entry at `slot` becomes the only recommended one, marked as the plugin's.
+void mark_plugin_pick(TranslationResult& result, std::size_t slot) {
+    for (CandidateEntry& entry : result.entries) {
+        entry.candidate.recommended = false;
+        entry.candidate.plugin_ranked = false;
     }
-    return best;
+    result.entries[slot].candidate.recommended = true;
+    result.entries[slot].candidate.plugin_ranked = true;
 }
 
-namespace {
+}  // namespace
 
-// Indices 0..size best first by `values` (empty = unscored), exact ones (when any) ahead of the rest,
-// scored before unscored within a tier; stable, so ties keep the index order. Empty when none scored.
-std::vector<std::size_t> order_by_values(const std::vector<std::optional<double>>& values,
-                                         const std::vector<bool>& exact) {
+std::vector<std::size_t> order_plugin_scores(const std::vector<std::optional<double>>& values,
+                                             const std::vector<bool>& exact) {
     const std::size_t size = values.size();
     auto spells = [&](std::size_t i) { return i < exact.size() && exact[i]; };
     bool any_exact = false;
@@ -94,16 +81,18 @@ std::vector<std::size_t> order_by_values(const std::vector<std::optional<double>
     return order;
 }
 
-}  // namespace
-
-std::vector<std::size_t> order_plugin_candidates(const PluginRankAnswer& answer,
+std::optional<std::size_t> pick_plugin_candidate(const PluginRankAnswer& answer,
                                                  const std::vector<bool>& exact) {
-    return order_by_values(answer.scores, exact);
+    // The first of the plugin's order, when the plugin scored it (an exact one unscored leads the order
+    // when no exact one is scored: then nothing may win).
+    const std::vector<std::size_t> order = order_plugin_scores(answer.scores, exact);
+    if (order.empty() || !has_opinion(answer.scores[order.front()])) return std::nullopt;
+    return order.front();
 }
 
 std::vector<std::size_t> order_plugin_english(const PluginRankAnswer& answer, std::size_t candidates) {
     if (candidates == 0 || answer.scores.size() != candidates) return {};
-    return order_by_values(answer.scores, {});
+    return order_plugin_scores(answer.scores, {});
 }
 
 std::vector<std::size_t> order_plugin_sentences(const std::vector<std::optional<double>>& hint_scores,
@@ -115,7 +104,7 @@ std::vector<std::size_t> order_plugin_sentences(const std::vector<std::optional<
         for (std::size_t i = 0; i < hints; ++i) values[i] = hint_scores[i];
     }
     for (std::size_t i = 0; i < proposal_scores.size(); ++i) values[hints + i] = proposal_scores[i];
-    return order_by_values(values, exact);
+    return order_plugin_scores(values, exact);
 }
 
 std::vector<std::size_t> plugin_rank_entries(const TranslationResult& result,
@@ -189,12 +178,7 @@ void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>&
     moved.reserve(size);
     for (std::size_t k = 0; k < size; ++k) moved.push_back(std::move(result.entries[compared[order[k]]]));
     for (std::size_t k = 0; k < size; ++k) result.entries[compared[k]] = std::move(moved[k]);
-    for (CandidateEntry& entry : result.entries) {
-        entry.candidate.recommended = false;
-        entry.candidate.plugin_ranked = false;
-    }
-    result.entries[compared.front()].candidate.recommended = true;
-    result.entries[compared.front()].candidate.plugin_ranked = true;
+    mark_plugin_pick(result, compared.front());
 }
 
 void put_plugin_pick_first(TranslationResult& result, const std::vector<std::size_t>& compared,
@@ -207,12 +191,7 @@ void put_plugin_pick_first(TranslationResult& result, const std::vector<std::siz
         result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(slot),
                               std::move(pick));
     }
-    for (CandidateEntry& entry : result.entries) {
-        entry.candidate.recommended = false;
-        entry.candidate.plugin_ranked = false;
-    }
-    result.entries[slot].candidate.recommended = true;
-    result.entries[slot].candidate.plugin_ranked = true;
+    mark_plugin_pick(result, slot);
 }
 
 }  // namespace cxxime

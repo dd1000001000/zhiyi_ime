@@ -116,19 +116,11 @@ public:
     // What the last first page still needs from the plugin, once, and the composition it is for
     // (continuation_key()); nullptr when nothing.
     std::shared_ptr<const PluginRankQuery> take_plugin_rank_work(std::string* key) {
-        auto work = std::move(plugin_work_);
-        plugin_work_.reset();
-        if (key) *key = std::move(plugin_work_key_);
-        plugin_work_key_.clear();
-        return work;
+        return rank_plugin_.take_work(key);
     }
     // The same for the composition plugin's question.
     std::shared_ptr<const PluginRankQuery> take_plugin_compose_work(std::string* key) {
-        auto work = std::move(compose_work_);
-        compose_work_.reset();
-        if (key) *key = std::move(compose_work_key_);
-        compose_work_key_.clear();
-        return work;
+        return compose_plugin_.take_work(key);
     }
     // The model scenarios the engine serves (model_provider.h): word choice and sentence composition,
     // each by its built-in stage and by a plugin's. stage_info / stage_active describe one stage (the
@@ -417,21 +409,37 @@ private:
     PluginRanker* plugin_ranker_ = nullptr;
     PluginRanker* plugin_composer_ = nullptr;
     bool private_input_ = false;
-    std::shared_ptr<const PluginRankQuery> plugin_work_;
-    std::string plugin_work_key_;
-    // The plugin's choice on the first page shown, for the following pages (continuation key
-    // and text).
-    std::string plugin_shown_key_;
-    std::string plugin_shown_text_;
-    // The same for the compose plugin: the sentences of the first page as it showed them, best
-    // first (texts), so that the following pages keep that order.
-    std::shared_ptr<const PluginRankQuery> compose_work_;
-    std::string compose_work_key_;
-    std::string compose_shown_key_;
-    std::vector<std::string> compose_shown_order_;
-    // The sentences the compose plugin wrote that the first page showed (validated, in no order), valid
-    // for compose_shown_key_: the following pages and a refresh waiting for its answer put them back.
-    std::vector<CandidateEntry> compose_generated_;
+    // What a plugin's first page leaves for later (the same for the rank and the compose plugin).
+    struct PluginPageMemory {
+        // The question still to ask, once, and the composition it is for (continuation_key).
+        std::shared_ptr<const PluginRankQuery> work;
+        std::string work_key;
+        // What the plugin put first for `shown_key` as the page showed it, best first (texts: a rank plugin's
+        // pick; a compose plugin's sentences), and the sentences a compose plugin wrote that it showed
+        // (validated, in no order). A refresh waiting for its answer keeps them.
+        std::string shown_key;
+        std::vector<std::string> shown;
+        std::vector<CandidateEntry> generated;
+
+        void forget_work() {
+            work.reset();
+            work_key.clear();
+        }
+        void forget_shown() {
+            shown_key.clear();
+            shown.clear();
+            generated.clear();
+        }
+        std::shared_ptr<const PluginRankQuery> take_work(std::string* key) {
+            auto taken = std::move(work);
+            work.reset();
+            if (key) *key = std::move(work_key);
+            work_key.clear();
+            return taken;
+        }
+    };
+    PluginPageMemory rank_plugin_;
+    PluginPageMemory compose_plugin_;
     // The date and time custom phrases are filled with: taken once for an input, so paging
     // through its candidates finds the same texts.
     std::tm phrase_time(const std::string& input);

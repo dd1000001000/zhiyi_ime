@@ -622,15 +622,8 @@ void Engine::set_private_input(bool on) {
     private_input_ = on;
     if (on) {
         clear_laya_context();
-        plugin_work_.reset();
-        plugin_work_key_.clear();
-        plugin_shown_key_.clear();
-        plugin_shown_text_.clear();
-        compose_work_.reset();
-        compose_work_key_.clear();
-        compose_shown_key_.clear();
-        compose_shown_order_.clear();
-        compose_generated_.clear();
+        rank_plugin_ = {};
+        compose_plugin_ = {};
     }
 }
 
@@ -1815,15 +1808,8 @@ void Engine::clear_composition() {
 }
 
 void Engine::reset_composition_state() {
-    plugin_work_.reset();
-    plugin_work_key_.clear();
-    plugin_shown_key_.clear();
-    plugin_shown_text_.clear();
-    compose_work_.reset();
-    compose_work_key_.clear();
-    compose_shown_key_.clear();
-    compose_shown_order_.clear();
-    compose_generated_.clear();
+    rank_plugin_ = {};
+    compose_plugin_ = {};
     context_.reset();
     ascii_composer_.finish_temporary_ascii();
 }
@@ -2063,19 +2049,11 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         request.page_size = (std::max)(page_size, runtime_->config().laya_candidate_count());
     }
     if (first_page) {
-        if (!plugin_on) {  // with a plugin, rank_with_plugin decides what stays
-            plugin_shown_key_.clear();
-            plugin_shown_text_.clear();
-        }
-        plugin_work_.reset();
-        plugin_work_key_.clear();
-        if (!compose_on) {  // with a plugin, compose_with_plugin decides what stays
-            compose_shown_key_.clear();
-            compose_shown_order_.clear();
-            compose_generated_.clear();
-        }
-        compose_work_.reset();
-        compose_work_key_.clear();
+        // With a plugin on, rank_with_plugin / compose_with_plugin decide what stays shown.
+        if (!plugin_on) rank_plugin_.forget_shown();
+        if (!compose_on) compose_plugin_.forget_shown();
+        rank_plugin_.forget_work();
+        compose_plugin_.forget_work();
     }
     request.policy = translation_policy_;
     request.trace = trace_enabled_ ? &trace_ : nullptr;
@@ -2192,7 +2170,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         // when a sentence leads the page, else the word to put first.
         if (compose_on) compose_with_plugin(state, result, spells_exactly, &request.aux);
         if (plugin_on) rank_with_plugin(state, result, spells_exactly);
-        result.plugin_ordered = (compose_on && !compose_shown_key_.empty()) || (plugin_on && !plugin_shown_key_.empty());
+        result.plugin_ordered =
+            (compose_on && !compose_plugin_.shown_key.empty()) || (plugin_on && !rank_plugin_.shown_key.empty());
         shuangpin_bridge_learning_keys(bridge_codes, result);
         if (aux_on) {
             // The block holds matches only (a stage's own sentence that does not match goes); the
@@ -2386,9 +2365,9 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
     const std::string key = continuation_key(state);
     // What the plugin put first for this very input and context, kept below while a changed
     // page (a continuation refresh) waits for its new answer.
-    const std::string previous = plugin_shown_key_ == key ? plugin_shown_text_ : std::string();
-    plugin_shown_key_.clear();
-    plugin_shown_text_.clear();
+    const std::string previous =
+        rank_plugin_.shown_key == key && !rank_plugin_.shown.empty() ? rank_plugin_.shown.front() : std::string();
+    rank_plugin_.forget_shown();
     // A composed sentence leads the page: the compose plugin's business, not a word's.
     const std::size_t lead = plugin_lead_entry(result, input);
     if (lead < result.entries.size() && result.entries[lead].candidate.origin == CandidateOrigin::kComposed) {
@@ -2399,12 +2378,12 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
     std::shared_ptr<PluginRankQuery> query = make_plugin_query(state, result, compared, ContextRole::kRank);
     const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
     if (!answer) {
-        plugin_work_ = std::move(query);
-        plugin_work_key_ = key;
+        rank_plugin_.work = std::move(query);
+        rank_plugin_.work_key = key;
         for (const std::size_t i : compared) {
             if (!previous.empty() && result.entries[i].candidate.text == previous) {
-                plugin_shown_key_ = key;
-                plugin_shown_text_ = previous;
+                rank_plugin_.shown_key = key;
+                rank_plugin_.shown = {previous};
                 put_plugin_pick_first(result, compared, i);
                 break;
             }
@@ -2418,8 +2397,8 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
     }
     const std::optional<std::size_t> pick = pick_plugin_candidate(*answer, exact);
     if (!pick) return;
-    plugin_shown_key_ = key;
-    plugin_shown_text_ = result.entries[compared[*pick]].candidate.text;
+    rank_plugin_.shown_key = key;
+    rank_plugin_.shown = {result.entries[compared[*pick]].candidate.text};
     put_plugin_pick_first(result, compared, compared[*pick]);
 }
 
@@ -2472,12 +2451,10 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
     // What the plugin ordered for this very input and context, kept below while a changed page (a
     // continuation refresh) waits for its new answer.
     const std::vector<std::string> previous =
-        compose_shown_key_ == key ? compose_shown_order_ : std::vector<std::string>();
+        compose_plugin_.shown_key == key ? compose_plugin_.shown : std::vector<std::string>();
     const std::vector<CandidateEntry> previous_generated =
-        compose_shown_key_ == key ? compose_generated_ : std::vector<CandidateEntry>();
-    compose_shown_key_.clear();
-    compose_shown_order_.clear();
-    compose_generated_.clear();
+        compose_plugin_.shown_key == key ? compose_plugin_.generated : std::vector<CandidateEntry>();
+    compose_plugin_.forget_shown();
     std::vector<std::size_t> compared = plugin_compose_entries(result, input);
     // A scoring plugin needs two sentences to choose between, a generator one to start from.
     if (compared.size() < (generates ? 1u : 2u) || input.size() > kMaxInputBytes) return;
@@ -2493,15 +2470,15 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
         return texts;
     };
     auto remember = [&](std::vector<std::string> order, std::vector<CandidateEntry> generated) {
-        compose_shown_key_ = key;
-        compose_shown_order_ = std::move(order);
-        compose_generated_ = std::move(generated);
+        compose_plugin_.shown_key = key;
+        compose_plugin_.shown = std::move(order);
+        compose_plugin_.generated = std::move(generated);
     };
     std::shared_ptr<PluginRankQuery> query = make_plugin_query(state, result, compared, ContextRole::kCompose);
     const std::optional<PluginRankAnswer> answer = plugin_composer_->cached(*query);
     if (!answer) {
-        compose_work_ = std::move(query);
-        compose_work_key_ = key;
+        compose_plugin_.work = std::move(query);
+        compose_plugin_.work_key = key;
         if (!previous.empty()) {
             std::vector<std::size_t> block = compared;
             put_back(&block, previous_generated);
@@ -2748,8 +2725,8 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
     const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
     if (!answer) {
         // No answer yet: the dictionary order stays, and the question waits for the refresh path.
-        plugin_work_ = std::move(query);
-        plugin_work_key_ = continuation_key(state);
+        rank_plugin_.work = std::move(query);
+        rank_plugin_.work_key = continuation_key(state);
         return false;
     }
     const std::vector<std::size_t> order = order_plugin_english(*answer, words.size());
@@ -2764,8 +2741,7 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
 void Engine::refresh_english_candidates() {
     const std::string typed = context_.composition().active().input;
     const auto& ec = runtime_->config().english;
-    plugin_work_.reset();  // a question of an earlier word is not asked
-    plugin_work_key_.clear();
+    rank_plugin_.forget_work();  // a question of an earlier word is not asked
     // Two pages at least, as many as the model compares in pinyin (laya_candidate_count).
     const int count = (std::max)(2 * (std::max)(1, runtime_->config().page_size),
                                  runtime_->config().laya_candidate_count());
@@ -3116,9 +3092,10 @@ bool reads_part(const CandidateEntry& entry, std::size_t input_bytes) {
 bool Engine::page_plugin_applied() const {
     const CompositionScheme scheme = context_.composition_scheme();
     const std::string key = continuation_key(context_.composition());
-    return (!compose_shown_key_.empty() && compose_shown_key_ == key &&
+    return (!compose_plugin_.shown_key.empty() && compose_plugin_.shown_key == key &&
             stage_active(ModelScenario::kCompose, true, scheme)) ||
-           (!plugin_shown_key_.empty() && plugin_shown_key_ == key && stage_active(ModelScenario::kRank, true, scheme));
+           (!rank_plugin_.shown_key.empty() && rank_plugin_.shown_key == key &&
+            stage_active(ModelScenario::kRank, true, scheme));
 }
 
 bool Engine::paging_later_segments() const {

@@ -72,10 +72,16 @@ public:
     virtual std::optional<PluginRankAnswer> cached(const PluginRankQuery& query) = 0;
 };
 
-// Which candidate goes first, as an index into answer.scores; nothing when the answer scores none
-// that may: the plugin's best. Only a candidate the plugin scored can win; with `exact`
-// (laya.exact_pinyin_first) any true, only those. Ties keep the current order. A NaN score is no
-// opinion, like null (here and in every order below): it never wins and never sits in a sort.
+// All of the candidates best first, as indices into `values` (a plugin's scores; null: unscored).
+// Scored ones come before unscored ones (which keep their order); with `exact`
+// (laya.exact_pinyin_first) any true, the exact ones (scored, then unscored) come ahead of every
+// non-exact one. Ties keep the current order. Empty (no opinion) when none is scored. A NaN score is
+// no opinion, like null (here and in every order below): it never wins and never sits in a sort.
+std::vector<std::size_t> order_plugin_scores(const std::vector<std::optional<double>>& values,
+                                             const std::vector<bool>& exact);
+
+// Which candidate goes first, as an index into answer.scores: the first of order_plugin_scores, when
+// the plugin scored it; nothing otherwise (with `exact` any true, only an exact one may win).
 std::optional<std::size_t> pick_plugin_candidate(const PluginRankAnswer& answer,
                                                  const std::vector<bool>& exact);
 
@@ -101,13 +107,6 @@ std::vector<std::size_t> order_plugin_english(const PluginRankAnswer& answer, st
 // order (a word or a sentence), or result.entries.size() when there is none. A compose plugin acts
 // when it is a sentence, a rank plugin when it is a word.
 std::size_t plugin_lead_entry(const TranslationResult& result, const std::string& input);
-
-// All of the candidates best first, as indices into answer.scores, by the plugin's scores.
-// Scored ones come before unscored ones (which keep their order); with `exact`
-// (laya.exact_pinyin_first) any true, the exact ones (scored, then unscored) come ahead of every
-// non-exact one. Ties keep the current order. Empty (no opinion) when the answer scores none.
-std::vector<std::size_t> order_plugin_candidates(const PluginRankAnswer& answer,
-                                                 const std::vector<bool>& exact);
 
 // Hints and proposals together (compose, generate mode). Index space: [0, hints) the page's own
 // sentences, [hints, hints + proposal_scores.size()) the validated proposals. Best first by score

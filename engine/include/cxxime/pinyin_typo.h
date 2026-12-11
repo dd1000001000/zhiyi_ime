@@ -34,9 +34,7 @@ namespace cxxime {
 
 inline constexpr std::size_t kTypoMinLetters = 4;
 inline constexpr std::size_t kTypoMaxReadings = 2;
-// The word choice (LayaRerank::apply): a corrected candidate's score loses this much (ln units).
-// Chosen on typo_dev (2026-12-11): 0 to 15 choose the same first candidates; 30 loses some.
-inline constexpr double kTypoChoiceWeight = 2.3;
+// What a corrected candidate loses in the word choice: reading_penalty.h (kTypoChoiceWeight).
 
 // One reading of the keys with one change: the letters read, the keys changed (one, or the two
 // swapped), ascending.

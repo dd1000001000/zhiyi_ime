@@ -28,6 +28,7 @@
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/pinyin_typo.h>
+#include <cxxime/reading_penalty.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/translation_result.h>
 
@@ -455,6 +456,12 @@ double fuzzy_units(const FuzzyPinyin* fuzzy, const CandidateEntry& entry, const 
         entry.candidate.syllables.empty() || entry.candidate.source != CandidateSource::kPinyin)
         return 0.0;
     return fuzzy->reading_units(input.substr(0, a->consumed_input_bytes), entry.candidate.syllables);
+}
+
+// Read as typed: no fuzzy spelling, no key changed (issue #64). The decoder writes sentences for such
+// readings only.
+bool reads_as_typed(const FuzzyPinyin* fuzzy, const CandidateEntry& entry, const std::string& input) {
+    return !(fuzzy_units(fuzzy, entry, input) > 0.0) && !reads_corrected(entry);
 }
 
 std::string continuation_key(const std::string& context, const std::vector<laya::Unit>& units) {
@@ -1035,10 +1042,8 @@ public:
             const TextSelectionAction* a = text_action(entry);
             const Candidate& c = entry.candidate;
             if (!a || a->consumed_input_bytes != input.size() || c.text.empty() || c.syllables.empty()) continue;
-            if (fuzzy_units(fuzzy, entry, input) > 0.0) continue;
-            // Issue #64: the decoder writes sentences for the keys as typed only (a typo reading's sentences
-            // come from the dictionary's composer).
-            if (reads_corrected(entry)) continue;
+            // A fuzzy or typo reading's sentences come from the dictionary's composer.
+            if (!reads_as_typed(fuzzy, entry, input)) continue;
             const std::vector<std::string> syllables = laya::split_syllables(c.syllables);
             if (syllables.size() < min_syllables_ || syllables.size() > max_slots) continue;
             const std::string code =
@@ -1128,7 +1133,7 @@ private:
         for (const CandidateEntry& e : result.entries) {
             const TextSelectionAction* a = text_action(e);
             if (!a || a->consumed_input_bytes != input.size() || e.candidate.text.empty() ||
-                e.candidate.syllables.empty() || fuzzy_units(&fuzzy, e, input) > 0.0 || reads_corrected(e))
+                e.candidate.syllables.empty() || !reads_as_typed(&fuzzy, e, input))
                 continue;
             page_typed = laya::split_syllables(e.candidate.syllables);
             if (!laya::slot_units(page_typed, letters, nullptr, erhua_key_).empty()) break;
@@ -1527,12 +1532,13 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             // the choice logits, lam tuned on choice2 dev).
             const std::vector<double> ng = ngram ? ngram->score(ctx, texts) : std::vector<double>(texts.size(), 0.0);
             std::vector<double> mixed(p.size());
-            for (size_t i = 0; i < p.size(); ++i)
-                mixed[i] = std::log((std::max)(p[i], 1e-9f)) +
-                           lc.rank_prior_weight * rank_prior(kRankPriorZh, i) +
-                           (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
-                           (ngram ? lc.ngram_weight * ng[i] : 0.0) - kFuzzyChoiceWeight * fuzzy[i] -
-                           (corrected[i] ? kTypoChoiceWeight : 0.0);
+            for (size_t i = 0; i < p.size(); ++i) {
+                const double score = std::log((std::max)(p[i], 1e-9f)) +
+                                     lc.rank_prior_weight * rank_prior(kRankPriorZh, i) +
+                                     (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
+                                     (ngram ? lc.ngram_weight * ng[i] : 0.0);
+                mixed[i] = after_reading_penalty(score, fuzzy[i], corrected[i]);
+            }
             order.resize(p.size());
             std::iota(order.begin(), order.end(), size_t{0});
             std::stable_sort(order.begin(), order.end(),

@@ -18,6 +18,7 @@
 #include <utility>
 
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/reading_penalty.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/query_budget.h>
@@ -61,9 +62,7 @@ constexpr float kAbbreviationCredibility = -0.6931472f;  // ln(0.5)
 // "biecuogu" and 公理会 "gonglihu", where the last syllable is only cut short.
 constexpr float kCompletionExtraCredibility = -2.3025851f;  // ln(0.1)
 constexpr int kMinCompletionFrequency = 100;
-// Fuzzy pinyin matches (xian -> 想 through an=ang): on top of the fuzzy spelling's ln(0.5), so a
-// fuzzy word counts about a tenth of its frequency and only passes a far less common exact one.
-constexpr float kFuzzyExtraCredibility = -1.6094379f;  // ln(0.2)
+// Fuzzy pinyin matches: kFuzzyExtraCredibility (reading_penalty.h).
 
 // Fuzzy pinyin: what the sentences of a composition path lose (kComposedScoreScale) for the fuzzy
 // spellings it reads the input by.

@@ -22,10 +22,7 @@ class PinyinResourceSet;
 
 inline constexpr int kFuzzyGroupCount = 10;  // the FuzzyGroup bits (spellings_index.h)
 
-// What one penalty unit takes off each score (ln P).
-inline constexpr double kFuzzyComposerWeight = 2.3;  // the dictionary's sentences (pinyin_translator.cc)
-inline constexpr double kFuzzyChoiceWeight = 2.0;    // the word choice (LayaRerank::apply)
-inline constexpr double kFuzzySentenceWeight = 4.0;  // the decoder's sentences (promote_model_sentence)
+// What one penalty unit takes off each score: reading_penalty.h.
 
 // Per group: the units one fuzzy spelling by it costs.
 using FuzzyGroupUnits = std::array<double, kFuzzyGroupCount>;

@@ -169,7 +169,7 @@ POINT clamp_window_position_to_work_area(int x, int y, int width, int height,
 }
 
 CandidateWindowPlacement calculate_candidate_window_position(
-    const RECT& caret_rect, int width, int height, int caret_gap, const RECT& monitor_rect,
+    const RECT& caret_rect, int width, int height, int caret_gap, const RECT& work_area,
     CandidatePlacementSide previous_side) {
     const int window_width = (std::max)(0, width);
     const int window_height = (std::max)(0, height);
@@ -177,9 +177,9 @@ CandidateWindowPlacement calculate_candidate_window_position(
     const long long below_y = static_cast<long long>(caret_rect.bottom) + gap;
     const long long above_y = static_cast<long long>(caret_rect.top) - gap - window_height;
     const bool below_fits =
-        below_y >= monitor_rect.top && below_y + window_height <= monitor_rect.bottom;
+        below_y >= work_area.top && below_y + window_height <= work_area.bottom;
     const bool above_fits =
-        above_y >= monitor_rect.top && above_y + window_height <= monitor_rect.bottom;
+        above_y >= work_area.top && above_y + window_height <= work_area.bottom;
 
     CandidatePlacementSide side = previous_side;
     if (side == CandidatePlacementSide::Unset) {
@@ -189,9 +189,9 @@ CandidateWindowPlacement calculate_candidate_window_position(
             side = CandidatePlacementSide::Above;
         } else {
             const long long available_below =
-                (std::max)(0LL, static_cast<long long>(monitor_rect.bottom) - below_y);
+                (std::max)(0LL, static_cast<long long>(work_area.bottom) - below_y);
             const long long available_above =
-                (std::max)(0LL, static_cast<long long>(caret_rect.top) - gap - monitor_rect.top);
+                (std::max)(0LL, static_cast<long long>(caret_rect.top) - gap - work_area.top);
             side = available_below >= available_above ? CandidatePlacementSide::Below
                                                       : CandidatePlacementSide::Above;
         }
@@ -203,7 +203,7 @@ CandidateWindowPlacement calculate_candidate_window_position(
 
     const long long requested_y = side == CandidatePlacementSide::Above ? above_y : below_y;
     const POINT position = clamp_window_position_to_work_area(
-        caret_rect.left, clamp_to_long(requested_y), window_width, window_height, monitor_rect);
+        caret_rect.left, clamp_to_long(requested_y), window_width, window_height, work_area);
     return {position, side};
 }
 

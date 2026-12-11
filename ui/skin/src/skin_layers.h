@@ -46,7 +46,8 @@ SkinBitmap box_picture(const SkinBackgroundImage& background, const SkinBitmap& 
 SkinBitmap box_shape(const SkinCandidate& look, int width, int height, int corner_radius,
                      float scale);
 
-// The part of the screen a layer needs, cut to the monitor; empty: the layer shows nothing.
+// The part of the screen a layer needs, cut to the monitor's work area (`monitor`, so never over
+// the taskbar); empty: the layer shows nothing.
 RECT layer_bounds(const SkinCandidate& look,
                   const std::vector<SkinDecorationPlacement>& placements,
                   SkinDecorationLayer layer, const RECT& box, float scale, const RECT& monitor);

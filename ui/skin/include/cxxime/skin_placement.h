@@ -20,7 +20,7 @@ enum class SkinHideReason {
     kOtherPlacement,  // "placements" leaves out this side of the caret
     kNoCaret,         // there is no caret rectangle to trust
     kCaretLine,       // "caret_overlap": "hide" and it would cover the caret's line
-    kOffScreen,       // nothing of it is on the box's monitor
+    kOffScreen,       // nothing of it is in the work area of the box's monitor
 };
 
 // "", "placement", "no_caret", "caret_line", "off_screen".
@@ -32,7 +32,7 @@ RECT skin_decoration_rect(const SkinDecoration& decoration, const RECT& box, flo
 struct SkinDecorationPlacement {
     std::size_t index = 0;  // in the list given
     RECT rect{};            // as placed
-    RECT visible{};         // cut to the monitor; empty when not shown
+    RECT visible{};         // cut to the work area; empty when not shown
     SkinHideReason reason = SkinHideReason::kShown;
 
     bool shown() const { return reason == SkinHideReason::kShown; }

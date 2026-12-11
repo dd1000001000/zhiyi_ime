@@ -28,7 +28,7 @@ POINT clamp_window_position_to_work_area(int x, int y, int width, int height,
 
 CandidateWindowPlacement calculate_candidate_window_position(
     const RECT& caret_rect, int width, int height, int caret_gap,
-    const RECT& monitor_rect, CandidatePlacementSide previous_side);
+    const RECT& work_area, CandidatePlacementSide previous_side);
 
 bool logical_screen_rect_to_physical(HWND window, const RECT& source, RECT* result);
 bool rect_covers_monitor(const RECT& rect, const RECT& monitor_rect);

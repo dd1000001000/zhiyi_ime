@@ -982,11 +982,11 @@ bool CandidateWindow::refresh_preedit_cursor_width() {
     int maximum_width = (std::max)(minimum_width, MulDiv(kPreeditCursorMaximumWidthDips,
                                                          static_cast<int>(window_dpi),
                                                          USER_DEFAULT_SCREEN_DPI));
-    const int display_width = monitor_display_width();
-    if (display_width > 0) {
+    const int work_width = monitor_work_width();
+    if (work_width > 0) {
         maximum_width =
             (std::max)(minimum_width,
-                       (std::min)(maximum_width, (std::max)(1, display_width / 4)));
+                       (std::min)(maximum_width, (std::max)(1, work_width / 4)));
     }
     const DWORD requested_width = system_caret_width();
     const int bounded_system_width = requested_width > static_cast<DWORD>(maximum_width)
@@ -1332,13 +1332,13 @@ bool CandidateWindow::calculate_target_position(const RECT& caret_rect, int widt
     }
 
     const CandidateWindowPlacement placement = calculate_candidate_window_position(
-        caret_rect, width, height, kCandidateCaretGapPx, mi.rcMonitor, placement_side_);
+        caret_rect, width, height, kCandidateCaretGapPx, mi.rcWork, placement_side_);
     placement_side_ = placement.side;
     target = placement.position;
     return true;
 }
 
-int CandidateWindow::monitor_display_width() const {
+int CandidateWindow::monitor_work_width() const {
     if (display_width_override_ > 0) return display_width_override_;
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     HMONITOR monitor = nullptr;
@@ -1353,7 +1353,7 @@ int CandidateWindow::monitor_display_width() const {
     if (!monitor || !GetMonitorInfoW(monitor, &info)) {
         return 0;
     }
-    return info.rcMonitor.right - info.rcMonitor.left;
+    return info.rcWork.right - info.rcWork.left;
 }
 
 void CandidateWindow::update_window_region(int width, int height, int corner) {
@@ -1607,11 +1607,11 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     scaled_cfg_.min_width = (int)(scaled_cfg_.min_width * s);
     scaled_cfg_.max_width = (int)(scaled_cfg_.max_width * s);
     scaled_cfg_.max_height = (int)(scaled_cfg_.max_height * s);
-    int display_width = monitor_display_width();
-    if (display_width > 0) {
-        int window_width_limit = display_width;
+    int work_width = monitor_work_width();
+    if (work_width > 0) {
+        int window_width_limit = work_width;
         if (scaled_cfg_.max_width <= 0) {
-            window_width_limit = calculate_auto_candidate_window_max_width(display_width, s);
+            window_width_limit = calculate_auto_candidate_window_max_width(work_width, s);
         }
         int layout_width =
             (std::max)(1, window_width_limit - scaled_cfg_.border_width * 2);

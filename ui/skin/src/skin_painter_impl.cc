@@ -311,11 +311,11 @@ public:
         try {
             const std::vector<SkinDecorationPlacement> placements = place_skin_decorations(
                 look_->decorations, state.box_rect, state.scale, state.above_caret,
-                state.has_caret ? &state.caret : nullptr, monitor.rcMonitor);
+                state.has_caret ? &state.caret : nullptr, monitor.rcWork);
             const bool below = update_layer(&below_, SkinDecorationLayer::kBack, state,
-                                            placements, monitor.rcMonitor);
+                                            placements, monitor.rcWork);
             const bool above = update_layer(&above_, SkinDecorationLayer::kTop, state,
-                                            placements, monitor.rcMonitor);
+                                            placements, monitor.rcWork);
             drawn = below || above;
         } catch (const std::exception&) {  // out of memory: the box alone
             hide_overlays();

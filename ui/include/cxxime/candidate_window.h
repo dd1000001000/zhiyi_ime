@@ -158,7 +158,7 @@ private:
     bool restore_if_minimized();
     bool calculate_target_position(const RECT& caret_rect, int width, int height, POINT& target);
     void update_window_region(int width, int height, int corner);
-    int monitor_display_width() const;
+    int monitor_work_width() const;
     void update_content(const CandidatePage& page);
     UINT effective_dpi() const;
     bool high_contrast_enabled() const;

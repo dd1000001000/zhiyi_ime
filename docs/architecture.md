@@ -125,7 +125,7 @@ ITfThreadFocusSink          — 线程焦点通知
 ### 3.4 UI（候选窗口）
 
 - **渲染后端：** Direct2D + DirectWrite（默认），GDI 可选（`render_backend` 配置）
-- **布局：** 横排（默认）/ 竖排，跟随光标定位，屏幕边缘 clamp，DPI 感知，圆角窗口
+- **布局：** 横排（默认）/ 竖排，跟随光标定位，不超出屏幕工作区（不盖任务栏），DPI 感知，圆角窗口
 - **主题：** 12 套配色预设（`themes.json`，兼容 Weasel 配色格式）
 - **状态显示：** 没有悬浮状态窗口；任务栏输入指示器显示中/英/大写，右键菜单切换各项状态。
   图标按任务栏主题（`SystemUsesLightTheme`、`ColorPrevalence`、高对比度）从资源库里的三套中选一套

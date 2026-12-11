@@ -17,7 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 # Builds the input method and its runtime dictionaries. Tests, development tools and the
-# installer are not in the public repository.
+# installer are not in the public repository. The two jobs do not depend on each other, so they
+# run in parallel.
 jobs:
   build:
     name: Build x64
@@ -43,6 +44,38 @@ jobs:
       - name: Build
         shell: cmd
         run: build.bat
+
+  # The dictionary pipeline needs only two small tools (topn_builder and zhiyi-scheme), not the
+  # whole build.
+  dictionaries:
+    name: Build runtime dictionaries
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      # The x64 configure stops without ONNX Runtime (engine/CMakeLists.txt); the WebView2 SDK is
+      # only needed to link zhiyi-settings, which this job does not build.
+      - name: Fetch ONNX Runtime
+        shell: pwsh
+        run: python scripts/fetch_deps.py --group runtime
+
+      # Development Release build like build.bat, but only the two tools (no tests or dev tools).
+      - name: Build topn_builder and zhiyi-scheme
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCXXIME_PRODUCTION_BUILD=OFF -DCXXIME_BUILD_TESTS=OFF -DCXXIME_BUILD_TOOLS=OFF
+          cmake --build build --config Release --target topn_builder cxxime-scheme-tool
 
       - name: Build runtime dictionaries
         shell: pwsh

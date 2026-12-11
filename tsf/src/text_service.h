@@ -172,8 +172,10 @@ public:
                                               size_t aux_error_end_utf16 = 0);
     ITfComposition* get_composition() const { return _composition; }
     void set_composition(ITfComposition* comp) {
-        if (comp != _composition)
+        if (comp != _composition) {
             _end_unlaid_dwell();  // a new composition (or none) starts without a dwell
+            _compositionStartRect = {};  // and its start is measured again
+        }
         _composition = comp;
     }
     ITfContext* get_composition_context() const { return _compositionContext; }
@@ -215,6 +217,9 @@ public:
     // forgets it when the application reports that place itself: the server is told, to keep a
     // skin's decorations off a line it does not know.
     void note_caret_guess(const RECT& rc, bool guessed);
+    // While composing, the candidate window's left edge stays where the composition starts, as
+    // Microsoft Pinyin places it (docs/candidate-window.md); edit_session.cpp measures it.
+    void set_composition_start(const RECT& rc) { _compositionStartRect = rc; }
     void remember_viewport_caret(const RECT& view_rect, const RECT& caret_rect) {
         _caretViewportTracker.remember(_uiTargetGeneration, view_rect, caret_rect);
     }
@@ -427,6 +432,8 @@ private:
     void _follow_native_caret();
     bool _resolve_native_caret_rect(RECT* out) const;
     bool _caret_is_guess() const;  // _caretRect is one of note_caret_guess's
+    // Where the candidate window goes: _caretRect, with the composition start's x while composing.
+    RECT _candidate_anchor_rect() const;
     // PR #60: the candidate window stays put while the host answers an unlaid composition start
     // (edit_session.cpp, RangeCaretResult), for at most CandidatePresentation::kCaretSampleMaxWait
     // in a row; then it moves to the composition start. Starts the dwell when none is running;
@@ -660,6 +667,7 @@ private:
     cxxime_tsf::InputIndicatorController _inputIndicator;
 
     RECT _caretRect = {};
+    RECT _compositionStartRect = {};  // where the composition starts; empty: not measured
     std::uint64_t _caretRectTargetGeneration = 0;
     RECT _guessedCaretRect = {};  // normalized; empty: none
     std::uint64_t _caretSampleSerial = 0;

@@ -282,6 +282,25 @@ bool probe_range_caret(TextService* service,
     return true;
 }
 
+// Where the composition starts, for the candidate window's left edge while composing
+// (docs/candidate-window.md). Asked with every caret: the start moves when the text wraps or the
+// box scrolls. Only the host's own answer counts: on TS_E_NOLAYOUT (Chromium and Firefox right
+// after a key) or a guess the last measured start stays.
+void update_composition_start(TextService* service, ITfContext* context, TfEditCookie ec) {
+    ITfComposition* composition =
+        service && service->is_composing() ? service->get_composition() : nullptr;
+    ITfRange* range = nullptr;
+    if (!composition || FAILED(composition->GetRange(&range)) || !range)
+        return;
+    RangeCaretResult start;
+    if (probe_range_caret(service, context, ec, range, TF_ANCHOR_START, &start) &&
+        start.source == cxxime_tsf::CaretSource::kTextExt) {
+        service->set_composition_start(start.rect);
+        service->trace_caret_event("composition_start", "text_ext", true, &start.rect);
+    }
+    range->Release();
+}
+
 void remember_range_caret(TextService* service, const RangeCaretResult& result) {
     if (!service)
         return;
@@ -403,6 +422,7 @@ bool range_is_empty(ITfRange* range, TfEditCookie ec) {
 void update_caret_rect(TextService* service, ITfContext* context, TfEditCookie ec, ITfRange* range) {
     if (!service || !context)
         return;
+    update_composition_start(service, context, ec);
 
     ITfRange* selection = default_selection_range(context, ec);
     const CaretPlace places[] = {
@@ -428,6 +448,7 @@ bool resolve_current_caret_rect(TextService* service,
                                 const char** source_out = nullptr,
                                 bool* viewport_fallback_out = nullptr,
                                 bool* unlaid_out = nullptr) {
+    update_composition_start(service, context, ec);
     ITfRange* selection = default_selection_range(context, ec);
     ITfComposition* composition =
         service && service->is_composing() ? service->get_composition() : nullptr;
@@ -602,6 +623,9 @@ HRESULT create_composition(TextService* service,
     service->set_composition_context(context);
     service->set_composing(true);
     service->set_empty_composition_placeholder_active(false);
+    // Before the first character is written: once it is, Chromium and Firefox answer
+    // TS_E_NOLAYOUT for the start until they have laid it out.
+    update_composition_start(service, context, ec);
     *range_out = range;
     return S_OK;
 }

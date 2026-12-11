@@ -381,6 +381,17 @@ bool TextService::_unlaid_dwell_continues() {
     return now - *_unlaidDwellSince < cxxime_tsf::CandidatePresentation::kCaretSampleMaxWait;
 }
 
+// x from the composition start, y from the caret's line: a composition wrapped onto the next
+// line is not covered.
+RECT TextService::_candidate_anchor_rect() const {
+    RECT rc = _caretRect;
+    if (_composing && cxxime_tsf::is_valid_caret_rect(_compositionStartRect) &&
+        cxxime_tsf::is_valid_caret_rect(rc)) {
+        OffsetRect(&rc, _compositionStartRect.left - rc.left, 0);
+    }
+    return rc;
+}
+
 bool TextService::_caret_is_guess() const {
     RECT normalized = _caretRect;
     normalize_caret_rect_size(&normalized);

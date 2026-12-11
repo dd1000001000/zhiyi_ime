@@ -20,6 +20,10 @@ struct PreeditText {
     size_t focused_end = 0;
     // F1 aux codes: UTF-16 units at the end of text that are the lead key and letters.
     size_t aux_suffix = 0;
+    // Issue #64: the typed keys the highlighted candidate reads as other letters, units
+    // [corrected_start, corrected_end) of text (drawn faded); equal: none.
+    size_t corrected_start = 0;
+    size_t corrected_end = 0;
 };
 
 struct PreeditDecision {
@@ -33,6 +37,9 @@ struct PreeditDecision {
     // whether they match no candidate (drawn as an input error).
     size_t inline_aux_suffix = 0;
     bool inline_aux_error = false;
+    // Issue #64: units [start, end) of inline_text that are typed keys read as other letters.
+    size_t inline_corrected_start = 0;
+    size_t inline_corrected_end = 0;
     // Logical text to retain if the host ends a composition containing generated boundaries.
     std::optional<std::wstring> host_termination_text;
     bool show_preedit_in_popup; // Whether candidate window shows raw input
@@ -69,8 +76,24 @@ inline PreeditText normalize_preedit_text(PreeditText preedit) {
                    clamp_preedit_cursor(preedit.focused_end, preedit.text.size()));
     preedit.aux_suffix = clamp_preedit_cursor(preedit.aux_suffix,
                                               preedit.text.size() - preedit.converted_prefix);
+    if (preedit.corrected_start < preedit.converted_prefix ||
+        preedit.corrected_start >= preedit.corrected_end ||
+        preedit.corrected_end > preedit.text.size() - preedit.aux_suffix) {
+        preedit.corrected_start = 0;
+        preedit.corrected_end = 0;
+    }
     return preedit;
 }
+
+// The marks on the composition text written to the document: the F1 aux suffix (UTF-16 units at
+// the end) and whether it matches nothing (an input error), and issue #64's typed keys read as
+// other letters (units [corrected_start, corrected_end), drawn faded).
+struct CompositionMarks {
+    size_t aux_suffix = 0;
+    bool aux_error = false;
+    size_t corrected_start = 0;
+    size_t corrected_end = 0;
+};
 
 inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& preedit_type,
                                       PreeditText logical_preedit,
@@ -99,6 +122,8 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
                 d.inline_focused_start = logical_preedit.focused_start;
                 d.inline_focused_end = logical_preedit.focused_end;
                 d.inline_aux_suffix = logical_preedit.aux_suffix;
+                d.inline_corrected_start = logical_preedit.corrected_start;
+                d.inline_corrected_end = logical_preedit.corrected_end;
                 d.host_termination_text = logical_preedit.text;
             } else if (!candidates.empty()) {
                 const size_t selected =
@@ -119,6 +144,8 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
                 d.inline_focused_start = logical_preedit.focused_start;
                 d.inline_focused_end = logical_preedit.focused_end;
                 d.inline_aux_suffix = logical_preedit.aux_suffix;
+                d.inline_corrected_start = logical_preedit.corrected_start;
+                d.inline_corrected_end = logical_preedit.corrected_end;
             }
         } else {
             d.inline_text = display_preedit.text;
@@ -127,6 +154,8 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
             d.inline_focused_start = display_preedit.focused_start;
             d.inline_focused_end = display_preedit.focused_end;
             d.inline_aux_suffix = display_preedit.aux_suffix;
+            d.inline_corrected_start = display_preedit.corrected_start;
+            d.inline_corrected_end = display_preedit.corrected_end;
             if (display_has_generated_boundaries &&
                 display_preedit.text != logical_preedit.text) {
                 d.host_termination_text = logical_preedit.text;

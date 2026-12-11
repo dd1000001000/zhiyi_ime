@@ -207,6 +207,20 @@ UiPacketParseResult decode_ui_snapshot_packet(const void* data, std::size_t size
     if (header.payload_size < kAuxSuffixPayloadSize) {
         parsed.aux_suffix_bytes = 0;
     }
+    constexpr std::size_t kCorrectedPayloadSize =
+        offsetof(UiPresentationSnapshot, corrected_preedit_end_bytes) + sizeof(std::uint32_t);
+    const std::uint32_t corrected_start = parsed.corrected_preedit_start_bytes;
+    const std::uint32_t corrected_end = parsed.corrected_preedit_end_bytes;
+    if (header.payload_size < kCorrectedPayloadSize ||
+        corrected_start < parsed.converted_prefix_bytes || corrected_start >= corrected_end ||
+        parsed.preedit_length > kUiPreeditCapacity ||
+        parsed.aux_suffix_bytes > parsed.preedit_length ||
+        corrected_end > parsed.preedit_length - parsed.aux_suffix_bytes ||
+        !is_utf8_boundary(parsed.preedit, parsed.preedit_length, corrected_start) ||
+        !is_utf8_boundary(parsed.preedit, parsed.preedit_length, corrected_end)) {
+        parsed.corrected_preedit_start_bytes = 0;
+        parsed.corrected_preedit_end_bytes = 0;
+    }
     parsed.candidate_recommended_mask &=
         parsed.candidate_page.count >= 32 ? ~0u : ((1u << parsed.candidate_page.count) - 1u);
     if ((parsed.flags & ~kKnownSnapshotFlags) != 0 || !valid_ownership(parsed.ownership)) {

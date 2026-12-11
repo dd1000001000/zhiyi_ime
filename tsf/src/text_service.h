@@ -34,6 +34,7 @@ class ReadingUIElement;
 #include "edit_target.h"
 #include "effective_edit_target.h"
 #include "input_indicator_controller.h"
+#include "preedit_mode.h"
 #include "text_before_caret.h"
 
 namespace cxxime {
@@ -168,8 +169,8 @@ public:
                                               size_t focused_start_utf16,
                                               size_t focused_end_utf16,
                                               bool focused_converted,
-                                              size_t aux_error_start_utf16 = 0,
-                                              size_t aux_error_end_utf16 = 0);
+                                              size_t text_length = 0,
+                                              const cxxime_tsf::CompositionMarks& marks = {});
     ITfComposition* get_composition() const { return _composition; }
     void set_composition(ITfComposition* comp) {
         if (comp != _composition) {
@@ -553,13 +554,10 @@ private:
     TfGuidAtom _focusedDisplayAttributeAtom = 0;
     TfGuidAtom _focusedConvertedDisplayAttributeAtom = 0;
     TfGuidAtom _auxErrorDisplayAttributeAtom = 0;
-    // F1 aux codes: the inline suffix (UTF-16 units at the end) and whether it matches nothing,
-    // for the next update_composition only (which takes and clears it).
-    struct CompositionAux {
-        size_t suffix_utf16 = 0;
-        bool error = false;
-    };
-    CompositionAux _nextCompositionAux;
+    TfGuidAtom _correctedDisplayAttributeAtom = 0;
+    // The marks on the inline text (the F1 aux suffix, issue #64's faded keys), for the next
+    // update_composition only (which takes and clears them).
+    cxxime_tsf::CompositionMarks _nextCompositionMarks;
     ITfContext* _textEditSinkContext = nullptr;
     // The selection after this service's last write in _textEditSinkContext (OnEndEdit): the next
     // words stay when the program only confirms it later, and close when the selection moves.

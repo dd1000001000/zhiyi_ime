@@ -464,6 +464,11 @@ struct IPCResponse {
     // the left, back between a pair just typed; positive: to the right, over a closing symbol;
     // with no commit_text that is all the key does). Only with composing 0.
     int32_t caret_shift = 0;
+    // Issue #64: the typed keys the highlighted candidate reads as other letters, bytes
+    // [start, end) of preedit (drawn faded); equal: none. After caret_shift's complete payload
+    // (an older server does not clear its tail padding); 0 when the payload ends before them.
+    alignas(8) uint32_t corrected_preedit_start_bytes = 0;
+    uint32_t corrected_preedit_end_bytes = 0;
 };
 
 static_assert(std::is_standard_layout<IPCResponse>::value,
@@ -513,6 +518,10 @@ static_assert(offsetof(IPCResponse, aux_suffix_bytes) ==
 static_assert(offsetof(IPCResponse, caret_shift) ==
                   offsetof(IPCResponse, aux_suffix_bytes) + sizeof(uint32_t),
               "IPCResponse caret_shift must follow aux_suffix_bytes");
+static_assert(offsetof(IPCResponse, corrected_preedit_start_bytes) % 8 == 0 &&
+                  offsetof(IPCResponse, corrected_preedit_start_bytes) >=
+                      offsetof(IPCResponse, caret_shift) + sizeof(int32_t),
+              "IPCResponse corrected keys must follow caret_shift's padding");
 
 // GET_SCHEME_NAME: the names into commit_text (Chinese) and preedit (English), each cut on a
 // UTF-8 character boundary to fit with its terminating zero.

@@ -122,6 +122,8 @@ bool TextService::_present_local_candidate_window(const cxxime::CandidatePresent
     _localCandidateWindow->set_letter_labels(_candidatePresentation.letter_labels());
     _localCandidateWindow->set_aux_code(_candidatePresentation.aux_suffix_bytes(),
                                         _candidatePresentation.aux_error());
+    _localCandidateWindow->set_corrected_keys(_candidatePresentation.corrected_start(),
+                                              _candidatePresentation.corrected_end());
     _localCandidateWindow->update(page);
     _localCandidateWindow->show();
     if (!_localCandidateWindow->is_visible()) {
@@ -277,6 +279,11 @@ void TextService::_publish_ui_presentation() {
         snapshot.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
     }
+    // Issue #64: the faded keys of the popup preedit.
+    snapshot.corrected_preedit_start_bytes =
+        static_cast<std::uint32_t>(_candidatePresentation.corrected_start());
+    snapshot.corrected_preedit_end_bytes =
+        static_cast<std::uint32_t>(_candidatePresentation.corrected_end());
 
     bool candidate_visible = snapshot.ownership == cxxime::UiOwnership::kExternal &&
                              _candidatePresentation.should_show_external_window(_composing || _predicting) &&

@@ -146,11 +146,31 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
             color = clr(ctx.theme->preedit_cursor);
         } else if (!ctx.high_contrast && run.kind == PreeditRunKind::AuxError) {
             color = clr(glass(ctx) ? ctx.theme->glass.aux_error : kAuxErrorColor);
+        } else if (!ctx.high_contrast && run.kind == PreeditRunKind::Corrected) {
+            // Issue #64: the text at half alpha over what is under it (GDI has no alpha).
+            const Color half{GetRValue(text_color), GetGValue(text_color),
+                             GetBValue(text_color), 128};
+            color = clr(over(half, run.focused ? ctx.theme->preedit_active_back
+                                               : ctx.theme->background));
         }
         SetTextColor(dc, color);
+        // Issue #64: struck through as well (the only mark left in high contrast).
+        HFONT struck_font = nullptr;
+        if (run.kind == PreeditRunKind::Corrected) {
+            LOGFONTW logfont = {};
+            if (GetObjectW(font, sizeof(logfont), &logfont) == sizeof(logfont)) {
+                logfont.lfStrikeOut = TRUE;
+                struck_font = CreateFontIndirectW(&logfont);
+            }
+            if (struck_font) SelectObject(dc, struck_font);
+        }
         const std::wstring text = to_wstr(run.text);
         DrawTextW(dc, text.c_str(), -1, const_cast<RECT*>(&run.rect),
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (struck_font) {
+            SelectObject(dc, font);
+            DeleteObject(struck_font);
+        }
     }
 
     if (ctx.preedit_cursor_rect.right > ctx.preedit_cursor_rect.left) {

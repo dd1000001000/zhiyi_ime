@@ -135,6 +135,12 @@ struct UiPresentationSnapshot {
     // (PreeditPresentationFlag::AuxSuffix). Appended after caret_flags' complete payload, including
     // its tail padding (an older sender does not clear it); 0 when the payload ends before it.
     alignas(8) std::uint32_t aux_suffix_bytes = 0;
+    // Issue #64: bytes [start, end) of preedit that are typed keys the highlighted candidate reads
+    // as other letters (drawn faded); equal: none. Appended after aux_suffix_bytes' complete
+    // payload, including its tail padding; 0 when the payload ends before them, and when not in
+    // the active text before the aux suffix (only a look: the snapshot stays).
+    alignas(8) std::uint32_t corrected_preedit_start_bytes = 0;
+    std::uint32_t corrected_preedit_end_bytes = 0;
 };
 
 enum class UiCommandType : std::uint32_t {
@@ -225,6 +231,9 @@ static_assert(offsetof(UiPresentationSnapshot, caret_flags) % 8 == 0,
 static_assert(offsetof(UiPresentationSnapshot, aux_suffix_bytes) ==
                   offsetof(UiPresentationSnapshot, caret_flags) + 8,
               "UiPresentationSnapshot::aux_suffix_bytes must follow caret_flags' padding");
+static_assert(offsetof(UiPresentationSnapshot, corrected_preedit_start_bytes) ==
+                  offsetof(UiPresentationSnapshot, aux_suffix_bytes) + 8,
+              "UiPresentationSnapshot corrected keys must follow aux_suffix_bytes' padding");
 static_assert(alignof(UiCommand) == 8, "UiCommand alignment changed");
 static_assert(offsetof(UiCommand, type) == 40, "UiCommand::type offset changed");
 static_assert(offsetof(UiCommand, value) == 48, "UiCommand::value offset changed");

@@ -156,8 +156,9 @@ struct SkinStyle;    // skin_painter.h
 class SkinPainter;
 enum class CandidateHoverTarget { None, Candidate, PreviousPage, NextPage };
 // AuxSuffix / AuxError: the aux-code lead key and letters (F1), in the accent colour, or in the
-// warning colour when they match no candidate.
-enum class PreeditRunKind { Converted, Active, Separator, AuxSuffix, AuxError };
+// warning colour when they match no candidate. Corrected (issue #64): typed keys the highlighted
+// candidate reads as other letters, faded and struck through.
+enum class PreeditRunKind { Converted, Active, Separator, AuxSuffix, AuxError, Corrected };
 
 // F1 aux codes matching nothing: no theme has a warning colour, so one fixed red.
 inline constexpr Color kAuxErrorColor{196, 43, 28, 255};

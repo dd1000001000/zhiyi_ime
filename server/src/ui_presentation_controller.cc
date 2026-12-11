@@ -460,6 +460,9 @@ private:
             has_flag(current, cxxime::UiSnapshotFlag::kHasPreedit) ? current.aux_suffix_bytes : 0,
             (current.preedit_presentation_flags &
              cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError)) != 0);
+        const bool has_preedit = has_flag(current, cxxime::UiSnapshotFlag::kHasPreedit);
+        candidate_window_.set_corrected_keys(has_preedit ? current.corrected_preedit_start_bytes : 0,
+                                             has_preedit ? current.corrected_preedit_end_bytes : 0);
         candidate_window_.update(cxxime::candidate_page_from_snapshot(current));
         candidate_window_.show();
         applied.candidate_visible = candidate_window_.is_visible();

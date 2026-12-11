@@ -220,7 +220,14 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
   部分候选之后（`PinyinTranslator::typo_translate`，后页池同样处理）。上文推荐里纠错候选的分数减
   `kTypoChoiceWeight`（2.3，约 ln 10），续写头不为纠错读法写句子。
 - **学习**：候选记的是改对后的字母（`yinweo` 选 因为，学到的是 yinwei）；改过的键在
-  `TextSelectionAction::corrected_keys`，拼音行里淡色标出还没做。
+  `TextSelectionAction::corrected_keys`。
+- **显示**：高亮的是纠错候选时，它改读的那几个键在预编辑里淡色标出（像青简那样），高亮移开就恢复。
+  引擎把这几个键换成显示串里的一段字节区间（`CompositionPresentation::corrected_start_bytes/end_bytes`），
+  经 IPCResponse / UiPresentationSnapshot 末尾追加的 `corrected_preedit_start_bytes/end_bytes` 传给两个显示面：
+  - 程序里的组合串（TSF）：一个显示属性，字用 `COLOR_GRAYTEXT` 的灰色（`TF_CT_COLORREF`；Chromium 系只认这种），
+    下划线不变。TSF 没有删除线，所以这里只变灰；不认字色的程序照旧只有点状下划线。
+  - 候选窗的拼音行：`PreeditRunKind::Corrected`，主题的拼音颜色取一半透明度，再加删除线（高对比度下只剩删除线）。
+  - 候选后面不附原串；回车照旧上屏打的字母。区间不合法时只丢掉这个标记，响应照常。
 
 ## 2. 默认排序：五笔
 

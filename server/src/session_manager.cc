@@ -613,6 +613,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     std::size_t focused_input_bytes = context.active_input().size();
     std::string preferred_syllables;
     const std::vector<std::size_t>* word_boundaries = nullptr;  // F2: the candidate's own pieces
+    const std::vector<std::size_t>* corrected_keys = nullptr;   // issue #64: keys read as others
     bool has_focused_selection = false;
     const bool supports_segmented_preedit =
         (entry.client_capabilities & cxxime::kClientCapabilitySegmentedPreeditPresentation) != 0;
@@ -628,6 +629,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
                 preferred_syllables = action->variants[action->primary_variant].syllables;
             }
             if (!action->preedit_boundaries.empty()) word_boundaries = &action->preedit_boundaries;
+            corrected_keys = &action->corrected_keys;
         }
         if (supports_segmented_preedit &&
             context.composition_scheme() == cxxime::CompositionScheme::kMixed) {
@@ -646,12 +648,14 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
                                 : cxxime::kAllFuzzyGroups,
         word_boundaries,
         // F1: uppercase aux letters (shiR) are the aux suffix like `r (user 2026-12-09).
-        entry.engine->typed_aux_input_bytes());
+        entry.engine->typed_aux_input_bytes(), corrected_keys);
     result.preedit = composition.display_preedit;
     result.preedit_cursor = composition.display_cursor_bytes;
     result.converted_prefix_bytes = composition.display_converted_prefix_bytes;
     result.focused_preedit_start_bytes = composition.focused_preedit_start_bytes;
     result.focused_preedit_end_bytes = composition.focused_preedit_end_bytes;
+    result.corrected_preedit_start_bytes = composition.corrected_start_bytes;
+    result.corrected_preedit_end_bytes = composition.corrected_end_bytes;
     result.preedit_presentation_flags = decorate_pinyin_preedit
             ? cxxime::preedit_presentation_flag(
                 cxxime::PreeditPresentationFlag::SyllableBoundaries)

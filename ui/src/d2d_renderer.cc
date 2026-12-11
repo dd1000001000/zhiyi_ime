@@ -218,23 +218,27 @@ void D2DRenderer::draw_preedit(const RenderContext& ctx) {
         }
     }
 
+    D2D1_COLOR_F faded = preedit_brush_->GetColor();  // issue #64: the text at half alpha
+    faded.a *= 0.5f;
     for (const auto& run : ctx.preedit_runs) {
         const std::wstring text = dec(run.text);
         ID2D1SolidColorBrush* brush = preedit_brush_;
-        ID2D1SolidColorBrush* aux_brush = nullptr;  // F1 aux codes: made for the run
+        ID2D1SolidColorBrush* run_brush = nullptr;  // F1 aux codes, issue #64: made for the run
         if (run.kind == PreeditRunKind::Converted) {
             brush = text_brush_;
         } else if (run.kind == PreeditRunKind::Separator) {
             brush = preedit_separator_brush_;
         } else if ((run.kind == PreeditRunKind::AuxSuffix ||
-                    run.kind == PreeditRunKind::AuxError) && !ctx.high_contrast &&
+                    run.kind == PreeditRunKind::AuxError ||
+                    run.kind == PreeditRunKind::Corrected) && !ctx.high_contrast &&
                    SUCCEEDED(render_target_->CreateSolidColorBrush(
-                       c2d(run.kind == PreeditRunKind::AuxError
-                               ? (glass ? ctx.theme->glass.aux_error : kAuxErrorColor)
-                               : ctx.theme->preedit_cursor),
-                       &aux_brush)) &&
-                   aux_brush) {
-            brush = aux_brush;
+                       run.kind == PreeditRunKind::Corrected ? faded
+                       : run.kind == PreeditRunKind::AuxError
+                           ? c2d(glass ? ctx.theme->glass.aux_error : kAuxErrorColor)
+                           : c2d(ctx.theme->preedit_cursor),
+                       &run_brush)) &&
+                   run_brush) {
+            brush = run_brush;
         }
         if (ctx.high_contrast && run.focused) {
             brush = highlight_text_brush_;
@@ -243,9 +247,23 @@ void D2DRenderer::draw_preedit(const RenderContext& ctx) {
             static_cast<float>(run.rect.left), static_cast<float>(run.rect.top),
             static_cast<float>(run.rect.right), static_cast<float>(run.rect.bottom),
         };
-        render_target_->DrawText(text.c_str(), static_cast<UINT32>(text.length()), fmt_preedit_,
-                                 rect, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-        if (aux_brush) aux_brush->Release();
+        const UINT32 length = static_cast<UINT32>(text.length());
+        IDWriteTextLayout* layout = nullptr;
+        if (run.kind == PreeditRunKind::Corrected &&
+            SUCCEEDED(dwrite_factory_->CreateTextLayout(text.c_str(), length, fmt_preedit_,
+                                                        rect.right - rect.left,
+                                                        rect.bottom - rect.top, &layout)) &&
+            layout) {
+            // Issue #64: struck through as well (the only mark left in high contrast).
+            layout->SetStrikethrough(TRUE, {0, length});
+            render_target_->DrawTextLayout({rect.left, rect.top}, layout, brush,
+                                           D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            layout->Release();
+        } else {
+            render_target_->DrawText(text.c_str(), length, fmt_preedit_, rect, brush,
+                                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+        if (run_brush) run_brush->Release();
     }
 
     if (preedit_cursor_brush_ &&

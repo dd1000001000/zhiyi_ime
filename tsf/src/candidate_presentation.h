@@ -57,7 +57,9 @@ public:
                         bool has_syllable_boundaries = false,
                         bool letter_labels = false,
                         std::size_t aux_suffix_bytes = 0,
-                        bool aux_error = false);
+                        bool aux_error = false,
+                        std::size_t corrected_start = 0,
+                        std::size_t corrected_end = 0);
     void update_content(const cxxime::CandidatePage& page,
                         const std::string& popup_preedit,
                         std::size_t popup_preedit_cursor,
@@ -114,6 +116,10 @@ public:
     // popup preedit), and whether they match no candidate (the list has no highlight).
     std::size_t aux_suffix_bytes() const { return aux_suffix_bytes_; }
     bool aux_error() const { return aux_error_; }
+    // Issue #64: bytes [start, end) of the popup preedit that are typed keys the highlighted
+    // candidate reads as other letters (drawn faded); equal: none.
+    std::size_t corrected_start() const { return corrected_start_; }
+    std::size_t corrected_end() const { return corrected_end_; }
     std::uint64_t candidate_revision() const { return candidate_revision_; }
     std::uint64_t generation() const { return generation_; }
     std::uint64_t presentation_generation() const { return presentation_generation_; }
@@ -160,6 +166,8 @@ private:
     bool letter_labels_ = false;
     std::size_t aux_suffix_bytes_ = 0;
     bool aux_error_ = false;
+    std::size_t corrected_start_ = 0;
+    std::size_t corrected_end_ = 0;
     std::uint64_t candidate_revision_ = 0;
     std::size_t local_visible_candidate_count_ = 0;
     std::uint64_t generation_ = 1;

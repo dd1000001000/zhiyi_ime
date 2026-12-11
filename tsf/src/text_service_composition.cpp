@@ -419,8 +419,8 @@ HRESULT TextService::update_composition(ITfContext* context,
                                        : EditSession::Action::UPDATE_COMPOSITION,
         preedit, preedit_cursor, converted_prefix_utf16, focused_start_utf16, focused_end_utf16,
         focused_converted, host_termination_text);
-    edit_session->set_aux_display(_nextCompositionAux.suffix_utf16, _nextCompositionAux.error);
-    _nextCompositionAux = {};
+    edit_session->set_marks(_nextCompositionMarks);
+    _nextCompositionMarks = {};
     edit_session->set_commit_before_preedit(commit_before_preedit);
     edit_session->set_composition_edit_request(generation,
                                                _effectiveEditTarget.context_identity);
@@ -488,8 +488,8 @@ bool TextService::apply_composition_display_attributes(ITfContext* context,
                                                        size_t focused_start_utf16,
                                                        size_t focused_end_utf16,
                                                        bool focused_converted,
-                                                       size_t aux_error_start_utf16,
-                                                       size_t aux_error_end_utf16) {
+                                                       size_t text_length,
+                                                       const cxxime_tsf::CompositionMarks& marks) {
     if (!context || !range || !_displayAttributeAtom) {
         return false;
     }
@@ -557,10 +557,17 @@ bool TextService::apply_composition_display_attributes(ITfContext* context,
     }
     // F1 aux codes: the suffix keeps the input look (the focus ends before it); matching nothing,
     // it is an input error.
-    if (SUCCEEDED(result) && aux_error_start_utf16 < aux_error_end_utf16 &&
-        aux_error_end_utf16 <= LONG_MAX) {
-        result = apply_range(aux_error_start_utf16, aux_error_end_utf16,
+    if (SUCCEEDED(result) && marks.aux_error && marks.aux_suffix <= text_length &&
+        text_length <= LONG_MAX) {
+        result = apply_range(text_length - marks.aux_suffix, text_length,
                              _auxErrorDisplayAttributeAtom);
+    }
+    // Issue #64: the typed keys the highlighted candidate reads as other letters, faded (inside
+    // the focus).
+    if (SUCCEEDED(result) && marks.corrected_start < marks.corrected_end &&
+        marks.corrected_end <= text_length && text_length <= LONG_MAX) {
+        result = apply_range(marks.corrected_start, marks.corrected_end,
+                             _correctedDisplayAttributeAtom);
     }
     property->Release();
 

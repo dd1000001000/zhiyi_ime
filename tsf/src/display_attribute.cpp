@@ -60,6 +60,12 @@ STDMETHODIMP DisplayAttributeInfo::GetAttributeInfo(TF_DISPLAYATTRIBUTE* pda) {
     pda->fBoldLine = FALSE;
     pda->crLine.type = TF_CT_NONE;
     pda->bAttr = _attribute;
+    // Issue #64: the keys read as other letters in the grey of disabled text. A COLORREF, not a
+    // system colour index: Chromium reads crText.cr as a colour whatever the type.
+    if (IsEqualGUID(_guid, c_guidCorrectedDisplayAttribute)) {
+        pda->crText.type = TF_CT_COLORREF;
+        pda->crText.cr = GetSysColor(COLOR_GRAYTEXT);
+    }
     return S_OK;
 }
 
@@ -122,7 +128,7 @@ STDMETHODIMP EnumDisplayAttributeInfo::Next(ULONG ulCount, ITfDisplayAttributeIn
         return E_INVALIDARG;
 
     ULONG fetched = 0;
-    while (_index < 5 && fetched < ulCount) {
+    while (_index < 6 && fetched < ulCount) {
         const GUID* guid = &c_guidDisplayAttribute;
         TF_DA_ATTR_INFO attribute = TF_ATTR_INPUT;
         if (_index == 1) {
@@ -137,6 +143,9 @@ STDMETHODIMP EnumDisplayAttributeInfo::Next(ULONG ulCount, ITfDisplayAttributeIn
         } else if (_index == 4) {
             guid = &c_guidAuxErrorDisplayAttribute;
             attribute = TF_ATTR_INPUT_ERROR;
+        } else if (_index == 5) {
+            guid = &c_guidCorrectedDisplayAttribute;
+            attribute = TF_ATTR_TARGET_NOTCONVERTED;
         }
         auto* info = new (std::nothrow) DisplayAttributeInfo(*guid, attribute);
         if (!info) {

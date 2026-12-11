@@ -213,50 +213,47 @@ void append_preedit_runs(RenderContext& context, HDC hdc, HFONT font, const std:
     }
 }
 
-// F1 aux codes: the runs from byte `suffix_start` of the preedit on become `kind` (a run across
-// it is split there). In high contrast, where the colours are the system's, an error gets a
-// trailing mark instead.
-void mark_preedit_aux_suffix(RenderContext& context, HDC hdc, HFONT font, std::size_t suffix_start,
-                             PreeditRunKind kind) {
+// The runs over bytes [begin, end) of the preedit become `kind` (F1's aux suffix, issue #64's
+// corrected keys); a run across either end is split there, each piece but the last as wide as its
+// text.
+void mark_preedit_runs(RenderContext& context, HDC hdc, HFONT font, std::size_t begin,
+                       std::size_t end, PreeditRunKind kind) {
     std::vector<PreeditTextRun> adjusted;
     adjusted.reserve(context.preedit_runs.size() + 2);
     std::size_t run_begin = 0;
     for (const PreeditTextRun& original : context.preedit_runs) {
         const std::size_t run_end = run_begin + original.text.size();
-        if (suffix_start > run_begin && suffix_start < run_end) {
-            const std::size_t split = suffix_start - run_begin;
-            PreeditTextRun prefix = original;
-            prefix.text = original.text.substr(0, split);
-            const int prefix_width = measure_text_width(hdc, font, prefix.text);
-            prefix.rect.right = prefix.rect.left + prefix_width;
-            adjusted.push_back(std::move(prefix));
-
-            PreeditTextRun suffix = original;
-            suffix.text = original.text.substr(split);
-            suffix.kind = kind;
-            suffix.rect.left = original.rect.left + prefix_width;
-            const int run_height = static_cast<int>(suffix.rect.bottom - suffix.rect.top);
-            suffix.rect.right = suffix.rect.left + measure_text_width(hdc, font, suffix.text) +
-                                (std::max)(2, run_height / 4);
-            adjusted.push_back(std::move(suffix));
-        } else {
-            PreeditTextRun run = original;
-            if (run_begin >= suffix_start) run.kind = kind;
-            adjusted.push_back(std::move(run));
+        std::size_t from = run_begin;
+        int left = original.rect.left;
+        for (const std::size_t to : {begin, end, run_end}) {
+            if (to <= from || to > run_end) continue;
+            PreeditTextRun piece = original;
+            piece.text = original.text.substr(from - run_begin, to - from);
+            if (from >= begin && to <= end) piece.kind = kind;
+            piece.rect.left = left;
+            if (to < run_end) piece.rect.right = left + measure_text_width(hdc, font, piece.text);
+            left = piece.rect.right;
+            adjusted.push_back(std::move(piece));
+            from = to;
         }
         run_begin = run_end;
     }
-    if (context.high_contrast && kind == PreeditRunKind::AuxError && !adjusted.empty()) {
-        PreeditTextRun mark = adjusted.back();
-        mark.text = "×";
-        mark.rect.left = adjusted.back().rect.left +
-                         measure_text_width(hdc, font, adjusted.back().text);
-        const int run_height = static_cast<int>(mark.rect.bottom - mark.rect.top);
-        mark.rect.right = mark.rect.left + measure_text_width(hdc, font, mark.text) +
-                          (std::max)(2, run_height / 4);
-        adjusted.push_back(std::move(mark));
-    }
     context.preedit_runs = std::move(adjusted);
+}
+
+// F1 aux codes matching nothing in high contrast, where the colours are the system's: a mark
+// after the preedit.
+void append_aux_error_mark(RenderContext& context, HDC hdc, HFONT font) {
+    if (context.preedit_runs.empty()) return;
+    PreeditTextRun mark = context.preedit_runs.back();
+    mark.text = "×";
+    mark.kind = PreeditRunKind::AuxError;
+    mark.rect.left = context.preedit_runs.back().rect.left +
+                     measure_text_width(hdc, font, context.preedit_runs.back().text);
+    const int run_height = static_cast<int>(mark.rect.bottom - mark.rect.top);
+    mark.rect.right = mark.rect.left + measure_text_width(hdc, font, mark.text) +
+                      (std::max)(2, run_height / 4);
+    context.preedit_runs.push_back(std::move(mark));
 }
 
 void insert_preedit_cursor_slot(RenderContext& context, HDC hdc, HFONT font, std::size_t cursor,
@@ -1776,10 +1773,20 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         const std::string after_focus = preedit_text_.substr(focused_end);
         append_preedit_runs(render_ctx_, hdc, hf, after_focus, PreeditRunKind::Active,
                             preedit_has_syllable_boundaries_, false, text_top, text_height, x);
-        if (aux_suffix_bytes_ != 0 && aux_suffix_bytes_ <= preedit_text_.size() - converted) {
-            mark_preedit_aux_suffix(render_ctx_, hdc, hf, preedit_text_.size() - aux_suffix_bytes_,
-                                    aux_error_ ? PreeditRunKind::AuxError
-                                               : PreeditRunKind::AuxSuffix);
+        const std::size_t aux_suffix =
+            aux_suffix_bytes_ <= preedit_text_.size() - converted ? aux_suffix_bytes_ : 0;
+        if (converted <= corrected_start_ && corrected_start_ < corrected_end_ &&
+            corrected_end_ <= preedit_text_.size() - aux_suffix) {
+            mark_preedit_runs(render_ctx_, hdc, hf, corrected_start_, corrected_end_,
+                              PreeditRunKind::Corrected);
+        }
+        if (aux_suffix != 0) {
+            mark_preedit_runs(render_ctx_, hdc, hf, preedit_text_.size() - aux_suffix,
+                              preedit_text_.size(),
+                              aux_error_ ? PreeditRunKind::AuxError : PreeditRunKind::AuxSuffix);
+            if (aux_error_ && render_ctx_.high_contrast) {
+                append_aux_error_mark(render_ctx_, hdc, hf);
+            }
         }
 
         auto cursor_x = [&](std::size_t cursor) {

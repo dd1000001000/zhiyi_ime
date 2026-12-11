@@ -617,6 +617,13 @@ bool TextService::_register_display_attribute_atom() {
         _auxErrorDisplayAttributeAtom = 0;
         CXXIME_LOG(L"%s", L"Register aux error display attribute atom failed");
     }
+    // Issue #64: only the faded keys depend on it; without it they keep the focus look.
+    if (SUCCEEDED(hr) &&
+        FAILED(category_mgr->RegisterGUID(c_guidCorrectedDisplayAttribute,
+                                          &_correctedDisplayAttributeAtom))) {
+        _correctedDisplayAttributeAtom = 0;
+        CXXIME_LOG(L"%s", L"Register corrected display attribute atom failed");
+    }
     category_mgr->Release();
     if (FAILED(hr)) {
         _focusedConvertedDisplayAttributeAtom = 0;
@@ -665,6 +672,12 @@ STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID rguid,
     }
     if (IsEqualGUID(rguid, c_guidAuxErrorDisplayAttribute)) {
         auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(rguid, TF_ATTR_INPUT_ERROR);
+        *ppInfo = pInfo;
+        return pInfo ? S_OK : E_OUTOFMEMORY;
+    }
+    if (IsEqualGUID(rguid, c_guidCorrectedDisplayAttribute)) {
+        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(
+            rguid, TF_ATTR_TARGET_NOTCONVERTED);
         *ppInfo = pInfo;
         return pInfo ? S_OK : E_OUTOFMEMORY;
     }

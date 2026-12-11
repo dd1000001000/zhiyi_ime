@@ -158,6 +158,28 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
     presentation->display_preedit.aux_suffix =
         presentation->display_preedit.text.size() - aux_suffix_start;
     presentation->logical_preedit.aux_suffix = presentation->display_preedit.aux_suffix;
+    // Issue #64: the faded keys, in the active text before the aux suffix; only a look, so a range
+    // that is not is dropped.
+    std::size_t corrected_start = response.corrected_preedit_start_bytes;
+    std::size_t corrected_end = response.corrected_preedit_end_bytes;
+    if (corrected_start < response.converted_prefix_bytes || corrected_start >= corrected_end ||
+        corrected_end > preedit.size() - aux_suffix_bytes ||
+        !is_utf8_offset(preedit, corrected_start) || !is_utf8_offset(preedit, corrected_end)) {
+        corrected_start = 0;
+        corrected_end = 0;
+    }
+    presentation->corrected_start_bytes = corrected_start;
+    presentation->corrected_end_bytes = corrected_end;
+    if (!utf8_prefix_to_utf16(preedit, corrected_start,
+                              &presentation->display_preedit.corrected_start) ||
+        !utf8_prefix_to_utf16(preedit, corrected_end,
+                              &presentation->display_preedit.corrected_end) ||
+        !utf8_prefix_to_utf16(logical_preedit, logical_offsets[corrected_start],
+                              &presentation->logical_preedit.corrected_start) ||
+        !utf8_prefix_to_utf16(logical_preedit, logical_offsets[corrected_end],
+                              &presentation->logical_preedit.corrected_end)) {
+        return false;
+    }
 
     cxxime::CandidatePresentationPage page;
     page.page_index = response.page_current > 0 ? static_cast<int>(response.page_current - 1) : 0;

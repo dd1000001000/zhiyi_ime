@@ -25,6 +25,10 @@ struct DecodedEnginePresentation {
     // candidate (nothing is highlighted; Enter and Finalize commit the typed text).
     std::size_t aux_suffix_bytes = 0;
     bool aux_error = false;
+    // Issue #64: bytes [start, end) of the display preedit that are typed keys the highlighted
+    // candidate reads as other letters (also PreeditText::corrected_* of both texts); equal: none.
+    std::size_t corrected_start_bytes = 0;
+    std::size_t corrected_end_bytes = 0;
     cxxime::CandidatePresentationPage candidates;
 };
 

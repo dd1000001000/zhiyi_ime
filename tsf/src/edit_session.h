@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <optional>
 
+#include "preedit_mode.h"
+
 class TextService;
 
 class EditSession : public ITfEditSession {
@@ -67,12 +69,9 @@ public:
         _pairOpen = open;
         _pairClose = close;
     }
-    // F1 aux codes: the last `suffix_utf16` units of the composition text are the lead key and
-    // letters; `error`: they match no candidate (the input-error display attribute).
-    void set_aux_display(size_t suffix_utf16, bool error) {
-        _auxSuffixUtf16 = suffix_utf16;
-        _auxError = error;
-    }
+    // The marks on the composition text: the F1 aux suffix (the input-error display attribute when
+    // it matches nothing) and issue #64's faded keys.
+    void set_marks(const cxxime_tsf::CompositionMarks& marks) { _marks = marks; }
     bool get_caret_rect(RECT& out) const {
         if (_resultValid) {
             out = _resultRect;
@@ -105,8 +104,7 @@ private:
     size_t _focusedStartUtf16 = 0;
     size_t _focusedEndUtf16 = 0;
     bool _focusedConverted = false;
-    size_t _auxSuffixUtf16 = 0;
-    bool _auxError = false;
+    cxxime_tsf::CompositionMarks _marks;
     LONG _caretShift = 0;
     wchar_t _pairOpen = 0;
     wchar_t _pairClose = 0;

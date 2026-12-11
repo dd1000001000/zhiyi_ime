@@ -168,6 +168,10 @@ struct ProcessKeyResult {
     // Aux codes: the lead key and letters at the end of `preedit` (PreeditPresentationFlag::
     // AuxSuffix), only for a client with kClientCapabilityAuxCode; 0 otherwise.
     size_t aux_suffix_bytes = 0;
+    // Issue #64: the keys the highlighted candidate reads as other letters, bytes
+    // [start, end) of `preedit` (drawn faded); equal: none.
+    size_t corrected_preedit_start_bytes = 0;
+    size_t corrected_preedit_end_bytes = 0;
     cxxime::CandidatePresentationPage presentation;
     uint64_t candidate_revision = 0;
     cxxime::ImeStatus ime_status;

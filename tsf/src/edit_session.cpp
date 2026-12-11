@@ -731,8 +731,7 @@ HRESULT apply_composition_text(TextService* service, ITfContext* context, TfEdit
                                const std::optional<std::wstring>& host_termination_text,
                                bool composition_started,
                                bool* text_written,
-                               size_t aux_suffix_utf16,
-                               bool aux_error) {
+                               const cxxime_tsf::CompositionMarks& marks) {
     *text_written = false;
     if (!service || !context || !range) {
         return E_INVALIDARG;
@@ -765,9 +764,7 @@ HRESULT apply_composition_text(TextService* service, ITfContext* context, TfEdit
     set_composition_language(context, ec, range);
     service->apply_composition_display_attributes(
         context, range, ec, converted_prefix_utf16, focused_start_utf16,
-        focused_end_utf16, focused_converted,
-        aux_error && aux_suffix_utf16 <= text.size() ? text.size() - aux_suffix_utf16 : 0,
-        aux_error && aux_suffix_utf16 <= text.size() ? text.size() : 0);
+        focused_end_utf16, focused_converted, text.size(), marks);
     result = has_selection_offset
         ? set_selection_to_range_offset(context, ec, range, selection_offset)
         : set_selection_to_range(context, ec, range);
@@ -896,8 +893,7 @@ void EditSession::set_action(Action action, const std::wstring& text) {
     _focusedStartUtf16 = 0;
     _focusedEndUtf16 = 0;
     _focusedConverted = false;
-    _auxSuffixUtf16 = 0;
-    _auxError = false;
+    _marks = {};
     _hostTerminationText.reset();
     _actionResult = E_PENDING;
     _compositionStartAttempted = false;
@@ -960,10 +956,7 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                 set_composition_language(_context, ec, pRange);
                 _service->apply_composition_display_attributes(
                     _context, pRange, ec, _convertedPrefixUtf16, _focusedStartUtf16,
-                    _focusedEndUtf16, _focusedConverted,
-                    _auxError && _auxSuffixUtf16 <= _text.size() ? _text.size() - _auxSuffixUtf16
-                                                                 : 0,
-                    _auxError && _auxSuffixUtf16 <= _text.size() ? _text.size() : 0);
+                    _focusedEndUtf16, _focusedConverted, _text.size(), _marks);
                 _actionResult = _hasSelectionOffset
                     ? set_selection_to_range_offset(
                         _context, ec, pRange, _selectionOffset)
@@ -1007,8 +1000,7 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                         _service, _context, ec, range, _text, _selectionOffset,
                         _hasSelectionOffset, _convertedPrefixUtf16, _focusedStartUtf16,
                         _focusedEndUtf16, _focusedConverted, _hostTerminationText,
-                        _compositionStartAttempted, &composition_text_written, _auxSuffixUtf16,
-                        _auxError);
+                        _compositionStartAttempted, &composition_text_written, _marks);
                     range->Release();
                 }
                 if (SUCCEEDED(_actionResult) && range) {

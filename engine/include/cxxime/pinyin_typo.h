@@ -10,8 +10,9 @@
 // of it), mapped back onto the keys one for one (a change keeps the number of keys).
 //   PinyinTranslator::typo_readings      the readings (pinyin_typo.cc)
 //   PinyinTranslator::typo_translate     the list as typed + the readings' candidates
-//   TextSelectionAction::corrected_keys  the keys a candidate reads as other letters (for the
-//                                        preedit to show faded, as Qingjian does; not shown yet)
+//   TextSelectionAction::corrected_keys  the keys a candidate reads as other letters; those of the
+//                                        highlighted one are shown faded in the preedit, as
+//                                        Qingjian does (CompositionPresentation::corrected_*)
 //   LayaRerank::apply                    a corrected candidate loses kTypoChoiceWeight
 //                                        (the decoder's own sentences are for the keys as typed)
 // Not corrected: shuangpin, the initials style, the aux state, English words (and their

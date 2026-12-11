@@ -63,6 +63,12 @@ public:
         aux_suffix_bytes_ = suffix_bytes;
         aux_error_ = error;
     }
+    // Issue #64: preedit bytes [start, end) are typed keys the highlighted candidate reads as other
+    // letters (faded); equal: none. Applies from the next update.
+    void set_corrected_keys(size_t start, size_t end) {
+        corrected_start_ = start;
+        corrected_end_ = end;
+    }
     void move_to_caret(const RECT& caretRect);
     void move_to_screen_position(int x, int y);
     void set_candidate_selection_callback(CandidateSelectionCallback cb);
@@ -253,6 +259,8 @@ private:
     bool letter_labels_ = false;
     size_t aux_suffix_bytes_ = 0;
     bool aux_error_ = false;
+    size_t corrected_start_ = 0;
+    size_t corrected_end_ = 0;
     int preedit_cursor_width_ = 1;
     bool preedit_cursor_emphasized_ = false;
     std::string layout_orientation_ = "horizontal";

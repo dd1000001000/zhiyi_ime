@@ -136,6 +136,19 @@ void fill_process_response_fields(const ProcessKeyResult& result,
     response->focused_preedit_end_bytes = static_cast<uint32_t>(focused_end);
     response->preedit_presentation_flags = result.preedit_presentation_flags;
     response->aux_suffix_bytes = static_cast<uint32_t>(result.aux_suffix_bytes);
+    // Issue #64: the faded keys lie in the active text before the aux suffix; only a look, so a
+    // range that does not is dropped (the response stays).
+    const std::size_t corrected_start = result.corrected_preedit_start_bytes;
+    const std::size_t corrected_end = result.corrected_preedit_end_bytes;
+    const bool corrected_valid =
+        result.converted_prefix_bytes <= corrected_start && corrected_start < corrected_end &&
+        corrected_end <= result.preedit.size() - result.aux_suffix_bytes &&
+        is_valid_utf8_offset(result.preedit, corrected_start) &&
+        is_valid_utf8_offset(result.preedit, corrected_end);
+    response->corrected_preedit_start_bytes =
+        corrected_valid ? static_cast<uint32_t>(corrected_start) : 0;
+    response->corrected_preedit_end_bytes =
+        corrected_valid ? static_cast<uint32_t>(corrected_end) : 0;
     const cxxime::CandidatePresentationPage& page = result.presentation;
     response->candidate_count =
         static_cast<uint32_t>((std::min)(page.items.size(), cxxime::kCandidateCapacity));

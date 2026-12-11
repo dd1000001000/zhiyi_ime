@@ -492,6 +492,7 @@ PinyinSchemeKind PinyinTranslator::pinyin_scheme() const {
 }
 
 void PinyinTranslator::set_sentence_composition_enabled(bool enabled) {
+    if (bridge_) bridge_->set_sentence_composition_enabled(enabled);
     if (sentence_composition_enabled_ == enabled) {
         return;
     }
@@ -502,6 +503,7 @@ void PinyinTranslator::set_sentence_composition_enabled(bool enabled) {
 }
 
 void PinyinTranslator::set_candidate_learning_enabled(bool enabled) {
+    if (bridge_) bridge_->set_candidate_learning_enabled(enabled);
     if (candidate_learning_enabled_ == enabled) {
         return;
     }
@@ -840,10 +842,13 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     int fetch_limit = page_size;
     const int need = offset + fetch_limit + 1;
     const QueryCacheVersions cache_versions = query_cache_versions();
+    // The shuangpin bridge's reading (required_bounds_): its whole letters by its syllables only,
+    // so neither the cache nor the Top-N index.
+    const bool bounded = !required_bounds_.empty() && required_bounds_.back() == pinyin.size();
 
     // With the context model in the composer (span_scorer_) the page depends on the context:
     // neither served from the cache nor stored.
-    if (!require_runtime_paths && !span_scorer_ &&
+    if (!require_runtime_paths && !span_scorer_ && !bounded &&
         lookup_query_cache(pinyin, page_index, offset, page_size, cache_versions, page, trace)) {
         if (std::getenv("LAYA_TRACE")) std::fprintf(stderr, "[trace] %s: query cache, %zu candidates\n", pinyin.c_str(), page.candidates.size());
         return page;
@@ -854,7 +859,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         // A short Top-N list is not trusted even when marked complete: mixed keys such as
         // "zhongwe" can hold a single long phrase (中文歌曲) while the runtime lookup finds
         // 中文 / 中卫 / ... through terminal completion.
-        if (require_runtime_paths || !fast.complete_index_hit ||
+        if (require_runtime_paths || bounded || !fast.complete_index_hit ||
             static_cast<int>(fast.candidates.size()) < need) {
             return false;
         }
@@ -1022,6 +1027,18 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             options.collect_path_metadata = true;
             segment_result = pinyin_resources_->segment(
                 pinyin, budget ? &budget->deadline : nullptr, options);
+            if (bounded) {
+                // The shuangpin bridge's reading: only the paths with one syllable per token.
+                auto& paths = segment_result.paths;
+                paths.erase(std::remove_if(paths.begin(), paths.end(),
+                                           [&](const SegmentedPath& path) {
+                                               std::vector<std::size_t> ends;
+                                               std::size_t end = 0;
+                                               for (const auto length : path.input_lengths) ends.push_back(end += length);
+                                               return ends != required_bounds_;
+                                           }),
+                            paths.end());
+            }
             id_sequences.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
             path_tiers.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
             path_query_keys.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
@@ -1810,7 +1827,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     if (!page.candidates.empty())
         page.highlighted = 0;
 
-    if (!require_runtime_paths && page.extent.complete) {
+    if (!require_runtime_paths && !bounded && page.extent.complete) {
         store_query_cache(pinyin, page_index, offset, page_size, cache_versions, page);
     }
 
@@ -2140,6 +2157,17 @@ bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& requ
 }
 
 TranslationResult PinyinTranslator::translate(const TranslationRequest& request) {
+    // Shuangpin + jianpin: keys typed alone read through full pinyin too (the bridge, below).
+    const bool aux = request.aux.active && request.aux.table;
+    if (bridge_ && !aux && request.policy.allow_partial_selection &&
+        pinyin_scheme() == PinyinSchemeKind::kShuangpin) {
+        TranslationResult bridged;
+        if (bridge_translate(request, bridged)) return bridged;
+    }
+    return translate_scheme(request);
+}
+
+TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& request) {
     TranslationResult result;
     if (!dict_ || !dict_->is_open() || request.input.empty() || request.page_size <= 0) {
         result.status = dict_ && dict_->is_open() ? TranslationStatus::kSuccess
@@ -2782,6 +2810,398 @@ PinyinTranslator::AuxRest PinyinTranslator::add_aux_homophones(const std::string
         for (Candidate& candidate : rare) pool.rest.push_back(std::move(candidate));
     }
     return AuxRest::kCovered;
+}
+
+// ---- Shuangpin + jianpin: the full-pinyin bridge (user 2026-12-10) ----
+//
+// A shuangpin input with keys typed alone ("tigsbcw": ti, gs=gong, bc=bao, w alone) is also read
+// as full pinyin: the pairs written as their syllables, the keys alone as the initials they stand
+// for (v -> zh; a zero-initial syllable's key -> a, e, o), "tigongbaow".
+//   1. shuangpin_bridge_readings: a few readings of the keys, best first.
+//   2. bridge_translate: the scheme's own list; each reading by the full-pinyin translator, keeping
+//      the candidates that spell the reading's tokens, mapped back onto the keys; all merged.
+
+namespace {
+
+// Up to this many keys an input is also read with every key alone (vg: 中国 beside 正). A longer
+// input whose keys all pair up is not bridged.
+constexpr std::size_t kBridgeAllInitialsMaxKeys = 6;
+// Each reading is a full translation: at most kBridgeMaxReadings, fewer for a long input (about
+// kBridgeReadingKeys keys translated in all, at least one reading).
+constexpr std::size_t kBridgeMaxReadings = 6;
+constexpr std::size_t kBridgeReadingKeys = 64;
+// Segmentations listed before the best ones are picked, at most.
+constexpr std::size_t kBridgeMaxSegmentations = 48;
+// Spellings of one segmentation (a key alone for several initials, ABC's o: a e o), at most.
+constexpr std::size_t kBridgeMaxSpellings = 3;
+// The first reading also gives the parts (words for the first keys), up to this many keys.
+constexpr std::size_t kBridgePartsMaxKeys = 24;
+// Whole-input candidates taken from each reading for a first page.
+constexpr int kBridgeFetch = 12;
+// When the keys all pair up, the scheme's first whole-input candidates stay ahead of the bridge's.
+constexpr std::size_t kBridgeSchemeFirst = 7;
+
+// The initial a syllable starts with: zh, ch, sh, else its first letter.
+std::string_view bridge_initial_of(std::string_view syllable) {
+    if (syllable.size() >= 2 && syllable[1] == 'h' &&
+        (syllable[0] == 'z' || syllable[0] == 'c' || syllable[0] == 's')) {
+        return syllable.substr(0, 2);
+    }
+    return syllable.substr(0, 1);
+}
+
+// The syllables a pair of keys spells in the scheme (normal spellings the dictionary knows).
+std::vector<std::string> bridge_pair_syllables(const PinyinResourceSet& resources, const Dict& dict,
+                                               std::string_view keys) {
+    std::vector<std::string> syllables;
+    for (const SpellingMatch& match : resources.prefix_search(keys, false, 0)) {
+        if (match.input_key_len != 2 || match.type != kNormalSpelling ||
+            dict.syllable_to_id(match.syllable) == UINT32_MAX ||
+            std::find(syllables.begin(), syllables.end(), match.syllable) != syllables.end()) {
+            continue;
+        }
+        syllables.push_back(match.syllable);
+    }
+    return syllables;
+}
+
+// How well two syllables side by side read as a word: ln(1 + frequency) of the commonest one.
+double bridge_word_score(Dict& dict, const std::string& first, const std::string& second) {
+    double best = 0.0;
+    const std::vector<uint32_t> ids = {dict.syllable_to_id(first), dict.syllable_to_id(second)};
+    for (const Candidate& word : dict.lookup_by_ids(ids, 1, nullptr, nullptr, true)) {
+        best = (std::max)(best, std::log1p(static_cast<double>((std::max)(word.source_frequency, 0))));
+    }
+    return best;
+}
+
+std::size_t bridge_entry_consumed(const CandidateEntry& entry, std::size_t whole) {
+    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    return action ? action->consumed_input_bytes : whole;
+}
+
+// Maps a full-pinyin candidate of `reading` back onto the shuangpin keys; false when it does not
+// spell the reading's tokens (the full-pinyin translator also reads xian as xi'an, cuts a pair).
+// The model reads the letters typed (candidate.input_code, "tigongbaow"); learning keeps the
+// syllables (the variants' input_code, "tigongbaowen") as the scheme's own candidates do.
+bool bridge_map_back(const PinyinTranslator::ShuangpinBridgeReading& reading, CandidateEntry& entry) {
+    auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    if (!action) return false;
+    const auto token = std::find_if(reading.tokens.begin(), reading.tokens.end(), [&](const auto& t) {
+        return t.fp_end == action->consumed_input_bytes;
+    });
+    if (token == reading.tokens.end()) return false;
+    const std::size_t token_count = static_cast<std::size_t>(token - reading.tokens.begin()) + 1;
+    if (!PinyinTranslator::shuangpin_bridge_spells(reading, token_count, entry.candidate.syllables)) return false;
+
+    const std::string typed = reading.full.substr(0, action->consumed_input_bytes);
+    std::string canonical = entry.candidate.syllables;
+    canonical.erase(std::remove(canonical.begin(), canonical.end(), ':'), canonical.end());
+    if (entry.candidate.code.empty() || entry.candidate.code == typed) entry.candidate.code = canonical;
+    entry.candidate.input_code = typed;
+    action->consumed_input_bytes = token->sp_end;
+    action->preedit_boundaries.clear();
+    for (auto& variant : action->variants) {
+        variant.input_code = canonical;
+        if (variant.code.empty() || variant.code == typed) variant.code = canonical;
+    }
+    return true;
+}
+
+}  // namespace
+
+void PinyinTranslator::set_shuangpin_bridge(std::shared_ptr<const PinyinResourceSet> full,
+                                            PinyinQueryPolicy policy) {
+    bridge_.reset();
+    bridge_key_initials_.clear();
+    if (!full || full->kind() != PinyinSchemeKind::kFullPinyin || !dict_ || !pinyin_resources_ ||
+        pinyin_resources_->kind() != PinyinSchemeKind::kShuangpin) {
+        return;
+    }
+    // A key alone stands for the initials of the syllables its pairs spell.
+    static constexpr std::string_view kKeys = "abcdefghijklmnopqrstuvwxyz;";
+    for (const char first : kKeys) {
+        for (const char second : kKeys) {
+            const char keys[2] = {first, second};
+            for (const std::string& syllable :
+                 bridge_pair_syllables(*pinyin_resources_, *dict_, std::string_view(keys, 2))) {
+                auto& initials = bridge_key_initials_[first];
+                const std::string initial(bridge_initial_of(syllable));
+                if (std::find(initials.begin(), initials.end(), initial) == initials.end()) {
+                    initials.push_back(initial);
+                }
+            }
+        }
+    }
+    bridge_ = std::make_unique<PinyinTranslator>();
+    bridge_->set_dict(dict_);
+    policy.initials_only = false;
+    bridge_->bind_pinyin(std::move(full), policy);
+    bridge_->set_short_cache(short_cache_);
+    bridge_->set_sentence_composition_enabled(sentence_composition_enabled_);
+    bridge_->set_candidate_learning_enabled(candidate_learning_enabled_);
+}
+
+std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpin_bridge_readings(
+    const std::string& input, int* min_singles) const {
+    std::vector<ShuangpinBridgeReading> readings;
+    if (min_singles) *min_singles = -1;
+    if (!bridge_ || input.empty()) return readings;
+    const std::size_t n = input.size();
+
+    // What each key can be: the start of a pair (its syllables) or a key alone (its initials).
+    std::vector<std::vector<std::string>> pair(n);
+    std::vector<std::vector<std::string>> alone(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (i + 1 < n) {
+            pair[i] = bridge_pair_syllables(*pinyin_resources_, *dict_, std::string_view(input).substr(i, 2));
+        }
+        const auto found = bridge_key_initials_.find(input[i]);
+        if (found != bridge_key_initials_.end()) alone[i] = found->second;
+    }
+
+    // fewest[i]: the fewest keys alone in a reading of the keys from i on.
+    constexpr int kNone = INT_MAX / 2;
+    std::vector<int> fewest(n + 1, kNone);
+    fewest[n] = 0;
+    for (std::size_t i = n; i-- > 0;) {
+        if (!pair[i].empty()) fewest[i] = fewest[i + 2];
+        if (!alone[i].empty()) fewest[i] = (std::min)(fewest[i], fewest[i + 1] + 1);
+    }
+    if (fewest[0] >= kNone) return readings;
+    if (min_singles) *min_singles = fewest[0];
+
+    // A segmentation is its token ends: a token of two keys is a pair, of one key a key alone.
+    // Spelled out: a pair by its first syllable, a key alone by each initial it stands for.
+    const auto spell = [&](const std::vector<std::size_t>& ends) {
+        std::vector<ShuangpinBridgeReading> spelled(1);
+        std::size_t begin = 0;
+        for (const std::size_t end : ends) {
+            const bool single = end - begin == 1;
+            const std::size_t options = single ? alone[begin].size() : 1;
+            std::vector<ShuangpinBridgeReading> next;
+            for (const ShuangpinBridgeReading& reading : spelled) {
+                for (std::size_t o = 0; o < options && next.size() < kBridgeMaxSpellings; ++o) {
+                    ShuangpinBridgeReading longer = reading;
+                    ShuangpinBridgeToken token;
+                    token.single = single;
+                    if (single) {
+                        token.initial = alone[begin][o];
+                        longer.full += token.initial;
+                    } else {
+                        token.syllables = pair[begin];
+                        longer.full += token.syllables.front();
+                    }
+                    token.sp_end = end;
+                    token.fp_end = longer.full.size();
+                    longer.tokens.push_back(std::move(token));
+                    next.push_back(std::move(longer));
+                }
+            }
+            spelled = std::move(next);
+            begin = end;
+        }
+        readings.insert(readings.end(), std::make_move_iterator(spelled.begin()),
+                        std::make_move_iterator(spelled.end()));
+    };
+
+    if (fewest[0] > 0) {
+        // The segmentations with the fewest keys alone (pairs tried first).
+        std::vector<std::vector<std::size_t>> segmentations;
+        std::vector<std::size_t> ends;
+        std::function<void(std::size_t, int)> walk = [&](std::size_t i, int singles) {
+            if (segmentations.size() >= kBridgeMaxSegmentations || singles + fewest[i] > fewest[0]) return;
+            if (i == n) {
+                segmentations.push_back(ends);
+                return;
+            }
+            if (!pair[i].empty()) {
+                ends.push_back(i + 2);
+                walk(i + 2, singles);
+                ends.pop_back();
+            }
+            if (!alone[i].empty()) {
+                ends.push_back(i + 1);
+                walk(i + 1, singles + 1);
+                ends.pop_back();
+            }
+        };
+        walk(0, 0);
+
+        // Best first: the one whose neighbouring pairs read as the commonest words.
+        std::vector<double> word(n, 0.0);  // the pair at i with the pair at i + 2
+        for (std::size_t i = 0; i + 2 < n; ++i) {
+            if (!pair[i].empty() && !pair[i + 2].empty()) {
+                word[i] = bridge_word_score(*dict_, pair[i].front(), pair[i + 2].front());
+            }
+        }
+        std::vector<std::pair<double, std::size_t>> ranked;  // score, segmentation
+        for (std::size_t s = 0; s < segmentations.size(); ++s) {
+            double score = 0.0;
+            std::size_t begin = 0;
+            for (std::size_t k = 0; k + 1 < segmentations[s].size(); ++k) {
+                const std::size_t end = segmentations[s][k];
+                if (end - begin == 2 && segmentations[s][k + 1] - end == 2) score += word[begin];
+                begin = end;
+            }
+            ranked.emplace_back(score, s);
+        }
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [](const auto& a, const auto& b) { return a.first > b.first; });
+
+        const std::size_t most = std::clamp(kBridgeReadingKeys / n, std::size_t{1}, kBridgeMaxReadings);
+        for (const auto& scored : ranked) {
+            if (readings.size() >= most) break;
+            spell(segmentations[scored.second]);
+        }
+        if (readings.size() > most) readings.resize(most);  // a key alone for several initials
+    }
+    // A short input: every key alone too (jianpin), unless that is the reading already.
+    if (n <= kBridgeAllInitialsMaxKeys && fewest[0] < static_cast<int>(n) &&
+        std::none_of(alone.begin(), alone.end(), [](const auto& initials) { return initials.empty(); })) {
+        std::vector<std::size_t> ends(n);
+        std::iota(ends.begin(), ends.end(), std::size_t{1});
+        spell(ends);
+    }
+    return readings;
+}
+
+bool PinyinTranslator::shuangpin_bridge_spells(const ShuangpinBridgeReading& reading, std::size_t token_count,
+                                               const std::string& syllables) {
+    if (token_count == 0 || token_count > reading.tokens.size() || syllables.empty()) return false;
+    std::size_t begin = 0;
+    for (std::size_t k = 0; k < token_count; ++k) {
+        if (begin > syllables.size()) return false;
+        std::size_t end = syllables.find(':', begin);
+        if (end == std::string::npos) end = syllables.size();
+        const std::string_view syllable(syllables.data() + begin, end - begin);
+        begin = end + 1;
+        const ShuangpinBridgeToken& token = reading.tokens[k];
+        if (syllable.empty()) return false;
+        if (token.single ? bridge_initial_of(syllable) != token.initial
+                         : std::find(token.syllables.begin(), token.syllables.end(), syllable) ==
+                               token.syllables.end()) {
+            return false;
+        }
+    }
+    return begin == syllables.size() + 1;  // no syllable left over
+}
+
+bool PinyinTranslator::bridge_translate(const TranslationRequest& request, TranslationResult& result) {
+    int min_singles = -1;
+    const std::vector<ShuangpinBridgeReading> readings = shuangpin_bridge_readings(request.input, &min_singles);
+    if (readings.empty()) return false;
+    const std::size_t whole = request.input.size();
+    const bool paging = request.paging > 0;
+
+    // The scheme's own list (a first page: enough to merge from).
+    TranslationRequest sp_request = request;
+    if (!paging) {
+        sp_request.page_index = 0;
+        sp_request.page_offset = 0;
+        sp_request.page_size = (std::max)(request.page_offset + request.page_size + 1, 30);
+    }
+    TranslationResult sp = translate_scheme(sp_request);
+    bool more = !paging && candidate_extent_may_continue(sp.extent, static_cast<int>(sp.entries.size()));
+
+    // Each reading by the full-pinyin translator, its candidates mapped back onto the keys: the
+    // whole-input ones of each, the parts of the first.
+    std::vector<std::vector<CandidateEntry>> wholes(readings.size());
+    std::vector<CandidateEntry> parts;
+    for (std::size_t r = 0; r < readings.size(); ++r) {
+        const ShuangpinBridgeReading& reading = readings[r];
+        TranslationRequest fp_request;
+        fp_request.scheme = request.scheme;
+        fp_request.input = reading.full;
+        fp_request.page_size = paging ? request.page_size : kBridgeFetch;
+        fp_request.paging = request.paging;
+        fp_request.policy = request.policy;
+        fp_request.policy.allow_partial_selection = r == 0 && whole <= kBridgePartsMaxKeys;
+        fp_request.budget = request.budget;
+        fp_request.span_scorer = request.span_scorer;
+        for (const ShuangpinBridgeToken& token : reading.tokens) bridge_->required_bounds_.push_back(token.fp_end);
+        TranslationResult fr = bridge_->translate(fp_request);
+        bridge_->required_bounds_.clear();
+        more = more || (!paging && candidate_extent_may_continue(fr.extent, static_cast<int>(fr.entries.size())));
+        for (CandidateEntry& entry : fr.entries) {
+            if (!bridge_map_back(reading, entry)) continue;
+            if (bridge_entry_consumed(entry, whole) == whole) {
+                wholes[r].push_back(std::move(entry));
+            } else if (r == 0) {
+                parts.push_back(std::move(entry));
+            }
+        }
+    }
+
+    // Merged: the scheme's leading wholes (when the keys all pair up), the readings' wholes in turn
+    // (each one's best first), the scheme's other wholes; then the parts (the scheme's, the bridge's).
+    std::vector<CandidateEntry> sp_wholes;
+    std::vector<CandidateEntry> sp_parts;
+    for (CandidateEntry& entry : sp.entries) {
+        (bridge_entry_consumed(entry, whole) >= whole ? sp_wholes : sp_parts).push_back(std::move(entry));
+    }
+    std::vector<CandidateEntry> merged;
+    std::unordered_set<std::string> seen_wholes;
+    const auto add_whole = [&](CandidateEntry& entry) {
+        if (seen_wholes.insert(entry.candidate.text).second) merged.push_back(std::move(entry));
+    };
+    const std::size_t scheme_first = min_singles == 0 ? kBridgeSchemeFirst : 0;
+    std::size_t s = 0;
+    for (; s < sp_wholes.size() && s < scheme_first; ++s) add_whole(sp_wholes[s]);
+    for (std::size_t k = 0;; ++k) {
+        bool any = false;
+        for (auto& list : wholes) {
+            if (k < list.size()) {
+                any = true;
+                add_whole(list[k]);
+            }
+        }
+        if (!any) break;
+    }
+    for (; s < sp_wholes.size(); ++s) add_whole(sp_wholes[s]);
+    std::unordered_set<std::string> seen_parts;
+    for (auto* list : {&sp_parts, &parts}) {
+        for (CandidateEntry& entry : *list) {
+            const std::string key = entry.candidate.text + '\x1f' + std::to_string(bridge_entry_consumed(entry, whole));
+            if (seen_parts.insert(key).second) merged.push_back(std::move(entry));
+        }
+    }
+    group_parts_after_leading_wholes(whole, merged);
+
+    result = TranslationResult();
+    result.status = sp.status;
+    if (result.status == TranslationStatus::kFailed && !merged.empty()) {
+        result.status = TranslationStatus::kStableDegraded;
+    }
+    result.segment_pages = sp.segment_pages;
+    result.page_size = request.page_size;
+    if (paging) {
+        // Cut to request.paging whole-input entries (the parts all stay), as translate_paging does.
+        int count = 0;
+        bool cut = false;
+        for (CandidateEntry& entry : merged) {
+            if (bridge_entry_consumed(entry, whole) >= whole && ++count > request.paging) {
+                cut = true;
+                continue;
+            }
+            result.entries.push_back(std::move(entry));
+        }
+        const int size = static_cast<int>(result.entries.size());
+        const bool deadline = !sp.extent.complete || (request.budget && request.budget->deadline.expired());
+        result.extent = make_candidate_extent(size + (cut || count == request.paging ? 1 : 0), size, deadline);
+    } else {
+        result.page_index = request.page_index;
+        result.page_offset = request.page_offset;
+        const int available = static_cast<int>(merged.size());
+        const int begin = (std::min)(request.page_offset, available);
+        const int end = (std::min)(begin + request.page_size, available);
+        result.extent = make_candidate_extent((std::max)(available, more ? end + 1 : 0), end,
+                                              result.status != TranslationStatus::kSuccess || !sp.extent.complete);
+        result.entries.assign(std::make_move_iterator(merged.begin() + begin),
+                              std::make_move_iterator(merged.begin() + end));
+    }
+    if (!result.entries.empty()) result.highlighted = 0;
+    return true;
 }
 
 } // namespace cxxime

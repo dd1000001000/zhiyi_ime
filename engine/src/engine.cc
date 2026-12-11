@@ -401,6 +401,11 @@ std::size_t composition_context_chars(const Config& config) {
     return static_cast<std::size_t>((std::min)(chars, kMaxContextChars));
 }
 
+// Shuangpin + jianpin, two keys (user 2026-12-10): true, a candidate of the syllable the two keys
+// spell stays first (the model ranks those; the two-initial words of the full-pinyin bridge, 中国 for
+// vg beside 正, stay on the page behind); false, the model ranks them all alike.
+constexpr bool kShuangpinTwoKeysSpelledFirst = true;
+
 // Shuangpin: what the Laya model reads for `input`, the full pinyin of the first candidate
 // covering it ("ni'hao" for "nihk"); empty otherwise (the model reads the input).
 std::string shuangpin_model_pinyin(const std::string& input, const TranslationResult& result,
@@ -414,10 +419,44 @@ std::string shuangpin_model_pinyin(const std::string& input, const TranslationRe
         }
         std::string pinyin = action->variants[action->primary_variant].syllables;
         if (pinyin.empty()) continue;
+        // A candidate of the full-pinyin bridge (keys typed alone, PinyinTranslator::set_shuangpin_bridge):
+        // the full pinyin typed, the single keys as initials ("tigongbaow"); its learning key, the
+        // variant's, is the syllables' as for the scheme's own candidates.
+        const std::string& typed = entry.candidate.input_code;
+        if (!typed.empty() && typed != action->variants[action->primary_variant].input_code) return typed;
         std::replace(pinyin.begin(), pinyin.end(), ':', '\'');
         return pinyin;
     }
     return {};
+}
+
+// Shuangpin, the full-pinyin bridge: the codes its candidates were typed by ("tigongbaow", the model's
+// reading), where their learning key (the variant's) is the syllables' instead.
+std::unordered_set<std::string> shuangpin_bridge_codes(const TranslationResult& result) {
+    std::unordered_set<std::string> codes;
+    for (const auto& entry : result.entries) {
+        const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+        if (!action || action->primary_variant >= action->variants.size()) continue;
+        const std::string& typed = entry.candidate.input_code;
+        if (!typed.empty() && typed != action->variants[action->primary_variant].input_code) codes.insert(typed);
+    }
+    return codes;
+}
+
+// A sentence the model or a plugin added takes the input code of the candidate it came from; when
+// that is one of the bridge's typed codes (`codes`), it learns by its own syllables ("tigongbaowen")
+// instead, as the bridge's candidates do.
+void shuangpin_bridge_learning_keys(const std::unordered_set<std::string>& codes, TranslationResult& result) {
+    if (codes.empty()) return;
+    for (auto& entry : result.entries) {
+        auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+        if (!action || entry.candidate.syllables.empty()) continue;
+        std::string key = entry.candidate.syllables;
+        key.erase(std::remove_if(key.begin(), key.end(), [](char c) { return c == ':' || c == '\''; }), key.end());
+        for (auto& variant : action->variants) {
+            if (codes.count(variant.input_code) != 0) variant.input_code = key;
+        }
+    }
 }
 
 // Whether `text` is exactly one code point (a character a dictionary lists under one syllable).
@@ -2168,7 +2207,12 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         // readings with fuzzy pinyin on); only those may be put first when there are any.
         const PinyinResourceSet* resources = active_pinyin_resources();
         std::function<bool(const Candidate&)> spells_exactly;
-        if (options.slots && runtime_->config().laya.exact_pinyin_first && resources) {
+        // Shuangpin, two keys (a syllable, or two initials by the full-pinyin bridge: vg 正 / 中国): a
+        // candidate of the syllable they spell keeps first place (kShuangpinTwoKeysSpelledFirst).
+        const bool two_keys_spelled_first =
+            kShuangpinTwoKeysSpelledFirst && shuangpin_input() && request.input.size() == 2;
+        if (options.slots && (runtime_->config().laya.exact_pinyin_first || two_keys_spelled_first) &&
+            resources) {
             std::string typed = request.input;
             typed.erase(std::remove(typed.begin(), typed.end(), '\''), typed.end());
             spells_exactly = [resources, typed, policy = runtime_->pinyin_query_policy()](const Candidate& candidate) {
@@ -2187,6 +2231,9 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         options.score_sentences = builtin_compose;
         PageStageCall call{*this, state, request, first_page, laya_page, &options,
                            span_scorer.get(), spells_exactly, builtin_rank, builtin_compose};
+        // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
+        std::unordered_set<std::string> bridge_codes;
+        if (shuangpin_input()) bridge_codes = shuangpin_bridge_codes(result);
         // The one model pass, over what the model serves (words, sentences or both). Not for the
         // later pages of long pinyin (issue #57): they list the parts by the dictionary's order.
         if ((builtin_rank || builtin_compose) && !later_pages) stages.builtin_rank->apply(call, result);
@@ -2205,6 +2252,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             stages.plugin_rank->apply(call, result);
         }
         result.plugin_ordered = (compose_on && !compose_shown_key_.empty()) || (plugin_on && !plugin_shown_key_.empty());
+        shuangpin_bridge_learning_keys(bridge_codes, result);
         if (aux_on) {
             // The block holds matches only (a stage's own sentence that does not match goes); the
             // tail's sentences past the shown ones go back as the block's did.
@@ -4085,6 +4133,10 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
         pinyin_trans->bind_pinyin(resources, policy);
         if (pinyin_dict.has_short_cache()) {
             pinyin_trans->set_short_cache(&pinyin_dict.short_cache());
+        }
+        if (shuangpin) {
+            // Shuangpin + jianpin (user 2026-12-10): keys typed alone read through full pinyin too.
+            pinyin_trans->set_shuangpin_bridge(runtime_->pinyin_resources_ptr(), runtime_->pinyin_query_policy());
         }
         translator_ = std::move(pinyin_trans);
     }

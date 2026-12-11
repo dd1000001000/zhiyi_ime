@@ -3,6 +3,7 @@
 #ifndef CXXIME_TRANSLATOR_H_
 #define CXXIME_TRANSLATOR_H_
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,11 +40,38 @@ public:
     void bind_pinyin(std::shared_ptr<const PinyinResourceSet> resources,
                      PinyinQueryPolicy policy);
     void set_short_cache(const ShortCodeCache* cache) { short_cache_ = cache; }
+    // Shuangpin + jianpin (user 2026-12-10, the full-pinyin bridge): a shuangpin input with keys
+    // typed alone ("tigsbcw" 提供报文, w alone for wen) is also read as full pinyin, the pairs as
+    // their syllables and the single keys as initials ("tigongbaow"), by a full-pinyin translator
+    // over `full`. Call after set_dict, bind_pinyin (the scheme's) and set_short_cache.
+    void set_shuangpin_bridge(std::shared_ptr<const PinyinResourceSet> full, PinyinQueryPolicy policy);
+    // One token of a reading: a pair of keys (its syllables, the first one written) or a key alone
+    // (the initial written).
+    struct ShuangpinBridgeToken {
+        bool single = false;
+        std::string initial;                 // a key alone: zh, b, a
+        std::vector<std::string> syllables;  // a pair: the syllables it spells
+        std::size_t sp_end = 0;              // the token's end in the shuangpin keys
+        std::size_t fp_end = 0;              // and in `full`
+    };
+    struct ShuangpinBridgeReading {
+        std::string full;  // the full-pinyin letters ("tigongbaow")
+        std::vector<ShuangpinBridgeToken> tokens;
+    };
+    // The readings the bridge translates `input` by, best first (empty: not bridged).
+    // `min_singles`: the fewest keys alone any reading of the keys has (0: they all pair up).
+    std::vector<ShuangpinBridgeReading> shuangpin_bridge_readings(const std::string& input,
+                                                                  int* min_singles = nullptr) const;
+    // Whether a candidate's `syllables` ("ti:gong:bao:wen") match the first `token_count` tokens of
+    // `reading` one to one (a pair's syllable; a syllable starting with a single key's initial).
+    static bool shuangpin_bridge_spells(const ShuangpinBridgeReading& reading, std::size_t token_count,
+                                        const std::string& syllables);
 
     void clear_query_cache() override {
         query_cache_.clear();
         aux_cache_.clear();
         aux_pool_cache_.clear();
+        if (bridge_) bridge_->clear_query_cache();
     }
     void set_sentence_composition_enabled(bool enabled) override;
     void set_candidate_learning_enabled(bool enabled) override;
@@ -240,6 +268,18 @@ private:
     // The translate_page call under way is the paging pool's (translate_paging).
     bool paging_ = false;
     static constexpr size_t kMaxQueryCacheEntries = 64;
+
+    // translate() without the shuangpin bridge.
+    TranslationResult translate_scheme(const TranslationRequest& request);
+    // The shuangpin bridge (set_shuangpin_bridge): the full-pinyin translator and the initials each
+    // key stands for alone.
+    std::unique_ptr<PinyinTranslator> bridge_;
+    std::map<char, std::vector<std::string>> bridge_key_initials_;
+    // Set on the bridge's translator during one call: the reading's token ends in its letters;
+    // translate_page reads the whole letters by those syllables only.
+    std::vector<std::size_t> required_bounds_;
+    // The scheme's list and the readings' lists merged (false: the input is not bridged).
+    bool bridge_translate(const TranslationRequest& request, TranslationResult& result);
 };
 
 } // namespace cxxime

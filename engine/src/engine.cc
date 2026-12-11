@@ -2163,29 +2163,11 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         LayaApplyOptions options;
         options.slots = request.scheme == CompositionScheme::kPinyin;
         options.lattice_scored = span_scorer && span_scorer->scored();
-        // Issue #34: which candidates spell the input exactly, every syllable in full (fuzzy
-        // readings with fuzzy pinyin on); only those may be put first when there are any.
-        const PinyinResourceSet* resources = active_pinyin_resources();
-        std::function<bool(const Candidate&)> spells_exactly;
-        // Shuangpin + jianpin, two keys (user 2026-12-10: a syllable, or two initials by the full-pinyin
-        // bridge: vg 正 / 中国): a candidate of the syllable they spell keeps first place.
-        const bool two_keys_spelled_first = shuangpin_input() && request.input.size() == 2;
-        if (options.slots && (runtime_->config().laya.exact_pinyin_first || two_keys_spelled_first) &&
-            resources) {
-            std::string typed = request.input;
-            typed.erase(std::remove(typed.begin(), typed.end(), '\''), typed.end());
-            spells_exactly = [resources, typed, policy = runtime_->pinyin_query_policy()](const Candidate& candidate) {
-                return candidate.source == CandidateSource::kPinyin &&
-                       resources->matches_in_full(typed, candidate.syllables, policy.enable_fuzzy,
-                                                  policy.fuzzy_groups);
-            };
-            options.exact.reserve(result.entries.size());
-            for (const CandidateEntry& entry : result.entries) {
-                const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-                options.exact.push_back(action && action->consumed_input_bytes == request.input.size() &&
-                                        spells_exactly(entry.candidate));
-            }
-        }
+        // Issue #34: only a candidate that spells the input exactly may be put first, when there is one
+        // (the model's pass, the model's own sentence, both plugins).
+        const std::function<bool(const Candidate&)> spells_exactly =
+            request.scheme == CompositionScheme::kPinyin ? exact_spelling(request.input) : nullptr;
+        options.spells_exactly = spells_exactly;
         options.score_words = builtin_rank;
         options.score_sentences = builtin_compose;
         options.fuzzy = fuzzy ? &*fuzzy : nullptr;
@@ -2377,6 +2359,22 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         fill_short_long_pinyin_page(state, deadline, trailing_ids, result);
     }
     return result;
+}
+
+std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& input) const {
+    // laya.exact_pinyin_first; and shuangpin + jianpin, two keys (user 2026-12-10: a syllable, or two
+    // initials by the full-pinyin bridge: vg 正 / 中国): a candidate of the syllable they spell keeps
+    // first place.
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    const bool two_keys_spelled_first = shuangpin_input() && input.size() == 2;
+    if (!resources || !(runtime_->config().laya.exact_pinyin_first || two_keys_spelled_first)) return nullptr;
+    std::string typed = input;
+    typed.erase(std::remove(typed.begin(), typed.end(), '\''), typed.end());
+    // Every syllable in full (fuzzy readings with fuzzy pinyin on).
+    return [resources, typed, policy = runtime_->pinyin_query_policy()](const Candidate& candidate) {
+        return candidate.source == CandidateSource::kPinyin &&
+               resources->matches_in_full(typed, candidate.syllables, policy.enable_fuzzy, policy.fuzzy_groups);
+    };
 }
 
 void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& result,

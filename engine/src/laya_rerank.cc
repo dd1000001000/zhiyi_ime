@@ -1391,7 +1391,9 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     }
     // laya.exact_pinyin_first (issue #34): when one of them spells the input exactly, only such a
     // candidate goes first (先 for "xian", not 想 completing xiang).
-    auto exact = [&](size_t i) { return i < options.exact.size() && options.exact[i]; };
+    auto exact = [&](size_t i) {
+        return options.spells_exactly && options.spells_exactly(result.entries[i].candidate);
+    };
     bool any_exact = false;
     for (size_t i = 0; i < limit; ++i)
         if (covers_input(i) && in_group(i) && exact(i)) any_exact = true;

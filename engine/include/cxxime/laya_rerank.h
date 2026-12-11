@@ -45,10 +45,10 @@ struct LayaApplyOptions {
     // goes first and is recommended, and the page is not reranked, unless
     // config.laya.continuation_rerank.
     bool lattice_scored = false;
-    // config.laya.exact_pinyin_first: which entries of the result (as passed in) spell the input
+    // config.laya.exact_pinyin_first (Engine::exact_spelling): whether a candidate spells the input
     // exactly. When any compared candidate does, the first slot goes to the model's best among
     // them. Empty: no constraint.
-    std::vector<bool> exact;
+    std::function<bool(const Candidate&)> spells_exactly;
     // When given, receives the model's score (as combined with the prior and the n-gram) of each
     // candidate it compared, by text; left alone when the model did not score them (a rank
     // plugin that adds to them, plugin_rank.h).

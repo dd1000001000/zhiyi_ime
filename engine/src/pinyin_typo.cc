@@ -232,7 +232,7 @@ std::vector<TypoReading> PinyinTranslator::typo_readings(const std::string& inpu
 
 bool PinyinTranslator::typo_translate(const TranslationRequest& request, TranslationResult& result) {
     // Not the aux state (its list keeps to the aux code).
-    if (request.aux.active && request.aux.table) return false;
+    if (request.aux.on()) return false;
     const std::vector<TypoReading> readings = typo_readings(request.input);
     if (readings.empty()) return false;
     const std::size_t whole = request.input.size();

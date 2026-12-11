@@ -4,8 +4,7 @@
 // (phrases.ini, "dh,1=..."), the date and time (rq / sj / xq) and an English word typed in
 // Chinese mode (english.position_in_pinyin). They go in after the ranking (the translator's
 // order, learning, the user's manual order, the context model), which never sees or moves them,
-// on every query of the first page alike, so paging (which re-queries it and continues after
-// the last candidate shown) finds them where they were.
+// on the first page only; the later pages come from the paging pool (Engine::translate_later_page).
 #ifndef CXXIME_CANDIDATE_PLACEMENT_H_
 #define CXXIME_CANDIDATE_PLACEMENT_H_
 

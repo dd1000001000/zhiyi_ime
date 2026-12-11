@@ -856,7 +856,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     int offset = candidate_offset >= 0 ? candidate_offset : page_index * page_size;
     page.page_offset = offset;
     // F1 aux state (translate_aux): two compositions, the model on the constrained one only.
-    const bool aux_on = aux_ && aux_->active && aux_->table;
+    const bool aux_on = aux_ && aux_->on();
     // Any aux call (the pool's, the full scan's, a code's) composes as the full scan does: even when
     // the words fill the page, and at least kAuxMinSentences asked for (translator.h).
     const bool aux_call = aux_on || aux_plain_out_ != nullptr;
@@ -2187,7 +2187,7 @@ bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& requ
 
 TranslationResult PinyinTranslator::translate(const TranslationRequest& request) {
     // Shuangpin + jianpin: keys typed alone read through full pinyin too (the bridge, below).
-    const bool aux = request.aux.active && request.aux.table;
+    const bool aux = request.aux.on();
     if (bridge_ && !aux && request.policy.allow_partial_selection &&
         pinyin_scheme() == PinyinSchemeKind::kShuangpin) {
         TranslationResult bridged;
@@ -2217,7 +2217,7 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
                      request.page_size);
 
     // F1 auxiliary codes: the aux state has a list of its own.
-    if (request.aux.active && request.aux.table) {
+    if (request.aux.on()) {
         return translate_aux(request);
     }
     if (request.paging > 0) {

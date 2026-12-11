@@ -317,7 +317,6 @@ private:
                                             int page_index,
                                             int page_offset,
                                             const QueryDeadline& deadline,
-                                            int candidate_limit = 0,
                                             int paging = 0,
                                             uint32_t paging_effort = 0,
                                             bool later_pages = false);
@@ -328,8 +327,8 @@ private:
     // after the code are first an aux code (the aux state's list) and page 1 ends with the literal
     // sentence. Same arguments as translate_composition, which calls it.
     TranslationResult translate_literal_letters(const CompositionState& state, int page_index, int page_offset,
-                                                const QueryDeadline& deadline, int candidate_limit, int paging,
-                                                uint32_t paging_effort, bool later_pages);
+                                                const QueryDeadline& deadline, int paging, uint32_t paging_effort,
+                                                bool later_pages);
     // The literal sentence of `text` (lowercase parts converted by the translator, the first
     // covering candidate each, uppercase letters as they are).
     std::string literal_letters_sentence(CompositionScheme scheme, const std::string& text,
@@ -394,15 +393,14 @@ private:
     // Laya reranking: committed text of this session (context for the model) and the text
     // already confirmed inside the current composition.
     void remember_commit(const std::string& text);
-    // A rank plugin's say in `result` (after the built-in ranking, plugin_rank.h): on the first
-    // page of a composition its cached answer, or the work to get it; on the longer queries of
-    // the following pages, the choice the first page showed.
-    void rank_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
+    // A rank plugin's say in `result`, the first page of a composition (after the built-in ranking,
+    // plugin_rank.h): its cached answer, or the work to get it.
+    void rank_with_plugin(const CompositionState& state, TranslationResult& result,
                           const std::function<bool(const Candidate&)>& spells_exactly);
-    // A compose plugin's say in `result`, in the same places (the sentences of the page, and the
+    // A compose plugin's say in `result`, in the same place (the sentences of the page, and the
     // validated sentences the plugin wrote itself, in the order of its scores).
     // `aux` (F1 aux state): the plugin's own sentences that do not match are left out.
-    void compose_with_plugin(const CompositionState& state, bool first_page, TranslationResult& result,
+    void compose_with_plugin(const CompositionState& state, TranslationResult& result,
                              const std::function<bool(const Candidate&)>& spells_exactly,
                              const AuxConstraint* aux = nullptr);
     // What a plugin is asked about the entries `compared` of `result` (plugin_rank.h). `role` (kRank or
@@ -451,8 +449,7 @@ private:
     std::vector<SymbolCategory> time_symbol_categories(const std::string& input);
     // U mode and V mode (uv_mode.h).
     std::optional<char> uv_mode_trigger(const KeyEvent& event, const OutputOptions& opts) const;
-    TranslationResult translate_uv_mode(const std::string& input, int page_index, int page_offset,
-                                        int candidate_limit);
+    TranslationResult translate_uv_mode(const std::string& input, int page_index, int page_offset);
     const std::vector<CandidateEntry>& uv_mode_entries(const std::string& input);
     std::string phrase_time_input_;
     std::tm phrase_time_{};

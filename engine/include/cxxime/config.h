@@ -162,6 +162,11 @@ struct Config {
     // placeholder character in the document.
     bool inline_preedit = true;
     std::string preedit_type = "composition";
+    // Issue #61: in Chinese mode the candidate window also shows what is typed (the pinyin with
+    // the syllable marks the engine puts in, as in the document) on a line above the candidates.
+    // Off = the line only where it was before (no candidates, the "preview" style, hosts that
+    // draw no composition). The text in the document is the same either way. style.pinyin_in_candidates.
+    bool pinyin_in_candidates = false;
 
     // theme
     std::string theme = "moon_light";  // "moon_light" (light) or "moon_dark" (dark)

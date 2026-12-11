@@ -7,7 +7,8 @@
 // immediate, as on the Win32 pages; the box card and the phrase switches are config rows (Apply).
 //
 // Settings (config.view / config.set): style.theme (system | light | dark), style.font_point
-// (small | medium | large), style.layout, engine.page_size (3..10), phrases.enable,
+// (small | medium | large), style.layout, style.pinyin_in_candidates (bool, #61),
+// engine.page_size (3..10), phrases.enable,
 // phrases.builtin_date / builtin_time / builtin_week.
 // Messages (answers are {..., view?}; a failure is {code, text} with the text to show):
 //   skin.list -> {rows}            rows: lists::skin_rows + status, renameStart, deleteText
@@ -24,6 +25,9 @@
 //   my.preview {text} -> {rows, summary, added} | {summary};  my.add {text} -> {mine, lists, note?}
 //   my.query {query, offset} -> {rows, page, total, offset, more}
 //   my.setReading {word, pinyin};  my.remove {words}  (word: {language, text, syllables, wubi})
+//   my.export -> {text} | {cancelled}   (the Add words box's format, UTF-8: lists_view_model.h)
+//   my.import -> {ask: "confirm", token, text} | {cancelled};  my.importConfirm {token} ->
+//       {mine, lists, text}  (the file's lines added a box at a time, as my.add)
 //   schemes.list {kind} -> {rows, viewKey};  schemes.view / recheck / export / delete / openFolder
 //       {kind, ref} -> {text?, rows?};  schemes.import {kind?} -> {text, kind} | {ask, token, text}
 //   schemes.importResolve {token, choice}
@@ -117,7 +121,8 @@ bool write_bytes(const std::wstring& path, const std::string& bytes) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return static_cast<bool>(out);
+    out.close();  // a full disk shows when the rest is flushed
+    return !out.fail();
 }
 
 bool phrase_from_json(const Json& value, CustomPhrase* phrase) {
@@ -144,6 +149,8 @@ bool word_from_json(const Json& value, MyWordInfo* word) {
 struct PendingImport {
     std::wstring path;
     SchemeKind kind = SchemeKind::kShuangpin;  // schemes
+    std::vector<std::string> boxes;            // my.import: the file's word lines, a box each
+    std::size_t too_long = 0;                  // my.import: lines longer than a box
 };
 
 class Lists : public std::enable_shared_from_this<Lists> {
@@ -912,6 +919,147 @@ void register_words(const std::shared_ptr<Lists>& self) {
             if (!answer.ok) return reply.fail("change_failed", lists.text("words.error_change"));
             reply.ok(lists.lists_json(answer.result.lists));
         });
+    });
+
+    // ---- My words to a file and back (issue #61): the file first, then every word a page at a
+    // time, written in the Add words box's format (lists::my_words_export_text).
+    api.on("my.export", [self](const Json&, const Reply& reply) {
+        WebApiHost::FilePick pick;
+        pick.kind = WebApiHost::FilePick::Kind::kSave;
+        pick.title_key = "words.export_title";
+        pick.filters = {{"words.filter_file", L"*.txt"}, {"wordlists.filter_any", L"*.*"}};
+        pick.file_name = wide(self->text("words.export_file_name"));
+        pick.default_extension = L"txt";
+        std::weak_ptr<Lists> weak = self;
+        self->host().pick_file(pick, [weak, reply](bool ok, const std::wstring& path) {
+            auto lists = weak.lock();
+            if (!lists) return;
+            if (!ok) return reply.ok({{"cancelled", true}});
+            auto services = lists->services;
+            struct All {
+                Answer answer;
+                std::vector<MyWordInfo> words;
+            };
+            lists->background(
+                [services] {
+                    All all;
+                    all.answer.server = services->ensure_server();
+                    if (!all.answer.server) return all;
+                    all.answer.ok = true;
+                    // A word added or removed meanwhile at most moves the pages by one: the
+                    // total of the last answer ends it.
+                    for (int page = 0; page < 100000; ++page) {
+                        WordListControlRequest r;
+                        r.operation = WordListOperation::kQueryWords;
+                        r.offset = all.words.size();
+                        r.limit = kMaxMyWordsPage;
+                        WordListControlResult result;
+                        if (!services->word_lists(r, &result)) {
+                            all.answer.ok = false;
+                            break;
+                        }
+                        for (MyWordInfo& word : result.my_words) all.words.push_back(std::move(word));
+                        if (result.my_words.empty() || all.words.size() >= result.total) break;
+                    }
+                    return all;
+                },
+                [path, reply](Lists& self, const All& all) {
+                    if (self.server_down(all.answer, reply)) return;
+                    if (!all.answer.ok) return reply.fail("load_failed", self.text("words.error_load"));
+                    if (all.words.empty()) return reply.fail("empty", self.text("words.export_empty"));
+                    const std::string bytes = lists::my_words_export_text(all.words, self.text("words.export_header"));
+                    if (!write_bytes(path, bytes)) return reply.fail("export_failed", self.text("words.export_failed"));
+                    reply.ok({{"text", lists::fill(self.text("words.exported"), {{"count", std::to_string(all.words.size())},
+                                                                                {"path", narrow(path)}})}});
+                });
+        });
+    });
+
+    // Import: the file's word lines, the question, then my.importConfirm adds them a box at a time
+    // (as Add, at most kMaxMyWordLines lines a request); what My words or the system dictionary
+    // has already is left out, as in the box.
+    api.on("my.import", [self](const Json&, const Reply& reply) {
+        WebApiHost::FilePick pick;
+        pick.kind = WebApiHost::FilePick::Kind::kOpen;
+        pick.title_key = "words.import_title";
+        pick.filters = {{"words.filter_file", L"*.txt"}, {"wordlists.filter_any", L"*.*"}};
+        std::weak_ptr<Lists> weak = self;
+        self->host().pick_file(pick, [weak, reply](bool ok, const std::wstring& path) {
+            auto lists = weak.lock();
+            if (!lists) return;
+            if (!ok) return reply.ok({{"cancelled", true}});
+            std::error_code error;
+            const std::uintmax_t size = std::filesystem::file_size(std::filesystem::path(path), error);
+            if (!error && size > kMaxWordListBytes) return reply.fail("import_failed", lists->text("wordlists.error_too_large"));
+            std::string bytes;
+            if (error || !read_bytes(path, &bytes)) return reply.fail("read_failed", lists->text("wordlists.error_open"));
+            PendingImport item;
+            item.path = path;
+            item.boxes = lists::my_words_boxes(lists::my_words_file_text(bytes), &item.too_long);
+            if (item.boxes.empty()) return reply.fail("import_failed", lists->text("words.import_empty"));
+            std::size_t count = 0;
+            for (const std::string& box : item.boxes) count += lists::word_line_count(box);
+            const std::string name = narrow(std::filesystem::path(path).filename().wstring());
+            const std::string token = lists->token(std::move(item));
+            reply.ok({{"ask", "confirm"},
+                      {"token", token},
+                      {"text", lists::fill(lists->text("words.import_confirm"), {{"name", name}, {"count", std::to_string(count)}})}});
+        });
+    });
+
+    api.on("my.importConfirm", [self](const Json& args, const Reply& reply) {
+        const auto found = self->pending.find(args.value("token", std::string()));
+        if (found == self->pending.end() || found->second.boxes.empty()) return reply.fail("bad_request");
+        const std::vector<std::string> boxes = found->second.boxes;
+        const std::size_t too_long = found->second.too_long;
+        self->pending.erase(found);
+        auto services = self->services;
+        struct Added {
+            Answer answer;
+            std::size_t added = 0, skipped = 0;
+            bool storage = false;  // the server's index is damaged
+            bool listed = false;   // the lists after it (else the page asks again)
+        };
+        self->background(
+            [services, boxes, too_long] {
+                Added out;
+                out.skipped = too_long;
+                out.answer.server = services->ensure_server();
+                if (!out.answer.server) return out;
+                out.answer.ok = true;
+                for (const std::string& box : boxes) {
+                    WordListControlRequest r;
+                    r.operation = WordListOperation::kAddWords;
+                    r.text = box;
+                    WordListControlResult result;
+                    if (services->word_lists(r, &result)) {
+                        for (const MyWordLineInfo& line : result.lines) {
+                            (line.status == "added" ? out.added : out.skipped) += 1;
+                        }
+                    } else if (result.error_code == kWordListErrorNothingNew) {
+                        out.skipped += lists::word_line_count(box);
+                    } else {
+                        out.answer.ok = false;
+                        out.storage = result.error_code == kWordListErrorStorage;
+                        break;
+                    }
+                }
+                WordListControlRequest list;
+                list.operation = WordListOperation::kList;
+                out.listed = services->word_lists(list, &out.answer.result);
+                return out;
+            },
+            [reply](Lists& lists, const Added& out) {
+                if (lists.server_down(out.answer, reply)) return;
+                if (!out.answer.ok && out.added == 0) {
+                    return reply.fail("add_failed", lists.text(out.storage ? "wordlists.error_storage" : "words.error_add"));
+                }
+                Json answer = out.listed ? lists.lists_json(out.answer.result.lists) : Json::object();
+                const std::string key = !out.answer.ok ? "words.import_stopped" : out.added ? "words.imported" : "words.import_nothing_new";
+                answer["text"] = lists::fill(lists.text(key), {{"added", std::to_string(out.added)},
+                                                              {"skipped", std::to_string(out.skipped)}});
+                reply.ok(answer);
+            });
     });
 }
 

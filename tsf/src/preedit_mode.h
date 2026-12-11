@@ -139,6 +139,19 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
     return d;
 }
 
+// Whether the candidate window shows the typed text on its own line above the candidates. Always
+// when the host draws no composition (ui_element_only), in the preview style, and when there is
+// nothing else to show (no candidates: English typed inline, a code nothing matches). With
+// style.pinyin_in_candidates (issue #61) also in Chinese mode while composing, next to the same
+// text in the document; never in English mode. Next words (no composition) have no line at all:
+// they are not shown through here.
+inline bool popup_shows_preedit(bool ui_element_only, bool show_preedit_in_popup,
+                                bool has_candidates, bool pinyin_in_candidates,
+                                bool chinese_mode) {
+    return ui_element_only || show_preedit_in_popup || !has_candidates ||
+           (pinyin_in_candidates && chinese_mode);
+}
+
 inline bool empty_composition_requires_placeholder(bool immersive_mode, bool composition_active,
                                                    const std::wstring& current_text,
                                                    const std::wstring& next_text) {

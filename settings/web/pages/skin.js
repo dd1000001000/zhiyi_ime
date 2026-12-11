@@ -1,6 +1,6 @@
 // The Skin page (INVENTORY §3.2): the skin list with a preview of each, Use / Import / Rename /
 // Delete / Refresh / Open folder as on the Win32 page (editor_skin_panel.cc), and the candidate box
-// card (font size, layout, candidates per page) plus the box's light / dark / follow-Windows look
+// card (font size, layout, the typed pinyin in the box (#61), candidates per page) plus the box's light / dark / follow-Windows look
 // (user 2026-12-09). The list's actions are immediate (the server applies a skin at once); the card
 // is saved with Apply. Rules and texts: settings/lists_view_model.h, web_api_lists.cc. How a page
 // module is written: the top of ui.js; its search entries: search.js.
@@ -41,6 +41,8 @@
         ctl: U.seg("style.font_point", [["small", "general.small"], ["medium", "general.medium"], ["large", "general.large"]]) }) +
       row({ anchor: "layout", title: esc(label("general.layout")), desc: esc(t("general.layout_hint")),
         ctl: U.seg("style.layout", [["vertical", "general.vertical"], ["horizontal", "general.horizontal"]]) }) +
+      row({ anchor: "pinyin-in-box", title: esc(t("skin.pinyin_in_box")), desc: esc(t("skin.pinyin_in_box_hint")),
+        ctl: U.sw("style.pinyin_in_candidates") }) +
       row({ anchor: "page-size", title: esc(label("general.page_size")), ctl: U.sel("engine.page_size") }) +
       '<div class="card-foot">' + esc(t("skin.box_hint")) + "</div>"
     );
@@ -209,6 +211,7 @@
     { id: "box-theme", title: "skin.box_theme", desc: "skin.box_theme_hint", path: "style.theme", options: ["general.follow_system", "general.light", "general.dark"], keywords: "浅色 深色 暗色 跟随系统 候选框 dark light" },
     { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.small", "general.medium", "general.large"], keywords: "字号 字体大小 文字大小 font size" },
     { id: "layout", title: "general.layout", desc: "general.layout_hint", path: "style.layout", options: ["general.vertical", "general.horizontal"], keywords: "竖排 横排 排列 方向 layout vertical horizontal" },
+    { id: "pinyin-in-box", title: "skin.pinyin_in_box", desc: "skin.pinyin_in_box_hint", path: "style.pinyin_in_candidates", keywords: "拼音 输入码 编码 候选框 显示拼音 上方 预编辑 pinyin preedit composition input code" },
     { id: "page-size", title: "general.page_size", path: "engine.page_size", keywords: "候选个数 每页 数量 candidates per page" },
   ];
 

@@ -57,6 +57,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(settings_theme);  // the Settings window's own
     KEEP_PAGE_EDIT(font_size);
     KEEP_PAGE_EDIT(layout);
+    KEEP_PAGE_EDIT(pinyin_in_candidates);  // the Skin page's candidate box card (#61)
     KEEP_PAGE_EDIT(chinese_gloss_target);
     KEEP_PAGE_EDIT(english_gloss_target);
     KEEP_PAGE_EDIT(digits_type_translation);

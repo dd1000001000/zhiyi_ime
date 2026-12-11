@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1802,8 +1803,10 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                                   hdc, hf, preedit_text_.substr(focused_end, cursor - focused_end));
         };
         const bool draw_preedit_cursor = preedit_cursor_ < preedit_text_.size();
+        int cursor_slot_right = -1;  // the right edge of the cursor's slot, when it is drawn
         if (draw_preedit_cursor) {
             const int caret_x = cursor_x(preedit_cursor_);
+            cursor_slot_right = caret_x + preedit_cursor_slot_width;
             render_ctx_.preedit_cursor_in_focus =
                 !focused_text.empty() && preedit_cursor_ >= focused_start &&
                 preedit_cursor_ <= focused_end;
@@ -1859,13 +1862,72 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         if (preedit_w > lr.width) {
             lr.width = preedit_w;
         }
-        const LONG preedit_clip_left = static_cast<LONG>(text_left);
+        LONG preedit_clip_left = static_cast<LONG>(text_left);
         const LONG preedit_clip_right = (std::max)(
             preedit_clip_left, static_cast<LONG>(lr.width - cfg.margin_x));
         auto clip_preedit_rect = [&](RECT& rect) {
             rect.left = (std::clamp)(rect.left, preedit_clip_left, preedit_clip_right);
             rect.right = (std::clamp)(rect.right, rect.left, preedit_clip_right);
         };
+        // A line wider than the window (a long sentence typed with the pinyin line on, #61)
+        // scrolls so its end, or the cursor, stays in view: everything moves left, runs left of
+        // the line drop off, the first one kept loses its leading characters, and an ellipsis at
+        // the left says the line goes on. Before, the end (where one types) was cut off.
+        std::optional<PreeditTextRun> preedit_ellipsis;
+        const LONG preedit_keep_right =
+            cursor_slot_right >= 0
+                ? (std::min)(static_cast<LONG>(x),
+                             static_cast<LONG>(cursor_slot_right + focused_padding_right))
+                : static_cast<LONG>(x);
+        if (preedit_keep_right > preedit_clip_right) {
+            const std::string ellipsis = "\xE2\x80\xA6";  // U+2026
+            const int ellipsis_width = measure_text_width(hdc, hf, ellipsis) +
+                                       (std::max)(2, text_height / 4);
+            const LONG runs_left =
+                (std::min)(preedit_clip_right, preedit_clip_left + ellipsis_width);
+            const LONG shift = preedit_keep_right - preedit_clip_right;
+            auto move_left = [shift](RECT& rect) {
+                if (rect.right > rect.left) {
+                    rect.left -= shift;
+                    rect.right -= shift;
+                }
+            };
+            move_left(render_ctx_.preedit_active_rect);
+            move_left(render_ctx_.preedit_cursor_rect);
+            std::vector<PreeditTextRun> kept;
+            kept.reserve(render_ctx_.preedit_runs.size());
+            for (PreeditTextRun run : render_ctx_.preedit_runs) {
+                run.rect.left -= shift;
+                run.rect.right -= shift;
+                if (run.rect.left < runs_left) {
+                    const LONG text_right =
+                        run.rect.left + measure_text_width(hdc, hf, run.text);
+                    if (text_right <= runs_left) continue;
+                    std::size_t cut = 0;
+                    int rest_width = 0;
+                    while (cut < run.text.size()) {
+                        ++cut;
+                        while (cut < run.text.size() &&
+                               (static_cast<unsigned char>(run.text[cut]) & 0xc0) == 0x80) {
+                            ++cut;
+                        }
+                        rest_width = measure_text_width(hdc, hf, run.text.substr(cut));
+                        if (text_right - rest_width >= runs_left) break;
+                    }
+                    if (cut >= run.text.size()) continue;
+                    run.text.erase(0, cut);
+                    run.rect.left = text_right - rest_width;
+                }
+                kept.push_back(std::move(run));
+            }
+            render_ctx_.preedit_runs = std::move(kept);
+            PreeditTextRun mark;
+            mark.text = ellipsis;
+            mark.kind = PreeditRunKind::Separator;
+            mark.rect = {preedit_clip_left, text_top, runs_left, text_top + text_height};
+            preedit_ellipsis = std::move(mark);
+            preedit_clip_left = runs_left;
+        }
         clip_preedit_rect(render_ctx_.preedit_active_rect);
         if (render_ctx_.preedit_active_rect.right <= render_ctx_.preedit_active_rect.left) {
             render_ctx_.preedit_cursor_in_focus = false;
@@ -1901,6 +1963,10 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         }
         for (auto& run : render_ctx_.preedit_runs) {
             clip_preedit_rect(run.rect);
+        }
+        if (preedit_ellipsis) {
+            render_ctx_.preedit_runs.insert(render_ctx_.preedit_runs.begin(),
+                                            std::move(*preedit_ellipsis));
         }
         render_ctx_.preedit_rect = {cfg.margin_x, cfg.margin_y,
                                     lr.width - cfg.margin_x, cfg.margin_y + content_height};

@@ -2,7 +2,8 @@
 // (editor_word_list_panel.cc, editor_my_words.cc). Everything here is immediate: zhiyi-server keeps
 // the lists (WordListControlClient, asked on a worker thread by web_api_lists.cc). The old dialogs
 // are drawers: Add words (a box with the server's preview) and the My words table (search, pages,
-// reading, remove). How a page module is written: the top of ui.js; its search entries: search.js.
+// reading, remove); My words' Import / Export (a text file, issue #61). How a page module is
+// written: the top of ui.js; its search entries: search.js.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -35,7 +36,9 @@
   function render(p) {
     return U.pageHead(p) +
       U.section("", U.card(row({ anchor: "my-words", cls: "stack", title: esc(t("wordlists.mine")), desc: '<span id="wl-mine-detail">' + esc(t("wordlists.hint_add")) + "</span>",
-        ctl: button("add", "wordlists.add_words") + '<span class="wl-mine-ctl" id="wl-mine-ctl" hidden>' + button("edit-mine", "wordlists.edit") +
+        ctl: button("add", "wordlists.add_words") + button("import-mine", "words.import", "", ' title="' + esc(t("words.import_tip")) + '"') +
+          '<span class="wl-mine-ctl" id="wl-mine-ctl" hidden>' + button("edit-mine", "wordlists.edit") +
+          button("export-mine", "words.export", "", ' title="' + esc(t("words.export_tip")) + '"') +
           button("remove-mine", "wordlists.remove", "danger") + toggle("enable-mine", false, "", t("wordlists.mine")) + "</span>" }))) +
       U.section(t("wordlists.card_imported"), U.card(
         U.block({ anchor: "wordlists-list", id: "wl-rows", cls: "wl-rows" }, '<div class="list-empty">' + esc(t("wordlists.loading")) + "</div>") +
@@ -82,6 +85,35 @@
         if (!yes) return;
         busy(b, true);
         B.call("words.importConfirm", { token: r.token }).then(function (a) { busy(b, false); shown(a); }, function (e) { busy(b, false); failed(e); });
+      });
+    }, function (e) { busy(b, false); failed(e); });
+  }
+
+  // ---- My words to a file and back (issue #61): Export writes every word in the Add words box's
+  // format; Import reads such a file (or any list typed the same way) into My words.
+  function exportMine(b) {
+    busy(b, true);
+    B.call("my.export").then(function (r) {
+      busy(b, false);
+      if (!r || r.cancelled) return;
+      var s = split(r.text || "");
+      U.sheet(s[0], s[1], [{ id: "ok", text: t("button.ok"), primary: true }]);
+    }, function (e) { busy(b, false); failed(e); });
+  }
+  function importMine(b) {
+    busy(b, true);
+    B.call("my.import").then(function (r) {
+      busy(b, false);
+      if (!r || r.cancelled) return;
+      var s = split(r.text || "");
+      U.confirm(s[0], s[1], { ok: t("words.import_do") }).then(function (yes) {
+        if (!yes) return;
+        busy(b, true);
+        B.call("my.importConfirm", { token: r.token }).then(function (a) {
+          busy(b, false);
+          if (a && (a.lists || a.mine)) shown(a); else load();
+          if (a && a.text) info(a.text);
+        }, function (e) { busy(b, false); failed(e); load(); });
       });
     }, function (e) { busy(b, false); failed(e); });
   }
@@ -222,6 +254,8 @@
     if (act === "import") importFlow(b);
     else if (act === "add") addWords();
     else if (act === "edit-mine") editMine();
+    else if (act === "export-mine") exportMine(b);
+    else if (act === "import-mine") importMine(b);
     else if (act === "enable" || act === "enable-mine") {
       var on = b.getAttribute("aria-checked") !== "true";
       b.setAttribute("aria-checked", String(on));  // at once; the answer is the truth
@@ -257,7 +291,7 @@
 
   // Settings search (search.js): one entry per row, `id` = the row's anchor (U.row({anchor})).
   var search = [
-    { id: "my-words", title: "wordlists.mine", options: ["wordlists.add_words", "wordlists.edit"], keywords: "我的词表 自造词 添加词语 用户词库 my words user dictionary" },
+    { id: "my-words", title: "wordlists.mine", options: ["wordlists.add_words", "wordlists.edit", "words.export", "words.import"], keywords: "我的词表 自造词 添加词语 用户词库 个人词库 导出 导入 备份 my words user dictionary personal export import backup" },
     { id: "import-wordlist", title: "wordlists.import", desc: "wordlists.hint", options: ["wordlists.format_scel", "wordlists.format_rime", "wordlists.format_pinyin_text", "wordlists.format_english_text"], keywords: "导入词库 细胞词库 scel rime dict.yaml import dictionary" },
     { id: "wordlists-list", title: "wordlists.card_imported", options: ["wordlists.view", "wordlists.remove"], keywords: "词表 词库 列表 启用 word lists" },
   ];

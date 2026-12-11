@@ -52,6 +52,7 @@ std::string one_line(const std::string& utf8);
 //                        2026-12-09: light or dark written explicitly turns following off)
 //   style.font_point     "small" | "medium" | "large" (12 / 14 / 17 pt, as the Win32 radios)
 //   style.layout         "vertical" | "horizontal"
+//   style.pinyin_in_candidates   bool: the typed pinyin on a line above the candidates (#61)
 //   engine.page_size     3 .. 10
 //   phrases.enable, phrases.builtin_date, phrases.builtin_time, phrases.builtin_week   bool
 const std::vector<std::string>& paths();
@@ -179,6 +180,20 @@ nlohmann::json my_words_page_json(const std::vector<MyWordInfo>& words, std::siz
 std::string my_word_problem_text(const std::string& problem, const Text& text);
 // A failed set_reading in words.
 std::string set_reading_error_text(const WordListControlResult& result, const Text& text);
+
+// ---- My words to a file and back (issue #61). The file is the Add words box's own format, so
+// the import reads it as typed lines: UTF-8 text, CRLF, `#` comment lines first (`header`, one
+// "# " line each), then a word a line: Chinese "行长 hang zhang" (the reading kept; a word typed
+// with Wubi only is written alone), English as it is ("machine learning"). `words` as the server
+// lists them (newest first, Chinese before English): the file has each language oldest first,
+// so an import adds them in the order they were added.
+std::string my_words_export_text(const std::vector<MyWordInfo>& words, const std::string& header);
+// A file's bytes as the box's text: UTF-8 (BOM dropped), UTF-16 with its BOM, else GBK (a file
+// saved as "ANSI"); LF line ends.
+std::string my_words_file_text(const std::string& bytes);
+// That text in boxes one Add takes (at most kMaxMyWordLines word lines and kMaxMyWordTextBytes
+// each, comments and empty lines left out); `too_long`: lines longer than a box, not sent.
+std::vector<std::string> my_words_boxes(const std::string& text, std::size_t* too_long);
 
 // ---------------------------------------------------------------- schemes (the scheme manager)
 // "key: details" (scheme_manager.h's form of an error) in words.

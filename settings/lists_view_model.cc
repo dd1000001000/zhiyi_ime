@@ -134,6 +134,7 @@ const std::vector<std::string>& paths() {
     static const std::vector<std::string> list = {
         "style.theme",    "style.font_point",     "style.layout",         "engine.page_size",
         "phrases.enable", "phrases.builtin_date", "phrases.builtin_time", "phrases.builtin_week",
+        "style.pinyin_in_candidates",
     };
     return list;
 }
@@ -149,6 +150,7 @@ nlohmann::json value(const Config& config, const std::string& path) {
         return "medium";
     }
     if (path == "style.layout") return config.layout == "horizontal" ? "horizontal" : "vertical";
+    if (path == "style.pinyin_in_candidates") return config.pinyin_in_candidates;
     if (path == "engine.page_size") return std::clamp(config.page_size, kMinPageSize, kMaxPageSize);
     if (path == "phrases.enable") return config.phrases.enable;
     if (path == "phrases.builtin_date") return config.phrases.builtin_date;
@@ -183,6 +185,11 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         if (path == "phrases.builtin_date") config.phrases.builtin_date = on;
         if (path == "phrases.builtin_time") config.phrases.builtin_time = on;
         if (path == "phrases.builtin_week") config.phrases.builtin_week = on;
+        return SetError::kNone;
+    }
+    if (path == "style.pinyin_in_candidates") {
+        if (!value.is_boolean()) return SetError::kWrongType;
+        config.pinyin_in_candidates = value.get<bool>();
         return SetError::kNone;
     }
     if (!value.is_string()) return SetError::kWrongType;
@@ -793,6 +800,98 @@ std::string set_reading_error_text(const WordListControlResult& result, const Te
     }
     if (result.error_code == kWordListErrorReadingKnown) return text("words.reading_known");
     return text("words.error_change");
+}
+
+std::string my_words_export_text(const std::vector<MyWordInfo>& words, const std::string& header) {
+    std::string out;
+    std::size_t start = 0;
+    while (start <= header.size() && !header.empty()) {
+        std::size_t end = header.find('\n', start);
+        if (end == std::string::npos) end = header.size();
+        std::string line = header.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        out += line.empty() ? "#\r\n" : "# " + line + "\r\n";
+        start = end + 1;
+    }
+    for (const char* language : {"zh", "en"}) {
+        for (auto word = words.rbegin(); word != words.rend(); ++word) {
+            if (word->language != language || word->text.empty()) continue;
+            out += word->text;
+            if (word->language == "zh" && !word->syllables.empty()) out += " " + word->syllables;
+            out += "\r\n";
+        }
+    }
+    return out;
+}
+
+std::string my_words_file_text(const std::string& bytes) {
+    std::string utf8;
+    const bool le = bytes.size() >= 2 && bytes[0] == '\xFF' && bytes[1] == '\xFE';
+    const bool be = bytes.size() >= 2 && bytes[0] == '\xFE' && bytes[1] == '\xFF';
+    if (le || be) {
+        std::wstring wide;
+        for (std::size_t i = 2; i + 1 < bytes.size(); i += 2) {
+            const unsigned char a = static_cast<unsigned char>(bytes[i]), b = static_cast<unsigned char>(bytes[i + 1]);
+            wide += static_cast<wchar_t>(le ? (a | (b << 8)) : ((a << 8) | b));
+        }
+        if (!wide.empty()) {
+            const int length = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
+                                                   nullptr, nullptr);
+            utf8.assign(static_cast<std::size_t>((std::max)(0, length)), '\0');
+            if (length > 0) {
+                WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), length,
+                                    nullptr, nullptr);
+            }
+        }
+    } else {
+        utf8 = bytes.compare(0, 3, "\xEF\xBB\xBF") == 0 ? bytes.substr(3) : bytes;
+        // Not UTF-8: a file saved as "ANSI" by an older Notepad or another Chinese program (GBK),
+        // as the engine reads an imported word list (word_list_read.cc decode_text).
+        if (!utf8.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(),
+                                                 static_cast<int>(utf8.size()), nullptr, 0) <= 0) {
+            const int count = MultiByteToWideChar(936, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+            if (count > 0) {
+                std::wstring wide(static_cast<std::size_t>(count), L'\0');
+                MultiByteToWideChar(936, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), count);
+                const int length = WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, nullptr, 0, nullptr, nullptr);
+                std::string converted(static_cast<std::size_t>((std::max)(0, length)), '\0');
+                if (length > 0) {
+                    WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, converted.data(), length, nullptr, nullptr);
+                }
+                utf8 = std::move(converted);
+            }
+        }
+    }
+    return word_box_text(utf8);
+}
+
+std::vector<std::string> my_words_boxes(const std::string& text, std::size_t* too_long) {
+    std::vector<std::string> boxes;
+    std::string box;
+    std::size_t lines = 0;
+    if (too_long) *too_long = 0;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(start, end - start);
+        start = end + 1;
+        if (word_line_count(line) == 0) continue;  // empty or a comment
+        if (line.size() + 1 > kMaxMyWordTextBytes) {
+            if (too_long) ++*too_long;
+            continue;
+        }
+        if (lines == kMaxMyWordLines || box.size() + line.size() + 1 > kMaxMyWordTextBytes) {
+            boxes.push_back(std::move(box));
+            box.clear();
+            lines = 0;
+        }
+        box += line;
+        box += '\n';
+        ++lines;
+    }
+    if (lines > 0) boxes.push_back(std::move(box));
+    return boxes;
 }
 
 // ---------------------------------------------------------------- schemes

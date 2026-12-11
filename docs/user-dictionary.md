@@ -315,6 +315,11 @@ std::uint64_t manual_candidate_order_version() const;
   作为 `withheld` 传入。
 - 删除词表时，只属于它的词的候选偏好（学习记录）一起删除。备份把所有词表放在一项 `wordlists/wordlists.json`
   里（没有词表时不写），导入时只添加本机没有的词表（编号和原文件的校验和都不同的），超出 64 份的跳过。
+- 我的词表的导出 / 导入（#61，设置程序 `settings/web_api_lists.cc` 的 `my.export` / `my.import`，不经新的管道请求）：
+  导出用 `kQueryWords` 每次 200 个取全部，写成“添加词”框的格式（`lists::my_words_export_text`：`#` 说明行，
+  `词 拼音` 或英文词一行，CRLF，UTF-8 无 BOM）；导入把文件（UTF-8 / 带 BOM / UTF-16，不是 UTF-8 时按 GBK）按 `kMaxMyWordLines` 行、
+  `kMaxMyWordTextBytes` 字节分批（`lists::my_words_boxes`），每批一次 `kAddWords`，规则和“添加”完全一样；
+  某一批“没有新词”算跳过，别的错误停下并报告已加入的数目。每批都会重建一次扩展词典。
 
 ### 查询（`engine/include/cxxime/extension_lexicon.h`）
 

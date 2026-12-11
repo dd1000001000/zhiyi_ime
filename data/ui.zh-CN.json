@@ -108,6 +108,8 @@
     "general.emoji": "表情和符号:",
     "general.emoji_candidates": "表情和符号候选",
     "general.emoji_hint": "如打 xiao 时“笑”后跟 😄，打 shang 时“上”后跟 ↑；/bq 浏览全部 emoji",
+    "general.slash_symbols": "斜杠键打开符号输入",
+    "general.slash_symbols_hint": "按 / 打开符号和 emoji 菜单；关掉后 / 直接打出斜杠",
     "general.card_input": "输入方式",
     "general.card_recommend": "上文推荐",
     "general.card_interface": "界面与启动",

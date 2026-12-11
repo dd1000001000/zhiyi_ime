@@ -61,8 +61,8 @@ namespace general {
 
 // engine.input_style, engine.shuangpin_scheme, advanced.aux_code, advanced.aux_code_scheme,
 // english.word_mode, english.correction, engine.auto_space, english.mixed_in_sentence,
-// engine.emoji_candidates, laya.enable, laya.exact_pinyin_first, laya.next_words,
-// ui.settings_theme, ui.language, startup.autostart.
+// engine.emoji_candidates, engine.slash_symbols, laya.enable, laya.exact_pinyin_first,
+// laya.next_words, ui.settings_theme, ui.language, startup.autostart.
 const std::vector<std::string>& paths();
 
 // The value of `path` (null for a path not on the page).

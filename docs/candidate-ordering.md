@@ -13,16 +13,17 @@
 | 2. 学习偏好 | 选过的词加分或置顶（`apply_candidate_preferences`），再按分数重排 | 同上 |
 | 3. 手动固定 | 为某个编码固定的词按指定顺序放在最前（`apply_manual_candidate_order`） | 同上 |
 | 4. 全拼长词提前 | `xian` 的“西安”这类多音节词放到第 4 位（手动固定的词多于 3 个时在它们之后） | `pinyin_translator.cc` 的 `promote_long_words` |
-| 5. 上文推荐 | 第一页取 2 页的候选，模型按光标前的文字挑一个放到首位并标星，再截回一页 | `engine.cc` 的 `translate_composition`、`laya_rerank.cc` |
+| 5. 上文推荐 | 第一页取 2 页的候选，模型（或插件）按光标前的文字挑一个放到首位并标星，再截回一页 | `engine.cc` 的 `translate_composition`、`laya_rerank.cc`、`plugin_rank.cc` |
 | 6. 固定位置的候选 | emoji 跟在它的词后面；快捷短语、日期时间、英文单词放到各自的位置 | `engine.cc`、`candidate_placement.h` |
-| 7. 分页 | 按每页候选数切开；翻页时从上一页最后一个候选之后接着排 | `translation_result` / `CandidatePage` |
+| 7. 分页 | 第 2 页起来自一个翻页池（不再经过模型和插件），第一页没放下的候选排在最前 | `engine.cc` 的 `translate_later_page`、`later_pages.h` |
 
 要点：
 
 - **手动固定 > 学习偏好 > 默认排序**。上层只改变下层结果的先后，不改变候选集合（手动固定可能补回被截断的词典候选，
   见[边界与交互](#9-边界与交互)）。
 - **上文推荐不动手动固定的词**：模型只在它们之后挑，挑中的放在它们后面。
-- **固定位置的候选在所有排序之后放进去**，模型看不到也挪不动它们；翻页时重新查询第一页也经过同样的步骤，所以每次结果一样。
+- **固定位置的候选在所有排序之后放进去**，模型看不到也挪不动它们。
+- **后页不重新排第一页**：第 2 页起从翻页池里接着取，已经显示过的候选不再出现（见 [第 8 节](#8-分页与缓存)）。
 
 相关文档：
 
@@ -404,7 +405,20 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 
 ## 6. 上文推荐
 
-只作用于拼音和五笔的第一页（`engine.cc` 的 `translate_composition`，`laya_rerank.cc` 的 `LayaRerank::apply`）：
+只作用于拼音和五笔的第一页。`engine.cc` 的 `translate_composition` 里按顺序写着四步，每步一个 `if`：
+
+| 顺序 | 谁 | 什么时候跑 | 代码 |
+|---|---|---|---|
+| 1 | 内置模型选词（也给整句打分） | `laya.enable`，且选词或组句没有选插件 | `LayaRerank::apply` |
+| 2 | 内置组句：续写头自己的整句放到首位；整句不超过 5 个 | 前一半同上；后一半（`move_extra_sentences_back`）总是跑 | `promote_model_sentence` |
+| 3 | 组句插件 | 选了组句插件，插件可用，不是隐私输入框，拼音 | `Engine::compose_with_plugin` |
+| 4 | 选词插件 | 选了选词插件，插件可用，不是隐私输入框 | `Engine::rank_with_plugin` |
+
+谁在服务哪个场景只有一个函数判断：`Engine::stage_active`（设置页、服务端也用它）。
+“只让拼全的词排第一”（issue #34，`laya.exact_pinyin_first`；双拼两键也用）由 `Engine::exact_spelling`
+做成一个判断函数，四步都用同一个。
+
+内置模型这一步（`LayaRerank::apply`）：
 
 1. **取 2 页**：第一页先取 `laya_candidate_count()` 个候选（`laya.max_candidates`，0 即每页候选数的 2 倍）。
 2. **只比覆盖整个输入的候选**：其中拼出全部输入的候选参与比较（显示 / 西安市、今天 / 今天是），只覆盖一部分输入的
@@ -418,14 +432,22 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
    勾选 `laya.exact_pinyin_first`（默认不勾，issue #34）时，候选里有每个音节都打全的词，就只在这些词里挑。
 5. **长拼音的整句**：续写头自己写出的句子（`laya.model_sentences`）在明显好过首选时放到首位（`promote_model_sentence`），
    同样在手动固定的词之后。
-6. **整句不超过 5 个**：多出来的组句候选挪到后面（`move_extra_sentences_back`），然后截回一页。
+6. **整句不超过 5 个**：多出来的组句候选挪到后面（`move_extra_sentences_back`），然后截回一页。截下来的候选放在
+   `TranslationResult::set_aside`，第 2 页开头先放它们。
 
-后面几页不再推荐：翻页时重新查询第一页（同样经过推荐），从上一页最后一个候选之后接着排，已经显示过的候选不会再出现。
+不是“照原样读”的候选要扣分，所有扣分的数字都在 `engine/include/cxxime/reading_penalty.h` 一个文件里：
+模糊音（组句、选词、解码器句子、词条各一个权重）和打错的拼音（选词一个权重）。
+
+插件：先看插件有没有给过这个输入的答案；没有就把问题留给后台（`take_plugin_rank_work` / `take_plugin_compose_work`），
+等答案时沿用上一次的顺序。选词插件和组句插件各有一个 `PluginPageMemory`，记着要问的问题和上一次显示的顺序。
+插件的顺序只有一个函数算（`plugin_rank.cc` 的 `order_plugin_scores`）；选词插件的首选就是这个顺序的第一个（要有分数）。
+
+后面几页不再推荐，见第 8 节。
 
 ## 7. 固定位置的候选
 
-固定位置的候选在上面所有排序之后放进去（`engine/src/candidate_placement.h`），模型看不到也挪不动它们；翻页时重新
-查询第一页也经过同样的步骤，所以每次结果一样。
+固定位置的候选在上面所有排序之后放进去（`engine/src/candidate_placement.h`），模型看不到也挪不动它们。只在第一页放；
+被挤出第一页的普通候选在后页出现（翻页池里有它们）。
 
 | 来源 | 位置 | 优先级 |
 |---|---|---|
@@ -463,6 +485,17 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 有序候选列表按 `page_size` 切分返回（`CandidatePage{page_index, page_offset, page_size, total_count, highlighted}`），
 高亮项固定为当前页第一个候选。分页不改变排序，只负责切片与展示。
 
+### 后页（翻页池，issue #57）
+
+第一页之外的页不重新查第一页（`engine/src/later_pages.h` 开头有完整设计）：
+
+- 第一次往后翻时建一个序列：先放第一页没显示的候选（`set_aside`），再放翻页池（翻译器按固定顺序给出的全部候选，
+  不经过模型和插件）；每个候选只出现一次。顺序是：整句、部分、其余、后置的扩展词、生僻字（`order_later_pages`）。
+  长拼音按光标位置另排（`arrange_later_pages`）。辅码状态：命中块在前，其余在后。
+- 第 k 页就是序列里的一段；往回翻看到的页和原来一样。
+- 序列建好时记下它是为什么建的：`PagingKey`（输入、修订号、第一页的内容、长拼音、辅码状态），用 `==` 比较；
+  不一样就重建。
+
 ### 查询页缓存
 
 与短输入快速路径并行的缓存层，按「输入 + 页码 + 页大小」保存已计算出的候选页，`translate_page()` 开头先查此缓存，
@@ -478,7 +511,7 @@ if (!deadline_hit && !(trace && trace->deadline_exceeded))
 |------|-----|
 | 触发条件 | 任意输入长度，只要输入与页参数命中已缓存条目 |
 | 容量 | LRU 64 条（`kMaxQueryCacheEntries = 64`），`sequence` 递增序号实现淘汰 |
-| 命中条件 | input + page_index + candidate_offset + page_size + 用户词/偏好（含整句）/手动排序/禁用词版本全匹配（`QueryCacheVersions`） |
+| 命中条件 | input + page_index + candidate_offset + page_size + 用户词/偏好（含整句）/手动排序/禁用词/模糊音偏好版本全匹配（`QueryCacheVersions`，用 `==` 比较） |
 | 失效 | 任一相关版本变化后全部缓存自动失效 |
 | 非缓存场景 | deadline 命中或 deadline_exceeded 时不写入缓存，避免缓存过期/不完整结果 |
 
@@ -545,3 +578,13 @@ struct Candidate {
 - `wubi_engine_test`：五笔混合排序与固定/偏好；
 - `dictionary_symbol_policy_test` / `symbol_catalog_test` / `ordinary_candidate_test`：系统符号剥离与用户数据的纯符号过滤；
 - `pinyin_topn_pipeline_test` / `wubi_prefix_index_test`：默认排序构建验证。
+
+## 11. 加新规则放在哪
+
+每条规则只有一个家，不在 `translate_composition` 或 `LayaRerank::apply` 里为一个功能加特判：
+
+- 新的扣分（一种不是照原样的读法）：在 `reading_penalty.h` 加一个数。
+- 新的固定位置候选：在 `candidate_placement.h` 的请求里加一个优先级。
+- 新的“放到最后”的类别：在 `candidate_tiers.h` 里加判断。
+- 新的模型或插件：在 `translate_composition` 的四步里加一步，`stage_active` 判断它跑不跑。
+- 只给测试和 `laya_smoke` 看的东西：放在 `engine_diagnostics.h`，不放进 `Engine` 的接口。

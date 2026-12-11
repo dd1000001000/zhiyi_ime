@@ -72,8 +72,15 @@
       U.section(t("learning.card_translator_builtin"), translator, t("learning.card_translator_builtin_hint"));
   }
 
-  // ---- the preview: the sample candidates with their glosses (as the candidate window shows them)
-  function renderPreview(pv) {
+  // ---- the preview: the sample candidates with their glosses, as the candidate window shows them in
+  // the chosen layout (style.layout, set on the Skin page): vertical, the gloss on the right of its
+  // candidate; horizontal, the candidates side by side, each gloss under its candidate, wrapped and
+  // never cut (learning.css; ui/src/layout.cc calculate_horizontal_layout, docs/learning-mode.md).
+  // As there, a part of speech stays with its word and " · " with the word before it.
+  function keepTogether(gloss) {
+    return gloss.replace(/ \u00b7 /g, "\u00a0\u00b7 ").replace(/(^|\u00b7 )([a-z]+\.) /g, "$1$2\u00a0");
+  }
+  function renderPreview(pv, layout) {
     var el = root && root.querySelector("#lp-preview");
     if (!el || !pv) return;
     var on = !!pv.target;
@@ -81,11 +88,12 @@
       (on ? '<span class="lp-query">' + esc(pv.query) + "</span>" : "") + "</div>";
     html += '<ol class="lp-cands">' + (pv.items || []).map(function (it, i) {
       return '<li><span class="lp-num">' + (i + 1) + '</span><span class="lp-word">' + esc(it.text) + "</span>" +
-        (on && it.gloss ? '<span class="lp-gloss">' + esc(it.gloss) + "</span>" : "") + "</li>";
+        (on && it.gloss ? '<span class="lp-gloss">' + esc(keepTogether(it.gloss)) + "</span>" : "") + "</li>";
     }).join("") + "</ol>";
     if (!on) html += '<div class="lp-preview-off">' + esc(t("learning.preview_off")) + "</div>";
     el.innerHTML = html;
     el.classList.toggle("off", !on);
+    el.classList.toggle("horizontal", layout === "horizontal");
   }
 
   // ---- the packs of one tab
@@ -152,7 +160,7 @@
   var root = null, last = null;
   function update(view) {
     last = view;
-    renderPreview(view.learning && view.learning.preview);
+    renderPreview(view.learning && view.learning.preview, view.values && view.values["style.layout"]);
     renderPacks(view);
     renderTranslator(view);
   }

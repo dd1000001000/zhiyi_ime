@@ -1,6 +1,6 @@
 /* The learning page's own styles (shared ones are in ../style.css). Linked by index.html. */
 
-/* The preview: the sample candidates as the vertical candidate window shows them. */
+/* The preview: the sample candidates as the candidate window shows them; vertical by default. */
 .lp-preview {
   margin: 2px 16px 12px; padding: 10px 14px 12px;
   border-radius: var(--radius-ctl);
@@ -14,6 +14,11 @@
 .lp-num { width: 14px; flex: none; color: var(--text-2); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .lp-word { flex: none; color: var(--text); }
 .lp-gloss { min-width: 0; color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Horizontal (style.layout): the candidates side by side, each translation under its candidate in
+   lines at most ten of its line heights wide, never cut (ui/src/layout.cc, docs/learning-mode.md). */
+.lp-preview.horizontal .lp-cands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 20px; }
+.lp-preview.horizontal .lp-cands li { display: grid; grid-template-columns: auto auto; gap: 0 6px; align-items: baseline; }
+.lp-preview.horizontal .lp-gloss { grid-column: 2; max-width: 10lh; line-height: 1.35; white-space: normal; overflow: visible; }
 .lp-preview.off .lp-word { color: var(--text-2); }
 .lp-preview-off { margin-top: 6px; font-size: 12px; color: var(--text-2); }
 

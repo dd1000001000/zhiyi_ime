@@ -8,7 +8,8 @@
 //
 // Settings (config.view / config.set): style.theme (system | light | dark), style.font_point
 // (small | medium | large), style.layout, style.pinyin_in_candidates (bool, #61),
-// engine.page_size (3..10), phrases.enable,
+// style.skin_light / style.skin_dark (skin id, "" = built-in; options: that built-in look and the
+// usable skins), engine.page_size (3..10), phrases.enable,
 // phrases.builtin_date / builtin_time / builtin_week.
 // Messages (answers are {..., view?}; a failure is {code, text} with the text to show):
 //   skin.list -> {rows}            rows: lists::skin_rows + status, renameStart, deleteText
@@ -43,6 +44,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -160,6 +162,7 @@ public:
     std::map<std::string, PendingImport> pending;  // token -> the file a question is about
     int next_token = 1;
     std::vector<std::string> syllabary;           // pinyin.spellings.bin, read once
+    std::optional<std::vector<SkinEntry>> skins;  // the skin list last read (skin_rows_json)
 
     WebApiHost& host() { return api->host(); }
     std::string text(const std::string& key) { return host().text(key); }
@@ -202,6 +205,7 @@ public:
     Json skin_rows_json() {
         const SkinRoots roots = default_skin_roots();
         const std::vector<SkinEntry> entries = list_skins(roots);
+        skins = entries;  // the options of style.skin_light / skin_dark follow the list
         const lists::Text tr = texts();
         Json rows = lists::skin_rows(entries, draft(), english(), tr);
         SkinStatus status;
@@ -1232,6 +1236,28 @@ void register_lists_handlers(WebApi& api) {
         Json pages = Json::array();
         for (int count = lists::kMinPageSize; count <= lists::kMaxPageSize; ++count) pages.push_back(count);
         view["options"]["engine.page_size"] = pages;
+    });
+    // style.skin_light / skin_dark: the built-in look of that mode (""), then the usable skins, as
+    // named in the list; a chosen skin that is gone keeps its id. The list is read once here, then
+    // again with the Skin page's (view() runs often).
+    api.add_view_part([self](Json& view) {
+        if (!self->skins) self->skins = list_skins(default_skin_roots());
+        const Json rows = lists::skin_rows(*self->skins, self->draft(), self->english(), self->texts());
+        for (const bool dark : {false, true}) {
+            const char* path = dark ? "style.skin_dark" : "style.skin_light";
+            const std::string chosen = dark ? self->draft().skin_dark : self->draft().skin_light;
+            Json items = Json::array();
+            bool listed = chosen.empty();
+            for (const Json& row : rows) {
+                const std::string id = row["id"];
+                const bool builtin = row["builtin"];
+                if (builtin ? id != (dark ? kSkinDarkId : kSkinLightId) : !row["canUse"].get<bool>()) continue;
+                items.push_back({{"v", builtin ? std::string() : id}, {"text", row["name"]}});
+                listed = listed || id == chosen;
+            }
+            if (!listed) items.push_back({{"v", chosen}, {"text", chosen}});
+            view["options"][path] = items;
+        }
     });
 
     register_skin(self);

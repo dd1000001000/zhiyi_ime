@@ -1,7 +1,7 @@
 // The Skin page (INVENTORY §3.2): the skin list with a preview of each, Use / Import / Rename /
 // Delete / Refresh / Open folder as on the Win32 page (editor_skin_panel.cc), and the candidate box
 // card (font size, layout, the typed pinyin in the box (#61), candidates per page) plus the box's light / dark / follow-Windows look
-// (user 2026-12-09). The list's actions are immediate (the server applies a skin at once); the card
+// (user 2026-12-09) and, while it follows Windows, a skin for each mode (style.skin_light / skin_dark). The list's actions are immediate (the server applies a skin at once); the card
 // is saved with Apply. Rules and texts: settings/lists_view_model.h, web_api_lists.cc. How a page
 // module is written: the top of ui.js; its search entries: search.js.
 (function () {
@@ -22,6 +22,8 @@
     if (path === "engine.page_size") {
       return ((view.options && view.options[path]) || []).map(function (n) { return { v: n, text: String(n) }; });
     }
+    // The built-in look of the mode and the skins, as {v, text} (web_api_lists.cc).
+    if (path === "style.skin_light" || path === "style.skin_dark") return (view.options && view.options[path]) || [];
     return [];
   }
 
@@ -37,6 +39,9 @@
     var box = U.card(
       row({ anchor: "box-theme", title: esc(t("skin.box_theme")), desc: esc(t("skin.box_theme_hint")),
         ctl: U.seg("style.theme", [["system", "general.follow_system"], ["light", "general.light"], ["dark", "general.dark"]]) }) +
+      row({ anchor: "box-skin-light", title: esc(t("skin.box_skin_light")), desc: esc(t("skin.box_skin_mode_hint")),
+        ctl: U.sel("style.skin_light") }) +
+      row({ anchor: "box-skin-dark", title: esc(t("skin.box_skin_dark")), ctl: U.sel("style.skin_dark") }) +
       row({ anchor: "font-size", title: esc(label("general.font_size")),
         ctl: U.seg("style.font_point", [["small", "general.small"], ["medium", "general.medium"], ["large", "general.large"]]) }) +
       row({ anchor: "layout", title: esc(label("general.layout")), desc: esc(t("general.layout_hint")),
@@ -187,7 +192,8 @@
   // The tags "in use" / "follows Windows" follow the box look chosen on this page; a skin's swatches
   // follow the layout (its vertical colours may differ from the horizontal ones).
   function update(view) {
-    var look = JSON.stringify([view.values["style.theme"], view.enabled["style.theme"], view.values["style.layout"]]);
+    var look = JSON.stringify([view.values["style.theme"], view.enabled["style.theme"], view.values["style.layout"],
+      view.values["style.skin_light"], view.values["style.skin_dark"]]);  // the list's tags show the skin of each mode
     // After this turn: a click shows its value at once and sends config.set only after this call,
     // so an immediate skin.list would reach the host first and list the old look (app.js setValue).
     if (root && lastLook !== null && look !== lastLook) setTimeout(function () { if (root) load(); }, 0);
@@ -209,6 +215,8 @@
   var search = [
     { id: "skin-list", title: "skin.card", desc: "skin.hint", options: ["skin.builtin_light", "skin.builtin_dark", "skin.use", "skin.import", "skin.rename", "skin.delete", "skin.refresh", "skin.open_folder"], keywords: "皮肤 外观 主题 配色 候选框颜色 skin theme color" },
     { id: "box-theme", title: "skin.box_theme", desc: "skin.box_theme_hint", path: "style.theme", options: ["general.follow_system", "general.light", "general.dark"], keywords: "浅色 深色 暗色 跟随系统 候选框 dark light" },
+    { id: "box-skin-light", title: "skin.box_skin_light", desc: "skin.box_skin_mode_hint", path: "style.skin_light", keywords: "浅色模式 皮肤 跟随系统 light mode skin" },
+    { id: "box-skin-dark", title: "skin.box_skin_dark", desc: "skin.box_skin_mode_hint", path: "style.skin_dark", keywords: "深色模式 暗色 皮肤 跟随系统 dark mode skin" },
     { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.small", "general.medium", "general.large"], keywords: "字号 字体大小 文字大小 font size" },
     { id: "layout", title: "general.layout", desc: "general.layout_hint", path: "style.layout", options: ["general.vertical", "general.horizontal"], keywords: "竖排 横排 排列 方向 layout vertical horizontal" },
     { id: "pinyin-in-box", title: "skin.pinyin_in_box", desc: "skin.pinyin_in_box_hint", path: "style.pinyin_in_candidates", keywords: "拼音 输入码 编码 候选框 显示拼音 上方 预编辑 pinyin preedit composition input code" },

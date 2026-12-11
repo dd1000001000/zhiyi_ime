@@ -182,6 +182,11 @@ struct Config {
     // A user skin (docs/skins.md): the folder name under <user data>\skins or <install>\data\skins;
     // empty = none. `theme` still chooses the light or dark look.
     std::string skin;
+    // While the box follows Windows' app mode (theme_follow_system) and `skin` is empty: the skin
+    // for the light mode and the one for the dark mode; empty = the built-in look of that mode.
+    // The server applies the one of the current mode, again when the mode changes (skin_loader.h).
+    std::string skin_light;
+    std::string skin_dark;
     // The loaded skin, set by the server from `skin` (never serialized; empty in the TSF
     // modules, which get the skin's colors and geometry through the runtime config).
     std::shared_ptr<const SkinPackage> skin_package;

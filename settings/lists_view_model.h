@@ -53,12 +53,15 @@ std::string one_line(const std::string& utf8);
 //   style.font_point     "small" | "medium" | "large" (12 / 14 / 17 pt, as the Win32 radios)
 //   style.layout         "vertical" | "horizontal"
 //   style.pinyin_in_candidates   bool: the typed pinyin on a line above the candidates (#61)
+//   style.skin_light, style.skin_dark   skin id, "" = the built-in look of that mode: the skins
+//                        while following Windows' mode without a skin (skin_light / skin_dark)
 //   engine.page_size     3 .. 10
 //   phrases.enable, phrases.builtin_date, phrases.builtin_time, phrases.builtin_week   bool
 const std::vector<std::string>& paths();
 nlohmann::json value(const Config& config, const std::string& path);
-// style.theme only while no skin is applied (a skin is one look); the three built-in phrases only
-// while phrases are on (the Win32 page grayed them; they keep their value).
+// style.theme only while no skin is applied (a skin is one look), style.skin_light / skin_dark only
+// while it follows Windows as well; the three built-in phrases only while phrases are on (the
+// Win32 page grayed them; they keep their value).
 bool enabled(const Config& config, const std::string& path);
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value);
 

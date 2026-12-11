@@ -410,11 +410,11 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 | 顺序 | 谁 | 什么时候跑 | 代码 |
 |---|---|---|---|
 | 1 | 内置模型选词（也给整句打分） | `laya.enable`，且选词或组句没有选插件 | `LayaRerank::apply` |
-| 2 | 内置组句：续写头自己的整句放到首位；整句不超过 5 个 | 前一半同上；后一半（`move_extra_sentences_back`）总是跑 | `promote_model_sentence` |
+| 2 | 内置组句：续写头自己的整句放到首位；整句不超过 5 个 | 前一半：`laya.enable`，组句没有选插件，拼音；后一半（`move_extra_sentences_back`）总是跑 | `promote_model_sentence` |
 | 3 | 组句插件 | 选了组句插件，插件可用，不是隐私输入框，拼音 | `Engine::compose_with_plugin` |
 | 4 | 选词插件 | 选了选词插件，插件可用，不是隐私输入框 | `Engine::rank_with_plugin` |
 
-谁在服务哪个场景只有一个函数判断：`Engine::stage_active`（设置页、服务端也用它）。
+谁在服务哪个场景只有一个函数判断：`Engine::stage_active`（`plugin` 参数分内置模型和插件）。
 “只让拼全的词排第一”（issue #34，`laya.exact_pinyin_first`；双拼两键也用）由 `Engine::exact_spelling`
 做成一个判断函数，四步都用同一个。
 
@@ -583,8 +583,9 @@ struct Candidate {
 
 每条规则只有一个家，不在 `translate_composition` 或 `LayaRerank::apply` 里为一个功能加特判：
 
-- 新的扣分（一种不是照原样的读法）：在 `reading_penalty.h` 加一个数。
-- 新的固定位置候选：在 `candidate_placement.h` 的请求里加一个优先级。
+- 新的扣分（一种不是照原样的读法）：数字加在 `reading_penalty.h`；选词的扣分只在 `after_reading_penalty` 里算。
+- 新的固定位置候选：在 `candidate_placement.h` 的 `PlacementPriority` 里加一个优先级，再在 `translate_composition` 收集
+  `requests` 的地方（`phrase_requests` 旁边）加一个 `SlotRequest`；按槽位和优先级放进页面的是 `candidate_placement.h` 的函数，不用另写。
 - 新的“放到最后”的类别：在 `candidate_tiers.h` 里加判断。
 - 新的模型或插件：在 `translate_composition` 的四步里加一步，`stage_active` 判断它跑不跑。
 - 只给测试和 `laya_smoke` 看的东西：放在 `engine_diagnostics.h`，不放进 `Engine` 的接口。

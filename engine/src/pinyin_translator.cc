@@ -18,12 +18,12 @@
 #include <utility>
 
 #include <cxxime/fuzzy_pinyin.h>
-#include <cxxime/reading_penalty.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/query_budget.h>
 #include <cxxime/query_scratch.h>
 #include <cxxime/query_trace.h>
+#include <cxxime/reading_penalty.h>
 #include <cxxime/short_code_cache.h>
 #include <cxxime/topk_collector.h>
 
@@ -1022,14 +1022,14 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             deadline_hit = true;
         } else {
             // Pass the deadline to the syllabifier for internal checks.
-            SyllabifierOptions options;
-            options.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
-            options.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
-            options.enable_terminal_completion =
+            SyllabifierOptions syllabifier;
+            syllabifier.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
+            syllabifier.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
+            syllabifier.enable_terminal_completion =
                 pinyin_scheme() == PinyinSchemeKind::kShuangpin;
-            options.collect_path_metadata = true;
+            syllabifier.collect_path_metadata = true;
             segment_result = pinyin_resources_->segment(
-                pinyin, budget ? &budget->deadline : nullptr, options);
+                pinyin, budget ? &budget->deadline : nullptr, syllabifier);
             if (bounded) {
                 // The shuangpin bridge's reading: only the paths with one syllable per token.
                 auto& paths = segment_result.paths;
@@ -2153,8 +2153,10 @@ bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& requ
             break;
         }
         const std::string prefix = request.input.substr(0, request.input.size() - cut);
-        CandidatePage page = translate_page(prefix, 0, kLeadingSentenceFetch, nullptr, request.budget, nullptr, 0,
-                                            false, {request.span_scorer});
+        PageOptions options;
+        options.span_scorer = request.span_scorer;
+        CandidatePage page =
+            translate_page(prefix, 0, kLeadingSentenceFetch, nullptr, request.budget, nullptr, 0, false, options);
         const auto sentence =
             std::find_if(page.candidates.begin(), page.candidates.end(), [&](const Candidate& candidate) {
                 return candidate_syllable_count(candidate) >= 2 && spells_input(prefix, candidate.syllables);
@@ -2202,13 +2204,15 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
     if (request.paging > 0) {
         return translate_paging(request);
     }
+    PageOptions options;
+    options.span_scorer = request.span_scorer;
 
     if (!request.policy.allow_partial_selection) {
         const bool fuzzy_paths = pinyin_resources_ && pinyin_query_policy_.enable_fuzzy &&
                                  pinyin_resources_->has_fuzzy_path(request.input, fuzzy_options());
         CandidatePage page = translate_page(
             request.input, request.page_index, request.page_size, request.trace,
-            request.budget, request.scratch, request.page_offset, fuzzy_paths, {request.span_scorer});
+            request.budget, request.scratch, request.page_offset, fuzzy_paths, options);
         result = make_translation_result(std::move(page), request.input.size());
         annotate_fuzzy_matches(request.input, result.entries, 0,
                                static_cast<int>(result.entries.size()));
@@ -2245,7 +2249,7 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
         pinyin_resources_->has_fuzzy_path(request.input, fuzzy_options());
     CandidatePage full = translate_page(request.input, 0, fetch_count, effective_request.trace,
                                         request.budget, request.scratch, 0,
-                                        require_runtime_paths, {request.span_scorer});
+                                        require_runtime_paths, options);
     if (std::getenv("LAYA_TRACE")) {
         std::fprintf(stderr, "[trace] translate %s: %zu full candidates\n", request.input.c_str(), full.candidates.size());
         for (size_t i = 0; i < full.candidates.size() && i < 5; ++i) {

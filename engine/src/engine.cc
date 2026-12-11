@@ -2029,20 +2029,20 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         request.page_size = paging;
     }
     const int page_size = runtime_->config().page_size;
+    const bool pinyin_page = request.scheme == CompositionScheme::kPinyin;
     // The first page of pinyin and of Wubi candidates goes through the model (Wubi: the
     // candidates of a code judged by the context, no pinyin for the model to read). The later pages
     // come from the paging pool (translate_later_page).
-    const bool first_page = (request.scheme == CompositionScheme::kPinyin ||
-                             request.scheme == CompositionScheme::kWubi) &&
+    const bool first_page = (pinyin_page || request.scheme == CompositionScheme::kWubi) &&
                             page_index == 0 && page_offset == 0 && !paging_pool;
     // Who serves each scenario (the two are independent, stage_active): the built-in model judges words
     // when no rank plugin is chosen, sentences when no compose plugin is chosen; both only with laya.enable.
-    const bool builtin_rank = stage_active(ModelScenario::kRank, false, request.scheme);
-    const bool builtin_compose = stage_active(ModelScenario::kCompose, false, request.scheme);
+    const bool builtin_rank = stage_active(ModelScenario::kRank, /*plugin=*/false, request.scheme);
+    const bool builtin_compose = stage_active(ModelScenario::kCompose, /*plugin=*/false, request.scheme);
     // A rank plugin (plugin_rank.h) compares as many, with or without the model; so does a compose
     // plugin (pinyin only).
-    const bool plugin_on = first_page && stage_active(ModelScenario::kRank, true, request.scheme);
-    const bool compose_on = first_page && stage_active(ModelScenario::kCompose, true, request.scheme);
+    const bool plugin_on = first_page && stage_active(ModelScenario::kRank, /*plugin=*/true, request.scheme);
+    const bool compose_on = first_page && stage_active(ModelScenario::kCompose, /*plugin=*/true, request.scheme);
     // A first page someone ranks fetches laya_candidate_count() candidates (2 * page_size by default) for
     // them to compare, and keeps page_size after the ranking (the rest: set_aside). Wubi's auto-commit is
     // unchanged: a unique four-key code is one candidate however many are fetched.
@@ -2068,7 +2068,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // only when the model composes. With a compose plugin chosen the translator composes as with
     // laya.enable off: the plugin gets those sentences as its hints.
     std::unique_ptr<SpanScorer> span_scorer;
-    if (first_page && builtin_compose && request.scheme == CompositionScheme::kPinyin) {
+    if (first_page && builtin_compose && pinyin_page) {
         // The scheme's erhua key (F8 §6.5): a shuangpin scheme's r initial key, r in full pinyin.
         const PinyinResourceSet* pinyin = active_pinyin_resources();
         span_scorer = LayaRerank::instance().span_scorer(runtime_->config(), laya_context(state),
@@ -2081,7 +2081,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     request.span_scorer = nullptr;
     // Issue #57: the later pages list the input's parts for plain long pinyin only (not in the F1
     // aux state).
-    if (aux_on || request.scheme != CompositionScheme::kPinyin) {
+    if (aux_on || !pinyin_page) {
         result.segment_pages = false;
     }
     // User, 2026-12-08: the extension words past the first few and the rare characters (the translator
@@ -2089,7 +2089,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // ranked, so they only take the room the page has left (a short first page fills with them).
     std::vector<CandidateEntry> trailing;
     std::unordered_set<std::string> trailing_ids;
-    if (first_page && !aux_on && request.scheme == CompositionScheme::kPinyin) {
+    if (first_page && !aux_on && pinyin_page) {
         trailing = take_trailing_entries(result.entries, request.input.size());
     }
     // F1 aux state: the models below see the matching block only; the tail waits and comes back
@@ -2141,12 +2141,12 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // pages (the paging pool) keep the translator's order.
     if (first_page) {
         LayaApplyOptions options;
-        options.slots = request.scheme == CompositionScheme::kPinyin;
+        options.slots = pinyin_page;
         options.lattice_scored = span_scorer && span_scorer->scored();
         // Issue #34: only a candidate that spells the input exactly may be put first, when there is one
         // (the model's pass, the model's own sentence, both plugins).
         const std::function<bool(const Candidate&)> spells_exactly =
-            request.scheme == CompositionScheme::kPinyin ? exact_spelling(request.input) : nullptr;
+            pinyin_page ? exact_spelling(request.input) : nullptr;
         options.spells_exactly = spells_exactly;
         options.score_words = builtin_rank;
         options.score_sentences = builtin_compose;
@@ -2205,7 +2205,6 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                                   !result.extent.complete);
         }
     }
-    const bool pinyin_page = request.scheme == CompositionScheme::kPinyin;
     if ((pinyin_page || request.scheme == CompositionScheme::kWubi) && page_index == 0 &&
         page_offset == 0) {
         // The page keeps a page; the paging pool all it has.
@@ -2313,7 +2312,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         }
         if (result.highlighted < 0 && !result.entries.empty()) result.highlighted = 0;
     }
-    if (pinyin_page && page_index == 0 && page_offset == 0 && !paging_pool) {
+    if (pinyin_page && first_page) {
         // Nothing matched (neither pinyin nor an English word): offer the typed text itself (typed_text_due).
         const std::string& input = request.input;
         if (!aux_on && typed_text_due(state, input, result)) {
@@ -2713,7 +2712,7 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
     // letters. The privacy and host gates are the rank stage's (chosen, a ranker the session may use,
     // not a private box, the host usable).
     if (words.size() < 2 || typed.empty() ||
-        !stage_active(ModelScenario::kRank, true, state.active().scheme)) {
+        !stage_active(ModelScenario::kRank, /*plugin=*/true, state.active().scheme)) {
         return false;
     }
     const Config& config = runtime_->config();
@@ -3089,9 +3088,9 @@ bool Engine::page_plugin_applied() const {
     const CompositionScheme scheme = context_.composition_scheme();
     const std::string key = continuation_key(context_.composition());
     return (!compose_plugin_.shown_key.empty() && compose_plugin_.shown_key == key &&
-            stage_active(ModelScenario::kCompose, true, scheme)) ||
+            stage_active(ModelScenario::kCompose, /*plugin=*/true, scheme)) ||
            (!rank_plugin_.shown_key.empty() && rank_plugin_.shown_key == key &&
-            stage_active(ModelScenario::kRank, true, scheme));
+            stage_active(ModelScenario::kRank, /*plugin=*/true, scheme));
 }
 
 bool Engine::paging_later_segments() const {

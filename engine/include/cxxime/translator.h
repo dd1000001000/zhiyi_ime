@@ -175,7 +175,7 @@ private:
     IndexedFastResult lookup_shuangpin_paths(const std::string& pinyin, const std::vector<SegmentedPath>& paths,
                                              std::size_t max_paths, int need, bool input_is_syllables,
                                              QueryTrace* trace) const;
-    void finish_shuangpin_path(const std::string& reading, const std::string& letters, int need,
+    void finish_shuangpin_path(const std::string& reading, const std::string& letters,
                                std::vector<Candidate>& candidates) const;
     // Sentences for an input typed partly by initials ("rangwolaibsmoxing"): the Top-N index
     // looked up span by span over the typed letters. See compose_typed_spans in the source.

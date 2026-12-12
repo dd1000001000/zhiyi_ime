@@ -1281,8 +1281,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                                         }),
                          candidates.end());
         if (pinyin_scheme() == PinyinSchemeKind::kShuangpin) {
-            finish_shuangpin_path(path_keys[live_path_index].reading, path_keys[live_path_index].letters, need,
-                                  candidates);
+            finish_shuangpin_path(path_keys[live_path_index].reading, path_keys[live_path_index].letters, candidates);
         }
         // A word reached through several paths keeps its best rank (exact over fuzzy).
         for (auto& c : candidates) {

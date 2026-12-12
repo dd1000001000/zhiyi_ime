@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <string_view>
 #include <variant>
@@ -74,11 +75,15 @@ ShuangpinKey pinyin_internal::shuangpin_key(const std::vector<std::string>& syll
     return key;
 }
 
-void PinyinTranslator::finish_shuangpin_path(const std::string& reading, const std::string& letters, int need,
+void PinyinTranslator::finish_shuangpin_path(const std::string& reading, const std::string& letters,
                                              std::vector<Candidate>& candidates) const {
     if (letters.empty()) return;
     if (candidate_learning_enabled_) {
-        dict_->apply_candidate_preferences(letters, CandidateSource::kPinyin, candidates, need);
+        // No cut to a page's worth here (the callers cut): the letters' other readings go below,
+        // and a cut before that would leave too few of this reading; the fast path would then fall
+        // back to the slow one, and learning on would order a page unlike learning off.
+        dict_->apply_candidate_preferences(letters, CandidateSource::kPinyin, candidates,
+                                           (std::numeric_limits<int>::max)());
     }
     candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
                                     [&](const Candidate& candidate) { return !reads(candidate.syllables, reading); }),
@@ -131,7 +136,7 @@ PinyinTranslator::IndexedFastResult PinyinTranslator::lookup_shuangpin_paths(
                                }),
                 found.candidates.end());
         }
-        finish_shuangpin_path(path.key.reading, path.key.letters, need, found.candidates);
+        finish_shuangpin_path(path.key.reading, path.key.letters, found.candidates);
         for (auto& candidate : found.candidates) {
             merge_candidate_by_score(fast.candidates, std::move(candidate));
         }

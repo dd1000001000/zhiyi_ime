@@ -189,9 +189,11 @@ void rank_partial_candidates(Dict& dict,
         const std::size_t consumed = group_key.first;
         const std::string& lookup_key = group_key.second;
         std::vector<Candidate> candidates;
+        std::vector<std::string> readings;  // the dictionary's
         for (const auto& partial : partials) {
             if (partial.consumed == consumed && partial.lookup_key == lookup_key) {
                 candidates.push_back(partial.entry.candidate);
+                readings.push_back(partial.entry.candidate.syllables);
             }
         }
 
@@ -202,6 +204,19 @@ void rank_partial_candidates(Dict& dict,
         if (candidate_learning_enabled) {
             dict.apply_candidate_preferences(lookup_key, CandidateSource::kPinyin,
                                              candidates, limit, false);
+        }
+        if (include_input_code) {
+            // Shuangpin: a part's syllables are each typed with both keys, finished; the learned
+            // words match the letters as full pinyin does (就 jiu for the "ji" of "jixu"), so one
+            // joins with the dictionary's reading only.
+            candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                            [&](const Candidate& candidate) {
+                                                return !candidate.syllables.empty() &&
+                                                       std::find(readings.begin(), readings.end(),
+                                                                 candidate.syllables) ==
+                                                           readings.end();
+                                            }),
+                             candidates.end());
         }
         dict.apply_manual_candidate_order(lookup_key, CandidateSource::kPinyin,
                                           candidates, limit);

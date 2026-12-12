@@ -4,6 +4,7 @@
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
+  var B = window.ZhiyiBridge;
   var t = U.t, esc = U.esc, label = U.label, row = U.row;
 
   function schemeText(item, kind) {
@@ -41,11 +42,62 @@
       U.btn(t("scheme.manage"), "scheme-manage", ' data-scheme="' + kind + '"');
   }
 
+  // The shuangpin keyboard under the scheme (2026-12-11): a MacBook's main block without the
+  // function row and the arrows. A key is its character, or [legend, width in keys] for one that
+  // types no character (the legends are the keycaps', as printed on Chinese Macs too). Letter keys
+  // (and ; when the scheme uses it) show what the scheme types with them, from the host
+  // (schemes.keys: the compiled scheme, any scheme, imported ones too).
+  var KEY_ROWS = [
+    "`1234567890-=".split("").concat([["delete", 1.5]]),
+    [["tab", 1.5]].concat("qwertyuiop[]\\".split("")),
+    [["caps lock", 1.75]].concat("asdfghjkl;'".split(""), [["return", 1.75]]),
+    [["shift", 2.25]].concat("zxcvbnm,./".split(""), [["shift", 2.25]]),
+    [["fn", 1], ["control", 1.25], ["option", 1.25], ["command", 1.5], ["", 5.5], ["command", 1.5], ["option", 1.25], ["control", 1.25]],
+  ];
+
+  function keyboardHtml(map) {
+    var keys = map.keys || {};
+    return KEY_ROWS.map(function (keyRow) {
+      return '<div class="kb-row">' + keyRow.map(function (k, i) {
+        if (typeof k !== "string") {
+          var side = i > keyRow.length / 2 ? " kb-right" : "";
+          return '<div class="kb-key kb-mod kb-w' + String(k[1]).replace(".", "_") + side + '" aria-hidden="true"><span class="kb-cap">' + esc(k[0]) + "</span></div>";
+        }
+        var m = keys[k] || { initials: [], finals: [] };
+        var sub = m.initials.map(function (s) { return '<span class="kb-ini">' + esc(s) + "</span>"; }).join("") +
+          m.finals.map(function (s) { return '<span class="kb-fin">' + esc(s) + "</span>"; }).join("") +
+          (map.zeroKey === k ? '<span class="kb-zero">' + esc(t("general.shuangpin_zero_key")) + "</span>" : "");
+        return '<div class="kb-key" data-key="' + esc(k) + '"><span class="kb-cap">' + esc(k.toUpperCase()) + "</span>" +
+          (sub ? '<span class="kb-map">' + sub + "</span>" : "") + "</div>";
+      }).join("") + "</div>";
+    }).join("");
+  }
+
+  // Shown while the input style is shuangpin; the keys' legends are asked for again when the scheme
+  // changes (until they come, or if they cannot, the previous ones or plain keys).
+  var kbRef = null;
+  function updateKeyboard(view) {
+    var wrap = document.getElementById("sp-kbd-wrap");
+    if (!wrap) return;
+    var on = view.values["engine.input_style"] === "shuangpin";
+    var ref = view.values["engine.shuangpin_scheme"];
+    wrap.classList.toggle("closed", !on);
+    if (!on || ref === kbRef) return;
+    kbRef = ref;
+    var draw = function (map) {
+      var el = document.getElementById("sp-kbd");
+      if (el && kbRef === ref) el.innerHTML = keyboardHtml(map);
+    };
+    B.call("schemes.keys", { ref: ref }).then(draw, function () { draw({}); });
+  }
+
   function render(p) {
     var chinese = U.card(
       row({ anchor: "input-style", title: esc(label("general.chinese_input")), desc: esc(t("general.input_style_hint")),
         ctl: U.seg("engine.input_style", [["full", "general.full_pinyin"], ["initials", "general.initials"], ["wubi", "general.wubi"], ["shuangpin", "general.shuangpin"]]) }) +
       row({ anchor: "shuangpin-scheme", title: esc(label("general.shuangpin_scheme")), ctl: U.sel("engine.shuangpin_scheme", "wide") + schemeButtons("shuangpin") }) +
+      '<div class="collapsible closed sp-kbd-wrap" id="sp-kbd-wrap"><div class="inner"><div class="sp-kbd" id="sp-kbd" role="group" aria-label="' +
+        esc(t("general.shuangpin_keyboard")) + '">' + keyboardHtml({}) + "</div></div></div>" +
       row({ anchor: "aux-code", title: esc(label("general.aux_code")), desc: esc(t("general.aux_code_hint")), ctl: U.sw("advanced.aux_code") }) +
       U.collapsible("advanced.aux_code",
         row({ anchor: "aux-scheme", cls: "child", title: esc(t("advanced.aux_code_scheme")), desc: "", descCls: "status-line", descAttrs: ' id="aux-status"',
@@ -82,8 +134,9 @@
       U.section(t("general.card_interface"), ui);
   }
 
-  // After each view: the aux scheme's data line; the models line.
+  // After each view: the shuangpin keyboard; the aux scheme's data line; the models line.
   function update(view) {
+    updateKeyboard(view);
     var el = document.getElementById("aux-status");
     if (el) el.textContent = view.auxStatus ? U.msg(view.auxStatus) : "";
     var m = view.models;
@@ -109,8 +162,8 @@
     var a = e.target.closest('[data-act="change-model"]');
     if (a) window.ZhiyiApp.goTo("models", "model-rank");
   }
-  function mount(el) { root = el; el.addEventListener("click", onClick); }
-  function unmount() { if (root) root.removeEventListener("click", onClick); root = null; }
+  function mount(el) { root = el; kbRef = null; el.addEventListener("click", onClick); }
+  function unmount() { if (root) root.removeEventListener("click", onClick); root = null; kbRef = null; }
 
   // The settings search (search.js): one entry per row, `id` = the row's anchor.
   var search = [
@@ -118,7 +171,7 @@
       options: ["general.full_pinyin", "general.initials", "general.wubi", "general.shuangpin"], keywords: "拼音 简拼 输入方式 pinyin input method" },
     { id: "shuangpin-scheme", title: "general.shuangpin_scheme", path: "engine.shuangpin_scheme",
       options: ["general.shuangpin_microsoft", "general.shuangpin_xiaohe", "general.shuangpin_ziranma", "general.shuangpin_sogou", "general.shuangpin_abc", "scheme.import", "scheme.manage"],
-      keywords: "方案 导入 管理 double pinyin scheme layout" },
+      keywords: "方案 导入 管理 键盘 键位 键位图 double pinyin scheme layout keyboard key map" },
     { id: "aux-code", title: "general.aux_code", desc: "general.aux_code_hint", path: "advanced.aux_code", keywords: "形码 选字 aux code shape code auxiliary code" },
     { id: "aux-scheme", title: "advanced.aux_code_scheme", path: "advanced.aux_code_scheme",
       options: ["advanced.aux_code_scheme_components", "advanced.aux_code_scheme_wubi", "advanced.aux_code_scheme_strokes", "advanced.aux_code_scheme_user"],

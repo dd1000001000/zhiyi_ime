@@ -227,6 +227,12 @@ std::string scheme_name(const scheme_manager::Entry& entry, const Text& text);
 nlohmann::json scheme_rows(const std::vector<scheme_manager::Entry>& entries, const std::vector<std::string>& in_use,
                            const Text& text);
 std::string scheme_key_map_text(const scheme_manager::KeyMap& map, const Text& text);
+// The General page's keyboard (2026-12-11), from the same key map: {ok, keys: {"v": {initials:
+// ["zh"], finals: ["ui"]}, ...}, zeroKey}. A key's own letter is left out (b types b, a types a),
+// ü forms are written with ü, and a ü form on the key of its u form (ve with ue) is left out.
+// zeroKey: the key every zero-initial syllable (a, e, o ...) can start with when that is not the
+// syllable's own first letter (Microsoft, Sogou, Smart ABC: "o"); empty when there is none (Xiaohe).
+nlohmann::json scheme_keyboard_json(const scheme_manager::KeyMap& map);
 std::string scheme_table_text(const scheme_manager::TableSummary& summary, const Text& text);
 // The re-check's result: the line and up to 12 issues.
 std::string scheme_recheck_text(const scheme_manager::CheckResult& result, const Text& text);

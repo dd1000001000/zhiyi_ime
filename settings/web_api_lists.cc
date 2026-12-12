@@ -1148,6 +1148,22 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
             });
     });
 
+    // The General page's keyboard for the shuangpin scheme chosen there ({ref}); one that cannot be
+    // read shows Xiaohe, which the IME types with meanwhile (shuangpin_pack.h).
+    api.on("schemes.keys", [self](const Json& args, const Reply& reply) {
+        const sm::Places places = sm::default_places();
+        const sm::Entry entry = sm::find_entry(SchemeKind::kShuangpin, args.value("ref", std::string()), places, !self->english());
+        const sm::Entry fallback =
+            sm::find_entry(SchemeKind::kShuangpin, sm::default_ref(SchemeKind::kShuangpin), places, !self->english());
+        const std::vector<std::string> spelled = self->spellings();
+        self->background(
+            [entry, fallback, spelled] {
+                const sm::KeyMap map = sm::key_map(entry, spelled);
+                return map.ok ? map : sm::key_map(fallback, spelled);
+            },
+            [reply](Lists&, const sm::KeyMap& map) { reply.ok(lists::scheme_keyboard_json(map)); });
+    });
+
     api.on("schemes.recheck", [self](const Json& args, const Reply& reply) {
         sm::Entry entry;
         if (!self->find_scheme(args, &entry) || entry.builtin) return reply.fail("bad_request");

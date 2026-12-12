@@ -33,6 +33,8 @@
     "general.shuangpin_ziranma": "Ziranma",
     "general.shuangpin_sogou": "Sogou",
     "general.shuangpin_abc": "Smart ABC",
+    "general.shuangpin_keyboard": "Shuangpin key map",
+    "general.shuangpin_zero_key": "zero",
     "general.settings_theme": "Settings window theme:",
     "general.settings_theme_hint": "Only changes this Settings window. The candidate box's look is chosen on the Skins page.",
     "general.light": "Light",

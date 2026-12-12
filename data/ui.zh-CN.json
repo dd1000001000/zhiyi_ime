@@ -33,6 +33,8 @@
     "general.shuangpin_ziranma": "自然码双拼",
     "general.shuangpin_sogou": "搜狗双拼",
     "general.shuangpin_abc": "智能ABC双拼",
+    "general.shuangpin_keyboard": "双拼键位",
+    "general.shuangpin_zero_key": "零声母",
     "general.settings_theme": "设置窗口主题:",
     "general.settings_theme_hint": "只改变这个设置窗口；候选框的外观在“皮肤”页选。",
     "general.light": "浅色",

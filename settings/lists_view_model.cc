@@ -1022,6 +1022,39 @@ std::string scheme_key_map_text(const sm::KeyMap& map, const Text& text) {
     return out;
 }
 
+nlohmann::json scheme_keyboard_json(const sm::KeyMap& map) {
+    nlohmann::json keys = nlohmann::json::object();
+    const auto with_umlaut = [](const std::string& s) { return s[0] == 'v' ? "\xC3\xBC" + s.substr(1) : s; };  // ü
+    for (const sm::KeyCell& cell : map.keys) {
+        const std::string own(1, cell.key);
+        nlohmann::json initials = nlohmann::json::array();
+        nlohmann::json finals = nlohmann::json::array();
+        for (const std::string& initial : cell.initials) {
+            if (initial != own) initials.push_back(initial);
+        }
+        for (const std::string& final : cell.finals) {
+            const bool u_form_here = final[0] == 'v' &&
+                std::find(cell.finals.begin(), cell.finals.end(), "u" + final.substr(1)) != cell.finals.end();
+            if (final != own && !u_form_here) finals.push_back(with_umlaut(final));
+        }
+        if (!initials.empty() || !finals.empty()) keys[own] = {{"initials", initials}, {"finals", finals}};
+    }
+    std::string zero_key;
+    for (const sm::KeyCell& cell : map.keys) {
+        bool every = !map.zero_initials.empty(), another = false;
+        for (const auto& [syllable, codes] : map.zero_initials) {
+            if (std::string("aeo").find(syllable[0]) == std::string::npos) continue;  // i, u, v: letters typed alone
+            every = every && std::any_of(codes.begin(), codes.end(), [&](const std::string& c) { return c[0] == cell.key; });
+            another = another || syllable[0] != cell.key;
+        }
+        if (every && another) {
+            zero_key = std::string(1, cell.key);
+            break;
+        }
+    }
+    return {{"ok", map.ok}, {"keys", keys}, {"zeroKey", zero_key}};
+}
+
 std::string scheme_table_text(const sm::TableSummary& summary, const Text& text) {
     if (!summary.ok) return scheme_error_text(summary.error, text);
     std::string out = fill(text("scheme.table_stats"), {{"0", number(summary.lines_read)},

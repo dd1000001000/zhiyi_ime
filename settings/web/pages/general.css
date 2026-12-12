@@ -1,1 +1,66 @@
 /* The general page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+/* The shuangpin keyboard (general.js KEY_ROWS): a MacBook's keys, light or dark like the page. */
+.sp-kbd-wrap + .row::before {
+  content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--divider);
+}
+.sp-kbd {
+  --kb-base: linear-gradient(180deg, #e8e9ed, #dcdee3);
+  --kb-key: #ffffff;
+  --kb-key-shadow: 0 1px 0 rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+  --kb-cap: #1d1d1f;
+  --kb-mod: #6e6e73;
+  --kb-fin: #56565c;
+  --kb-gap: 5px;
+  display: flex; flex-direction: column; gap: var(--kb-gap);
+  margin: 0 16px 16px; padding: 7px;
+  border-radius: 12px; background: var(--kb-base);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  font-family: -apple-system, "SF Pro Text", var(--font);
+  user-select: none;
+}
+html.dark .sp-kbd {
+  --kb-base: linear-gradient(180deg, rgba(10, 10, 12, 0.55), rgba(18, 18, 22, 0.55));
+  --kb-key: #3a3a3e;
+  --kb-key-shadow: 0 1px 0 rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+  --kb-cap: #f2f2f6;
+  --kb-mod: #a4a4ab;
+  --kb-fin: #bdbdc4;
+  border-color: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.kb-row { display: flex; gap: var(--kb-gap); }
+/* A key --w keys wide is w x 12px plus the gaps it covers, grown in proportion to w, so the rows'
+   keys line up as on a real board (12px: at least the key's padding, which a basis cannot go under). */
+.kb-key {
+  --w: 1;
+  flex: var(--w) var(--w) calc(var(--w) * 12px + (var(--w) - 1) * var(--kb-gap)); min-width: 0; height: 46px; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: flex-start;
+  padding: 4px 5px 4px 6px; overflow: hidden;
+  border-radius: 6px; background: var(--kb-key); box-shadow: var(--kb-key-shadow);
+}
+.kb-w1_25 { --w: 1.25; }
+.kb-w1_5 { --w: 1.5; }
+.kb-w1_75 { --w: 1.75; }
+.kb-w2_25 { --w: 2.25; }
+.kb-w5_5 { --w: 5.5; }
+.kb-cap { font-size: 14px; line-height: 16px; font-weight: 500; color: var(--kb-cap); }
+.kb-mod { justify-content: flex-end; }
+.kb-mod.kb-right { align-items: flex-end; }
+.kb-mod .kb-cap { font-size: 10.5px; line-height: 12px; font-weight: 400; color: var(--kb-mod); white-space: nowrap; }
+.kb-map {
+  margin-top: auto; display: flex; flex-wrap: wrap; column-gap: 4px;
+  font-size: 10.5px; line-height: 12px; white-space: nowrap;
+}
+.kb-ini { color: var(--accent-text); font-weight: 600; }
+.kb-fin { color: var(--kb-fin); }
+.kb-zero { color: var(--kb-mod); font-size: 9.5px; }
+/* A narrow window: smaller legends, so "caps lock" and "零声母" still fit. */
+@container (max-width: 640px) {
+  .sp-kbd { --kb-gap: 4px; margin: 0 12px 14px; padding: 6px; }
+  .kb-key { padding: 3px 3px 3px 4px; }
+  .kb-mod .kb-cap { font-size: 8.5px; }
+  .kb-map { font-size: 9.5px; column-gap: 3px; }
+  .kb-zero { font-size: 8px; }
+}

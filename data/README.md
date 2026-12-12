@@ -9,6 +9,7 @@
 |------|------|---------|------|
 | 词典源数据 | `pinyin.dict.db.zip` | 是 | 拼音 SQLite 词典的压缩分发副本 |
 | 词典源数据 | `pinyin_additions.tsv` | 是 | 手工补进拼音词典的词（rime-ice 没有的，如 #59 的 对勾），每行“词、音节、权重”，打包时加进临时库 |
+| 词典源数据 | `pinyin_letter_words.tsv` | 是 | 字母词（U盘、B站、卡拉OK），同上格式；来自 rime-ice `others/cn_en.txt`（GPL-3.0-only，文件头记着 commit 和 SHA-256），由 `tools/build_letter_words.py` 生成：只留汉字加 ASCII 字母、每段字母是一个字母或全大写的词，字母的音节是它自己的小写，汉字按拼音词典注音，权重按语料次数换算（最低 100）。不要手改 |
 | 词典源数据 | `wubi86.dict.db.zip` | 是 | 未修改的五笔 86 词典源数据 |
 | 英文词表 | `english.words.tsv`、`english/` | 是 | 英文单词与词频（`tools/build_english_dictionary.py` 由 `english/` 下的 rime-ice 词表和 wordfreq 生成） |
 | 界面文字 | `ui.zh-CN.json`、`ui.en-US.json` | 是 | 设置程序的中英文界面文字 |
@@ -18,7 +19,7 @@
 | 临时源数据 | `*.dict.db` | 否 | 从压缩源解包或下载得到的 SQLite 文件 |
 | 运行时数据 | `*.dict.bin`、`*.dict.idx`、`*.spellings.bin`、`*.topn.bin`、`*.reverse.idx` | 否 | 打包阶段生成的二进制文件 |
 
-拼音运行时词典由 `scripts/prepare_dictionary_bundle.py` 生成：先加入 `pinyin_additions.tsv` 里手工补的词
+拼音运行时词典由 `scripts/prepare_dictionary_bundle.py` 生成：先加入 `pinyin_additions.tsv` 里手工补的词和 `pinyin_letter_words.tsv` 的字母词
 （已有同音节的词只在权重更高时提权），再用 `tools/repair_pinyin_dictionary.py` 修正
 音节（源数据去空格后被最长匹配切错的约 3.4 万个词；tencent 词表没有注音的词按 Rime 的造词规则注音，只保留 3～4 字），
 再保留全部单字和权重不低于 rime-ice 默认值 100 的词（约 146 万条，源数据约 190 万条）。
@@ -73,7 +74,9 @@ python data\tools\build_runtime_dictionary.py ^
 | `fetch_pinyin_dictionary.py` | 下载并生成拼音 SQLite 源词典 |
 | `fetch_wubi_dictionary.py` | 下载并生成五笔 SQLite 源词典 |
 | `convert_rime_dictionary.py` | 将其他 RIME YAML 词典转换为 SQLite 格式 |
-| `generate_pinyin_spellings.py` | 根据拼音 schema 生成 spellings 表 |
+| `generate_pinyin_spellings.py` | 根据拼音 schema 生成 spellings 表（字母词的字母不进拼写代数，各是一条缩写拼写） |
+| `build_letter_words.py` | 从 rime-ice `others/cn_en.txt`、拼音词典和语料生成 `pinyin_letter_words.tsv`（只在更新词表时运行） |
+| `letter_units.py` | 字母单位的规则（和 `engine/include/cxxime/letter_units.h` 一致） |
 | `generate_pinyin_syllable_ids.py` | 为拼音 SQLite 词典生成音节 ID 分段字段（最长匹配，会切错 `xi'an` 这类词；打包时由下一项修正） |
 | `repair_pinyin_dictionary.py` | 按每个字的读音修正拼音词的音节，为 tencent 无注音词注音（打包时在临时库上运行） |
 | `split_wubi_symbols.py` | 从五笔源词典生成符号表和过滤后的临时词典 |
@@ -97,7 +100,7 @@ python data\tools\build_runtime_dictionary.py ^
 ```text
 pinyin.dict.db.zip
   -> 临时 SQLite
-  -> 加入 pinyin_additions.tsv 的手工补词
+  -> 加入 pinyin_additions.tsv 的手工补词、pinyin_letter_words.tsv 的字母词
   -> repair_pinyin_dictionary.py 修正音节、为 tencent 词注音，裁剪到权重 ≥100
   -> 拼写规则与四种内置双拼映射分别展开
   -> 共享 dict.bin + 五份 spellings.bin + syllable idx + reverse idx

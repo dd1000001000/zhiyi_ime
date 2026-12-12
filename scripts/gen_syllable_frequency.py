@@ -5,14 +5,25 @@
 For every syllable, the natural log of its share of all syllable occurrences in the dictionary
 (each word's frequency counted once per syllable it contains). The syllabifier uses it to
 enumerate the plausible readings of an initial first (g -> gong, guo, ge before ga, gai).
+
+The letter words (data/pinyin_letter_words.tsv, U盘 u:pan) count too, as the bundle adds them. A
+letter unit (letter_units.py) gets a share only from the ASCII letters of words: the source's greedy
+splits (a character's code broken into "x:i:an") are no letter units; they still count in the total,
+so the other syllables keep their shares.
 """
 import argparse
 import math
 import os
 import sqlite3
+import sys
 import tempfile
 import zipfile
 from collections import Counter
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from letter_units import is_letter_unit  # noqa: E402
+from prepare_dictionary_bundle import PINYIN_LETTER_WORDS, read_pinyin_additions  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT = os.path.join(HERE, "..", "engine", "src", "syllable_frequency.h")
@@ -21,6 +32,7 @@ OUTPUT = os.path.join(HERE, "..", "engine", "src", "syllable_frequency.h")
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", default=os.path.join(HERE, "..", "data", "pinyin.dict.db.zip"))
+    parser.add_argument("--letter-words", default=os.path.join(HERE, "..", "data", PINYIN_LETTER_WORDS))
     parser.add_argument("--output", default=OUTPUT)
     args = parser.parse_args()
 
@@ -33,16 +45,28 @@ def main():
             db_path = archive.extract(name, temp_dir)
 
     totals = Counter()
-    conn = sqlite3.connect(db_path)
-    for frequency, syllable_ids in conn.execute("SELECT frequency, syllable_ids FROM dict"):
-        if not syllable_ids:
-            continue
-        for syllable in syllable_ids.split(":"):
-            if syllable and syllable.isalpha():
-                totals[syllable] += max(frequency, 0)
-    conn.close()
+    total = 0
 
-    total = sum(totals.values())
+    def count(text, frequency, syllable_ids):
+        nonlocal total
+        units = syllable_ids.split(":")
+        aligned = len(units) == len(text)
+        for i, syllable in enumerate(units):
+            if not syllable or not syllable.isalpha():
+                continue
+            total += max(frequency, 0)
+            if is_letter_unit(syllable) and not (aligned and text[i].isascii()):
+                continue
+            totals[syllable] += max(frequency, 0)
+
+    conn = sqlite3.connect(db_path)
+    for text, frequency, syllable_ids in conn.execute("SELECT text, frequency, syllable_ids FROM dict"):
+        if syllable_ids:
+            count(text, frequency, syllable_ids)
+    conn.close()
+    for text, syllable_ids, weight in read_pinyin_additions(args.letter_words):
+        count(text, weight, syllable_ids)
+
     rows = sorted(totals.items())
     with open(args.output, "w", encoding="utf-8", newline="\n") as f:
         f.write("// Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.\n")

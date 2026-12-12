@@ -21,6 +21,8 @@ import re
 import sys
 from dataclasses import dataclass, field
 
+from letter_units import LETTER_CREDIBILITY, LETTER_SPELLING_TYPE, is_letter_unit
+
 # SpellingType — matches librime algo/spelling.h
 K_NORMAL = 0
 K_FUZZY = 1
@@ -435,6 +437,24 @@ def load_schema(json_path):
     return validate_schema(schema)
 
 
+def build_full_pinyin_script(syllabary, rules):
+    """The full pinyin Script of a dictionary's syllables.
+
+    The letter units of letter words (U盘's u, letter_units.py) stay out of the algebra (fuzz/^n/l/
+    would give the letter n an l): each is typed by its own key alone, one abbreviation spelling of
+    credibility ln 0.5, as an initial ranks.
+    """
+    script = Script()
+    letters = sorted(s for s in syllabary if is_letter_unit(s))
+    for s in sorted(syllabary):
+        if not is_letter_unit(s):
+            script.add_syllable(s)
+    SpellingAlgebra(rules).apply(script)
+    for letter in letters:
+        script.merge(letter, LETTER_SPELLING_TYPE, LETTER_CREDIBILITY, [Spelling(letter)])
+    return script
+
+
 # Self-test
 if __name__ == "__main__":
     import os
@@ -463,12 +483,9 @@ if __name__ == "__main__":
         conn.close()
         print(f"Loaded {len(syllabary)} unique syllables")
 
-        script = Script()
-        for s in sorted(syllabary):
-            script.add_syllable(s)
         rules = parse_rules_from_json(schema_path)
         print(f"Loaded {len(rules)} rules from {schema_path}")
-        SpellingAlgebra(rules).apply(script)
+        script = build_full_pinyin_script(syllabary, rules)
 
         # Write spellings table to SQLite
         conn = sqlite3.connect(db_path)

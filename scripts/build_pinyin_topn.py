@@ -15,6 +15,9 @@ import sys
 import zipfile
 from collections import defaultdict
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tools"))
+from letter_units import is_letter_unit  # noqa: E402
+
 # Binary format constants (must match short_code_cache_format.h)
 TOPN_MAGIC = b"CXTOPN\x02\x00"
 HEADER_FMT = "<8sIIIIIII"  # 36 bytes
@@ -92,7 +95,8 @@ def key_quality(key, syllables, erhua=False):
     Each syllable is typed in full (credibility 0), as its initial (z / zh, ln 0.5) or, for the
     last typed one, as an unfinished prefix longer than its initial (ln 0.5). complete: every
     syllable is touched; unfinished: the last one is cut. Best: complete, finished, credible.
-    erhua: the word ends in 儿, whose syllable "er" is also typed as "r".
+    erhua: the word ends in 儿, whose syllable "er" is also typed as "r". A letter unit of a letter
+    word (u of U盘, letter_units.py) reads like an initial: its one key, ln 0.5.
     """
     best = None
     n = len(syllables)
@@ -110,7 +114,10 @@ def key_quality(key, syllables, erhua=False):
                 continue
             s = syllables[i]
             steps = []
-            if key.startswith(s, p):
+            if is_letter_unit(s):
+                if key[p] == s:
+                    steps.append((p + 1, ABBREVIATION_CREDIBILITY, False))
+            elif key.startswith(s, p):
                 steps.append((p + len(s), 0.0, False))
             initials = [s[:2]] if s[:2] in ("zh", "ch", "sh") else []
             initials.append(s[0])

@@ -46,6 +46,7 @@ from dictionary_bundle_layout import (
 from dict_builder import build_reverse_index
 from filter_dictionary_symbols import prepare_filtered_sources
 from generate_symbols import generate as generate_symbols
+from letter_units import is_letter_unit, is_letter_word_text, letter_word_units_ok
 from repair_pinyin_dictionary import HAN as HAN_WORD
 from repair_pinyin_dictionary import repair as repair_pinyin_dictionary
 from source_date import iso_utc, source_date_epoch
@@ -342,15 +343,21 @@ def trim_pinyin_dictionary(db_path: str) -> dict:
     return {"entries_before": before, "entries_after": after}
 
 
-# Hand-added pinyin words the rime-ice source lacks (issue #59: 对勾), in the data folder: one
-# "text<TAB>syllables<TAB>weight" a line (syllables like dui:gou, one a character), # comments.
-# Applied before the repair and the trim, so they are checked and kept like the source's words.
+# Words added to the rime-ice source, in the data folder, one "text<TAB>syllables<TAB>weight" a line
+# (syllables like dui:gou, one a character), # comments: hand-added words it lacks (issue #59: 对勾),
+# and the letter words (U盘 u:pan, B站, 卡拉OK; data/tools/build_letter_words.py makes the file from
+# rime-ice's others/cn_en.txt). Applied before the repair and the trim, so they are checked and kept
+# like the source's words (the repair leaves words that are not all Chinese alone).
 PINYIN_ADDITIONS = "pinyin_additions.tsv"
+PINYIN_LETTER_WORDS = "pinyin_letter_words.tsv"
 PINYIN_SYLLABLES = re.compile(r"^[a-z]+(:[a-z]+)*$")
 
 
 def read_pinyin_additions(path) -> list[tuple[str, str, int]]:
-    """The additions file as (text, syllables, weight); [] when there is no file."""
+    """An additions file as (text, syllables, weight); [] when there is no file.
+
+    One unit a character: a Chinese character's syllable (no letter unit), an ASCII letter its own
+    lowercase letter (letter_units.py)."""
     if not os.path.isfile(path):
         return []
     additions = []
@@ -365,11 +372,11 @@ def read_pinyin_additions(path) -> list[tuple[str, str, int]]:
             if len(fields) != 3:
                 raise ValueError(f"{where}: needs text, syllables and weight")
             text, syllables, weight = fields
-            if not HAN_WORD.match(text):
-                raise ValueError(f"{where}: not a Chinese word: {text!r}")
-            if (not PINYIN_SYLLABLES.match(syllables)
-                    or len(syllables.split(":")) != len(text)):
-                raise ValueError(f"{where}: needs one lowercase syllable a character: {syllables!r}")
+            if not HAN_WORD.match(text) and not is_letter_word_text(text):
+                raise ValueError(f"{where}: not a Chinese word or a letter word: {text!r}")
+            if not PINYIN_SYLLABLES.match(syllables) or not letter_word_units_ok(text, syllables):
+                raise ValueError(f"{where}: needs one lowercase syllable a character, a letter "
+                                 f"for a letter: {syllables!r}")
             if not weight.isdigit() or int(weight) <= 0:
                 raise ValueError(f"{where}: weight must be a positive number: {weight!r}")
             if (text, syllables) in seen:
@@ -377,6 +384,26 @@ def read_pinyin_additions(path) -> list[tuple[str, str, int]]:
             seen.add((text, syllables))
             additions.append((text, syllables, int(weight)))
     return additions
+
+
+def check_letter_units(db_path: str) -> None:
+    """Fails when a Chinese character reads as a letter unit (嗯 n, 呣 m in a newer rime-ice): the
+    engine takes such a syllable for a letter of a letter word (letter_units.h), never an initial."""
+    db = sqlite3.connect(db_path)
+    try:
+        bad = []
+        for text, syllables in db.execute("SELECT text, syllable_ids FROM dict"):
+            units = (syllables or "").split(":")
+            if len(units) != len(text):
+                continue  # a reading the repair could not align; not one of ours
+            bad.extend(f"{text} {syllables}" for character, unit in zip(text, units)
+                       if is_letter_unit(unit) and not character.isascii())
+            if len(bad) > 20:
+                break
+    finally:
+        db.close()
+    if bad:
+        raise RuntimeError("Chinese characters read as letter units: " + "; ".join(bad[:20]))
 
 
 def apply_pinyin_additions(db_path: str, additions_path: str) -> dict:
@@ -438,10 +465,12 @@ def prepare_dictionary_bundle(
             wubi_source, pinyin_source, wubi_db, pinyin_db,
         )
         print("Dictionary symbol filtering: " + json.dumps(stats))
-        additions = apply_pinyin_additions(pinyin_db, os.path.join(data_dir, PINYIN_ADDITIONS))
-        print("Pinyin dictionary additions: " + json.dumps(additions))
+        for name in (PINYIN_ADDITIONS, PINYIN_LETTER_WORDS):
+            additions = apply_pinyin_additions(pinyin_db, os.path.join(data_dir, name))
+            print(f"Pinyin dictionary {name}: " + json.dumps(additions))
         print("Pinyin dictionary repair: " + json.dumps(repair_pinyin_dictionary(pinyin_db)))
         print("Pinyin dictionary trimming: " + json.dumps(trim_pinyin_dictionary(pinyin_db)))
+        check_letter_units(pinyin_db)
         tasks = [
             (prepare_pinyin_dictionary, (pinyin_db, output_dir)),
             (prepare_wubi_dictionary, (wubi_db, output_dir, pinyin_source)),

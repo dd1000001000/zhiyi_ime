@@ -158,7 +158,9 @@ The Pinyin dictionary data distributed with 知意输入法 is derived from the
 rime-ice Chinese dictionaries and transformed into CxxIME's SQLite and runtime
 binary formats. The English word list (data/english.words.tsv) is derived from
 the rime-ice English dictionaries (en_dicts/en.dict.yaml and en_ext.dict.yaml)
-by data/tools/build_english_dictionary.py, which ranks the words with wordfreq. The complete license text is distributed in
+by data/tools/build_english_dictionary.py, which ranks the words with wordfreq. The letter words
+(data/pinyin_letter_words.tsv: U盘, B站, 卡拉OK) are the Chinese-English words of rime-ice's
+others/cn_en.txt, filtered and given readings and weights by data/tools/build_letter_words.py. The complete license text is distributed in
 licenses/rime-ice-GPL-3.0.txt. The corresponding dictionary source and
 transformation scripts are available in the source distribution under data/
 and data/tools/ (originally https://github.com/deanxyuan/cxx-ime).

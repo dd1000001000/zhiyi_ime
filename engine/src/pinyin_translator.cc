@@ -2186,13 +2186,8 @@ bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& requ
 }
 
 TranslationResult PinyinTranslator::translate(const TranslationRequest& request) {
-    // Shuangpin + jianpin: keys typed alone read through full pinyin too (the bridge, below).
-    const bool aux = request.aux.on();
-    if (bridge_ && !aux && request.policy.allow_partial_selection &&
-        pinyin_scheme() == PinyinSchemeKind::kShuangpin) {
-        TranslationResult bridged;
-        if (bridge_translate(request, bridged)) return bridged;
-    }
+    // Shuangpin: its reading gate and the full-pinyin bridge (shuangpin_source.cc).
+    if (pinyin_scheme() == PinyinSchemeKind::kShuangpin) return translate_shuangpin(request);
     // Full pinyin that does not read as pinyin: the typo readings too (issue #64 step 1, pinyin_typo.h).
     TranslationResult corrected;
     if (typo_translate(request, corrected)) return corrected;

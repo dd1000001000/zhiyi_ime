@@ -288,8 +288,15 @@ private:
     bool candidate_learning_enabled_ = false;
     static constexpr size_t kMaxQueryCacheEntries = 64;
 
-    // translate() without the shuangpin bridge.
+    // translate() without the shuangpin bridge and its reading gate.
     TranslationResult translate_scheme(const TranslationRequest& request);
+    // Shuangpin (shuangpin_source.cc): translate(); the scheme's own list from its first candidate
+    // (a paging pool as asked), through the reading gate; the gate itself, which drops the entries
+    // whose reading the keys typed cannot spell and returns how many of the first `head` it dropped.
+    TranslationResult translate_shuangpin(const TranslationRequest& request);
+    TranslationResult shuangpin_scheme_list(const TranslationRequest& request);
+    std::size_t keep_spellable_readings(const std::string& input, std::vector<CandidateEntry>& entries,
+                                        std::size_t head = 0) const;
     // The shuangpin bridge (set_shuangpin_bridge): the full-pinyin translator and the initials each
     // key stands for alone.
     std::unique_ptr<PinyinTranslator> bridge_;

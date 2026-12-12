@@ -421,11 +421,9 @@ std::string model_pinyin(const std::string& input, const TranslationResult& resu
         }
         std::string pinyin = action->variants[action->primary_variant].syllables;
         if (pinyin.empty()) continue;
-        // A candidate of the full-pinyin bridge (keys typed alone, PinyinTranslator::set_shuangpin_bridge):
-        // the full pinyin typed, the single keys as initials ("tigongbaow"); its learning key, the
-        // variant's, is the syllables' as for the scheme's own candidates.
-        const std::string& typed = entry.candidate.input_code;
-        if (!typed.empty() && typed != action->variants[action->primary_variant].input_code) return typed;
+        // A candidate of the full-pinyin bridge (Candidate::shuangpin_bridge): the full pinyin typed, the
+        // single keys as initials ("tigongbaow").
+        if (entry.candidate.shuangpin_bridge && !entry.candidate.input_code.empty()) return entry.candidate.input_code;
         std::replace(pinyin.begin(), pinyin.end(), ':', '\'');
         return pinyin;
     }
@@ -438,9 +436,8 @@ std::unordered_set<std::string> shuangpin_bridge_codes(const TranslationResult& 
     std::unordered_set<std::string> codes;
     for (const auto& entry : result.entries) {
         const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-        if (!action || action->primary_variant >= action->variants.size()) continue;
-        const std::string& typed = entry.candidate.input_code;
-        if (!typed.empty() && typed != action->variants[action->primary_variant].input_code) codes.insert(typed);
+        if (!action || !entry.candidate.shuangpin_bridge || entry.candidate.input_code.empty()) continue;
+        codes.insert(entry.candidate.input_code);
     }
     return codes;
 }

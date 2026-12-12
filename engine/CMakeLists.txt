@@ -39,6 +39,7 @@ add_library(cxxime-engine STATIC
     src/pinyin_translator.cc
     src/pinyin_aux.cc
     src/shuangpin_bridge.cc
+    src/shuangpin_source.cc
     src/pinyin_typo.cc
     src/page_key.cc
     src/pinyin_processor.cc

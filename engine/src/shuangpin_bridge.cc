@@ -119,6 +119,7 @@ bool bridge_map_back(const PinyinTranslator::ShuangpinBridgeReading& reading, Ca
     canonical.erase(std::remove(canonical.begin(), canonical.end(), ':'), canonical.end());
     if (entry.candidate.code.empty() || entry.candidate.code == typed) entry.candidate.code = canonical;
     entry.candidate.input_code = typed;
+    entry.candidate.shuangpin_bridge = true;
     action->consumed_input_bytes = token->sp_end;
     action->preedit_boundaries.clear();
     for (auto& variant : action->variants) {
@@ -345,14 +346,8 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
     const bool paging = request.paging > 0;
     const bool keys_pair = min_singles == 0;  // every key in a pair: see kBridgeSchemeFirst
 
-    // The scheme's own list (a first page: enough to merge from).
-    TranslationRequest sp_request = request;
-    if (!paging) {
-        sp_request.page_index = 0;
-        sp_request.page_offset = 0;
-        sp_request.page_size = (std::max)(request.page_offset + request.page_size + 1, 30);
-    }
-    TranslationResult sp = translate_scheme(sp_request);
+    // The scheme's own list, through the reading gate (from its first candidate: enough to merge from).
+    TranslationResult sp = shuangpin_scheme_list(request);
     bool more = !paging && candidate_extent_may_continue(sp.extent, static_cast<int>(sp.entries.size()));
 
     // Each reading by the full-pinyin translator, its candidates mapped back onto the keys: the

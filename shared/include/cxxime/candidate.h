@@ -60,6 +60,11 @@ struct Candidate {
     // kEnglish (never learned), but learning mode reads it as Chinese (candidate_reads_as_english).
     // Engine and server only: never sent over IPC.
     bool mixed_sentence = false;
+    // Shuangpin: read by the full-pinyin bridge (keys typed alone as initials, PinyinTranslator::
+    // set_shuangpin_bridge), not by the scheme. Its input_code is the full pinyin typed ("tigongbaow"),
+    // what the model reads; its learning key (the variants') is its syllables. The shuangpin reading
+    // gate (shuangpin_source.cc) does not check it. Engine and server only: never sent over IPC.
+    bool shuangpin_bridge = false;
     // Learning mode: the translation shown after the candidate (encoded senses,
     // candidate_presentation.h); set for the candidate window only.
     std::string gloss;

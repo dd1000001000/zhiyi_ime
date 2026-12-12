@@ -39,7 +39,8 @@ assert GRAPH in FILES
 OLD_FILES = ["laya_decoder.int8.onnx", "laya_decoder_memory.int8.onnx", "laya_decoder_step.int8.onnx",
              "laya.one.next.slim.onnx", "laya.one.w4.onnx", "laya.next.head.w4.onnx", "laya.next.step.w4.onnx",
              "rl_agent_config.json"]
-# The model: 知意 zhen-feather-1206, Feather in Mini's structure (pre-trained, then trained jointly): word choice and
+# The model: 知意 zhen-feather-1212 (= -1206 with its next-word decoder retrained to offer punctuation marks,
+# next_rows.json marks_zh / marks_en), Feather in Mini's structure (pre-trained, then trained jointly): word choice and
 # next words as before (next words with a Chinese word-list start vector, dec_word), composition by the decoder (one
 # encoder run, a beam search over the syllables' characters, re-ranked by the same decoder as a language model); one
 # n-gram memory table (PQ16) inside the graph. Before: 知意 zhen-feather-1127 (1.7.3-), Feather retrained in full (no

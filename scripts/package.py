@@ -384,7 +384,7 @@ LAYA_MODEL_FILES = ("tokenizer.json", "unified_vocab.json")
 # (export_unified_dec_kv.py): shipped when present.
 # next_rows.json: the next-word decoder's rows (with laya.one.next.* or a Lite model's head / step graphs beside
 # laya.one.w4.onnx; engine/src/laya/next_words.h, reranker.h kNextHeadFile / kNextStepFile).
-# rl_agent_config.json: only the old Laya prompt format reads it (zhen-feather-1127 / -1206 have none).
+# rl_agent_config.json: only the old Laya prompt format reads it (zhen-feather-1127 / -1206 / -1212 have none).
 LAYA_OPTIONAL_MODEL_FILES = ("rl_agent_config.json", "laya_decoder.int8.onnx", "laya_decoder_memory.int8.onnx", "laya_decoder_step.int8.onnx",
                              "next_rows.json", "laya.next.head.w4.onnx", "laya.next.step.w4.onnx")
 # The model's graph: the first of these that models/laya has. The one graph with the context's KV
@@ -392,7 +392,7 @@ LAYA_OPTIONAL_MODEL_FILES = ("rl_agent_config.json", "laya_decoder.int8.onnx", "
 # graph (laya.int8g.onnx) was also shipped for a graphics card until 1.6.5, when the word choice
 # went to the CPU only - it is shipped now only for a model without a one graph.
 # laya.one.w4.onnx: a Lite model's one graph (zhen-feather-preview-1121 slim), its decoder in the optional files.
-# laya.feather.onnx: zhen-feather-1206 (before: -1127), word choice, composition and next words in one file.
+# laya.feather.onnx: zhen-feather-1212 (before: -1206, -1127), word choice, composition and next words in one file.
 LAYA_GRAPH_FILES = ("laya.feather.onnx", "laya.one.next.slim.onnx", "laya.one.w4.onnx", "laya.one.fused.int8g.onnx", "laya.one.int8g.onnx",
                     "laya.int8g.onnx")
 # ONNX Runtime links the Visual C++ runtime dynamically (our binaries link it statically).

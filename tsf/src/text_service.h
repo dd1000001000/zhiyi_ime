@@ -355,8 +355,9 @@ private:
     void _report_input_target();
     // Before the first key of a composition: the text before the caret becomes the
     // recommendation model's context (SET_CONTEXT). Returns what the read found; asked: the box
-    // was asked at all (read_text_before_caret).
-    TextBeforeCaret _send_text_before_caret(ITfContext* context, bool* asked = nullptr);
+    // was asked at all (read_text_before_caret); read_text: the text read (empty unless kRead).
+    TextBeforeCaret _send_text_before_caret(ITfContext* context, bool* asked = nullptr,
+                                            std::wstring* read_text = nullptr);
     // At a voice key that starts recording with a voice plugin chosen: the box in focus now is
     // reported (no typed key did it: a click into a password box), failing closed.
     void _report_box_for_voice();

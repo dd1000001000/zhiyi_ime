@@ -42,7 +42,7 @@
 | 界面语言 | 跟随系统、简体中文或 English；设置程序与任务栏菜单使用这个语言 |
 | 英文输入 | 英文模式的输入方式：**单词联想**（默认，打几个字母就给出单词补全）或**只打字母**（每个键直接交给程序，适合终端和 vim）。打字时在英文模式按“输入方式切换”键或在任务栏菜单里也能切换，三处是同一个设置（`english.word_mode`） |
 | 英文单词 · 拼写纠错 | 和“自动添加空格”在同一行。打错时在候选里给出正确拼写，第一个候选仍是原文，不会自动替换 |
-| 英文单词 · 自动添加空格 | 默认勾选：英文模式里，用数字、鼠标或回车上屏的词后面加一个空格；不勾时只上屏这个词。用空格或标点上屏时总是只跟那个符号（`hello` + 逗号 → `hello,`）。学习模式打出的英文等带空格的语言（`learning.space_languages`）的翻译也照此加空格。中文模式里夹的英文候选不管怎么上屏都不加空格，和中文候选一样（`engine.auto_space`） |
+| 英文单词 · 自动添加空格 | 默认勾选：英文模式里，用数字、鼠标或回车上屏的词后面加一个空格；不勾时只上屏这个词。用空格或标点上屏时总是只跟那个符号（`hello` + 逗号 → `hello,`）。学习模式打出的英文等带空格的语言（`learning.space_languages`）的翻译也照此加空格。中文输入里，英文单词和挨着的汉字或另一个英文单词之间加一个空格（`我用 python 写代码`、`python java`）：分段选词、中英混输的整句、U/V 模式里的英文词、联想、Shift 打的大写字母都一样，候选和编码行显示的就是上屏的文字；数字、标点、已有的空格旁边不加，回车上屏的原样字母不加，读不到光标前文字的程序里（经典 Win32 输入框、密码框）开头不加（`engine.auto_space`，英文看 `learning.space_languages` 里的 `en`） |
 | 表情和符号 · 表情和符号候选 | 默认勾选：拼音候选里有符号或 emoji 的词后面跟着它们（打 `xiao`，“笑”后面是 😄 ☺️；打 `shang`，“上”后面是 ↑；打 `dui`，“对”后面是 √ ✓），符号排在 emoji 前面。每个词不限个数，每页最多“每页候选数的一半”个（7 个一页时 3 个），这一页放不下的接着放在下一页开头，按顺序、不重复、不丢（打 `jiantou`，“箭头”的 15 个箭头每页 3 个）；后面没有词了，剩下的符号占满后面几页。第 1 页的第一个候选总是文字；选了符号或 emoji 不记学习。全部 emoji 可以用 `/bq` 浏览，符号用 `/` 菜单（`engine.emoji_candidates`） |
 | 表情和符号 · 斜杠键打开符号输入 | 默认勾选：没在打字时按 `/` 打开符号和 emoji 菜单（`/bq` 等），紧接着再按一次 `/` 打出斜杠。取消勾选后 `/` 直接打出斜杠，和英文标点下一样，符号菜单用 `uu` 打开（双拼、五笔按 Shift+U 再按 `u`，[U 模式](uv-mode.md)）（`engine.slash_symbols`） |
 | 上文推荐 · 按上文推荐候选和组长句（中文和英文） | 默认勾选：本机的推荐模型读取光标前的文字，把最合适的候选排到第一位并标上星号，长拼音停顿后由模型组句；中文和英文一起开关（`laya.enable`）。不勾时候选按词频和学习记录排列，下次启动不再加载模型 |
@@ -413,7 +413,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `engine.page_size` | 7 | 每页候选数（3–10） |
 | `engine.emoji_candidates` | true | 拼音候选里的词后面跟着它的符号和 emoji（符号在前；每个词不限个数，每页最多 `page_size` 的一半个，放不下的接到下一页开头，不重复、不丢）；符号对照表是知意手写的（`symbols.json` 的 `symbol_words`，如 上 → ↑），emoji 对照表来自 Unicode CLDR 的中文 emoji 注释 |
 | `engine.slash_symbols` | true | 没在打字时按 `/` 打开符号输入；false 时 `/` 直接交给程序，打出斜杠 |
-| `engine.auto_space` | true | 英文模式的词和学习模式的翻译（带空格的语言，`learning.space_languages`）用数字、鼠标或回车上屏时后面加一个空格；用空格或标点上屏时只跟那个符号。中文模式里夹的英文候选从不加空格 |
+| `engine.auto_space` | true | 英文模式的词和学习模式的翻译（带空格的语言，`learning.space_languages`）用数字、鼠标或回车上屏时后面加一个空格；用空格或标点上屏时只跟那个符号。中文输入里（`learning.space_languages` 有 `en` 时）英文单词和挨着的汉字或另一个英文单词之间加一个空格；数字、标点、已有空格旁边，回车上屏的原样字母，读不到光标前文字时的开头，都不加；候选本身的文字不改（`New York`） |
 | `engine.candidate_learning` | true | 自学习 |
 | `engine.fuzzy_pinyin` / `engine.fuzzy_groups` | true / `[]` | 模糊音开关与组合（`z_zh`、`c_ch`、`s_sh`、`n_l`、`l_r`、`f_h`、`an_ang`、`en_eng`、`in_ing`、`wang_huang`） |
 | `engine.wubi_code_hint` | false | 五笔候选后显示剩余编码 |
@@ -430,7 +430,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `learning.translator_idle_seconds` | 60 | 这么多秒没有要翻译的词就卸载翻译模型，释放显存 |
 | `learning.translator_pos_min_probability` | 0.4 | 翻译模型判断的词性（第 4 版 1026 起）至少有这么大的概率（0–1）才显示在译文前 |
 | `learning.translator_pos_max_labels` | 3 | 译文前最多显示几个词性（0–5，0 = 不显示），如 `adv./adj. fast` |
-| `learning.space_languages` | `["en", "ko", "fr", "de", "es", "ru"]` | 带空格的语言：这些语言的英文模式的词和学习模式打出的翻译按 `engine.auto_space` 在后面加空格（英文单词看 `en`；`[]` = 都不加），前面从不补空格 |
+| `learning.space_languages` | `["en", "ko", "fr", "de", "es", "ru"]` | 带空格的语言：这些语言的英文模式的词和学习模式打出的翻译按 `engine.auto_space` 在后面加空格（英文单词看 `en`，中文输入里英文单词前后的空格也看它；`[]` = 都不加），翻译前面从不补空格 |
 | `voice.enable` | false | 语音输入（“语音输入”页的开关；内置模型要先下载，见 [语音输入](voice-input.md)） |
 | `voice.model` | `sensevoice` | 内置语音模型：`sensevoice` 或 `qwen3-asr`（“模型”页“语音”一行选的内置模型） |
 | `voice.device` | 空 | 语音识别在哪里运行：空 = CPU，或显卡名称（同型号的第二块为 `<型号> #2`） |
@@ -465,7 +465,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `english.word_mode` | true | 英文模式默认单词联想 |
 | `english.correction` | true | 英文拼写纠错 |
 | `english.mixed_in_chinese` | true | 中文模式下提供完整的英文单词 |
-| `english.mixed_in_sentence` | false | 中英混输（整句）：拼音或双拼句子里的英文单词照常小写输入（`nijuedewodeenglishhaoma` → 你觉得我的English好吗）。英文词表里的词都能认（没有最短长度），加上自定义词表 / 我的词表里的英文词（词里的空格去掉）；单词之间不加空格；带数字的词不支持。英文句子只插进第 1 页的一个位置：比拼音读法好时在第 1 位，接近时在第 2 位，差很多时放到下一页，所以不开它时的第 1 个候选总在第 1 或第 2 位。全拼里用 `'` 分开的地方不会读成英文。“常规”页的“中英混输（整句）” |
+| `english.mixed_in_sentence` | false | 中英混输（整句）：拼音或双拼句子里的英文单词照常小写输入（`nijuedewodeenglishhaoma` → 你觉得我的English好吗）。英文词表里的词都能认（没有最短长度），加上自定义词表 / 我的词表里的英文词；英文单词和旁边的汉字、英文单词之间按 `engine.auto_space` 加空格（`我用 python 写代码`，词里本来的空格保留，如 `New York`），关掉时都不加空格、词里的空格也去掉；带数字的词不支持。英文句子只插进第 1 页的一个位置：比拼音读法好时在第 1 位，接近时在第 2 位，差很多时放到下一页，所以不开它时的第 1 个候选总在第 1 或第 2 位。全拼里用 `'` 分开的地方不会读成英文。“常规”页的“中英混输（整句）” |
 | `english.sentence_weight` / `sentence_progress_margin` / `sentence_ambiguous_position` / `sentence_max_paths` / `sentence_deadline_ms` | 0.01 / 6.9 / 2 / 4 / 8 | 中英混输的隐藏参数：英文词相对词典的权重、正在打一个音节时英文领先需要的差距（ln 1000）、接近时英文句子的位置、保留几个英文句子、每次按键最多用几毫秒；设置页不显示，只在配置文件里写了才用 |
 | `laya.enable` / `laya.english` | true / true | 上文推荐（总开关，即“常规”页的“按上文推荐候选和组长句”，也管长拼音组句 / 其中的英文部分）；只管内置模型，选了插件的场景不看这两项（选词插件也会被问英文补全，没有上文时也会问） |
 | `laya.exact_pinyin_first` | false | 有拼音完全对上的候选时，推荐只把这样的候选放到第一位（补全和简拼的不算，模糊音开着时其读法算；issue #34） |

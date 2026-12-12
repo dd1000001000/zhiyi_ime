@@ -16,6 +16,7 @@
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/query_budget.h>
+#include <cxxime/word_gap.h>
 
 #include "later_pages.h"
 
@@ -156,7 +157,7 @@ public:
                     if (!pure[edge.end] || score > pure[edge.end]->score) {
                         Reading next = *pure[i];
                         next.score = score;
-                        next.text += edge.text;
+                        append(next, edge.text, false);
                         next.boundaries.insert(next.boundaries.end(), edge.cuts.begin(), edge.cuts.end());
                         next.boundaries.push_back(edge.end);
                         next.has_chinese = true;
@@ -167,7 +168,7 @@ public:
                 for (const Reading& r : mixed[i]) {
                     Reading next = r;
                     next.score += edge.score;
-                    next.text += edge.text;
+                    append(next, edge.text, false);
                     next.boundaries.insert(next.boundaries.end(), edge.cuts.begin(), edge.cuts.end());
                     next.boundaries.push_back(edge.end);
                     next.has_chinese = true;
@@ -180,7 +181,7 @@ public:
                 auto extend = [&](const Reading& r) {
                     Reading next = r;
                     next.score += edge.score;
-                    next.text += edge.text;
+                    append(next, edge.text, true);
                     next.boundaries.push_back(edge.end);
                     next.english.emplace_back(i, edge.end);
                     next.last_english = edge.end - i;
@@ -203,7 +204,7 @@ public:
             auto finish = [&](const Reading& r) {
                 Reading next = r;
                 next.score += last->score;
-                next.text += last->text;
+                append(next, last->text, false);
                 next.has_chinese = true;
                 next.unfinished = true;
                 next.last_english = 0;
@@ -251,6 +252,16 @@ public:
     }
 
 private:
+    // A piece after the reading's text (`english`: an English word), a space first where engine.auto_space
+    // asks for one (word_gap.h). Before it is set the reading's last piece is English when last_english > 0.
+    void append(Reading& reading, const std::string& text, bool english) const {
+        if (options_.spaced &&
+            word_gap(last_edge(reading.text, reading.last_english > 0), first_edge(text, english))) {
+            reading.text += ' ';
+        }
+        reading.text += text;
+    }
+
     EnglishLaneResult timed_out() const {
         EnglishLaneResult result;
         result.deadline_hit = true;
@@ -458,7 +469,7 @@ private:
             if (!lexicon_.has_prefix(key)) break;
             std::string text;
             int score = 0;
-            if (!lexicon_.sentence_word(key, &text, &score)) continue;
+            if (!lexicon_.sentence_word(key, &text, &score, options_.spaced)) continue;
             // A word of frequency weight * 1e9 * 10^(Zipf - 9) against the dictionary's (design §4.2).
             const double frequency = options_.weight * std::pow(10.0, score / 100.0);
             out.push_back(Edge{end, word_score(frequency), std::move(text)});
@@ -544,8 +555,10 @@ EnglishLanePlace english_lane_place(const EnglishLaneResult& lane, double margin
 
 namespace {
 
+// `english_start` / `english_end`: the text starts / ends with an English word (engine.auto_space).
 CandidateEntry lane_entry(const std::string& text, double score, const std::string& input, std::size_t consumed,
-                          bool mixed, const std::vector<std::size_t>& boundaries) {
+                          bool mixed, const std::vector<std::size_t>& boundaries, bool english_start,
+                          bool english_end) {
     Candidate candidate;
     candidate.text = text;
     candidate.source = CandidateSource::kEnglish;
@@ -555,20 +568,42 @@ CandidateEntry lane_entry(const std::string& text, double score, const std::stri
     candidate.composed_score = (std::min)(int64_t{-1}, static_cast<int64_t>(std::llround(score * 1000.0)));
     candidate.mixed_sentence = mixed;
     CandidateEntry entry = make_text_candidate_entry(std::move(candidate), consumed, input.substr(0, consumed));
-    if (auto* action = std::get_if<TextSelectionAction>(&entry.selection)) action->preedit_boundaries = boundaries;
+    if (auto* action = std::get_if<TextSelectionAction>(&entry.selection)) {
+        action->preedit_boundaries = boundaries;
+        action->english_start = english_start;
+        action->english_end = english_end;
+    }
     return entry;
 }
 
+// Review v2 item 7: a sentence is English at an end where its first / last word is an English word (its Chinese
+// words are not, whatever letters they hold).
 CandidateEntry sentence_entry(const EnglishLaneSentence& sentence, const std::string& input) {
-    return lane_entry(sentence.text, sentence.score, input, input.size(), sentence.has_chinese, sentence.boundaries);
+    const bool english_start = !sentence.english.empty() && sentence.english.front().first == 0;
+    return lane_entry(sentence.text, sentence.score, input, input.size(), sentence.has_chinese, sentence.boundaries,
+                      english_start, sentence.last_english_letters > 0);
 }
 
 }  // namespace
 
+bool same_words(const std::string& a, const std::string& b) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (true) {
+        while (i < a.size() && a[i] == ' ') ++i;
+        while (j < b.size() && b[j] == ' ') ++j;
+        if (i == a.size() || j == b.size()) return i == a.size() && j == b.size();
+        if (lower(a[i]) != lower(b[j])) return false;
+        ++i;
+        ++j;
+    }
+}
+
 EnglishLaneEntries english_lane_entries(const EnglishLaneResult& lane, const std::string& input,
                                         const Config::EnglishConfig& config, const EnglishLexicon& lexicon,
                                         bool whole_input_word, bool partial,
-                                        const std::function<bool(const std::string&)>& taken) {
+                                        const std::function<bool(const std::string&)>& taken, bool spaced) {
     EnglishLaneEntries out;
     std::vector<EnglishLaneSentence> sentences = lane.sentences;
     EnglishLanePlace place = english_lane_place(lane, config.sentence_progress_margin);
@@ -600,9 +635,9 @@ EnglishLaneEntries english_lane_entries(const EnglishLaneResult& lane, const std
         const std::size_t end = lead.english.front().second;
         std::string text;
         int score = 0;
-        if (lexicon.sentence_word(input.substr(0, end), &text, &score) && !is_taken(text) &&
+        if (lexicon.sentence_word(input.substr(0, end), &text, &score, spaced) && !is_taken(text) &&
             !(out.first && out.first->candidate.text == text)) {
-            out.later.push_back(lane_entry(text, lead.score, input, end, false, lead.boundaries));
+            out.later.push_back(lane_entry(text, lead.score, input, end, false, lead.boundaries, true, true));
         }
     }
     for (std::size_t i = 1; i < sentences.size(); ++i) {
@@ -628,6 +663,7 @@ std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input
     options.max_sentences = static_cast<std::size_t>((std::max)(1, ec.sentence_max_paths));
     options.deadline_ms = static_cast<unsigned>((std::max)(1, ec.sentence_deadline_ms));
     options.shuangpin = shuangpin;
+    options.spaced = config.english_spaced();
     const EnglishLaneResult lane = run_english_lane(input, *resources, dict, *lexicon, options);
     if (lane.sentences.empty()) return std::nullopt;
     const bool whole_input_word = std::any_of(requests.begin(), requests.end(), [](const SlotRequest& r) {
@@ -635,11 +671,11 @@ std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input
     });
     auto taken = [&](const std::string& text) {
         return std::any_of(result.entries.begin(), result.entries.end(),
-                           [&](const CandidateEntry& e) { return e.candidate.text == text; }) ||
+                           [&](const CandidateEntry& e) { return same_words(e.candidate.text, text); }) ||
                std::any_of(requests.begin(), requests.end(),
-                           [&](const SlotRequest& r) { return r.entry.candidate.text == text; });
+                           [&](const SlotRequest& r) { return same_words(r.entry.candidate.text, text); });
     };
-    return english_lane_entries(lane, input, ec, *lexicon, whole_input_word, partial, taken);
+    return english_lane_entries(lane, input, ec, *lexicon, whole_input_word, partial, taken, options.spaced);
 }
 
 void place_with_english_lane(std::vector<SlotRequest> requests, EnglishLaneEntries lane, int limit,

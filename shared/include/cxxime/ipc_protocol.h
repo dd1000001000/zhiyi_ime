@@ -389,28 +389,35 @@ constexpr uint32_t kMaxContextHeadBytes = 4096;
 // Issue #63: IPCRequest::caret_text_flags. The client read the text around the caret (an input
 // box whose text it can read: not an IMM document, not a password box, nothing selected).
 constexpr uint32_t kCaretTextRead = 1u << 0;
+// engine.auto_space: only the character before the caret is known (taken from the text read
+// before it, caret_char_after 0 and unknown); an older server ignores it.
+constexpr uint32_t kCaretTextBeforeOnly = 1u << 1;
 
-// The characters on either side of the caret (UTF-16 units; while composing, on either side of
-// the composition). 0: the start or the end of the text. `readable` false: not read, no pairing.
+// The characters on either side of the caret (UTF-16 units, or a whole code point taken from the
+// text before the caret; while composing, on either side of the composition). 0: the start or the
+// end of the text. `readable` false: not read, no pairing.
 struct CaretText {
     bool readable = false;
     uint32_t before = 0;
     uint32_t after = 0;
+    // engine.auto_space (word_gap.h): only `before` is known; `after` is not, so it never pairs a
+    // symbol (pairing reads `readable` alone).
+    bool before_only = false;
+    bool before_known() const { return readable || before_only; }
 };
 
 inline void set_caret_text(IPCRequest& request, const CaretText& caret) {
-    request.caret_text_flags = caret.readable ? kCaretTextRead : 0;
-    request.caret_char_before = caret.readable ? caret.before : 0;
+    request.caret_text_flags = caret.readable ? kCaretTextRead : caret.before_only ? kCaretTextBeforeOnly : 0;
+    request.caret_char_before = caret.before_known() ? caret.before : 0;
     request.caret_char_after = caret.readable ? caret.after : 0;
 }
 
 inline CaretText caret_text(const IPCRequest& request) {
     CaretText caret;
     caret.readable = (request.caret_text_flags & kCaretTextRead) != 0;
-    if (caret.readable) {
-        caret.before = request.caret_char_before;
-        caret.after = request.caret_char_after;
-    }
+    caret.before_only = !caret.readable && (request.caret_text_flags & kCaretTextBeforeOnly) != 0;
+    if (caret.before_known()) caret.before = request.caret_char_before;
+    if (caret.readable) caret.after = request.caret_char_after;
     return caret;
 }
 

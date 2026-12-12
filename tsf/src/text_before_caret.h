@@ -38,4 +38,15 @@ TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id
 // document, a password / private box, with text selected, or when the app does not let us read.
 cxxime::CaretText read_caret_neighbors(ITfContext* context, TfClientId client_id, ITfComposition* composition);
 
+// The last character of text read before the caret (a surrogate pair joined into one code point); 0 for none
+// (an empty text, a lone surrogate half).
+uint32_t last_code_point(const std::wstring& text);
+
+// engine.auto_space (word_gap.h): the character before the caret for the key that starts a composition. `read` /
+// `text`: what read_text_before_caret found with this key (kUnavailable when it was not asked). From that text; a
+// private box gives nothing; otherwise the box is read now (read_caret_neighbors: nothing in an IMM document or
+// with text selected either). Always before_only: never a pairing read (review v2 item 6).
+cxxime::CaretText caret_before_for_spacing(ITfContext* context, TfClientId client_id, TextBeforeCaret read,
+                                           const std::wstring& text);
+
 #endif  // ZHIYI_TSF_TEXT_BEFORE_CARET_H_

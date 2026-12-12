@@ -233,7 +233,7 @@ bool Context::commit_entry(const CandidateEntry& entry) {
 }
 
 bool Context::commit_selection(const TextSelectionAction& action) {
-    if (!composition_.finalize_candidate(action, committed_text)) {
+    if (!composition_.finalize_candidate(action, committed_text, word_spacing_)) {
         return false;
     }
     composition_.set_scheme(ime_scheme_);
@@ -245,7 +245,7 @@ bool Context::commit_selection(const TextSelectionAction& action) {
 
 bool Context::finalize_raw(CommitSource source) {
     CommitLearningPlan learning_plan = make_raw_learning_plan(composition_);
-    if (!composition_.finalize_raw(committed_text)) {
+    if (!composition_.finalize_raw(committed_text, word_spacing_)) {
         return false;
     }
     composition_.set_scheme(ime_scheme_);
@@ -296,7 +296,7 @@ CommitLearningPlan learning_plan;
         // F1 error state: no candidate matches, so none is committed; the text as typed (with
         // the lead key and the letters), its case kept as Enter keeps it.
         learning_plan = make_raw_learning_plan(composition_);
-        if (composition_.finalize_raw(text)) {
+        if (composition_.finalize_raw(text, word_spacing_)) {
             source = CommitSource::kRawCodePreserveCase;
             finalized = true;
             generated_learning_plan = true;
@@ -312,7 +312,7 @@ CommitLearningPlan learning_plan;
                 learning_plan = make_candidate_learning_plan(composition_, *action);
             }
             if (action->consumed_input_bytes == active_input().size() &&
-                composition_.finalize_candidate(*action, text)) {
+                composition_.finalize_candidate(*action, text, word_spacing_)) {
                 source = CommitSource::kCandidate;
                 finalized_candidate = true;
                 finalized = true;
@@ -323,7 +323,7 @@ CommitLearningPlan learning_plan;
                 assert(!aux_active());
                 CompositionState next = composition_;
                 learning_plan = make_partial_raw_learning_plan(composition_, *action);
-                if (next.confirm_prefix(*action) && next.finalize_raw(text)) {
+                if (next.confirm_prefix(*action) && next.finalize_raw(text, word_spacing_)) {
                     composition_ = std::move(next);
                     source = CommitSource::kCandidate;
                     finalized_candidate = true;
@@ -335,7 +335,7 @@ CommitLearningPlan learning_plan;
         if (!finalized_candidate) {
             learning_plan = make_raw_learning_plan(composition_);
         }
-        if (!finalized_candidate && composition_.finalize_raw(text)) {
+        if (!finalized_candidate && composition_.finalize_raw(text, word_spacing_)) {
             source = scheme == CompositionScheme::kInlineAscii
                          ? CommitSource::kRawCodePreserveCase
                          : CommitSource::kRawCode;
@@ -358,6 +358,12 @@ CommitLearningPlan learning_plan;
         commit_learning_plan_ = std::move(learning_plan);
     }
     return {std::move(text), source};
+}
+
+void Context::note_commit(std::string_view text) {
+    if (text.empty()) return;
+    // Now the character before the caret: a letter there counts as English, as a read one does.
+    word_spacing_.left = caret_edge(last_edge(text, false).ch);
 }
 
 void Context::update_candidates(CandidatePage&& page) {

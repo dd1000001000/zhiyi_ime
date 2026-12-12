@@ -302,10 +302,11 @@ private:
     TranslationResult translate_literal_letters(const CompositionState& state, int page_index, int page_offset,
                                                 const QueryDeadline& deadline, int paging, uint32_t paging_effort,
                                                 bool later_pages);
-    // The literal sentence of `text` (lowercase parts converted by the translator, the first
-    // covering candidate each, uppercase letters as they are).
-    std::string literal_letters_sentence(CompositionScheme scheme, const std::string& text,
-                                         const QueryDeadline& deadline);
+    // Appends the literal sentence of `text` to `sentence` (lowercase parts converted by the
+    // translator, the first covering candidate each, else as typed; uppercase letters as they are,
+    // an English word for engine.auto_space: 用 PPT 做).
+    void append_literal_letters(SpacedText& sentence, CompositionScheme scheme, const std::string& text,
+                                const QueryDeadline& deadline);
     // Issue #57 §3.2b: the page after the page shown, from Context::paging_state (later_pages.h). Pinyin
     // and Wubi PageDown come here past the deadline too: a page seq holds is shown, a pool to build is
     // counted as cut (so the next PageDown builds it without the deadline).
@@ -496,6 +497,9 @@ private:
     // " " after an English-mode word committed with a number, the mouse or Enter
     // (engine.auto_space, English among learning.space_languages), else "" (issue #28).
     std::string english_auto_space() const;
+    // engine.auto_space between an English word and its neighbours in Chinese input (word_gap.h): the
+    // switch, not in English mode.
+    bool words_spaced() const;
 
     std::shared_ptr<const EngineRuntimeState> runtime_;
 

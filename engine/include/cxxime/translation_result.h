@@ -16,6 +16,7 @@
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/candidate_selection.h>
 #include <cxxime/translation_policy.h>
+#include <cxxime/word_gap.h>
 
 namespace cxxime {
 
@@ -183,6 +184,7 @@ inline CandidateEntry make_text_candidate_entry(Candidate candidate,
     action.text = candidate.text;
     action.consumed_input_bytes = consumed_input_bytes;
     action.variants.push_back(canonical_variant(candidate, input_code));
+    action.english_start = action.english_end = english_candidate_text(candidate);
     entry.candidate = std::move(candidate);
     entry.selection = std::move(action);
     return entry;

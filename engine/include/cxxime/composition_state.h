@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <cxxime/candidate_selection.h>
+#include <cxxime/word_gap.h>
 
 namespace cxxime {
 
@@ -17,6 +18,8 @@ struct ConvertedSegment {
     std::string raw_input;
     std::vector<CandidateCanonicalVariant> variants;
     std::size_t primary_variant = 0;
+    bool english_start = false;  // the candidate's TextSelectionAction::english_start / _end
+    bool english_end = false;
 };
 
 struct ActiveSegment {
@@ -51,8 +54,20 @@ public:
     bool confirm_prefix(const TextSelectionAction& action);
     bool replace_active_input(const ReplaceActiveInputAction& action);
     bool reopen_last_segment();
-    bool finalize_candidate(const TextSelectionAction& action, std::string& output);
-    bool finalize_raw(std::string& output);
+    // engine.auto_space (word_gap.h): the converted segments' text joined by `spacing` (from its `left`
+    // on, as a commit joins them). The preedit passes no `left`: the caret's character is not shown.
+    std::string converted_text(const WordSpacing& spacing) const;
+    // The text committed: the segments, then the candidate or the input as typed, spaced by `spacing`
+    // (its `left`, the character before the caret, may put a space first). Keys committed as typed take
+    // no part in the rule, unless the input is inline ASCII (Shift+letters: an English word).
+    // The text room (256 bytes) keeps one byte for a space before each segment and one before what
+    // follows them, so what got in always fits on the way out.
+    bool finalize_candidate(const TextSelectionAction& action, std::string& output,
+                            const WordSpacing& spacing = {});
+    bool finalize_raw(std::string& output, const WordSpacing& spacing = {});
+    // The bytes the text takes when committed as typed: the segments with their room for spaces,
+    // the input and the aux suffix.
+    std::size_t text_size() const;
     void cancel();
 
     // F1 aux state. The lead key and the letters count against both input limits (64 bytes of code,
@@ -75,6 +90,8 @@ public:
 
 private:
     void touch();
+    // The segments joined by `spacing`, from its left side on.
+    SpacedText segments_text(const WordSpacing& spacing) const;
     // Any change to the pinyin ends the aux state first (design §3.4).
     void drop_aux();
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <unordered_map>
 #include <utility>
@@ -185,6 +186,15 @@ public:
     // The last character typed (Engine::process_key): committed, or passed to the application.
     char last_committed_char = '\0';
 
+    // engine.auto_space (word_gap.h): what every commit of the composition is spaced by. The engine
+    // sets it when a key starts a composition (the character the client read before the caret,
+    // nothing when unread; Engine::process_key); note_commit moves its left side after any commit
+    // (Engine::remember_commit), so a composition that goes on after one (a learning-mode
+    // translation, Wubi's fifth key) is spaced from the text committed.
+    const WordSpacing& word_spacing() const { return word_spacing_; }
+    void set_word_spacing(const WordSpacing& spacing) { word_spacing_ = spacing; }
+    void note_commit(std::string_view text);
+
 private:
     struct PageHistoryEntry {
         TranslationResult translation;
@@ -204,6 +214,7 @@ private:
     std::optional<CandidateNavigationRequest> requested_navigation_;
     PagingState paging_state_;
     std::optional<CompositionOrigin> composition_origin_;
+    WordSpacing word_spacing_;
 };
 
 } // namespace cxxime

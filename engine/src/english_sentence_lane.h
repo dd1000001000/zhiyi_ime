@@ -7,7 +7,7 @@
 //   - Chinese words: dictionary words over syllables typed in full (normal spellings, in full pinyin typed exactly
 //     as the syllable, ü as v), scored as the plain composer scores a word (composed_word_score);
 //   - English words: every key of the English word list made of a-z letters whose text spells it without a space
-//     (the user's own words with their spaces removed), scored as a word of frequency
+//     (the user's own words with their spaces, which go when the sentence is not spaced), scored as a word of frequency
 //     weight * 1e9 * 10^(Zipf - 9); an English word never spans ' or ; (no digits, no symbols);
 //   - one unfinished syllable at the very end (the best character of a syllable the letters begin, + ln 0.05).
 // It gives the best readings with at least one English word (best first, distinct texts) and the reference: the
@@ -44,10 +44,13 @@ struct EnglishLaneOptions {
     std::size_t max_sentences = 4;   // english.sentence_max_paths
     unsigned deadline_ms = 8;        // english.sentence_deadline_ms (0: none)
     bool shuangpin = false;          // the scheme is shuangpin (pairs; no ' separator)
+    // engine.auto_space (Config::english_spaced, word_gap.h): a space between an English word and the word
+    // next to it (我用 python 写代码, python java), a user's spaced word keeps its spaces (New York).
+    bool spaced = false;
 };
 
 struct EnglishLaneSentence {
-    std::string text;                 // as committed: the words' texts, nothing between them
+    std::string text;                 // as committed: the words' texts, spaced as EnglishLaneOptions::spaced says
     double score = 0.0;               // ln, the plain composer's scale (sum of the words' scores)
     // Byte spans [start, end) of the English words in the input, in order.
     std::vector<std::pair<std::size_t, std::size_t>> english;
@@ -92,7 +95,8 @@ EnglishLanePlace english_lane_place(const EnglishLaneResult& lane, double margin
 // `taken(text)`: a candidate of the page or at a fixed place has that text; the lane's then goes (the page's
 // stays) and nothing takes its place on page 1. Every entry is an English, composed candidate of the whole input
 // (the word: of its letters); none is learned. A sentence with Chinese in it is a mixed_sentence (learning mode
-// reads it as Chinese); every entry carries the sentence's preedit boundaries (TextSelectionAction).
+// reads it as Chinese); every entry carries the sentence's preedit boundaries and whether it starts and ends with
+// an English word (TextSelectionAction). `spaced`: the English word alone keeps a user's spaces (New York).
 struct EnglishLaneEntries {
     std::optional<CandidateEntry> first;
     int slot = 0;
@@ -101,12 +105,17 @@ struct EnglishLaneEntries {
 EnglishLaneEntries english_lane_entries(const EnglishLaneResult& lane, const std::string& input,
                                         const Config::EnglishConfig& config, const EnglishLexicon& lexicon,
                                         bool whole_input_word, bool partial,
-                                        const std::function<bool(const std::string&)>& taken);
+                                        const std::function<bool(const std::string&)>& taken, bool spaced = false);
+
+// The same words: equal with the ASCII spaces left out, ASCII case ignored (卡拉 ok 吧 and 卡拉OK吧; review v2
+// item 7: a sentence spaced by engine.auto_space is still the page's candidate without the spaces).
+bool same_words(const std::string& a, const std::string& b);
 
 // The engine's first pinyin page (Engine::translate_composition, after every ranking stage): the lane's entries
 // for `input` (nothing when english.mixed_in_sentence is off, the scheme has no spellings, or the input is not the
 // lane's letters). `requests`: the page's fixed-place requests (an English word request = the whole input is a
-// word); texts of `result.entries` and of `requests` are taken.
+// word); texts of `result.entries` and of `requests` are taken (compared without spaces, case ignored: 卡拉 ok 吧 is
+// 卡拉OK吧).
 std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input, const Config& config,
                                                         const PinyinResourceSet* resources, const Dict& dict,
                                                         bool partial, const TranslationResult& result,

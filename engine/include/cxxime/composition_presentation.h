@@ -45,6 +45,8 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
 // `corrected_keys` (issue #64, optional): the keys of the active input the highlighted candidate
 // reads as other letters (TextSelectionAction::corrected_keys), given back as
 // corrected_start_bytes / corrected_end_bytes.
+// `spaced_words` (engine.auto_space, Context::word_spacing().on): the confirmed parts spaced as a commit
+// spaces them (word_gap.h).
 CompositionPresentation derive_composition_presentation(const CompositionState& state,
                                                         const PinyinResourceSet* pinyin_resources,
                                                         std::size_t focused_input_bytes,
@@ -56,7 +58,8 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
                                                         uint16_t fuzzy_groups = 0x3FF,
                                                         const std::vector<std::size_t>* word_boundaries = nullptr,
                                                         std::size_t aux_letter_bytes = 0,
-                                                        const std::vector<std::size_t>* corrected_keys = nullptr);
+                                                        const std::vector<std::size_t>* corrected_keys = nullptr,
+                                                        bool spaced_words = false);
 
 } // namespace cxxime
 

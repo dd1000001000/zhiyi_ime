@@ -17,6 +17,7 @@
 #include <cxxime/input_limits.h>
 #include <cxxime/scheme_chars.h>
 #include <cxxime/scheme_package.h>
+#include <cxxime/word_gap.h>
 #include <json.hpp>
 
 namespace cxxime {
@@ -73,55 +74,6 @@ bool read_file(const std::string& path, std::size_t limit, std::string* contents
     return static_cast<bool>(in) || in.eof();
 }
 
-// One code point at `i` (advanced past it); U+FFFD and one byte for broken UTF-8.
-char32_t next_code_point(std::string_view text, std::size_t* i) {
-    const auto byte = [&](std::size_t k) { return static_cast<unsigned char>(text[k]); };
-    const unsigned char lead = byte(*i);
-    std::size_t length = 0;
-    char32_t value = 0;
-    if (lead < 0x80) {
-        ++*i;
-        return lead;
-    } else if ((lead & 0xE0) == 0xC0) {
-        length = 2;
-        value = lead & 0x1F;
-    } else if ((lead & 0xF0) == 0xE0) {
-        length = 3;
-        value = lead & 0x0F;
-    } else if ((lead & 0xF8) == 0xF0) {
-        length = 4;
-        value = lead & 0x07;
-    } else {
-        ++*i;
-        return 0xFFFD;
-    }
-    if (*i + length > text.size()) {
-        ++*i;
-        return 0xFFFD;
-    }
-    for (std::size_t k = 1; k < length; ++k) {
-        const unsigned char c = byte(*i + k);
-        if ((c & 0xC0) != 0x80) {
-            ++*i;
-            return 0xFFFD;
-        }
-        value = (value << 6) | (c & 0x3F);
-    }
-    static constexpr char32_t kMinimum[] = {0, 0, 0x80, 0x800, 0x10000};
-    if (value < kMinimum[length] || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
-        ++*i;
-        return 0xFFFD;
-    }
-    *i += length;
-    return value;
-}
-
-// Chinese characters (CJK unified ideographs, the extensions, the compatibility ones, and 〇).
-bool is_han(char32_t c) {
-    return c == 0x3007 || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) ||
-           (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x2FA1F) || (c >= 0x30000 && c <= 0x323AF);
-}
-
 // Letters and digits of other scripts: a text ending in one does not end in a Chinese character.
 // Everything else (punctuation, spaces, symbols, emoji) is passed over.
 bool is_word_character(char32_t c) {
@@ -176,7 +128,7 @@ bool single_character(std::string_view field, char32_t* out) {
     field = trim(field);
     if (field.empty()) return false;
     std::size_t i = 0;
-    const char32_t c = next_code_point(field, &i);
+    const char32_t c = utf8_code_point_at(field, &i);
     if (i != field.size() || c < 0x80 || c == 0xFFFD) return false;
     *out = c;
     return true;
@@ -532,7 +484,7 @@ AuxMatch AuxCodeTable::match(std::string_view text, std::string_view aux, AuxSch
     int other_tier = 4;
     for (std::size_t i = 0; i < text.size();) {
         const std::size_t start = i;
-        const char32_t c = next_code_point(text, &i);
+        const char32_t c = utf8_code_point_at(text, &i);
         const bool han = is_han(c);
         if (!han && !is_word_character(c)) continue;
         last = han ? c : 0;

@@ -76,8 +76,9 @@ struct Config {
     // engine.auto_space (issue #28): in English mode, and for learning-mode translations, a word
     // of a language written with spaces (learning.space_languages; English words are "en")
     // committed with a number, the mouse or Enter gets a space after it. Committed with Space or
-    // a punctuation mark it gets that mark either way. English words among Chinese candidates
-    // never get a space.
+    // a punctuation mark it gets that mark either way. In Chinese input (user 2026-12-11, with
+    // "en" among the languages: english_spaced) an English word gets one space between it and a
+    // Chinese character or another English word next to it (我用 python 写代码; word_gap.h).
     bool auto_space = true;
     // engine.emoji_candidates: on the pinyin pages, symbols and emoji follow the words they stand for
     // (上 then ↑, 笑 then 😄; symbols.json "symbol_words" (#59, hand-written, first) and "emoji_words"):
@@ -109,6 +110,8 @@ struct Config {
     // learning.space_languages: languages written with spaces between words; their words and
     // translations get the space of engine.auto_space after them.
     std::vector<std::string> translation_space_languages = {"en", "ko", "fr", "de", "es", "ru"};
+    // engine.auto_space for English words: on, and "en" among learning.space_languages.
+    bool english_spaced() const;
     // learning.digits_type_translation: 1..9 type the translation and Ctrl+1..9 the candidate
     // itself (Ctrl+1..9 type the translation by default).
     bool digits_type_translation = false;

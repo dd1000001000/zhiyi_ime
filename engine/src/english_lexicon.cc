@@ -271,7 +271,7 @@ bool EnglishLexicon::has_prefix(const std::string& code) const {
     return it != entries_.end() && it->key.compare(0, key.size(), key) == 0;
 }
 
-bool EnglishLexicon::sentence_word(const std::string& key, std::string* text, int* score) const {
+bool EnglishLexicon::sentence_word(const std::string& key, std::string* text, int* score, bool keep_spaces) const {
     if (key.empty() || !std::all_of(key.begin(), key.end(), [](char c) { return c >= 'a' && c <= 'z'; })) {
         return false;
     }
@@ -285,7 +285,7 @@ bool EnglishLexicon::sentence_word(const std::string& key, std::string* text, in
         std::string spelled;
         const bool user = it->imported || it->user_listed;
         if (user) {
-            // The user's word: its spaces go (no space inside a sentence), its case stays.
+            // The user's word: its spaces go for the key (and the text unless kept), its case stays.
             for (char c : it->text) {
                 if (c != ' ') spelled += c;
             }
@@ -299,7 +299,7 @@ bool EnglishLexicon::sentence_word(const std::string& key, std::string* text, in
             best = &*it;
             best_user = user;
             best_score = entry_score;
-            best_text = std::move(spelled);
+            best_text = keep_spaces ? it->text : std::move(spelled);
         }
     }
     if (!best) return false;

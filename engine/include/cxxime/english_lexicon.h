@@ -65,8 +65,9 @@ public:
     // removed (case kept), else a text spelling the key without a space; the best-scored of the user's, else of
     // the list's. False when the key has neither (a phrase written only with spaces, Wi-Fi, digits). A word the
     // user listed that the list has too (set_extension's `listed`) is a user word, scored with the higher of
-    // the two scores.
-    bool sentence_word(const std::string& key, std::string* text, int* score) const;
+    // the two scores. `keep_spaces` (engine.auto_space spacing the sentence): a user word keeps its spaces
+    // (New York).
+    bool sentence_word(const std::string& key, std::string* text, int* score, bool keep_spaces = false) const;
 
     // Spelling corrections for a misspelled code: plain words (no names or phrases) scoring at
     // least `min_score` whose spelling is within english_correction_limit() of the code, best

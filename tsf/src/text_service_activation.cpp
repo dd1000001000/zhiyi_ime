@@ -439,8 +439,9 @@ void TextService::_report_input_target() {
     }
 }
 
-TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* asked) {
+TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* asked, std::wstring* read_text) {
     if (asked) *asked = false;
+    if (read_text) read_text->clear();
     if (!_sessionId || !context) return TextBeforeCaret::kUnavailable;
     // F4: the most any running role uses (a plugin its number, the built-in model up to its cap), at most
     // 1024 UTF-16 units; 0 still asks whether the box is private (context_budget.h).
@@ -463,6 +464,7 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
         _contextReadTarget = target;
     }
     if (read == TextBeforeCaret::kPrivate) text.clear();  // a password: no context at all
+    if (read_text && read == TextBeforeCaret::kRead) *read_text = text;
     if (read != TextBeforeCaret::kUnavailable) flags |= cxxime::kContextTextRead;
     if (read == TextBeforeCaret::kPrivate) flags |= cxxime::kContextPrivate;
     // Asked and not private (an IMM box, or 0 units: no text is read) after the server last heard of a

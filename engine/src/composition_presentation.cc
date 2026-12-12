@@ -40,11 +40,12 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
                                                         uint16_t fuzzy_groups,
                                                         const std::vector<std::size_t>* word_boundaries,
                                                         std::size_t aux_letter_bytes,
-                                                        const std::vector<std::size_t>* corrected_keys) {
+                                                        const std::vector<std::size_t>* corrected_keys,
+                                                        bool spaced_words) {
     CompositionPresentation presentation;
-    for (const auto& segment : state.converted_segments()) {
-        presentation.logical_preedit += segment.text;
-    }
+    // The segments as they will be committed (engine.auto_space), without the space a commit may put
+    // before them (the character before the caret is not shown).
+    presentation.logical_preedit = state.converted_text(WordSpacing{spaced_words, {}});
     presentation.converted_prefix_bytes = presentation.logical_preedit.size();
     presentation.logical_preedit += state.active().input;
     presentation.preview_preedit = presentation.logical_preedit;

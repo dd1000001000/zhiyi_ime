@@ -210,6 +210,36 @@ cxxime::CaretText read_caret_neighbors(ITfContext* context, TfClientId client_id
     return caret;
 }
 
+uint32_t last_code_point(const std::wstring& text) {
+    if (text.empty()) return 0;
+    const auto high = [](wchar_t c) { return c >= 0xD800 && c <= 0xDBFF; };
+    const auto low = [](wchar_t c) { return c >= 0xDC00 && c <= 0xDFFF; };
+    const wchar_t last = text.back();
+    if (low(last)) {
+        if (text.size() < 2 || !high(text[text.size() - 2])) return 0;
+        return 0x10000u + ((static_cast<uint32_t>(text[text.size() - 2]) - 0xD800u) << 10) +
+               (static_cast<uint32_t>(last) - 0xDC00u);
+    }
+    return high(last) ? 0 : static_cast<uint32_t>(last);
+}
+
+cxxime::CaretText caret_before_for_spacing(ITfContext* context, TfClientId client_id, TextBeforeCaret read,
+                                           const std::wstring& text) {
+    if (read == TextBeforeCaret::kPrivate) return {};
+    if (read == TextBeforeCaret::kRead) {
+        cxxime::CaretText caret;
+        caret.before_only = true;
+        caret.before = last_code_point(text);
+        return caret;
+    }
+    // Read now; only the character before goes (never a pairing read: this key types no symbol).
+    cxxime::CaretText caret = read_caret_neighbors(context, client_id, nullptr);
+    caret.before_only = caret.readable;
+    caret.readable = false;
+    caret.after = 0;
+    return caret;
+}
+
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
                                        std::wstring* text, bool check_private_imm, bool* asked) {
     if (asked) *asked = false;

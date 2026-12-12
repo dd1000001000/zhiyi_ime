@@ -59,6 +59,10 @@ struct TextSelectionAction {
     // Issue #64 typo correction (pinyin_typo.h): the keys of the active input (byte offsets,
     // ascending) this candidate reads as other letters. Empty: read as typed.
     std::vector<std::size_t> corrected_keys;
+    // engine.auto_space (word_gap.h): the text starts / ends with an English word. Both from the candidate
+    // (english_candidate_text, make_text_candidate_entry); F2's sentences by their first and last words.
+    bool english_start = false;
+    bool english_end = false;
 };
 
 struct ReplaceActiveInputAction {

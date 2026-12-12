@@ -389,6 +389,8 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     const bool wants_context = cxxime::context_wanted(_config);
     const bool send_context =
         !_composing && !status_key && wants_context && can_start_text_input(wParam, modifiers);
+    TextBeforeCaret context_read = TextBeforeCaret::kUnavailable;  // what that read found, and its text
+    std::wstring context_text;
     auto send_text_before_caret = [&]() {
         if (!send_context) return;
         bool english_words = false;
@@ -399,7 +401,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         // Only where the model recommends: pinyin, or English word completion.
         // Not while recording: the keys do not reach the input box then.
         if ((_chinese_mode || english_words) && !_voicePolling && _ensure_ipc_session()) {
-            _send_text_before_caret(pic);
+            context_read = _send_text_before_caret(pic, nullptr, &context_text);
         }
     };
     send_text_before_caret();
@@ -413,10 +415,18 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     }
     // Issue #63: the characters around the caret, for the server to pair a symbol; only symbol keys,
     // only with the switch on. Not read (no pairing) in IMM documents and password boxes.
-    const cxxime::CaretText caret =
+    cxxime::CaretText caret =
         _config.punctuation_auto_pair && !status_key && !_voicePolling && types_symbol(wParam, modifiers)
             ? read_caret_neighbors(pic, _clientId, _composing ? _composition : nullptr)
             : cxxime::CaretText{};
+    // engine.auto_space (word_gap.h): the letter that starts a composition in Chinese input (only letters start
+    // one an English word can be in) tells the server the character before the caret, for a space before an
+    // English word (or after one). From the text just read for the model when it was (no second read), else
+    // read alone; nothing from a password box or an IMM document (no space then).
+    const bool letter = wParam >= 'A' && wParam <= 'Z';
+    if (!caret.readable && starts_new_composition && letter && !_voicePolling && _config.english_spaced()) {
+        caret = caret_before_for_spacing(pic, _clientId, context_read, context_text);
+    }
 
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;

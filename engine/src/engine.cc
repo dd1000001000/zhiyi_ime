@@ -652,6 +652,7 @@ void Engine::clear_laya_context() {
 }
 
 void Engine::remember_commit(const std::string& text) {
+    context_.note_commit(text);  // engine.auto_space: the text is now before the caret
     if (phrase_committed_ || private_input_) {  // a phone number, an address, a private box:
         phrase_committed_ = false;              // nobody's context
         return;
@@ -767,6 +768,17 @@ ProcessResult Engine::process_key(const KeyEvent& event, const OutputOptions& op
                                   int visible_candidate_count) {
     caret_shift_ = 0;
     const bool was_composing = context_.is_composing();
+    if (!event.is_key_up) {
+        // engine.auto_space (word_gap.h). A key that starts a composition gives it the character the
+        // client read before the caret; nothing when it could not read one (no space is guessed from
+        // an earlier commit). Inside a composition the left side moves only with a commit (note_commit).
+        WordSpacing spacing = context_.word_spacing();
+        spacing.on = words_spaced();
+        if (!was_composing) {
+            spacing.left = opts.caret.before_known() ? caret_edge(opts.caret.before) : TextEdge{};
+        }
+        context_.set_word_spacing(spacing);
+    }
     const ProcessResult result = process_key_event(event, opts, visible_candidate_count);
     // Holding Backspace or Delete stops where the typed code runs out (issue #64): the press
     // that emptied the composition (nothing committed) swallows the key's auto-repeat until the
@@ -1329,7 +1341,8 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
         result = processor_->process_key(event, context_);
     }
     if (result == ProcessResult::CANDIDATE_SELECTED) {
-        // An English word among Chinese candidates goes alone, like a Chinese one: no space.
+        // An English word among Chinese candidates gets no trailing space (that is English mode's); the
+        // spaces between it and the words next to it are engine.auto_space's (word_gap.h).
         const std::optional<int> requested = context_.take_requested_candidate_selection();
         if (!requested || !dispatch_candidate_selection(*requested, per_query_deadline)) {
             result = ProcessResult::ACCEPTED;
@@ -1602,8 +1615,7 @@ ProcessResult Engine::type_into_composition(char ch, bool literal, const OutputO
         // F1: the lead key and the letters join as text too; with them the text's 256 bytes count.
         const CompositionState& state = context_.composition();
         const std::size_t aux_text = state.aux_suffix().size();
-        std::size_t text_size = state.active().input.size() + aux_text + value.size();
-        for (const auto& segment : state.converted_segments()) text_size += segment.text.size();
+        const std::size_t text_size = state.text_size() + value.size();
         if (state.raw_input_size() + aux_text + value.size() <= kMaxInputCodeLength &&
             (aux_text == 0 || text_size < kCandidateTextCapacity)) {
             context_.enter_inline_ascii(true);
@@ -1742,8 +1754,9 @@ ProcessResult Engine::commit_translation(int index, const std::string& translati
         action->consumed_input_bytes > context_.active_input().size()) {
         return ProcessResult::ACCEPTED;
     }
-    std::string text;
-    for (const auto& segment : context_.composition().converted_segments()) text += segment.text;
+    // The confirmed parts as any commit spaces them (engine.auto_space); never a space before the
+    // translation (learning.space_languages puts one after it).
+    std::string text = context_.composition().converted_text(context_.word_spacing());
     text += translation;
     const std::string rest = context_.active_input().substr(action->consumed_input_bytes);
     const bool english = english_composing_;
@@ -1860,19 +1873,19 @@ TranslationResult Engine::translate_current_composition(const QueryDeadline& dea
                                  context_.page_offset(), deadline);
 }
 
-std::string Engine::literal_letters_sentence(CompositionScheme scheme, const std::string& text,
-                                             const QueryDeadline& deadline) {
-    std::string sentence;
+void Engine::append_literal_letters(SpacedText& sentence, CompositionScheme scheme, const std::string& text,
+                                    const QueryDeadline& deadline) {
     std::size_t at = 0;
     while (at < text.size()) {
-        if (is_uppercase_letter(text[at])) {
-            sentence.push_back(text[at++]);
-            continue;
-        }
+        const bool letters = is_uppercase_letter(text[at]);
         std::size_t end = at;
-        while (end < text.size() && !is_uppercase_letter(text[end])) ++end;
+        while (end < text.size() && is_uppercase_letter(text[end]) == letters) ++end;
         const std::string part = text.substr(at, end - at);
         at = end;
+        if (letters) {  // capitals typed with Shift: an English word (PPT, CEO)
+            sentence.append(part, true, true);
+            continue;
+        }
         // The translator alone (no model): the first candidate covering the part, else the part as typed.
         TranslationRequest request;
         request.scheme = scheme;
@@ -1888,9 +1901,13 @@ std::string Engine::literal_letters_sentence(CompositionScheme scheme, const std
         const auto covering = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& entry) {
             return consumed_input(entry) == part.size();
         });
-        sentence += covering != result.entries.end() ? covering->candidate.text : part;
+        if (covering != result.entries.end()) {
+            const bool english = english_candidate_text(covering->candidate);
+            sentence.append(covering->candidate.text, english, english);
+        } else {
+            sentence.append_as_typed(part);
+        }
     }
-    return sentence;
 }
 
 TranslationResult Engine::translate_literal_letters(const CompositionState& state, int page_index, int page_offset,
@@ -1944,9 +1961,10 @@ TranslationResult Engine::translate_literal_letters(const CompositionState& stat
             take_all(result.set_aside);
             result.segment_pages = false;
             if (first_page && result.usable()) {
-                std::string sentence = literal_letters_sentence(state.active().scheme, input, deadline);
+                SpacedText sentence(context_.word_spacing().on);
+                append_literal_letters(sentence, state.active().scheme, input, deadline);
                 make_room_for_one(result, page_size);
-                result.entries.push_back(literal_letters_entry(std::move(sentence), input.size()));
+                result.entries.push_back(literal_letters_entry(sentence.take(), input.size()));
             }
             return result;
         }
@@ -1964,13 +1982,17 @@ TranslationResult Engine::translate_literal_letters(const CompositionState& stat
         const auto covering = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& entry) {
             return consumed_input(entry) == first_letter;
         });
-        std::string sentence = covering != result.entries.end() ? covering->candidate.text
-                                                                : literal_letters_sentence(state.active().scheme,
-                                                                                           input.substr(0, first_letter),
-                                                                                           deadline);
-        sentence += literal_letters_sentence(state.active().scheme, input.substr(first_letter), deadline);
+        // Spaced as its parts will be committed (engine.auto_space: 用 PPT 做).
+        SpacedText sentence(context_.word_spacing().on);
+        if (covering != result.entries.end()) {
+            const bool english = english_candidate_text(covering->candidate);
+            sentence.append(covering->candidate.text, english, english);
+        } else {
+            append_literal_letters(sentence, state.active().scheme, input.substr(0, first_letter), deadline);
+        }
+        append_literal_letters(sentence, state.active().scheme, input.substr(first_letter), deadline);
         make_room_for_one(result, page_size);
-        result.entries.insert(result.entries.begin(), literal_letters_entry(std::move(sentence), input.size()));
+        result.entries.insert(result.entries.begin(), literal_letters_entry(sentence.take(), input.size()));
         result.highlighted = 0;
         result.aux_error = false;
     }
@@ -2896,9 +2918,15 @@ void Engine::learn_english_commit(const std::string& typed, const std::string& c
 }
 
 std::string Engine::english_auto_space() const {
-    if (!runtime_ || !runtime_->config().auto_space) return {};
-    const auto& languages = runtime_->config().translation_space_languages;
-    return std::find(languages.begin(), languages.end(), "en") != languages.end() ? " " : "";
+    return runtime_ && runtime_->config().english_spaced() ? " " : "";
+}
+
+bool Engine::words_spaced() const {
+    // English mode spaces its words its own way (english_auto_space); Shift's inline ASCII in Chinese
+    // input is no English mode.
+    const bool english_mode = english_composing_ ||
+                              (ascii_composer_.is_ascii_mode() && !ascii_composer_.is_temporary_ascii());
+    return runtime_ && runtime_->config().english_spaced() && !english_mode;
 }
 
 void Engine::set_voice_key_from_client(bool from_client) {

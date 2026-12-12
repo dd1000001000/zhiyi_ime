@@ -111,7 +111,7 @@
     "general.english": "English words:",
     "general.english_correction": "Spelling correction",
     "general.auto_space": "Add a space automatically",
-    "general.auto_space_hint": "English mode: a number, click or Enter adds a trailing space",
+    "general.auto_space_hint": "English mode: a number, click or Enter adds a trailing space; in Chinese, a space between an English word and the word next to it",
     "general.emoji": "Emoji and symbols:",
     "general.emoji_candidates": "Emoji and symbol candidates",
     "general.emoji_hint": "e.g. 😄 after 笑 for xiao, ↑ after 上 for shang; /bq lists all emoji",

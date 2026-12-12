@@ -17,18 +17,12 @@ bool valid_ascii_input(const std::string& input) {
     });
 }
 
-std::string converted_text(const std::vector<ConvertedSegment>& segments) {
-    std::string text;
-    for (const auto& segment : segments) {
-        text += segment.text;
-    }
-    return text;
-}
-
+// The segments' text with room for the spaces engine.auto_space may add (word_gap.h): one byte before
+// each segment and one before what follows them.
 std::size_t converted_text_size(const std::vector<ConvertedSegment>& segments) {
-    std::size_t size = 0;
+    std::size_t size = 1;
     for (const auto& segment : segments) {
-        size += segment.text.size();
+        size += segment.text.size() + 1;
     }
     return size;
 }
@@ -146,7 +140,7 @@ bool CompositionState::confirm_prefix(const TextSelectionAction& action) {
         action.consumed_input_bytes >= active_.input.size() ||
         action.consumed_input_bytes > active_.cursor ||
         action.primary_variant >= action.variants.size() ||
-        converted_text_size(converted_segments_) + action.text.size() +
+        converted_text_size(converted_segments_) + action.text.size() + 1 +
                 active_.input.size() - action.consumed_input_bytes >=
             kCandidateTextCapacity) {
         return false;
@@ -158,6 +152,8 @@ bool CompositionState::confirm_prefix(const TextSelectionAction& action) {
     segment.raw_input = active_.input.substr(0, action.consumed_input_bytes);
     segment.variants = action.variants;
     segment.primary_variant = action.primary_variant;
+    segment.english_start = action.english_start;
+    segment.english_end = action.english_end;
     converted_segments_.push_back(std::move(segment));
     active_.input.erase(0, action.consumed_input_bytes);
     active_.cursor -= action.consumed_input_bytes;
@@ -192,27 +188,53 @@ bool CompositionState::reopen_last_segment() {
     return true;
 }
 
-bool CompositionState::finalize_candidate(const TextSelectionAction& action,
-                                          std::string& output) {
+std::string CompositionState::converted_text(const WordSpacing& spacing) const {
+    return segments_text(spacing).take();
+}
+
+SpacedText CompositionState::segments_text(const WordSpacing& spacing) const {
+    SpacedText text(spacing.on, spacing.left);
+    for (const auto& segment : converted_segments_) {
+        text.append(segment.text, segment.english_start, segment.english_end);
+    }
+    return text;
+}
+
+bool CompositionState::finalize_candidate(const TextSelectionAction& action, std::string& output,
+                                          const WordSpacing& spacing) {
     if (action.text.empty() || action.consumed_input_bytes != active_.input.size() ||
-        action.primary_variant >= action.variants.size() ||
-        converted_text_size(converted_segments_) + action.text.size() >= kCandidateTextCapacity) {
+        action.primary_variant >= action.variants.size()) {
         return false;
     }
-    output = converted_text(converted_segments_) + action.text;
+    SpacedText text = segments_text(spacing);
+    text.append(action.text, action.english_start, action.english_end);
+    if (text.text().size() >= kCandidateTextCapacity) {
+        return false;
+    }
+    output = text.take();
     cancel();
     return true;
 }
 
-bool CompositionState::finalize_raw(std::string& output) {
-    // The text as typed: in the aux state with the lead key and the letters after the pinyin.
-    const std::string suffix = aux_suffix();
-    if (!is_composing() ||
-        converted_text_size(converted_segments_) + active_.input.size() + suffix.size() >=
-            kCandidateTextCapacity) {
+std::size_t CompositionState::text_size() const {
+    return converted_text_size(converted_segments_) + active_.input.size() + aux_suffix().size();
+}
+
+bool CompositionState::finalize_raw(std::string& output, const WordSpacing& spacing) {
+    if (!is_composing() || text_size() >= kCandidateTextCapacity) {
         return false;
     }
-    output = converted_text(converted_segments_) + active_.input + suffix;
+    SpacedText text = segments_text(spacing);
+    // The text as typed: in the aux state with the lead key and the letters after the pinyin. Keys
+    // committed as typed are no English word (review v2 item 4: no space on either side), but inline
+    // ASCII is: Shift+letters in Chinese mode type an English word (item 3: 用 PPT 做).
+    const std::string typed = active_.input + aux_suffix();
+    if (active_.scheme == CompositionScheme::kInlineAscii) {
+        text.append(typed, true, true);
+    } else {
+        text.append_as_typed(typed);
+    }
+    output = text.take();
     cancel();
     return true;
 }

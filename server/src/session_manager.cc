@@ -48,6 +48,7 @@
 #include <cxxime/translator.h>
 #include <cxxime/user_data_merge.h>
 #include <cxxime/user_lexicon.h>
+#include <cxxime/word_gap.h>
 #include <cxxime/wubi_translator.h>
 
 namespace {
@@ -648,7 +649,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
                                 : cxxime::kAllFuzzyGroups,
         word_boundaries,
         // F1: uppercase aux letters (shiR) are the aux suffix like `r (user 2026-12-09).
-        entry.engine->typed_aux_input_bytes(), corrected_keys);
+        entry.engine->typed_aux_input_bytes(), corrected_keys, context.word_spacing().on);
     result.preedit = composition.display_preedit;
     result.preedit_cursor = composition.display_cursor_bytes;
     result.converted_prefix_bytes = composition.display_converted_prefix_bytes;
@@ -2963,6 +2964,11 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     } else if (s.next_lang == "en") {
         // As a word committed with Space: the next pick must not run into it ("we" "are").
         text += ' ';
+    } else if (const cxxime::WordSpacing& spacing = s.engine->context().word_spacing();
+               spacing.on && cxxime::word_gap(spacing.left, cxxime::first_edge(word, false))) {
+        // engine.auto_space (word_gap.h): the word goes right after the commit that brought the page (any
+        // key closes it), whose last character the engine keeps: python then 写 is " 写", as typing xie.
+        text.insert(0, 1, ' ');
     }
     ret.commit_text = cxxime::OutputComposer::transform(text, opts, cxxime::CommitSource::kCandidate);
     ret.result = cxxime::ProcessResult::COMMITTED;

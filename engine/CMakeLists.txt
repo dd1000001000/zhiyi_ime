@@ -2,6 +2,7 @@ project(cxxime-engine CXX)
 
 add_library(cxxime-engine STATIC
     src/composition_state.cc
+    src/word_gap.cc
     src/commit_learning.cc
     src/composition_presentation.cc
     src/context.cc

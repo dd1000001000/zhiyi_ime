@@ -861,6 +861,11 @@ static bool apply_color_schemes(Config& config, Json& schemes) {
     return true;
 }
 
+bool Config::english_spaced() const {
+    return auto_space && std::find(translation_space_languages.begin(), translation_space_languages.end(), "en") !=
+                             translation_space_languages.end();
+}
+
 bool Config::load(const std::string& path) {
     if (path.empty()) return true;
 

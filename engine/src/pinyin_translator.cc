@@ -2813,10 +2813,18 @@ constexpr std::size_t kBridgeMaxSegmentations = 48;
 constexpr std::size_t kBridgeMaxSpellings = 3;
 // The first reading also gives the parts (words for the first keys), up to this many keys.
 constexpr std::size_t kBridgePartsMaxKeys = 24;
-// Whole-input candidates taken from each reading for a first page.
+// Whole-input candidates taken from each reading for a first page. More when the keys pair: read
+// as initials, s, c, z also give sh, ch, zh words (ds: 大事) that do not spell the keys and are
+// dropped, so 12 can leave none of the keys' own (大赛, 打算).
 constexpr int kBridgeFetch = 12;
-// When the keys all pair up, the scheme's first whole-input candidates stay ahead of the bridge's.
+constexpr int kBridgeFetchPaired = 30;
+// When every key is in a pair (ziranma ty = ting) the bridge's only reading is every key alone (t y),
+// and the scheme's syllables lead (issue #68): its first kBridgeSchemeFirst whole-input candidates,
+// at most kBridgeInitialsWords of the initials' words (同意), the scheme's other whole-input
+// candidates, then the initials' other words. The bridge gives no parts there: they were one key's
+// characters (t: 他 天) flooding page 2.
 constexpr std::size_t kBridgeSchemeFirst = 7;
+constexpr std::size_t kBridgeInitialsWords = 3;
 
 // The initial a syllable starts with: zh, ch, sh, else its first letter.
 std::string_view bridge_initial_of(std::string_view syllable) {
@@ -3071,6 +3079,7 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
     if (readings.empty()) return false;
     const std::size_t whole = request.input.size();
     const bool paging = request.paging > 0;
+    const bool keys_pair = min_singles == 0;  // every key in a pair: see kBridgeSchemeFirst
 
     // The scheme's own list (a first page: enough to merge from).
     TranslationRequest sp_request = request;
@@ -3091,10 +3100,10 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
         TranslationRequest fp_request;
         fp_request.scheme = request.scheme;
         fp_request.input = reading.full;
-        fp_request.page_size = paging ? request.page_size : kBridgeFetch;
+        fp_request.page_size = paging ? request.page_size : keys_pair ? kBridgeFetchPaired : kBridgeFetch;
         fp_request.paging = request.paging;
         fp_request.policy = request.policy;
-        fp_request.policy.allow_partial_selection = r == 0 && whole <= kBridgePartsMaxKeys;
+        fp_request.policy.allow_partial_selection = r == 0 && whole <= kBridgePartsMaxKeys && !keys_pair;
         fp_request.budget = request.budget;
         fp_request.span_scorer = request.span_scorer;
         for (const ShuangpinBridgeToken& token : reading.tokens) bridge_->required_bounds_.push_back(token.fp_end);
@@ -3111,32 +3120,42 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
         }
     }
 
-    // Merged: the scheme's leading wholes (when the keys all pair up), the readings' wholes in turn
-    // (each one's best first), the scheme's other wholes; then the parts (the scheme's, the bridge's).
+    // Merged: the readings' wholes in turn (each one's best first), the scheme's wholes; then the parts
+    // (the scheme's, the bridge's). When the keys pair, the scheme's first wholes lead and only a few
+    // of the bridge's come before the scheme's others (kBridgeSchemeFirst).
     std::vector<CandidateEntry> sp_wholes;
     std::vector<CandidateEntry> sp_parts;
     for (CandidateEntry& entry : sp.entries) {
         (bridge_entry_consumed(entry, whole) >= whole ? sp_wholes : sp_parts).push_back(std::move(entry));
     }
-    std::vector<CandidateEntry> merged;
-    std::unordered_set<std::string> seen_wholes;
-    const auto add_whole = [&](CandidateEntry& entry) {
-        if (seen_wholes.insert(entry.candidate.text).second) merged.push_back(std::move(entry));
-    };
-    const std::size_t scheme_first = min_singles == 0 ? kBridgeSchemeFirst : 0;
-    std::size_t s = 0;
-    for (; s < sp_wholes.size() && s < scheme_first; ++s) add_whole(sp_wholes[s]);
+    std::vector<CandidateEntry*> bridge_wholes;
     for (std::size_t k = 0;; ++k) {
         bool any = false;
         for (auto& list : wholes) {
             if (k < list.size()) {
                 any = true;
-                add_whole(list[k]);
+                bridge_wholes.push_back(&list[k]);
             }
         }
         if (!any) break;
     }
+    std::vector<CandidateEntry> merged;
+    std::unordered_set<std::string> seen_wholes;
+    const auto add_whole = [&](CandidateEntry& entry) {
+        if (!seen_wholes.insert(entry.candidate.text).second) return false;
+        merged.push_back(std::move(entry));
+        return true;
+    };
+    const std::size_t scheme_first = keys_pair ? kBridgeSchemeFirst : 0;
+    const std::size_t bridge_first = keys_pair ? kBridgeInitialsWords : bridge_wholes.size();
+    std::size_t s = 0;
+    for (; s < sp_wholes.size() && s < scheme_first; ++s) add_whole(sp_wholes[s]);
+    std::size_t b = 0;
+    for (std::size_t added = 0; b < bridge_wholes.size() && added < bridge_first; ++b) {
+        if (add_whole(*bridge_wholes[b])) ++added;
+    }
     for (; s < sp_wholes.size(); ++s) add_whole(sp_wholes[s]);
+    for (; b < bridge_wholes.size(); ++b) add_whole(*bridge_wholes[b]);
     std::unordered_set<std::string> seen_parts;
     for (auto* list : {&sp_parts, &parts}) {
         for (CandidateEntry& entry : *list) {

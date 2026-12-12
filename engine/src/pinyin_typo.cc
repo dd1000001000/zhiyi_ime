@@ -52,11 +52,12 @@ bool row_neighbours_of(char a, char b) {
     return a != b && row_neighbours(a).find(b) != std::string_view::npos;
 }
 
-// The table's one-letter spellings i, u and v are no Chinese syllable (the table has them as normal
-// spellings): they do not count, so "geshiu" (ge shi u) does not read as typed and is corrected to
-// geshui.
-bool is_single_vowel(const std::string& syllable) {
-    return syllable == "i" || syllable == "u" || syllable == "v";
+// The table's one-letter spellings other than a, e and o do not count as syllables, as initials do
+// not: i, u and v (no Chinese syllable), the consonants the dictionary reads as letters (F盘 "f"),
+// and the rare interjections n (嗯) and m (呣). So "geshiu" (ge shi u) does not read as typed and is
+// corrected to geshui, and "feiexia" is not put right as f:e:lie:xia with an l (the letter f, then e).
+bool is_letter_reading(const std::string& syllable) {
+    return syllable.size() == 1 && syllable != "a" && syllable != "e" && syllable != "o";
 }
 
 }  // namespace
@@ -101,7 +102,7 @@ public:
             const std::size_t length = match.input_key_len;
             if (length == 0) continue;
             if (match.type <= kFuzzySpelling) {
-                if (is_single_vowel(match.syllable)) continue;
+                if (is_letter_reading(match.syllable)) continue;
                 if (std::find(lengths.whole.begin(), lengths.whole.end(), length) == lengths.whole.end()) {
                     lengths.whole.push_back(length);
                 }
@@ -133,7 +134,7 @@ public:
         bool starts = false;
         for (const SpellingMatch& match :
              resources_->completion_search(tail, enable_fuzzy_, fuzzy_groups_)) {
-            if (match.type <= kFuzzySpelling && !is_single_vowel(match.syllable)) {
+            if (match.type <= kFuzzySpelling && !is_letter_reading(match.syllable)) {
                 starts = true;
                 break;
             }
@@ -452,13 +453,22 @@ std::optional<double> compose_window(Dict& dict, TypoSpellings& spellings, const
 // A candidate of an edit's reading mapped back onto the keys typed: it consumes the keys its letters
 // stand for (one more for a key taken out, one fewer for one put in), the keys it reads as others
 // marked; the model reads, and learning keeps, the letters meant ("yinwei" for 因为 typed "yinweo").
-// False when it does not read the whole change (the list as typed has it).
-bool map_typo_candidate(const TypoEdit& edit, CandidateEntry& entry) {
+// False when it does not read the whole change (the list as typed has it), or does not read its
+// letters as whole syllables (the last one may be still being typed when it reads to the end): the
+// edit was found and scored as whole syllables (read_edit, compose_window), but its translation
+// reads the letters as jianpin too, and such a candidate is not the reading that was scored
+// (份额裂罅 f(en):e:lie:xia for "feiexia" with an l put in).
+bool map_typo_candidate(const TypoEdit& edit, const PinyinResourceSet& pinyin, const PinyinQueryPolicy& policy,
+                        CandidateEntry& entry) {
     auto* action = std::get_if<TextSelectionAction>(&entry.selection);
     if (!action) return false;
     const std::size_t read = action->consumed_input_bytes;
     if (read == 0 || read < edit.end) return false;
     const std::string letters = edit.letters.substr(0, read);
+    if (!pinyin.matches_in_full(letters, entry.candidate.syllables, policy.enable_fuzzy, policy.fuzzy_groups,
+                                read == edit.letters.size())) {
+        return false;
+    }
     action->consumed_input_bytes = typed_position(edit, read);
     action->corrected_keys = edit.keys;
     entry.candidate.input_code = letters;
@@ -630,7 +640,7 @@ bool PinyinTranslator::typo_translate(const TranslationRequest& request, Transla
         if (request.budget && request.budget->deadline.expired()) break;
         TranslationResult fr = translate_typo_letters(request, edit.letters);
         for (CandidateEntry& entry : fr.entries) {
-            if (!map_typo_candidate(edit, entry)) continue;
+            if (!map_typo_candidate(edit, *pinyin_resources_, pinyin_query_policy_, entry)) continue;
             (consumes_whole(entry, whole) ? wholes : parts).push_back(std::move(entry));
         }
     }
@@ -695,7 +705,8 @@ void PinyinTranslator::add_typo_correction(const TranslationRequest& request, Tr
     const TypoEdit& edit = edits.front();
     TranslationResult fr = translate_typo_letters(request, edit.letters);
     for (CandidateEntry& entry : fr.entries) {
-        if (consumes_whole(entry, edit.letters.size()) && map_typo_candidate(edit, entry)) {
+        if (consumes_whole(entry, edit.letters.size()) &&
+            map_typo_candidate(edit, *pinyin_resources_, pinyin_query_policy_, entry)) {
             SlotRequest slot;
             slot.entry = std::move(entry);
             slot.slot = kTypoCorrectionSlot;

@@ -12,6 +12,7 @@
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/keyboard_shortcut.h>
 #include <cxxime/punct_types.h>
+#include <cxxime/reading_penalty.h>
 
 namespace cxxime {
 
@@ -150,6 +151,11 @@ struct Config {
     // Fuzzy pinyin: master switch and the enabled pairs (FuzzyGroup bits, spellings_index.h).
     bool fuzzy_pinyin = false;
     uint16_t fuzzy_groups = 0;
+    // engine.typo_composer_weight: issue #64 step 2's gate (pinyin_typo.h). Input that reads as
+    // typed is corrected only when the dictionary composer reads the changed keys' window better
+    // than the same keys as typed by more than this (ln). Larger = fewer corrections; 0-100
+    // (100: in practice none). No control in the settings program (maintainer 2026-12-11: 18).
+    double typo_composer_weight = kTypoComposerWeight;
 
     // Older versions' "initial_state" (width and punctuation a new session started with). The
     // server now saves the current state in input_state.json and reads these only when that file

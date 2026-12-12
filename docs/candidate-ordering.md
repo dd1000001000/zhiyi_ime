@@ -210,7 +210,8 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
 
 ### 1.6 打错的拼音（issue #64）
 
-内置，没有设置（`engine/include/cxxime/pinyin_typo.h`、`engine/src/pinyin_typo.cc`）。分两步：第 1 步纠读不通的输入，
+内置，设置程序里没有开关（`engine/include/cxxime/pinyin_typo.h`、`engine/src/pinyin_typo.cc`）；第 2 步的门是配置文件里的
+`engine.typo_composer_weight`。分两步：第 1 步纠读不通的输入，
 第 2 步纠读得通、但改一处读起来好得多的输入。两步用同一个函数列改法（`PinyinTranslator::typo_edits`）。
 
 **改法**（只改一处，第一个字母不改）：
@@ -253,8 +254,9 @@ i、u、v 单独不算音节。排序（两步共用）：增益大的先（第 
 
 - **什么时候纠**：只在全拼、第一页（不在后页池、不在辅码状态），原样列表不空。条件同第 1 步（至少 4 个字母，不是英文单词
   或开头），但输入能切成整音节。
-- **门**：改后窗口分 − 同一批键原样的窗口分 > `kTypoComposerWeight`（`reading_penalty.h`，现在 20，是保守的占位，
-  由维护者定；`laya_smoke` 可用 `LAYA_TYPO_COMPOSER_WEIGHT` 扫）。原样窗口读不成整音节的不纠。
+- **门**：改后窗口分 − 同一批键原样的窗口分 > `engine.typo_composer_weight`（配置文件，默认 18，维护者 2026-12-11 定，
+  0–100，越大纠得越少；默认值在 `reading_penalty.h` 的 `kTypoComposerWeight`；`laya_smoke` 用
+  `LAYA_SMOKE_ENGINE_EXTRA='"typo_composer_weight": <值>'` 换）。原样窗口读不成整音节的不纠。
 - **怎么放**：最好的一处改动翻译一次，取它的第一个整句候选，作为固定位置候选放到第 2 位（第 7 节，优先级最低）。
   它永远不是第一个：第 1 位总是原样排序的第一个；第 2 位被快捷短语、英文单词或英文句子占了就往后放；原样列表里已经有
   同样的文字就不加；原样列表空了也不加。原样列表本身不变。

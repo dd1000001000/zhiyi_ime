@@ -417,6 +417,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `engine.candidate_learning` | true | 自学习 |
 | `engine.fuzzy_pinyin` / `engine.fuzzy_groups` | true / `[]` | 模糊音开关与组合（`z_zh`、`c_ch`、`s_sh`、`n_l`、`l_r`、`f_h`、`an_ang`、`en_eng`、`in_ing`、`wang_huang`） |
 | `engine.wubi_code_hint` | false | 五笔候选后显示剩余编码 |
+| `engine.typo_composer_weight` | 18 | 打错拼音的第 2 步（读得通的输入改一处读起来好得多时，纠错候选放第 2 位）：改后比原样读起来好多少（组句器分数，ln）才纠。越大纠得越少，0–100，100 基本不纠；设置程序里没有这一项（[候选排序](candidate-ordering.md) 1.6 节） |
 | `initial_state.full_shape` / `chinese_punct` | false / true | 启动时的全角与中文标点状态 |
 | `punctuation.keys` | `[]` | 自定义标点：改过的键（`key`，以及 `half` / `full` 的值、`join_code`），只存和默认不同的部分，见 [自定义标点](punctuation.md) |
 | `punctuation.auto_pair` | false | 成对符号自动补全：左半边连右半边一起打出，光标在中间，见 [自定义标点](punctuation.md#成对符号自动补全) |

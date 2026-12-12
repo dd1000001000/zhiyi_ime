@@ -425,6 +425,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
                 }
             }
         }
+        load_double(e, "typo_composer_weight", config.typo_composer_weight);
+        config.typo_composer_weight = std::clamp(config.typo_composer_weight, 0.0, 100.0);
     }
 
     if (j.contains("initial_state") && j["initial_state"].is_object()) {
@@ -1017,6 +1019,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
         }
     }
     j["engine"]["fuzzy_groups"] = groups;
+    j["engine"]["typo_composer_weight"] = config.typo_composer_weight;
     j["engine"]["max_pinyin_length"] = kMaxInputCodeLength;
 
     j["laya"]["enable"] = config.laya.enable;

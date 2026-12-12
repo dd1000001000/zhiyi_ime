@@ -80,7 +80,7 @@ public:
     // On by default (the feature has no setting); off for the shuangpin bridge's translator and in
     // tests (then the lists are as before).
     void set_typo_correction_enabled(bool enabled) { typo_correction_ = enabled; }
-    // Step 2's gate (reading_penalty.h kTypoComposerWeight); tests and laya_smoke's sweep only.
+    // Step 2's gate: engine.typo_composer_weight (Config), set by Engine::rebuild_pipeline.
     void set_typo_composer_weight(double weight) { typo_composer_weight_ = weight; }
     // Tests and laya_smoke: the typo search's work since the translator was made.
     struct TypoWork {

@@ -21,11 +21,11 @@ inline constexpr float kFuzzyExtraCredibility = -1.6094379f;  // ln(0.2)
 inline constexpr double kTypoChoiceWeight = 2.3;
 // - the dictionary's sentences (pinyin_typo.cc, step 2: input that reads as typed): the composer's
 //   score of the changed keys' window must beat the typed window's by more than this (ln), as a fuzzy
-//   reading pays kFuzzyComposerWeight. A conservative placeholder, TO BE SET BY THE MAINTAINER from
-//   the sweep (laya_smoke LAYA_TYPO_COMPOSER_WEIGHT). clean_dev prefixes (2026-12-11), keys with a
+//   reading pays kFuzzyComposerWeight. The default of engine.typo_composer_weight (Config; larger,
+//   fewer corrections); maintainer 2026-12-11: 18. clean_dev prefixes (2026-12-11), keys with a
 //   change at 10 / 15 / 20: 10% / 3.6% / 0.2%; made-up typos that read as typed, put right: 15% /
 //   13.5% / 7.5%.
-inline constexpr double kTypoComposerWeight = 20.0;
+inline constexpr double kTypoComposerWeight = 18.0;
 
 // The word choice (LayaRerank::apply): `score` after the penalties of a reading through `fuzzy_units`
 // fuzzy units, or with a key `corrected`.

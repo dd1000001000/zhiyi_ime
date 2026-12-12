@@ -18,7 +18,8 @@
         "candidate_learning": true,
         "input_style": "full",
         "fuzzy_pinyin": true,
-        "fuzzy_groups": []
+        "fuzzy_groups": [],
+        "typo_composer_weight": 18
     },
     "style": {
         "font_face": "Microsoft YaHei UI",

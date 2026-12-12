@@ -3988,6 +3988,7 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
         PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
         policy.initials_only = pinyin_style_ == PinyinStyle::kInitials && !shuangpin;
         pinyin_trans->bind_pinyin(resources, policy);
+        pinyin_trans->set_typo_composer_weight(config.typo_composer_weight);
         if (pinyin_dict.has_short_cache()) {
             pinyin_trans->set_short_cache(&pinyin_dict.short_cache());
         }

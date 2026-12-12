@@ -54,7 +54,8 @@ public:
     // (the initial written).
     struct ShuangpinBridgeToken {
         bool single = false;
-        std::string initial;                 // a key alone: zh, b, a
+        bool letter = false;                 // a key alone read as its letter (U盘's u, letter_units.h)
+        std::string initial;                 // a key alone: zh, b, a; or its letter: u
         std::vector<std::string> syllables;  // a pair: the syllables it spells
         std::size_t sp_end = 0;              // the token's end in the shuangpin keys
         std::size_t fp_end = 0;              // and in `full`

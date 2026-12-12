@@ -2960,12 +2960,27 @@ std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpi
     // What each key can be: the start of a pair (its syllables) or a key alone (its initials).
     std::vector<std::vector<std::string>> pair(n);
     std::vector<std::vector<std::string>> alone(n);
+    // A key alone is also its letter (letter_units.h: xiaohe u is sh, and the u of U盘), when the
+    // dictionary has that letter unit and the key is not already its own initial (b: B站 reads the
+    // same). The one way a letter word gets into a shuangpin sentence (我用U盘 for "woysupj"): a letter
+    // takes one key, so it stands only where a key alone stands, never cutting a pair in two (the
+    // scheme's own sentences have whole syllables only, is_complete_normal_path). And it comes after
+    // the initials: the same keys read as initials first (股市收盘, then 股市U盘, for "guuiupj", as 收盘
+    // before U盘 for "upj"), and a reading with a letter only takes room the initials' readings leave
+    // (they are spelled first, on their own, so a letter never takes one's place).
+    std::vector<std::string> letter(n);
     for (std::size_t i = 0; i < n; ++i) {
         if (i + 1 < n) {
             pair[i] = bridge_pair_syllables(*pinyin_resources_, *dict_, std::string_view(input).substr(i, 2));
         }
         const auto found = bridge_key_initials_.find(input[i]);
-        if (found != bridge_key_initials_.end()) alone[i] = found->second;
+        if (found == bridge_key_initials_.end()) continue;
+        alone[i] = found->second;
+        const std::string key(1, input[i]);
+        if (is_letter_unit(key) && dict_->syllable_to_id(key) != UINT32_MAX &&
+            std::find(alone[i].begin(), alone[i].end(), key) == alone[i].end()) {
+            letter[i] = key;
+        }
     }
 
     // fewest[i]: the fewest keys alone in a reading of the keys from i on.
@@ -2979,14 +2994,20 @@ std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpi
     if (fewest[0] >= kNone) return readings;
     if (min_singles) *min_singles = fewest[0];
 
+    const auto has_letter = [](const ShuangpinBridgeReading& reading) {
+        return std::any_of(reading.tokens.begin(), reading.tokens.end(),
+                           [](const ShuangpinBridgeToken& token) { return token.letter; });
+    };
     // A segmentation is its token ends: a token of two keys is a pair, of one key a key alone.
     // Spelled out: a pair by its first syllable, a key alone by each initial it stands for.
-    const auto spell = [&](const std::vector<std::size_t>& ends) {
+    // With `letters`, only the spellings with a key alone read as its letter (after its initials).
+    const auto spell = [&](const std::vector<std::size_t>& ends, bool letters) {
         std::vector<ShuangpinBridgeReading> spelled(1);
         std::size_t begin = 0;
         for (const std::size_t end : ends) {
             const bool single = end - begin == 1;
-            const std::size_t options = single ? alone[begin].size() : 1;
+            const bool with_letter = single && letters && !letter[begin].empty();
+            const std::size_t options = single ? alone[begin].size() + (with_letter ? 1 : 0) : 1;
             std::vector<ShuangpinBridgeReading> next;
             for (const ShuangpinBridgeReading& reading : spelled) {
                 for (std::size_t o = 0; o < options && next.size() < kBridgeMaxSpellings; ++o) {
@@ -2994,7 +3015,8 @@ std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpi
                     ShuangpinBridgeToken token;
                     token.single = single;
                     if (single) {
-                        token.initial = alone[begin][o];
+                        token.letter = o == alone[begin].size();
+                        token.initial = token.letter ? letter[begin] : alone[begin][o];
                         longer.full += token.initial;
                     } else {
                         token.syllables = pair[begin];
@@ -3009,8 +3031,9 @@ std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpi
             spelled = std::move(next);
             begin = end;
         }
-        readings.insert(readings.end(), std::make_move_iterator(spelled.begin()),
-                        std::make_move_iterator(spelled.end()));
+        for (ShuangpinBridgeReading& reading : spelled) {
+            if (!letters || has_letter(reading)) readings.push_back(std::move(reading));
+        }
     };
 
     if (fewest[0] > 0) {
@@ -3057,10 +3080,16 @@ std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpi
         std::stable_sort(ranked.begin(), ranked.end(),
                          [](const auto& a, const auto& b) { return a.first > b.first; });
 
+        // The initials' readings first, spelled on their own: the same as with no letter words. Then
+        // the readings with a letter, in the room they leave. Spelled together, a letter could take a
+        // spelling's place under kBridgeMaxSpellings from a key alone for several initials (microsoft
+        // o: a e o, next to a u alone) and push an initials' reading out.
         const std::size_t most = std::clamp(kBridgeReadingKeys / n, std::size_t{1}, kBridgeMaxReadings);
-        for (const auto& scored : ranked) {
-            if (readings.size() >= most) break;
-            spell(segmentations[scored.second]);
+        for (const bool letters : {false, true}) {
+            for (const auto& scored : ranked) {
+                if (readings.size() >= most) break;
+                spell(segmentations[scored.second], letters);
+            }
         }
         if (readings.size() > most) readings.resize(most);  // a key alone for several initials
     }
@@ -3069,7 +3098,7 @@ std::vector<PinyinTranslator::ShuangpinBridgeReading> PinyinTranslator::shuangpi
         std::none_of(alone.begin(), alone.end(), [](const auto& initials) { return initials.empty(); })) {
         std::vector<std::size_t> ends(n);
         std::iota(ends.begin(), ends.end(), std::size_t{1});
-        spell(ends);
+        spell(ends, false);  // initials only: a word of letters alone (KTV) is the scheme's own
     }
     return readings;
 }
@@ -3168,9 +3197,11 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
         merged.push_back(std::move(entry));
         return true;
     };
-    // A letter word the scheme reads (xiaohe "upj": U盘, the u key typed as the letter) has every key
-    // typed in full (letter_units.h), as when the keys pair: the scheme's list leads, not the bridge's
-    // reading of that key as an initial (收盘).
+    // A letter word the scheme reads whole (xiaohe "upj": U盘, the u key typed as the letter; "bvj":
+    // B站) has every key typed in full (letter_units.h), as when the keys pair: the scheme's list
+    // leads, so the word stays on the first page among the bridge's words (收盘, 本站). Words only: the
+    // scheme composes no sentence with a letter (is_complete_normal_path); the bridge does, a letter
+    // after the initials its key stands for (shuangpin_bridge_readings).
     const bool typed_in_full =
         keys_pair || std::any_of(sp_wholes.begin(), sp_wholes.end(), [](const CandidateEntry& entry) {
             return has_letter_unit(entry.candidate.syllables);

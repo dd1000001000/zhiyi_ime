@@ -24,10 +24,11 @@ bool path_consumes_entire_input(const std::string& input, const SegmentedPath& p
 // Call it on every segmentation the dictionary is looked up with.
 void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths);
 bool is_normal_composition_path(const std::string& input, const SegmentedPath& path);
-// Shuangpin composition: every unit typed in full (normal spellings and the letter units of letter
-// words, at least one whole syllable), two or more of them. Full pinyin keeps letter units out of
-// is_normal_composition_path: there a letter is also an initial ("nikanx", "hhhh"), and the
-// typed-span sentences (compose_typed_spans) compose 我用U盘 for "woyongupan".
+// Shuangpin composition: two or more whole syllables, every one a normal spelling. No letter unit
+// (U盘's u, letter_units.h), as in full pinyin's is_normal_composition_path: a letter takes one key
+// and would shift the pairs after it (xiaohe "djiuggc" D级升高, "deybytkbchj" 的音乐K宝汉). A
+// letter key is a key alone, and the bridge reads those (shuangpin_bridge_readings: 我用U盘 for
+// "woysupj", after the key's initials: 股市收盘 before 股市U盘 for "guuiupj").
 bool is_complete_normal_path(const std::string& input, const SegmentedPath& path);
 bool is_repeated_short_code_path(const std::string& input, const SegmentedPath& path);
 // The input without its syllable separators ("xi'an" -> "xian"): the code the learned words, the

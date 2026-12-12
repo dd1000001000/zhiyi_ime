@@ -28,6 +28,9 @@
 //   a letter word only under its full key.
 // - The typo corrector (pinyin_typo.cc): letter units read nothing, and no correction reads as a
 //   letter word.
+// - Shuangpin sentences: a letter takes one key, so it is a key alone, read by the bridge after the
+//   initials that key stands for (shuangpin_bridge_readings: 股市收盘, then 股市U盘, for xiaohe "guuiupj");
+//   the scheme's own sentences have whole syllables only (is_complete_normal_path).
 //
 // A letter's spelling is the letter key alone, listed as an abbreviation (kAbbreviation) of ln 0.5:
 // among the readings that keep the rule a letter ranks like an initial, so B站 competes with 本站

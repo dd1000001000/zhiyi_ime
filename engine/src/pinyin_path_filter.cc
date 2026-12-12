@@ -137,19 +137,9 @@ bool is_normal_composition_path(const std::string& input, const SegmentedPath& p
 }
 
 bool is_complete_normal_path(const std::string& input, const SegmentedPath& path) {
-    if (!path_consumes_entire_input(input, path) || path.syllables.size() < 2) {
-        return false;
-    }
-    // Letter units count as typed in full (U盘 in "wo yong u pj" for xiaohe), but a path of letters
-    // alone takes no composition slot: it needs a whole syllable.
-    bool whole_syllable = false;
-    for (size_t i = 0; i < path.syllables.size(); ++i) {
-        if (!spelling_types_unit_in_full(path.spelling_types[i], path.syllables[i])) {
-            return false;
-        }
-        whole_syllable = whole_syllable || path.spelling_types[i] == kNormalSpelling;
-    }
-    return whole_syllable;
+    return path_consumes_entire_input(input, path) && path.syllables.size() >= 2 &&
+           std::all_of(path.spelling_types.begin(), path.spelling_types.end(),
+                       [](uint8_t type) { return type == kNormalSpelling; });
 }
 
 std::string without_separators(const std::string& input) {

@@ -83,15 +83,6 @@ public:
     void set_typo_correction_enabled(bool enabled) { typo_correction_ = enabled; }
     // Step 2's gate: engine.typo_composer_weight (Config), set by Engine::rebuild_pipeline.
     void set_typo_composer_weight(double weight) { typo_composer_weight_ = weight; }
-    // Tests and laya_smoke: the typo search's work since the translator was made.
-    struct TypoWork {
-        std::uint64_t searches = 0;         // typo_edits calls past the entry checks
-        std::uint64_t windows_scored = 0;   // composer windows scored (not remembered)
-        std::uint64_t windows_remembered = 0;
-        std::uint64_t capped_searches = 0;  // searches that reached kTypoNewWindows
-        std::uint64_t corrections = 0;      // step 2 corrections offered
-    };
-    const TypoWork& typo_work() const { return typo_work_; }
 
     void clear_query_cache() override {
         typo_window_scores_.clear();
@@ -318,7 +309,6 @@ private:
     TranslationResult translate_typo_letters(const TranslationRequest& request, const std::string& letters);
     bool typo_correction_ = true;
     double typo_composer_weight_ = kTypoComposerWeight;
-    TypoWork typo_work_;
     // The composer's score of a window's letters (none: they do not read as whole syllables), kept
     // across keys (at most kMaxTypoWindowScores; emptied when full or the dictionary data changes).
     std::unordered_map<std::string, std::optional<double>> typo_window_scores_;

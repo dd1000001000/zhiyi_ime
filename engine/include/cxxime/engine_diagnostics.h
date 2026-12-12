@@ -13,7 +13,6 @@
 namespace cxxime {
 
 class Engine;
-class PinyinTranslator;
 
 struct EngineDiagnostics {
     // Each entry of the page shown: P a part of the input, W the whole of it (X an extension word), R a
@@ -34,9 +33,6 @@ struct EngineDiagnostics {
     // The next `cut_builds` paging pool builds with a deadline count as cut by it; `deadline_passed`:
     // every key's deadline has passed before it is handled (the deadline must be on).
     static void set_paging_test_hooks(Engine& engine, int cut_builds, bool deadline_passed);
-    // The pinyin translator (null in another mode): issue #64's measurements read its typo work
-    // (typo_work). Valid until the engine's settings change.
-    static PinyinTranslator* pinyin_translator(Engine& engine);
 };
 
 }  // namespace cxxime

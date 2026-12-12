@@ -512,7 +512,6 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
     // An English word, or the start of one.
     const auto english = EnglishLexicon::shared();
     if (english && english->has_prefix(input)) return chosen;
-    ++typo_work_.searches;
 
     const QueryDeadline deadline = budget ? budget->deadline : QueryDeadline{};
     const QueryCacheVersions versions = query_cache_versions();
@@ -522,19 +521,11 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
     }
     // The windows' scores: those of earlier keys remembered, at most kTypoNewWindows new ones.
     std::size_t new_windows = 0;
-    bool capped = false;
     const auto window_score = [&](const std::string& letters) -> std::optional<double> {
         const auto found = typo_window_scores_.find(letters);
-        if (found != typo_window_scores_.end()) {
-            ++typo_work_.windows_remembered;
-            return found->second;
-        }
-        if (new_windows >= kTypoNewWindows) {
-            capped = true;
-            return std::nullopt;
-        }
+        if (found != typo_window_scores_.end()) return found->second;
+        if (new_windows >= kTypoNewWindows) return std::nullopt;
         ++new_windows;
-        ++typo_work_.windows_scored;
         const std::optional<double> score = compose_window(*dict_, spellings, letters, deadline);
         // A composition the deadline cut is no score: it may miss the best sentence, and the gate
         // would compare it as if it were whole.
@@ -592,7 +583,6 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
         option.edit = std::move(edit);
         options.push_back(std::move(option));
     }
-    if (capped) ++typo_work_.capped_searches;
     // Best first: the larger gain, the fewer syllables, the keys as many as typed (a key changed or two
     // swapped, the commonest slips, before a key put in or taken out: "yinweo" is yin:wei before
     // yin:wo, the e taken out), the change nearer the anchor, the better window.
@@ -733,7 +723,6 @@ void PinyinTranslator::add_typo_correction(const TranslationRequest& request, Tr
             slot.priority = PlacementPriority::kTypoCorrection;
             slot.yields_to_ranked = true;  // never the first choice, never a ranked candidate's text again
             result.slot_requests.push_back(std::move(slot));
-            ++typo_work_.corrections;
             return;
         }
     }

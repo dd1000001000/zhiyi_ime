@@ -589,10 +589,11 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
       search(block(context, code), code, (mixed ? (std::max)(pool, k) : k) + room, beam, word, min_chars, max_chars,
              mark_rows);
   // The marks (2026-12-12: the model's own, one source): ranked by the decoder's probability, with the n-gram as a
-  // word both sides give that probability ((1 + weight) x ln P). Against the n-gram's 7 marks (scale 0.1, the same
-  // placement, 1 a page; test_any + the marks after its rows, k 10) the first entry is the mark that follows 63.7% of
-  // the time (n-gram 13.1%), the next unit overall about 21.5% (17.9%). Only the absolute cut-off (the relative one
-  // lets a flat list keep a full page of words, and with it marks came where no one types one: after 我).
+  // word both sides give that probability ((1 + weight) x ln P). Against the n-gram marks they replaced (its 7 marks,
+  // scale 0.1, the same placement, 1 a page; test_any + the marks after its rows, k 10) the first entry is the mark
+  // that follows 63.7% of the time (n-gram 13.1%), the next unit overall about 21.5% (17.9%). Only the absolute
+  // cut-off (the relative one lets a flat list keep a full page of words, and with it marks came where no one types
+  // one: after 我).
   std::vector<NextWord> gen;
   std::vector<RankedWord> marks;
   for (NextWord& w : found) {

@@ -21,7 +21,7 @@ IMM 兼容模块）、构建脚本、生成运行时词典的工具（`data/tool
 
 ```cmd
 python scripts\fetch_deps.py          :: 按 scripts\deps.lock.json 下载并核对 SHA-256：ONNX Runtime 1.24.4（DirectML 版）+ DirectML.dll、
-                                      :: WebView2 SDK、推荐模型 zhen-feather-1206 -> models\laya\、词语 n-gram -> models\ngram\ 等
+                                      :: WebView2 SDK、推荐模型 zhen-feather-1212 -> models\laya\、词语 n-gram -> models\ngram\ 等
 build_laya.bat                        :: Ninja Release 构建，产物在 build\
 ```
 

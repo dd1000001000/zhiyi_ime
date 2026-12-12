@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Candidates at fixed places on the page (docs/candidate-ordering.md): the user's custom phrases
-// (phrases.ini, "dh,1=..."), the date and time (rq / sj / xq) and an English word typed in
-// Chinese mode (english.position_in_pinyin), the English lane's sentence (F2) and a typo
-// correction (issue #64 step 2, pinyin_typo.h; the translator asks for it). They go in after the ranking (the translator's
-// order, learning, the user's manual order, the context model), which never sees or moves them,
-// on the first page only; the later pages come from the paging pool (Engine::translate_later_page).
+// (phrases.ini, "dh,1=..."), the date and time (rq / sj / xq), an English word typed in Chinese
+// mode (english.position_in_pinyin), the English lane's sentence (F2) and a typo correction
+// (issue #64 step 2, pinyin_typo.h; the translator asks for it). They go in after the ranking (the
+// translator's order, learning, the user's manual order, the context model), which never sees or
+// moves them, on the first page only; the later pages come from the paging pool
+// (Engine::translate_later_page).
 #ifndef CXXIME_CANDIDATE_PLACEMENT_H_
 #define CXXIME_CANDIDATE_PLACEMENT_H_
 

@@ -19,7 +19,8 @@
 //   sentence there pushes it to the 3rd. The list as typed is the translator's own, unchanged.
 //   PinyinTranslator::typo_edits         the changes, best first (pinyin_typo.cc)
 //   PinyinTranslator::typo_translate     step 1: the list as typed + the changes' candidates
-//   PinyinTranslator::typo_slot_request  step 2: the correction for the 2nd place
+//   PinyinTranslator::add_typo_correction
+//                                        step 2: the correction for the 2nd place (a SlotRequest)
 //   TextSelectionAction::corrected_keys  the keys a candidate reads as other letters; those of the
 //                                        highlighted one are shown faded in the preedit, as
 //                                        Qingjian does (CompositionPresentation::corrected_*)

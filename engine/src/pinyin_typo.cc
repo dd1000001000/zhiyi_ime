@@ -165,6 +165,10 @@ struct KeyReadings {
     std::size_t reach = 0;          // the farthest key the whole syllables from the start reach (step 1's stuck point)
 
     bool reads() const { return to_end.front() != kNoReading; }
+    // Whether one of the input's fewest-syllable readings has a cut at key t (none inside a syllable).
+    bool fewest_cut(std::size_t t) const {
+        return from_start[t] != kNoReading && from_start[t] + to_end[t] == to_end.front();
+    }
 };
 
 KeyReadings read_keys(TypoSpellings& spellings, const std::string& s) {
@@ -563,6 +567,12 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
         const EditReading reading = read_edit(spellings, keys, edit);
         if (reading.syllables == kNoReading) continue;
         const Window window = window_around(reading.cuts, edit);
+        // Step 2 compares the window with the same keys as typed, read as the input reads: they end at
+        // a cut of its fewest-syllable reading, not inside a syllable typed. Else the gate weighs the
+        // change against a reading nobody typed: "jituan" with an n put in (jituann, ji:tuan and n still
+        // being typed) against ji:tu:a (集团内部 for 集团), "shierdian" with i and a swapped against
+        // shi:er:dia (十二带你 for 十二点).
+        if (step == TypoStep::kStep2 && !keys.fewest_cut(typed_position(edit, window.end))) continue;
         Option option;
         option.syllables = reading.syllables;
         option.score = window_score(edit.letters.substr(window.begin, window.end - window.begin));

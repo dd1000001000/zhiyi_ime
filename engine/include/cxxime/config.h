@@ -361,6 +361,11 @@ struct Config {
         double next_relative_probability = 0.05;
         double next_ngram_weight = 0.75;
         int next_ngram_pool = 10;
+        // Punctuation marks in the Chinese list (user 2026-12-11; config file only, no control): ，。？！、：； ranked
+        // with the words by the word n-gram's probability times this scale (the decoder was trained without
+        // punctuation), shown when that is at least next_min_probability, at most half the page, only when Chinese
+        // punctuation is on (laya/next_words.h predict_mixed). 0 = no marks; 0..1 (out of range: the default).
+        double next_punctuation_scale = 0.1;
         int next_beam = 12;  // 1..32 (out of range: 12)
         // Chinese 联想 lengths in characters (config file only, no control; 2026-12-08): min 1 = one list in the
         // decoder's any mode, single characters, words and longer pieces ranked together by one probability; min 2+

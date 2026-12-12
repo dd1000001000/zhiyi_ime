@@ -156,11 +156,12 @@ public:
     // k, best first, those below min(config.laya.next_min_probability, next_relative_probability x the
     // list's best) left out (laya/next_words.h).
     // Chinese: one list of config.laya.next_min_chars..next_max_chars characters (min 1: the decoder's
-    // any mode, single characters and words ranked together).
+    // any mode, single characters and words ranked together). `punctuation` (Chinese punctuation on): the
+    // punctuation marks may join a Chinese list, at most half of it (config.laya.next_punctuation_scale).
     // Blocks for the model: call it off the key path. Empty when the model has no next-word
     // decoder, is not loaded yet, or does not write `lang`.
     std::vector<std::string> next_words(const Config& config, const std::string& context, const std::string& lang,
-                                        size_t k);
+                                        size_t k, bool punctuation = false);
     bool has_next_words() const;  // the loaded model has the decoder
     // Starts loading the model in the background (no-op when already loaded or loading, or when no
     // scenario needs it: laya_needs(config).any()).

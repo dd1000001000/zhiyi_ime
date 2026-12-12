@@ -190,6 +190,7 @@ class ContinuationWorker;
 class NextWordsWorker;
 namespace cxxime {
 class BuiltinNextWords;
+struct NextWordsAsk;
 class PluginNextWords;
 }  // namespace cxxime
 namespace cxxime::plugin {
@@ -289,6 +290,8 @@ public:
     using NextWordsSource = std::function<std::vector<std::string>(const std::string& context,
                                                                    const std::string& lang, size_t count)>;
     void set_next_words_source(NextWordsSource source);
+    // The same, seeing the whole request (cxxime::NextWordsAsk: also whether punctuation marks may be offered).
+    void set_next_words_ask_source(std::function<std::vector<std::string>(const cxxime::NextWordsAsk& ask)> source);
     // The user's model plugins (plugin_host.h); none by default. A rank (word choice) or compose
     // (sentence composition) plugin's answer arrives like the continuation model's sentences
     // (start_background_continuation); a next-words plugin takes the place of the source above

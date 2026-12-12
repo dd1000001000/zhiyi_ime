@@ -1797,7 +1797,7 @@ bool LayaRerank::has_next_words() const {
 }
 
 std::vector<std::string> LayaRerank::next_words(const Config& config, const std::string& context,
-                                                const std::string& lang, size_t k) {
+                                                const std::string& lang, size_t k, bool punctuation) {
     if (!laya_needs(config).next) return {};  // a next plugin serves it, or the settings switch it off
     std::shared_ptr<laya::Reranker> model = get_model(config);
     std::shared_ptr<const laya::NextWords> next;
@@ -1816,7 +1816,8 @@ std::vector<std::string> LayaRerank::next_words(const Config& config, const std:
         words = next->predict_mixed(context, lang, k, static_cast<size_t>((std::max)(1, lc.next_beam)), ngram.get(),
                                     lc.next_ngram_weight, k, static_cast<size_t>((std::max)(0, lc.next_ngram_pool)),
                                     lc.next_min_probability, (std::max)(1, lc.next_min_chars),
-                                    (std::max)(1, lc.next_max_chars), lc.next_relative_probability);
+                                    (std::max)(1, lc.next_max_chars), lc.next_relative_probability,
+                                    punctuation ? lc.next_punctuation_scale : 0.0);
     } catch (const std::exception& e) {
         laya_log(L"next words failed: " + laya::utf8_to_wide(e.what()));
         return {};

@@ -6,7 +6,7 @@
 
 - 中文模式：选了一个候选（空格、数字键或鼠标）之后。原样打出的拼音、标点、数字、回车不会带出联想。
 - 英文模式（单词联想）：打完一个单词、后面跟着空格之后（空格提交，或数字键选补全）。逐字母输入时不出现。
-- 选了一个联想词之后，接着联想下一个；用 Ctrl+数字打出联想词的译文之后也一样。
+- 选了一个联想词之后，接着联想下一个；用 Ctrl+数字打出联想词的译文之后也一样。选了联想里的标点也一样接着联想。
 
 ## 怎么选
 
@@ -26,6 +26,7 @@
 模型是知意 zhen-feather-1206（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)）：8 层、宽 256 的编码器，加一个 4 层、宽 384 的解码器，选词、组句和联想共用一张 n-gram 表。整个模型是一个 ONNX 文件（`laya.feather.onnx`，约 37.5 MB）：上文模式算出上文的缓存和解码器读的键值，按键模式给候选打分；组句由解码器来写（`is_compose` 把上文和已打的音节编码一次，再在 `dec_comp` 下按音节束搜索出整句，用同一个解码器当语言模型重排）；`is_step` 打开时是解码器的一步（每次写一个词元，32k 个词元里选），中文联想用任意模式（单字和词一起；`dec_word` 的词语模式只在 `laya.next_min_chars` ≥ 2 时用）；`next_rows.json` 记着每个词元的文字、字数，以及中文、英文能写哪些词元。选词时上文已经算过一次，联想直接用这份结果，再做一次束搜索：
 
 - 中文：一个列表，单字（是、我、的）、词和更长的片段一起按解码器的同一个概率排（任意模式，不用 `dec_word`；默认 1–4 个字，`laya.next_min_chars` / `laya.next_max_chars`，超过 4 个字的不再往下写）；再加上词语 n-gram ng1017 推荐的前 10 个词（同样 1–4 个字，由解码器在同一模式下打分），按 ln P_模型 + 0.75 × ln P_n-gram 排序。`next_min_chars` 设成 2 时回到只出词的词语模式。
+- 标点（2026-12-11）：中文列表里也可以有 ，。？！、：； 这 7 个标点，最多占一页的一半（每页 k 个时最多 k/2 个，向下取整，而且不比词多；每页 1 个时没有标点）。解码器训练时没有标点，所以标点的概率来自 n-gram，再乘一个系数（`laya.next_punctuation_scale`，默认 0.1；不打折时标点会挤掉太多词），和词一起排序；门槛只用 0.1% 这一项（相对的那一项是为了让词排满一页，用在标点上，“我”后面、“你好，”后面也会出标点）。比如“你吃饭了吗”后面第一个是“？”，“我”后面没有标点。只在中文标点打开时出（选了英文标点或在英文模式下都没有），出的是全角标点，选了以后照常打出、不加空格，然后接着联想。不出引号、括号这类成对的符号，也不出省略号。英文联想没有标点（模型不会，也没有英文 n-gram）。标点没有译文，Ctrl+数字选它时什么也不做。
 - 英文：只用解码器。
 - 最多“每页候选数”个词；模型概率低于门槛的词不显示（中文时 n-gram 自己推荐的词保留），去掉的不再从后面补，所以一页可能少几个。门槛是 0.1% 和“这一页最好的词的概率 × 5%”两者中较小的一个（2026-12-08 起）：模型拿不准时（“我”后面最好的词也只有约 2%）一页仍能排满，很有把握时照样去掉低概率的词。
 
@@ -47,7 +48,7 @@
 
 ## 设置项
 
-见[设置说明](settings-guide.md)：`laya.next_words`、`laya.next_min_probability`、`laya.next_ngram_weight`、`laya.next_ngram_pool`、`laya.next_beam`，以及只在配置文件里的 `laya.next_relative_probability`、`laya.next_min_chars`、`laya.next_max_chars`。
+见[设置说明](settings-guide.md)：`laya.next_words`、`laya.next_min_probability`、`laya.next_ngram_weight`、`laya.next_ngram_pool`、`laya.next_beam`，以及只在配置文件里的 `laya.next_relative_probability`、`laya.next_min_chars`、`laya.next_max_chars`、`laya.next_punctuation_scale`。
 
 ## 实现
 

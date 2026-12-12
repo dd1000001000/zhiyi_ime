@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -59,6 +60,28 @@ std::vector<std::string> strings(const nlohmann::json& list) {
 }
 
 }  // namespace
+
+const std::vector<std::string>& next_punctuation_marks() {
+  // The marks the word n-gram knows that one key types and that pair with nothing. No quotes or brackets (a closing
+  // one needs its opening one, an opening one belongs to the punctuation keys' auto_pair, and the n-gram has none),
+  // and not the n-gram's "…" (the IME types "……").
+  static const std::vector<std::string> marks = {"，", "。", "？", "！", "、", "：", "；"};
+  return marks;
+}
+
+std::vector<NextWord> merge_punctuation(std::vector<RankedWord> words, std::vector<RankedWord> marks, size_t k) {
+  // At most min(the words, k / 2) marks. Cut to k, the words are then at least k - k / 2 >= the marks; not cut, the
+  // marks are at most the words. Either way the marks never fill more than half the list.
+  auto better = [](const RankedWord& a, const RankedWord& b) { return a.value > b.value; };
+  std::stable_sort(marks.begin(), marks.end(), better);
+  marks.resize((std::min)(marks.size(), (std::min)(words.size(), k / 2)));
+  std::vector<RankedWord> all;
+  std::merge(words.begin(), words.end(), marks.begin(), marks.end(), std::back_inserter(all), better);
+  std::vector<NextWord> out;
+  for (RankedWord& r : all)
+    if (out.size() < k) out.push_back(std::move(r.word));
+  return out;
+}
 
 NextWords::NextWords(const Reranker& model, const std::string& rows_json) : model_(model) {
   if (!model.has_next()) throw std::runtime_error("the model has no next-word decoder");
@@ -424,7 +447,8 @@ std::vector<double> NextWords::score(const std::string& context, const std::stri
 std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const std::string& code, size_t k,
                                                size_t beam, const Ngram* ngram, double weight, size_t pool,
                                                size_t ngram_pool, double min_probability, int min_chars,
-                                               int max_chars, double relative_probability) const {
+                                               int max_chars, double relative_probability,
+                                               double punctuation_scale) const {
   const double inf = std::numeric_limits<double>::infinity();
   const double min_lp = min_probability > 0 ? std::log(min_probability) : -inf;
   // The cut-off for a list whose best decoder ln p is `top`: min(ln min_probability, ln r + top) (user 2026-12-08,
@@ -487,13 +511,28 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
   double top = -inf;  // the best decoder ln p of the list (its words and the n-gram's it scored)
   for (const auto& [w, v] : dec) top = (std::max)(top, v);
   const double lim = limit(top);
-  std::vector<NextWord> out;
+  std::vector<RankedWord> out;
   for (const std::string& w : all) {
     const auto a = dec.find(w);
     const double lp = a == dec.end() ? fd : a->second;
-    if (lp >= lim || ng.count(w)) out.push_back({w, lp});
+    if (lp >= lim || ng.count(w)) out.push_back({{w, lp}, value(w)});
   }
-  return out;
+  // Punctuation marks (user 2026-12-11): the decoder was trained without them (bench next_word: the answers have
+  // none, next_rows.json no rows for them), so the n-gram's probability stands for both sides, scaled down
+  // (unscaled they crowd out the words: in a simulation on the test rows the first word's hits fell 18.1% -> 14.0%):
+  // value (1 + weight) x ln(scale x P_ngram), as a word both sides give that probability. Only the absolute cut-off
+  // (min_probability): the relative one lets a flat list keep a full page of words, and with it marks came where no
+  // one types one (after 我, or a mark after 你好，: scaled P about 0.0002-0.0007, under a flat list's bar).
+  std::vector<RankedWord> marks;
+  if (punctuation_scale > 0) {
+    const std::vector<std::string>& texts = next_punctuation_marks();
+    const std::vector<double> lp = ngram->score(context, texts);
+    for (size_t i = 0; i < texts.size(); ++i) {
+      const double p = std::log(punctuation_scale) + lp[i];
+      if (std::isfinite(p) && p >= min_lp) marks.push_back({{texts[i], p}, (1.0 + weight) * p});
+    }
+  }
+  return merge_punctuation(std::move(out), std::move(marks), k);
 }
 
 }  // namespace laya

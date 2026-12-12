@@ -13,7 +13,8 @@
 //                  summed; stop once k words are found and no open hypothesis is above the k-th
 //   n-gram         (Chinese) the n-gram's next words (Ngram::next_words) scored by the decoder
 //                  (teacher forced, within the language's rows) and mixed with the decoder's own:
-//                  ln P_decoder + weight * ln P_ngram (bench next_flash.evaluate "with ngram")
+//                  ln P_decoder + weight * ln P_ngram (bench next_flash.evaluate "with ngram"); the punctuation
+//                  marks too (predict_mixed's punctuation_scale), scored by the n-gram alone
 //
 // next_rows.json: each row's token id and piece, the languages' tags and masks (allow / first /
 // cont row lists), the end row, max_word_tokens, context_tokens, the CJK languages.
@@ -53,6 +54,19 @@ struct NextWord {
   std::string text;
   double ln_p = 0.0;  // the decoder's ln P of the word (then the end); the order may also use the n-gram
 };
+
+// The punctuation marks a Chinese next-word list may offer (predict_mixed's punctuation_scale; one table).
+const std::vector<std::string>& next_punctuation_marks();
+
+// A word with the value its list is sorted by (predict_mixed: ln P_decoder + weight x ln P_ngram).
+struct RankedWord {
+  NextWord word;
+  double value = 0.0;
+};
+// predict_mixed's last step (exposed for tests): the words (best first) and the punctuation marks merged by value,
+// at most k, the marks at most min(the words, k / 2) (the best of them): never more than half the list, none for
+// k 1. The words keep their order; a mark only pushes the last words off the list.
+std::vector<NextWord> merge_punctuation(std::vector<RankedWord> words, std::vector<RankedWord> marks, size_t k);
 
 class NextWords {
  public:
@@ -95,10 +109,14 @@ class NextWords {
   // min_chars..max_chars characters (max 0: no cap), the n-gram's words too; Chinese with min_chars 1 is in any mode
   // (single characters and words in one list, the n-gram's words scored in it), with 2+ in word mode (dec_word);
   // English as before (no cut by length). The cut-off is for the scores of the mode used.
+  // punctuation_scale > 0 (user 2026-12-11, laya.next_punctuation_scale; only with the n-gram, so Chinese): the
+  // marks of next_punctuation_marks join the list, ranked with the words by the n-gram's probability times the
+  // scale (the decoder has no punctuation), those below min_probability left out (not the relative cut-off), at
+  // most half the list (merge_punctuation). 0: no marks, the list as before.
   std::vector<NextWord> predict_mixed(const std::string& context, const std::string& lang, size_t k, size_t beam,
                                       const Ngram* ngram, double weight, size_t pool, size_t ngram_pool,
                                       double min_probability, int min_chars = 2, int max_chars = 0,
-                                      double relative_probability = 0.0) const;
+                                      double relative_probability = 0.0, double punctuation_scale = 0.0) const;
 
   // The block the decoder reads (exposed for tests).
   std::vector<int64_t> block(const std::string& context, const std::string& lang) const;

@@ -36,6 +36,9 @@ struct NextWordsAsk {
     std::string lang;  // "zh", "en"
     std::size_t count = 0;
     const Config* config = nullptr;  // the settings the request was made under
+    // Chinese punctuation is on (OutputOptions::chinese_punct): the built-in model may offer punctuation marks
+    // (LayaRerank::next_words). Plugins are not asked for them.
+    bool punctuation = false;
 };
 
 class NextWordsProvider {
@@ -57,16 +60,15 @@ public:
 class BuiltinNextWords : public NextWordsProvider {
 public:
     // Tests: where the words come from instead of the model (SessionManager::set_next_words_source).
-    using Source = std::function<std::vector<std::string>(const std::string& context, const std::string& lang,
-                                                          std::size_t count)>;
+    using Source = std::function<std::vector<std::string>(const NextWordsAsk& ask)>;
 
     ModelProviderInfo info(const Config&) const override { return builtin_provider_info(ModelScenario::kNext); }
     bool available(bool, const Config& config) const override {
         return config.laya.enable && !plugin_chosen(config, ModelScenario::kNext);
     }
     std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) override {
-        if (source_) return source_(ask.context, ask.lang, ask.count);
-        return LayaRerank::instance().next_words(*ask.config, ask.context, ask.lang, ask.count);
+        if (source_) return source_(ask);
+        return LayaRerank::instance().next_words(*ask.config, ask.context, ask.lang, ask.count, ask.punctuation);
     }
     void set_source(Source source) { source_ = std::move(source); }
     bool has_source() const { return static_cast<bool>(source_); }

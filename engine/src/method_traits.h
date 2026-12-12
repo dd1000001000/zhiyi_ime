@@ -8,8 +8,8 @@
 // once across the pages, a typo correction never first, the paging pool (later_pages.h). Per method only
 // two things differ:
 //   - where its candidates come from and how its keys match a dictionary reading: the translators
-//     (pinyin_translator.cc, shuangpin_bridge.cc, wubi_translator.cc) and TypedReadingMatcher
-//     (reading_match.h);
+//     (pinyin_translator.cc; shuangpin_source.cc and shuangpin_bridge.cc; wubi_translator.cc) and
+//     TypedReadingMatcher (reading_match.h);
 //   - the switches below.
 // The page frame asks these traits, never which method is on (test/data/page_layer_method_check_test.py).
 // Initials (简拼) are a way of reading pinyin keys, not a method: the translators read them.

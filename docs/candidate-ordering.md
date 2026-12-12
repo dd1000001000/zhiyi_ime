@@ -562,7 +562,7 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 
 谁在服务哪个场景只有一个函数判断：`Engine::stage_active`（`plugin` 参数分内置模型和插件）。
 “只让拼全的词排第一”（issue #34，`laya.exact_pinyin_first`；双拼两键也用）由 `Engine::exact_spelling`
-做成一个判断函数，四步都用同一个。
+做成一个判断函数，四步都用同一个（`TypedReadingMatcher`，打的撇号是音节边界：`xi'an` 只算 西安，不算 先）。
 
 内置模型这一步（`LayaRerank::apply`）：
 

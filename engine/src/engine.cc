@@ -2371,14 +2371,13 @@ std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& 
     const bool two_keys_spelled_first =
         pinyin_method().two_keys_spelled_first && input.size() == 2;
     if (!resources || !(runtime_->config().laya.exact_pinyin_first || two_keys_spelled_first)) return nullptr;
-    std::string typed = input;
-    typed.erase(std::remove(typed.begin(), typed.end(), '\''), typed.end());
-    // Every syllable in full (fuzzy readings with fuzzy pinyin on).
+    // Every syllable in full (fuzzy readings with fuzzy pinyin on); an apostrophe typed is a boundary
+    // (xi'an spells 西安, not 先).
     const PinyinQueryPolicy& policy = runtime_->pinyin_query_policy();
     TypedReadingOptions options;
     options.enable_fuzzy = policy.enable_fuzzy;
     options.fuzzy_groups = policy.fuzzy_groups;
-    auto matcher = std::make_shared<const TypedReadingMatcher>(*resources, std::move(typed), options);
+    auto matcher = std::make_shared<const TypedReadingMatcher>(*resources, input, options);
     return [matcher](const Candidate& candidate) {
         return candidate.source == CandidateSource::kPinyin && matcher->matches(candidate.syllables);
     };

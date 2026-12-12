@@ -1,11 +1,12 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 //
-// PinyinTranslator's ranking helpers, shared by its three files:
+// PinyinTranslator's ranking helpers, shared by its four files:
 //   pinyin_translator.cc  the scheme's own list (translate_page and the paging pool);
 //   pinyin_aux.cc         the aux code lists (the pool of words a code is matched against);
 //   shuangpin_bridge.cc   shuangpin keys typed alone, read through the full-pinyin translator;
 //   shuangpin_source.cc   shuangpin's lookups by its paths' keys and its reading gate.
-// Defined in pinyin_translator.cc. Not part of the engine's interface.
+// Defined in pinyin_translator.cc, shuangpin_key in shuangpin_source.cc. Not part of the engine's
+// interface.
 #pragma once
 
 #include <cstddef>

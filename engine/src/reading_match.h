@@ -8,7 +8,9 @@
 //   - laya.exact_pinyin_first (issue #34, Engine::exact_spelling): a candidate whose reading the
 //     keys spell exactly keeps first place;
 //   - typo correction (pinyin_typo.cc map_typo_candidate): a correction's candidate must read the
-//     corrected letters as whole syllables.
+//     corrected letters as whole syllables;
+//   - the shuangpin reading gate (shuangpin_source.cc keep_spellable_readings): every candidate of
+//     the scheme's list reads syllables the keys can spell.
 #pragma once
 
 #include <cstdint>

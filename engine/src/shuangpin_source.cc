@@ -29,6 +29,7 @@
 #include <cxxime/short_code_cache.h>
 
 #include "pinyin_path_filter.h"
+#include "pinyin_query_key.h"
 #include "pinyin_translator_internal.h"
 #include "reading_match.h"
 
@@ -68,8 +69,8 @@ ShuangpinKey pinyin_internal::shuangpin_key(const std::vector<std::string>& syll
     for (const std::string& syllable : syllables) {
         if (!key.reading.empty()) key.reading += ':';
         key.reading += syllable;
-        key.letters += syllable;
     }
+    key.letters = canonical_pinyin_key(syllables);
     return key;
 }
 

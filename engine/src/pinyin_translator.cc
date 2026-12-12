@@ -35,8 +35,8 @@
 
 namespace cxxime {
 
-// The helpers below are this file's; the ones pinyin_aux.cc and shuangpin_bridge.cc also use are
-// declared in pinyin_translator_internal.h.
+// The helpers below are this file's; the ones pinyin_aux.cc, shuangpin_bridge.cc and
+// shuangpin_source.cc also use are declared in pinyin_translator_internal.h.
 namespace pinyin_internal {
 
 constexpr int kDisabledTopnOverfetch = 16;

@@ -579,11 +579,11 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
   if (!lang.cjk) min_chars = 2, max_chars = 0;
   const bool word = word_mode(code) && min_chars >= 2;
   const bool mixed = ngram && ngram->is_open() && weight > 0 && ngram_pool > 0 && code == "zh";
-  // The marks this list may write, and room for them in the search: as many as its pages may hold.
-  const MarkTexts mark_rows = mark_options.per_page > 0
-                                  ? mark_texts(lang, code, mark_options.style, ends_with_space(context))
-                                  : MarkTexts{};
+  // The marks this list may write, and room for them in the search: as many as its pages may hold. None when a page
+  // holds none (per page 0, or a page of 1): then the list is the one without marks, their softmax left out too.
   const MarkPages pages = mark_pages(k, mark_options.page_size, mark_options.per_page);
+  const MarkTexts mark_rows =
+      pages.cap > 0 ? mark_texts(lang, code, mark_options.style, ends_with_space(context)) : MarkTexts{};
   const size_t room = mark_rows.empty() ? 0 : (k + pages.page - 1) / pages.page * pages.cap;
   std::vector<NextWord> found =
       search(block(context, code), code, (mixed ? (std::max)(pool, k) : k) + room, beam, word, min_chars, max_chars,

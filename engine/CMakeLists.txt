@@ -30,6 +30,7 @@ add_library(cxxime-engine STATIC
     src/wubi_prefix_index.cc
     src/spellings_index.cc
     src/fuzzy_pinyin.cc
+    src/typo_suppressions.cc
     src/syllabifier.cc
     src/pinyin_composer.cc
     src/pinyin_path_filter.cc

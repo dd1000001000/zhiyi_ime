@@ -5,19 +5,23 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <cxxime/candidate.h>
 #include <cxxime/dict.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_typo.h>
+#include <cxxime/reading_penalty.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/translation_result.h>
 
 namespace cxxime {
 
 class ShortCodeCache;
+class TypoSpellings;
 class SpanScorer;
 struct QueryTrace;
 struct QueryBudget;
@@ -68,14 +72,28 @@ public:
     static bool shuangpin_bridge_spells(const ShuangpinBridgeReading& reading, std::size_t token_count,
                                         const std::string& syllables);
 
-    // Issue #64 step 1 (pinyin_typo.h): the readings of a full-pinyin input with one key changed,
-    // best first; empty when the input reads as typed or is not corrected.
-    std::vector<TypoReading> typo_readings(const std::string& input) const;
+    // Issue #64 (pinyin_typo.h): the readings of a full-pinyin input with one change, best first:
+    // step 1's (at most kTypoMaxReadings) or the one step 2's gate lets through; empty when the
+    // input is the other step's or is not corrected. `budget`: its deadline stops the search (what
+    // was found so far counts).
+    std::vector<TypoEdit> typo_edits(const std::string& input, TypoStep step, const QueryBudget* budget = nullptr);
     // On by default (the feature has no setting); off for the shuangpin bridge's translator and in
     // tests (then the lists are as before).
     void set_typo_correction_enabled(bool enabled) { typo_correction_ = enabled; }
+    // Step 2's gate (reading_penalty.h kTypoComposerWeight); tests and laya_smoke's sweep only.
+    void set_typo_composer_weight(double weight) { typo_composer_weight_ = weight; }
+    // Tests and laya_smoke: the typo search's work since the translator was made.
+    struct TypoWork {
+        std::uint64_t searches = 0;         // typo_edits calls past the entry checks
+        std::uint64_t windows_scored = 0;   // composer windows scored (not remembered)
+        std::uint64_t windows_remembered = 0;
+        std::uint64_t capped_searches = 0;  // searches that reached kTypoNewWindows
+        std::uint64_t corrections = 0;      // step 2 corrections offered
+    };
+    const TypoWork& typo_work() const { return typo_work_; }
 
     void clear_query_cache() override {
+        typo_window_scores_.clear();
         query_cache_.clear();
         aux_cache_.clear();
         aux_pool_cache_.clear();
@@ -289,9 +307,23 @@ private:
     std::vector<std::size_t> required_bounds_;
     // The scheme's list and the readings' lists merged (false: the input is not bridged).
     bool bridge_translate(const TranslationRequest& request, TranslationResult& result);
-    // Issue #64: the list as typed with the typo readings' candidates added (false: no reading).
+    // Issue #64 step 1: the list as typed with the typo readings' candidates added (false: the input
+    // reads as typed or is not corrected).
     bool typo_translate(const TranslationRequest& request, TranslationResult& result);
+    // Issue #64 step 2: after the list as typed (`result`, left as it is), the correction for the
+    // 2nd place of a first page, as a slot request (TranslationResult::slot_requests).
+    void add_typo_correction(const TranslationRequest& request, TranslationResult& result);
+    // A change's letters translated for both steps (no scratch, trace or model: pinyin_typo.cc).
+    TranslationResult translate_typo_letters(const TranslationRequest& request, const std::string& letters);
     bool typo_correction_ = true;
+    double typo_composer_weight_ = kTypoComposerWeight;
+    TypoWork typo_work_;
+    // The composer's score of a window's letters (none: they do not read as whole syllables), kept
+    // across keys (at most kMaxTypoWindowScores; emptied when full or the dictionary data changes).
+    std::unordered_map<std::string, std::optional<double>> typo_window_scores_;
+    QueryCacheVersions typo_window_versions_;
+    // What the spelling table reads at a few letters, kept across keys (pinyin_typo.cc).
+    std::shared_ptr<TypoSpellings> typo_spellings_;
 };
 
 } // namespace cxxime

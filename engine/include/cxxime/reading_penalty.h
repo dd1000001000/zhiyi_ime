@@ -2,7 +2,7 @@
 //
 // What a candidate loses for not reading the keys as typed, all in one place (ln P). Two ways read
 // other keys: fuzzy pinyin (fuzzy_pinyin.h: per penalty unit of the fuzzy spellings a reading takes)
-// and issue #64's typo correction (pinyin_typo.h: a reading with a key changed).
+// and issue #64's typo correction (pinyin_typo.h: a reading with a key changed, put in or taken out).
 #ifndef CXXIME_READING_PENALTY_H_
 #define CXXIME_READING_PENALTY_H_
 
@@ -15,9 +15,15 @@ inline constexpr double kFuzzySentenceWeight = 4.0;  // the decoder's sentences 
 // A dictionary word read through a fuzzy spelling (xian -> 想 through an=ang), on top of the spelling's
 // ln(0.5): it counts about a tenth of its frequency and only passes a far less common exact one.
 inline constexpr float kFuzzyExtraCredibility = -1.6094379f;  // ln(0.2)
-// Typo correction, the word choice: a corrected candidate. Chosen on typo_dev (2026-12-11): 0 to 15
-// choose the same first candidates; 30 loses some.
+// Typo correction (one key swapped, changed for its row neighbour, put in or taken out), per change:
+// - the word choice: a corrected candidate. Chosen on typo_dev (2026-12-11): 0 to 15 choose the same
+//   first candidates; 30 loses some.
 inline constexpr double kTypoChoiceWeight = 2.3;
+// - the dictionary's sentences (pinyin_typo.cc, step 2: input that reads as typed): the composer's
+//   score of the changed keys' window must beat the typed window's by more than this (ln), as a fuzzy
+//   reading pays kFuzzyComposerWeight. A conservative placeholder, TO BE SET BY THE MAINTAINER from
+//   the sweep (laya_smoke LAYA_TYPO_COMPOSER_WEIGHT).
+inline constexpr double kTypoComposerWeight = 10.0;
 
 // The word choice (LayaRerank::apply): `score` after the penalties of a reading through `fuzzy_units`
 // fuzzy units, or with a key `corrected`.

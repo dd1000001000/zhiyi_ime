@@ -2179,10 +2179,14 @@ TranslationResult PinyinTranslator::translate(const TranslationRequest& request)
         TranslationResult bridged;
         if (bridge_translate(request, bridged)) return bridged;
     }
-    // Full pinyin that does not read as pinyin: the typo readings too (issue #64, pinyin_typo.h).
+    // Full pinyin that does not read as pinyin: the typo readings too (issue #64 step 1, pinyin_typo.h).
     TranslationResult corrected;
     if (typo_translate(request, corrected)) return corrected;
-    return translate_scheme(request);
+    TranslationResult result = translate_scheme(request);
+    // Full pinyin that reads as typed: perhaps a correction for the 2nd place (step 2), searched only
+    // after the list (its time never cuts the list's own work).
+    add_typo_correction(request, result);
+    return result;
 }
 
 TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& request) {

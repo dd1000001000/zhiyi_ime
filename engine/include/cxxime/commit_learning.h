@@ -25,8 +25,11 @@ struct CandidatePreferenceLearningEvent {
 // learning_pinyin.tsv).
 struct CommitLearningPlan {
     std::vector<CandidatePreferenceLearningEvent> candidate_preferences;
+    // Issue #64: the letters committed as typed while a typo correction was shown for them
+    // (Context::raw_learning_plan): not corrected again (typo_suppressions.h).
+    std::string typo_suppression;
 
-    bool empty() const { return candidate_preferences.empty(); }
+    bool empty() const { return candidate_preferences.empty() && typo_suppression.empty(); }
 };
 
 CommitLearningPlan make_candidate_learning_plan(const CompositionState& state,

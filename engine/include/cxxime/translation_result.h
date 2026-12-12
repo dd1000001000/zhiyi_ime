@@ -85,6 +85,26 @@ inline bool same_candidate_entry_identity(const CandidateEntry& left, const Cand
            same_selection_action(left.selection, right.selection);
 }
 
+// A candidate at a fixed place on the first page (candidate_placement.h has the rules): who wins a
+// slot two requests ask for.
+enum class PlacementPriority : int {
+    kTypoCorrection = 0,   // issue #64 step 2 (pinyin_typo.h): a reading with one key changed, below all
+    kEnglishSentence = 1,  // F2 中英混输: the English lane's sentence (english_sentence_lane.h)
+    kEnglish = 2,
+    kBuiltinPhrase = 3,  // rq / sj / xq
+    kUserPhrase = 4,     // phrases.ini
+};
+
+struct SlotRequest {
+    CandidateEntry entry;
+    int slot = 1;  // the place on the page, from 1, counting every candidate
+    PlacementPriority priority = PlacementPriority::kEnglish;
+    // The ranked list's first candidate stays first and a ranked candidate with the same text stays
+    // where it is: such a request is left out when the ranked list is empty or already has its text
+    // (it never changes the first choice).
+    bool yields_to_ranked = false;
+};
+
 struct TranslationResult {
     TranslationStatus status = TranslationStatus::kSuccess;
     int page_index = 0;
@@ -117,6 +137,10 @@ struct TranslationResult {
     // pages keep set_aside in that order only while the plugin is still applied, else in the
     // translator's (issue #57 §3.2b).
     bool plugin_ordered = false;
+    // The translator's candidates for fixed places on the first page (issue #64 step 2: a typo
+    // correction at the 2nd place); Engine::translate_composition places them with its own requests.
+    // Not copied into a result made from another one.
+    std::vector<SlotRequest> slot_requests;
 
     bool usable() const { return status != TranslationStatus::kFailed; }
 

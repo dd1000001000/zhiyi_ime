@@ -25,6 +25,7 @@
 #include <cxxime/english_learning.h>
 #include <cxxime/english_lexicon.h>
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/typo_suppressions.h>
 #include <cxxime/laya_rerank.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/logging.h>
@@ -2232,9 +2233,11 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         // The page keeps a page; the paging pool all it has.
         const int limit = paging_pool ? 0 : page_size;
         // Candidates at fixed places (candidate_placement.h), after the ranking: custom phrases
-        // and the date and time, an English word; emoji follow their words before, so they never
-        // move one.
+        // and the date and time, an English word, the translator's (a typo correction); emoji
+        // follow their words before, so they never move one.
         std::vector<SlotRequest> requests = phrase_requests(request.input, pinyin_page);
+        for (SlotRequest& slot_request : result.slot_requests) requests.push_back(std::move(slot_request));
+        result.slot_requests.clear();
         if (pinyin_page) {
             SlotRequest english;
             english.priority = PlacementPriority::kEnglish;
@@ -3812,7 +3815,12 @@ void Engine::apply_commit_learning_plan() {
             last_learning_.receipts.emplace_back(dictionary, std::move(receipt));
         }
     }
-    last_learning_.armed = !last_learning_.receipts.empty();
+    // Issue #64: letters committed as typed while a correction was shown are not corrected again.
+    // In memory only, as the fuzzy picks (written with the candidate preferences).
+    if (!plan.typo_suppression.empty() && runtime_->pinyin_dict().typo_suppressions().add(plan.typo_suppression)) {
+        last_learning_.typo_suppression = plan.typo_suppression;
+    }
+    last_learning_.armed = !last_learning_.receipts.empty() || !last_learning_.typo_suppression.empty();
 }
 
 void Engine::revoke_last_commit_learning() {
@@ -3821,6 +3829,7 @@ void Engine::revoke_last_commit_learning() {
     for (const auto& [dictionary, receipt] : session.receipts) {
         dictionary->revoke_candidate_preference(receipt);
     }
+    if (!session.typo_suppression.empty()) runtime_->pinyin_dict().typo_suppressions().remove(session.typo_suppression);
 }
 
 bool Engine::replace_active_input(const ReplaceActiveInputAction& action,

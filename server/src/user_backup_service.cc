@@ -51,6 +51,7 @@ constexpr UserDataMapping kUserDataMappings[] = {
      cxxime::UserBackupComponent::kLearning},
     {"learning/learning_fuzzy.txt", "learning_fuzzy.txt", cxxime::UserBackupComponent::kLearning,
      true},
+    {"learning/learning_typo.txt", "learning_typo.txt", cxxime::UserBackupComponent::kLearning, true},
     {"disabled/disabled_pinyin.tsv", "disabled_pinyin.tsv",
      cxxime::UserBackupComponent::kDisabledSystemLexicon},
     {"disabled/disabled_wubi.tsv", "disabled_wubi.tsv",

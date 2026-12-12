@@ -361,6 +361,7 @@ private:
     void revoke_last_commit_learning();
     struct CommitLearningSession {
         std::vector<std::pair<Dict*, CandidatePreferenceReceipt>> receipts;
+        std::string typo_suppression;  // added by the commit (issue #64)
         bool armed = false;  // the next key decides: Backspace undoes, anything else keeps
     };
     CommitLearningSession last_learning_;

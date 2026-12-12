@@ -12,6 +12,7 @@
 
 #include <cxxime/key_event.h>
 #include <cxxime/logging.h>
+#include <cxxime/pinyin_typo.h>
 #include <cxxime/symbol_table.h>
 #include <cxxime/uv_mode.h>
 
@@ -212,6 +213,7 @@ void Context::reset() {
     commit_learning_plan_ = {};
     requested_candidate_index_.reset();
     requested_navigation_.reset();
+    corrected_input_.clear();
 }
 
 bool Context::commit_candidate(int index) {
@@ -244,7 +246,7 @@ bool Context::commit_selection(const TextSelectionAction& action) {
 }
 
 bool Context::finalize_raw(CommitSource source) {
-    CommitLearningPlan learning_plan = make_raw_learning_plan(composition_);
+    CommitLearningPlan learning_plan = raw_learning_plan();
     if (!composition_.finalize_raw(committed_text, word_spacing_)) {
         return false;
     }
@@ -295,7 +297,7 @@ CommitLearningPlan learning_plan;
     } else if (translation_.aux_error) {  // also uppercase letters read as an aux code
         // F1 error state: no candidate matches, so none is committed; the text as typed (with
         // the lead key and the letters), its case kept as Enter keeps it.
-        learning_plan = make_raw_learning_plan(composition_);
+        learning_plan = raw_learning_plan();
         if (composition_.finalize_raw(text, word_spacing_)) {
             source = CommitSource::kRawCodePreserveCase;
             finalized = true;
@@ -333,7 +335,7 @@ CommitLearningPlan learning_plan;
             }
         }
         if (!finalized_candidate) {
-            learning_plan = make_raw_learning_plan(composition_);
+            learning_plan = raw_learning_plan();
         }
         if (!finalized_candidate && composition_.finalize_raw(text, word_spacing_)) {
             source = scheme == CompositionScheme::kInlineAscii
@@ -370,10 +372,20 @@ void Context::update_candidates(CandidatePage&& page) {
     update_translation(make_translation_result(std::move(page), active_input().size()));
 }
 
+CommitLearningPlan Context::raw_learning_plan() const {
+    CommitLearningPlan plan = make_raw_learning_plan(composition_);
+    if (!corrected_input_.empty() && corrected_input_ == active_input()) plan.typo_suppression = corrected_input_;
+    return plan;
+}
+
 void Context::update_translation(TranslationResult&& result) {
     const int highlight_count = highlight_count_after_page_change_;
     highlight_count_after_page_change_ = 0;
     translation_ = std::move(result);
+    if (std::any_of(translation_.entries.begin(), translation_.entries.end(),
+                    [](const CandidateEntry& entry) { return reads_corrected(entry); })) {
+        corrected_input_ = active_input();
+    }
     const int selectable_count = selectable_candidate_count();
     const int count = candidate_count();
     if (count <= 0) {

@@ -477,7 +477,11 @@ double fuzzy_units(const FuzzyPinyin* fuzzy, const CandidateEntry& entry, const 
     if (!fuzzy || !a || a->consumed_input_bytes == 0 || a->consumed_input_bytes > input.size() ||
         entry.candidate.syllables.empty() || entry.candidate.source != CandidateSource::kPinyin)
         return 0.0;
-    return fuzzy->reading_units(input.substr(0, a->consumed_input_bytes), entry.candidate.syllables);
+    // A typo correction reads its own letters (input_code: the keys with the change, perhaps one key
+    // more or less than it consumes), not the keys typed.
+    const std::string letters =
+        reads_corrected(entry) ? entry.candidate.input_code : input.substr(0, a->consumed_input_bytes);
+    return fuzzy->reading_units(letters, entry.candidate.syllables);
 }
 
 // Read as typed: no fuzzy spelling, no key changed (issue #64). The decoder writes sentences for such
@@ -1466,22 +1470,16 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         if (fuzzy[k] > 0.0) key += '\x1c' + std::to_string(fuzzy[k]);
         if (corrected[k]) key += "\x1c~";
     }
-    // The composer's score of each candidate (ln, as composed_word_score): a sentence's own, a
-    // dictionary word's as a one-word sentence; anything else (a learned or user word) gets the
-    // best of the others, so only the model weighs it.
+    // The composer's score of each candidate (composed_reading_score); anything else (a learned or
+    // user word) gets the best of the others, so only the model weighs it.
     std::vector<double> composed(idx.size(), 0.0);
     if (sentences) {
         double best = -1e300;
         std::vector<bool> known(idx.size(), false);
         for (size_t k = 0; k < idx.size(); ++k) {
-            const Candidate& c = result.entries[idx[k]].candidate;
-            if (c.composed_score < 0) {
-                composed[k] = static_cast<double>(c.composed_score) / kComposedScoreScale;
-            } else if (c.origin == CandidateOrigin::kSystem && c.source_frequency > 0) {
-                composed[k] = static_cast<double>(composed_word_score(c.source_frequency)) / kComposedScoreScale;
-            } else {
-                continue;
-            }
+            const std::optional<double> score = composed_reading_score(result.entries[idx[k]].candidate);
+            if (!score) continue;
+            composed[k] = *score;
             known[k] = true;
             best = (std::max)(best, composed[k]);
         }

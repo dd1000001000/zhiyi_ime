@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,18 @@ inline int64_t composed_word_score(int frequency) {
     const double weight = std::log(static_cast<double>((std::max)(0, frequency)) + 1.0) -
                           kComposedLogTotalWeight + kComposedWordPenalty;
     return static_cast<int64_t>(std::llround(weight * kComposedScoreScale));
+}
+
+// The composer's score (ln) of a candidate as one reading of its keys: a composed sentence's own, a
+// dictionary word's as a one-word sentence (the composer leaves those out: the word is a candidate
+// already); none for anything else (a learned or user word). LayaRerank weighs the sentences so,
+// and issue #64's typo gate compares two readings of the same keys so (pinyin_typo.cc).
+inline std::optional<double> composed_reading_score(const Candidate& candidate) {
+    if (candidate.composed_score < 0) return static_cast<double>(candidate.composed_score) / kComposedScoreScale;
+    if (candidate.origin == CandidateOrigin::kSystem && candidate.source_frequency > 0) {
+        return static_cast<double>(composed_word_score(candidate.source_frequency)) / kComposedScoreScale;
+    }
+    return std::nullopt;
 }
 
 // Where a sentence ranks among the dictionary words. It covers the whole input, so it comes

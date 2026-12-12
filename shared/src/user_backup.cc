@@ -61,6 +61,8 @@ constexpr KnownBackupPath kKnownPaths[] = {
     {"learning/learning_english.json", UserBackupComponent::kLearning},
     // Fuzzy pinyin picks per group: newer than the other learning files, older backups lack it.
     {"learning/learning_fuzzy.txt", UserBackupComponent::kLearning, false, true},
+    // Issue #64's inputs not to correct again: newer still.
+    {"learning/learning_typo.txt", UserBackupComponent::kLearning, false, true},
     {"disabled/disabled_pinyin.tsv", UserBackupComponent::kDisabledSystemLexicon},
     {"disabled/disabled_wubi.tsv", UserBackupComponent::kDisabledSystemLexicon},
     {"wordlists/wordlists.json", UserBackupComponent::kWordLists},

@@ -32,6 +32,7 @@
 #include <cxxime/english_learning.h>
 #include <cxxime/experience_log.h>
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/typo_suppressions.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/glossary.h>
 #include <cxxime/input_limits.h>
@@ -158,9 +159,10 @@ const LexiconDataFile* find_lexicon_data_file(const std::string& name) {
 
 constexpr char kEnglishLearningFile[] = "learning_english.json";
 constexpr char kFuzzyLearningFile[] = "learning_fuzzy.txt";  // FuzzyPicks of the pinyin dictionary
+constexpr char kTypoLearningFile[] = "learning_typo.txt";    // TypoSuppressions of the pinyin dictionary
 
 bool known_user_data_file(const std::string& name) {
-    return name == kEnglishLearningFile || name == kFuzzyLearningFile ||
+    return name == kEnglishLearningFile || name == kFuzzyLearningFile || name == kTypoLearningFile ||
            find_lexicon_data_file(name) != nullptr;
 }
 
@@ -185,6 +187,9 @@ bool valid_user_data_file_contents(const std::string& name, const std::string& c
     }
     if (name == kFuzzyLearningFile) {
         return cxxime::FuzzyPicks::validate_contents(contents);
+    }
+    if (name == kTypoLearningFile) {
+        return cxxime::TypoSuppressions::validate_contents(contents);
     }
     const LexiconDataFile* file = find_lexicon_data_file(name);
     return file && valid_lexicon_data_file_contents(*file, contents);
@@ -806,6 +811,10 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
     // The fuzzy pinyin picks per group (fuzzy_pinyin.h); an unreadable file starts with none.
     if (!loaded_dict->fuzzy_picks().load(cxxime::user_data_path(kFuzzyLearningFile))) {
         CXXIME_LOG(L"%s", L"SharedResources: fuzzy pinyin picks unreadable, starting with none");
+    }
+    // The inputs not to correct again (issue #64, typo_suppressions.h); unreadable: none.
+    if (!loaded_dict->typo_suppressions().load(cxxime::user_data_path(kTypoLearningFile))) {
+        CXXIME_LOG(L"%s", L"SharedResources: typo suppressions unreadable, starting with none");
     }
 
     std::shared_ptr<const cxxime::PinyinResourceSet> loaded_pinyin_resources;
@@ -1523,6 +1532,10 @@ cxxime::IPCStatus SharedResources::clear_candidate_preferences(cxxime::UserDictK
         }
         // And the fuzzy pinyin picks: every fuzzy group costs the default again.
         if (!dict->fuzzy_picks().clear_and_save()) {
+            return cxxime::IPCStatus::ERR_UNKNOWN_COMMAND;
+        }
+        // And the inputs not to correct again: every typo is corrected again.
+        if (!dict->typo_suppressions().clear_and_save()) {
             return cxxime::IPCStatus::ERR_UNKNOWN_COMMAND;
         }
     }
@@ -3236,17 +3249,20 @@ bool SessionManager::snapshot_user_data(const std::vector<std::string>& file_nam
         const LexiconDataFile* file = find_lexicon_data_file(name);
         const bool english = name == kEnglishLearningFile;
         const bool fuzzy = name == kFuzzyLearningFile;
+        const bool typo = name == kTypoLearningFile;
         const auto dict = !resources.runtime
                               ? nullptr
                               : file && file->kind == cxxime::UserDictKind::WUBI
                                     ? resources.runtime->wubi_dict_ptr()
                                     : resources.runtime->pinyin_dict_ptr();
-        bool ready = english || fuzzy || file;
+        bool ready = english || fuzzy || typo || file;
         if (ready && english) {
             const auto learning = cxxime::EnglishLearning::shared();
             ready = !learning || learning->flush();
         } else if (ready && fuzzy) {
             ready = dict && dict->fuzzy_picks().save();
+        } else if (ready && typo) {
+            ready = dict && dict->typo_suppressions().save();
         } else if (ready && (!file || !dict)) {
             ready = false;
         } else if (ready) {
@@ -3311,6 +3327,16 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
             if (dict && dict->fuzzy_picks().merge_contents_and_save(item.second, &count)) {
                 imported += count;
                 changed = changed || count != 0;
+            } else {
+                ++skipped;
+            }
+            continue;
+        }
+        if (item.first == kTypoLearningFile) {
+            // The inputs not listed yet are added (importing twice changes nothing).
+            std::size_t count = 0;
+            if (dict && dict->typo_suppressions().merge_contents_and_save(item.second, &count)) {
+                imported += count;
             } else {
                 ++skipped;
             }

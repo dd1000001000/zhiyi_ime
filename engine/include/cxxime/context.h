@@ -202,6 +202,10 @@ private:
     };
 
     bool commit_selection(const TextSelectionAction& action);
+    // What committing the letters as typed teaches (every such commit comes here): the candidate
+    // learning's, and the typo suppression when the last page shown for these letters had a
+    // correction.
+    CommitLearningPlan raw_learning_plan() const;
 
     CompositionState composition_;
     CompositionScheme ime_scheme_ = CompositionScheme::kPinyin;
@@ -215,6 +219,9 @@ private:
     PagingState paging_state_;
     std::optional<CompositionOrigin> composition_origin_;
     WordSpacing word_spacing_;
+    // Issue #64: the input of the last page that showed a typo correction (pinyin_typo.h). Kept while
+    // the page goes (the temporary English mode clears it before the letters are committed).
+    std::string corrected_input_;
 };
 
 } // namespace cxxime

@@ -8,6 +8,7 @@
 #include <cxxime/engine.h>
 #include <cxxime/engine_runtime.h>
 #include <cxxime/query_budget.h>
+#include <cxxime/translator.h>
 
 #include "later_pages.h"
 
@@ -130,6 +131,10 @@ std::vector<std::string> EngineDiagnostics::listed_extension_words(Engine& engin
 void EngineDiagnostics::set_paging_test_hooks(Engine& engine, int cut_builds, bool deadline_passed) {
     engine.paging_cut_builds_ = cut_builds;
     engine.paging_deadline_passed_ = deadline_passed;
+}
+
+PinyinTranslator* EngineDiagnostics::pinyin_translator(Engine& engine) {
+    return dynamic_cast<PinyinTranslator*>(engine.translator_.get());
 }
 
 }  // namespace cxxime

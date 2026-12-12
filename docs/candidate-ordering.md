@@ -208,17 +208,36 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
 系统词典在构建期已剥离纯符号与 emoji（见 [词典系统设计](dictionary.md)），默认排序只处理文字与混合文本候选；
 符号候选统一由 `/` 符号输入提供，不参与这些排序。
 
-### 1.6 打错的拼音（issue #64 第 1 步）
+### 1.6 打错的拼音（issue #64）
 
-内置，没有设置（`engine/include/cxxime/pinyin_typo.h`、`engine/src/pinyin_typo.cc`）。
+内置，没有设置（`engine/include/cxxime/pinyin_typo.h`、`engine/src/pinyin_typo.cc`）。分两步：第 1 步纠读不通的输入，
+第 2 步纠读得通、但改一处读起来好得多的输入。两步用同一个函数列改法（`PinyinTranslator::typo_edits`）。
+
+**改法**（只改一处，第一个字母不改）：
+
+| 改法 | 例 | 标出的键 |
+|---|---|---|
+| 对调一个音节里相邻的两个字母 | `yinwie` → yinwei | 两个键 |
+| 换成同一行（QWERTY）左右相邻的键 | `yinweo` → yinwei | 那个键 |
+| 多打：删掉一个重复的键，或和前后键同一行相邻的键 | `wozaaijia` → wozaijia | 那个键 |
+| 漏打：在两个字母之间补一个字母 | `wozajia` → wozaijia | 空位前面那个键 |
+
+改后要能切成整音节：只查改动附近（改动前最多一个音节到改动后第一个切点），没打完的音节只能在改动之后。
+i、u、v 单独不算音节。排序（两步共用）：增益大的先（第 1 步没有增益），改后音节少的先，离锚点近的先（第 1 步是卡住处，
+第 2 步是输入末尾），最后是改后窗口分高的先。
+
+**窗口分**：改动碰到的音节，左右各多一个（`kTypoContextSyllables`）。分数取组句器最好句子的分，和盖住整段的最常用系统词
+（`composed_word_score`）里大的，同 LayaRerank 的规则（`composed_reading_score`）。窗口分按字母记住，下一个键不重算；
+每个键最多新算 `kTypoNewWindows`（64）个窗口，离末尾近的先算。
+
+#### 第 1 步：读不通
 
 - **什么时候纠**：只在全拼。输入至少 4 个字母，切不成整音节（最后一个音节可以没打完，如 `yinwe`），也读不成简拼或混拼，
   也不是英文单词或单词的开头。首字母方案、辅助码状态、双拼都不纠。
-- **怎么纠**：在卡住的位置或之后只改一处：换成同一行（QWERTY）的相邻键，或把一个音节里相邻的两个字母对调。
-  第一个字母不改；没打完的音节只能出现在改动之后。i、u、v 单独不算音节（`geshiu` → geshui）。
-  音节最少的读法优先，其次改动离卡点最近的；最多 `kTypoMaxReadings`（2）条。
+- **怎么纠**：在卡住的位置或之后改一处（上表四种）。最多 `kTypoMaxReadings`（2）条读法
+  （`yinweo`：yin:wo 和 yin:wei）。
 - **怎么排**：纠错候选只加，不替换原样的候选。原样的第一个整句候选在前，纠错读法的整句紧跟其后，纠错的部分候选排在原样的
-  部分候选之后（`PinyinTranslator::typo_translate`，后页池同样处理）。上文推荐里纠错候选的分数减
+  部分候选之后（`PinyinTranslator::typo_translate`，后页池同样处理）；同一文字、同样多的键的候选只留一个。上文推荐里纠错候选的分数减
   `kTypoChoiceWeight`（2.3，约 ln 10），续写头不为纠错读法写句子。
 - **学习**：候选记的是改对后的字母（`yinweo` 选 因为，学到的是 yinwei）；改过的键在
   `TextSelectionAction::corrected_keys`。
@@ -229,6 +248,20 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
     下划线不变。TSF 没有删除线，所以这里只变灰；不认字色的程序照旧只有点状下划线。
   - 候选窗的拼音行：`PreeditRunKind::Corrected`，主题的拼音颜色取一半透明度，再加删除线（高对比度下只剩删除线）。
   - 候选后面不附原串；回车照旧上屏打的字母。区间不合法时只丢掉这个标记，响应照常。
+
+#### 第 2 步：读得通，改一处好得多
+
+- **什么时候纠**：只在全拼、第一页（不在后页池、不在辅码状态），原样列表不空。条件同第 1 步（至少 4 个字母，不是英文单词
+  或开头），但输入能切成整音节。
+- **门**：改后窗口分 − 同一批键原样的窗口分 > `kTypoComposerWeight`（`reading_penalty.h`，现在 10，是保守的占位，
+  由维护者定；`laya_smoke` 可用 `LAYA_TYPO_COMPOSER_WEIGHT` 扫）。原样窗口读不成整音节的不纠。
+- **怎么放**：最好的一处改动翻译一次，取它的第一个整句候选，作为固定位置候选放到第 2 位（第 7 节，优先级最低）。
+  它永远不是第一个：第 1 位总是原样排序的第一个；第 2 位被快捷短语、英文单词或英文句子占了就往后放；原样列表里已经有
+  同样的文字就不加；原样列表空了也不加。原样列表本身不变。
+- **学习和显示**：同第 1 步（学改对后的字母，改过的键淡色标出）。
+- **不再纠**：显示着纠错时把字母原样上屏（回车、Shift、临时英文等），记下这串字母（`Context` 记着最后一个显示过纠错的输入），
+  同样的输入以后不再纠（长一点或短一点的照纠）。上屏后紧接着按退格就撤回。存在 `learning_typo.txt`（每行 `s <字母>`，
+  最多 2048 行，旧的先丢），和学习偏好一起保存、导出、导入、清除（`typo_suppressions.h`）。
 
 ## 2. 默认排序：五笔
 
@@ -385,6 +418,7 @@ struct ManualCandidateOrderEntry {
 | `learning_pinyin.tsv` / `learning_wubi.tsv` | 学习偏好 |
 | `user_pinyin.tsv` / `user_wubi.tsv` | 用户词库（影响候选集合，不改变系统词排序） |
 | `disabled_pinyin.tsv` / `disabled_wubi.tsv` | 系统词隐藏列表（过滤，不改变排序） |
+| `learning_typo.txt` | 原样上屏过、不再纠错的输入（1.6 节） |
 | `pinyin.topn.bin` / `wubi86.dict.idx` | 随包默认排序（构建期生成，在安装目录） |
 
 手动固定文件格式（`# cxxime-candidate-order format=1` 头 + 每行 5 列 TSV，`position` 从 1 开始）：
@@ -454,11 +488,13 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 | 快捷短语（[快捷短语](custom-phrases.md)） | 文件里写的位置（1–9） | 最高 |
 | 内置日期时间（拼音读作日期 / 时间 / 星期） | 第 2 位起 | 次之 |
 | 中文输入里的英文单词（`english.position_in_pinyin`，默认第 2 位；输入不是完整拼音时第 1 位） | 第 2 位 | 再次 |
-| 中英混输的英文句子（`english.mixed_in_sentence`，默认关；`engine/src/english_sentence_lane.h`） | 第 1 位、第 2 位或下一页（见下） | 最低 |
+| 中英混输的英文句子（`english.mixed_in_sentence`，默认关；`engine/src/english_sentence_lane.h`） | 第 1 位、第 2 位或下一页（见下） | 再次 |
+| 读得通的打错拼音（issue #64 第 2 步，1.6 节） | 第 2 位，永远在原样第一个候选之后（`yields_to_ranked`） | 最低 |
 
 规则：
 
-1. 普通候选里和置位候选文字相同的去掉（只出现一次）；两个置位候选文字相同时留优先级高的。
+1. 普通候选里和置位候选文字相同的去掉（只出现一次）；两个置位候选文字相同时留优先级高的。打错拼音的纠错反过来：普通候选
+   里有它的文字就不放它；普通候选空了也不放。
 2. 按优先级依次放：放到它的位置，被占了就往后找第一个空位；位置超过末尾就放在最后。
 3. emoji 和符号（“跟随候选”）在置位之前插到它的词后面（`Engine::add_emoji_candidates`，`engine.emoji_candidates`），
    不会挤占置位候选的位置：有符号或 emoji 的拼音词（`symbols.json` 的 `symbol_words` 和 `emoji_words`，符号在前，
@@ -584,8 +620,9 @@ struct Candidate {
 每条规则只有一个家，不在 `translate_composition` 或 `LayaRerank::apply` 里为一个功能加特判：
 
 - 新的扣分（一种不是照原样的读法）：数字加在 `reading_penalty.h`；选词的扣分只在 `after_reading_penalty` 里算。
-- 新的固定位置候选：在 `candidate_placement.h` 的 `PlacementPriority` 里加一个优先级，再在 `translate_composition` 收集
-  `requests` 的地方（`phrase_requests` 旁边）加一个 `SlotRequest`；按槽位和优先级放进页面的是 `candidate_placement.h` 的函数，不用另写。
+- 新的固定位置候选：在 `translation_result.h` 的 `PlacementPriority` 里加一个优先级，再在 `translate_composition` 收集
+  `requests` 的地方（`phrase_requests` 旁边）加一个 `SlotRequest`；翻译器自己的放在 `TranslationResult::slot_requests`
+  （打错拼音第 2 步就是这样）。按槽位和优先级放进页面的是 `candidate_placement.h` 的函数，不用另写。
 - 新的“放到最后”的类别：在 `candidate_tiers.h` 里加判断。
 - 新的模型或插件：在 `translate_composition` 的四步里加一步，`stage_active` 判断它跑不跑。
 - 只给测试和 `laya_smoke` 看的东西：放在 `engine_diagnostics.h`，不放进 `Engine` 的接口。

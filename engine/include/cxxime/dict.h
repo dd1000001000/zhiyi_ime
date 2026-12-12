@@ -32,6 +32,7 @@ struct CandidatePreferenceReceipt;
 class DisabledSystemLexicon;
 class ExtensionLexicon;
 class FuzzyPicks;
+class TypoSuppressions;
 struct ExtensionWord;
 class ManualCandidateOrder;
 class UserLexicon;
@@ -141,7 +142,8 @@ public:
     bool load_user_dict(const std::string& path);
     bool save_user_dict();
     bool load_candidate_preferences(const std::string& path);
-    // With the fuzzy pinyin picks (fuzzy_picks()) when they changed.
+    // With the fuzzy pinyin picks (fuzzy_picks()) and the typo suppressions (typo_suppressions())
+    // when they changed.
     bool save_candidate_preferences();
     bool merge_candidate_preference_contents(const std::string& imported,
                                              UserDataMergeResult* result);
@@ -168,6 +170,8 @@ public:
     uint64_t candidate_preference_version() const;
     // Fuzzy pinyin: the user's picks per fuzzy group (fuzzy_pinyin.h), kept with the learning above.
     FuzzyPicks& fuzzy_picks() const { return *fuzzy_picks_; }
+    // Issue #64: the inputs not to correct again (typo_suppressions.h), kept with the learning above.
+    TypoSuppressions& typo_suppressions() const { return *typo_suppressions_; }
     bool load_manual_candidate_order(const std::string& path);
     bool merge_manual_candidate_order_contents(const std::string& imported,
                                                UserDataMergeResult* result);
@@ -294,6 +298,7 @@ private:
     std::unique_ptr<ManualCandidateOrder> manual_candidate_order_;
     std::unique_ptr<DisabledSystemLexicon> disabled_system_lexicon_;
     std::unique_ptr<FuzzyPicks> fuzzy_picks_;
+    std::unique_ptr<TypoSuppressions> typo_suppressions_;
 
     // Read with std::atomic_load, replaced with std::atomic_store (set_extension).
     std::shared_ptr<const ExtensionLexicon> extension_;

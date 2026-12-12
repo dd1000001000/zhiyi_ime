@@ -11,6 +11,7 @@
 #include "caret_edit.h"
 #include "edit_target.h"
 #include "globals.h"
+#include "text_before_caret.h"
 #include "text_service.h"
 
 namespace {
@@ -289,6 +290,11 @@ bool probe_range_caret(TextService* service,
 void update_composition_start(TextService* service, ITfContext* context, TfEditCookie ec) {
     ITfComposition* composition =
         service && service->is_composing() ? service->get_composition() : nullptr;
+    // A classic Win32 program behind the IMM compatibility layer (Qt ones such as WeChat 4): the
+    // layer answers every range with the place the program last gave it, which follows the caret
+    // while typing. Only the first answer, before the first character is written, is the start.
+    if (composition && service->composition_start_measured() && context_is_imm_document(context))
+        return;
     ITfRange* range = nullptr;
     if (!composition || FAILED(composition->GetRange(&range)) || !range)
         return;

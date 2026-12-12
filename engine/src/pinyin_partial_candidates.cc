@@ -312,7 +312,8 @@ void append_pinyin_partial_candidates(Dict& dict,
     options.fuzzy_groups = pinyin_query_policy.fuzzy_groups;
     options.enable_terminal_completion = shuangpin;
     options.collect_path_metadata = true;
-    const SegmentResult segmented = pinyin_resources.segment(request.input, deadline, options);
+    SegmentResult segmented = pinyin_resources.segment(request.input, deadline, options);
+    keep_letter_word_readings(dict, segmented.paths);
     if (segmented.deadline_exceeded) {
         status = status == TranslationStatus::kFailed ? TranslationStatus::kFailed
                                                       : TranslationStatus::kStableDegraded;

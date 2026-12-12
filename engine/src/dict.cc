@@ -13,6 +13,7 @@
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/extension_lexicon.h>
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/letter_units.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/logging.h>
 #include <cxxime/manual_candidate_order.h>
@@ -886,7 +887,9 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
             }
             Candidate c;
             fill_system_candidate(id_index_[pos].index, c, 0);
-            if (filter_disabled && is_system_entry_disabled(c.text)) {
+            // A letter word is never a longer word of the syllables typed (u, us: no U盘, USB接口;
+            // letter_units.h): only its exact match above.
+            if ((filter_disabled && is_system_entry_disabled(c.text)) || has_letter_unit(c.syllables)) {
                 ++pos;
                 ++prefix_count;
                 continue;
@@ -911,6 +914,7 @@ std::vector<Candidate> Dict::lookup_by_ids(const std::vector<uint32_t>& query_id
                  extension->match_ids(query_ids.data(), query_ids.size(), exact_only,
                                       (std::min)(kMaxExtensionScan, topk_cap))) {
                 if (filter_disabled && is_system_entry_disabled(word->text)) continue;
+                if (word->id_count != query_ids.size() && has_letter_unit(word->code)) continue;  // as above
                 if (collected.contains(collector, word->text)) continue;
                 Candidate c;
                 c.text = word->text;

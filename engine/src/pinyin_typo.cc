@@ -53,14 +53,6 @@ bool row_neighbours_of(char a, char b) {
     return a != b && row_neighbours(a).find(b) != std::string_view::npos;
 }
 
-// The table's one-letter spellings other than a, e and o do not count as syllables, as initials do
-// not: i, u and v (no Chinese syllable), the consonants the dictionary reads as letters (F盘 "f"),
-// and the rare interjections n (嗯) and m (呣). So "geshiu" (ge shi u) does not read as typed and is
-// corrected to geshui, and "feiexia" is not put right as f:e:lie:xia with an l (the letter f, then e).
-bool is_letter_reading(const std::string& syllable) {
-    return syllable.size() == 1 && syllable != "a" && syllable != "e" && syllable != "o";
-}
-
 }  // namespace
 
 // What the spelling table reads at each position of a few related strings (the input and its
@@ -102,8 +94,11 @@ public:
              resources_->prefix_search(window, enable_fuzzy_, fuzzy_groups_)) {
             const std::size_t length = match.input_key_len;
             if (length == 0) continue;
+            // A one-letter reading other than a, e, o is a letter unit (U盘's u, letter_units.h), never a
+            // syllable or an initial here: "geshiu" (ge shi u) does not read as typed and is corrected to
+            // geshui, "wi" to wo, and "feiexia" is not put right as f:e:lie:xia (the letter f, then e).
+            if (is_letter_unit(match.syllable)) continue;
             if (match.type <= kFuzzySpelling) {
-                if (is_letter_reading(match.syllable)) continue;
                 if (std::find(lengths.whole.begin(), lengths.whole.end(), length) == lengths.whole.end()) {
                     lengths.whole.push_back(length);
                 }
@@ -116,10 +111,8 @@ public:
                     std::find(lengths.spelled.begin(), lengths.spelled.end(), spelled) == lengths.spelled.end()) {
                     lengths.spelled.push_back(spelled);
                 }
-            } else if (match.type == kAbbreviation && !is_letter_unit(match.syllable) &&
+            } else if (match.type == kAbbreviation &&
                        std::find(lengths.initial.begin(), lengths.initial.end(), length) == lengths.initial.end()) {
-                // Letter units (u of U盘) are letter words' keys, not pinyin initials: "geshiu" still
-                // does not read as typed.
                 lengths.initial.push_back(length);
             }
         }
@@ -137,7 +130,7 @@ public:
         bool starts = false;
         for (const SpellingMatch& match :
              resources_->completion_search(tail, enable_fuzzy_, fuzzy_groups_)) {
-            if (match.type <= kFuzzySpelling && !is_letter_reading(match.syllable)) {
+            if (match.type <= kFuzzySpelling && !is_letter_unit(match.syllable)) {
                 starts = true;
                 break;
             }
@@ -471,6 +464,9 @@ bool map_typo_candidate(const TypoEdit& edit, const PinyinResourceSet& pinyin, c
     if (!action) return false;
     const std::size_t read = action->consumed_input_bytes;
     if (read == 0 || read < edit.end) return false;
+    // No correction reads as a letter word (就不U盾爱横 for a slip): letter units are no typo readings
+    // (letter_units.h); a letter word is the keys as typed only.
+    if (has_letter_unit(entry.candidate.syllables)) return false;
     const std::string letters = edit.letters.substr(0, read);
     if (!pinyin.matches_in_full(letters, entry.candidate.syllables, policy.enable_fuzzy, policy.fuzzy_groups,
                                 read == edit.letters.size())) {

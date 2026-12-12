@@ -3,7 +3,9 @@
 
 Each Latin letter of such a word is a unit of its own, named by the letter in lowercase (U盘 = u:pan,
 卡拉OK = ka:la:o:k). a, e and o are pinyin syllables already and stay syllables. A letter's spelling is
-its key alone, listed as an abbreviation of credibility ln 0.5: it ranks like one initial.
+its key alone, listed as an abbreviation of credibility ln 0.5: it ranks like one initial. A letter word is
+offered only for keys that spell it in full (the rule in letter_units.h): build_pinyin_topn.py lists it under
+its full key only.
 
 The same rule is engine/include/cxxime/letter_units.h (keep the two alike).
 """

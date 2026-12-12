@@ -6,6 +6,7 @@
 #include <queue>
 #include <string_view>
 
+#include <cxxime/letter_units.h>
 #include <cxxime/query_budget.h>
 
 #include "syllable_frequency.h"
@@ -294,9 +295,11 @@ bool Syllabifier::enumerate_paths(const SyllableGraph& graph, size_t end_pos,
         uint16_t input_length;
         float score;  // credibility + weight so far, plus the best continuation (to_end)
         float credibility;
+        bool letter;   // the path so far has a letter unit (u of U盘)
+        bool partial;  // the path so far has a unit not typed in full (an initial, a completion)
     };
     std::vector<Node> nodes;
-    nodes.push_back({0, -1, nullptr, 0, to_end[0], 0.0f});
+    nodes.push_back({0, -1, nullptr, 0, to_end[0], 0.0f, false, false});
     auto later = [&nodes](int a, int b) { return nodes[a].score < nodes[b].score; };
     std::priority_queue<int, std::vector<int>, decltype(later)> queue(later);
     queue.push(0);
@@ -350,14 +353,37 @@ bool Syllabifier::enumerate_paths(const SyllableGraph& graph, size_t end_pos,
             // node.score includes to_end[node.pos]; the child's includes to_end[end] instead.
             const float traveled = node.score - to_end[node.pos];
             for (const SyllableEdge& edge : edges) {
+                // Letter words are read only in full (letter_units.h): a letter unit never shares a
+                // reading with an initial or a completion ("wssb" is no w:s:s:b with the letter b,
+                // "hi" no h + i).
+                const bool letter = node.letter || is_letter_unit(edge.syllable);
+                const bool partial = node.partial || !(spelling_types_unit_in_full(edge.type, edge.syllable) ||
+                                                       edge.type == kFuzzySpelling);
+                if (letter && partial) continue;
                 nodes.push_back({end, index, &edge, static_cast<uint16_t>(input_length),
                                  traveled + edge.credibility + edge.weight + to_end[end],
-                                 node.credibility + edge.credibility});
+                                 node.credibility + edge.credibility, letter, partial});
                 queue.push(static_cast<int>(nodes.size()) - 1);
             }
         }
     }
     return false;
+}
+
+// The farthest position a path from 0 reaches in `graph`.
+static size_t farthest_reached(const SyllableGraph& graph) {
+    std::vector<bool> reached{true};
+    size_t farthest = 0;
+    for (const auto& [start, groups] : graph) {  // ascending starts: a start's paths are known here
+        if (start >= reached.size() || !reached[start]) continue;
+        for (const auto& [end, edges] : groups) {
+            if (edges.empty()) continue;
+            if (end >= reached.size()) reached.resize(end + 1, false);
+            reached[end] = true;
+            farthest = (std::max)(farthest, end);
+        }
+    }
+    return farthest;
 }
 
 SegmentResult Syllabifier::segment(const std::string& input, const QueryDeadline* deadline,
@@ -406,15 +432,35 @@ SegmentResult Syllabifier::segment(const std::string& input, const QueryDeadline
             }
         }
     }
-    if (has_abbreviation && !whole_syllables.empty()) {
-        deadline_expired = enumerate_paths(whole_syllables, farthest, scored, deadline,
-                                           options.collect_path_metadata, call_count);
+    const auto enumerate_to = [&](const SyllableGraph& every_path, size_t end) {
+        if (!deadline_expired && has_abbreviation && !whole_syllables.empty()) {
+            deadline_expired = enumerate_paths(whole_syllables, end, scored, deadline,
+                                               options.collect_path_metadata, call_count);
+        }
+        // Pass 2: every path (duplicates of pass 1 are removed below), up to kMaxPaths in total.
+        if (!deadline_expired) {
+            deadline_expired = enumerate_paths(every_path, end, scored, deadline,
+                                               options.collect_path_metadata, call_count);
+        }
+    };
+    enumerate_to(graph, farthest);
+    // Letter units (u of U盘, letter_units.h) only add readings. When they read farther than the
+    // syllables do ("leu": le:u; "zhuhi": zhu:h:i; "wi", "gi", "tv": letters), the readings without
+    // them are kept too, ending where those end, as before letter words. A reading with a letter
+    // unit types every unit in full (enumerate_paths) and reaches the farthest position ("usb" is
+    // USB, no US). Which of the two the input is read by is the dictionary's to say: a letter unit
+    // only inside a letter word (keep_letter_word_readings, pinyin_path_filter.h): TV版 for
+    // "tvban"; 了 for "leu", 个 for "gi", 他 for "tv".
+    SyllableGraph plain;
+    for (const auto& [start, groups] : graph) {
+        for (const auto& [end, edges] : groups) {
+            for (const SyllableEdge& edge : edges) {
+                if (!is_letter_unit(edge.syllable)) plain[start][end].push_back(edge);
+            }
+        }
     }
-    // Pass 2: every path (duplicates of pass 1 are removed below), up to kMaxPaths in total.
-    if (!deadline_expired) {
-        deadline_expired = enumerate_paths(graph, farthest, scored, deadline,
-                                           options.collect_path_metadata, call_count);
-    }
+    const size_t plain_end = farthest_reached(plain);
+    if (plain_end > 0 && plain_end < farthest) enumerate_to(plain, plain_end);
 
     if (deadline_expired) {
         result.deadline_exceeded = true;

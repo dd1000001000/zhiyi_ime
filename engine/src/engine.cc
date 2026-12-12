@@ -2644,18 +2644,13 @@ bool Engine::english_candidate(const std::string& input, const TranslationResult
 
     // Valid pinyin (a candidate consumes the whole input): the word goes after the leading
     // (Laya-ranked) Chinese candidate, whichever that is. Otherwise (e.g. "hello", where the
-    // pinyin candidates only cover a prefix) the word leads the page. A letter word counts only
-    // typed in full (U盘 for "upan", docs/candidate-ordering.md §1.7): its letters read like
-    // initials, and "up", "us", "it" stay English words first, not U盘, USB接口, IT业.
-    const PinyinResourceSet* resources = active_pinyin_resources();
-    const PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
+    // pinyin candidates only cover a prefix) the word leads the page. A letter word is a candidate
+    // only when the input spells it in full (letter_units.h): "upan" has U盘 first, the word second;
+    // "up", "us", "it" have no letter word and keep the word first.
     const bool valid_pinyin =
         std::any_of(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& e) {
             const auto* action = std::get_if<TextSelectionAction>(&e.selection);
-            if (!action || action->consumed_input_bytes != input.size()) return false;
-            return !has_letter_unit(e.candidate.syllables) ||
-                   (resources && resources->matches_in_full(input, e.candidate.syllables, policy.enable_fuzzy,
-                                                            policy.fuzzy_groups));
+            return action && action->consumed_input_bytes == input.size();
         });
     // Shuangpin reads nearly any letters as syllables: a word only where it does not.
     if (valid_pinyin && shuangpin_input()) return false;
@@ -3708,17 +3703,15 @@ std::vector<CandidateEntry> Engine::letter_words_spelled_in_full(const std::stri
     Dict& dict = runtime_->pinyin_dict();
     SyllabifierOptions options;
     options.enable_fuzzy = false;
-    options.collect_path_metadata = true;  // the spelling types
+    options.collect_path_metadata = true;  // the input lengths (path_consumes_entire_input)
     std::vector<Candidate> words;
     for (const SegmentedPath& path : resources->segment(input, nullptr, options).paths) {
-        if (!path_consumes_entire_input(input, path)) continue;
-        bool in_full = true;
-        bool letter = false;
-        for (std::size_t i = 0; i < path.syllables.size() && in_full; ++i) {
-            in_full = spelling_types_unit_in_full(path.spelling_types[i], path.syllables[i]);
-            letter = letter || is_letter_unit(path.syllables[i]);
+        // A reading with a letter unit has every unit typed in full (Syllabifier, letter_units.h).
+        if (!path_consumes_entire_input(input, path) ||
+            std::none_of(path.syllables.begin(), path.syllables.end(),
+                         [](const std::string& syllable) { return is_letter_unit(syllable); })) {
+            continue;
         }
-        if (!in_full || !letter) continue;
         std::vector<uint32_t> ids;
         for (const std::string& syllable : path.syllables) ids.push_back(dict.syllable_to_id(syllable));
         if (std::find(ids.begin(), ids.end(), UINT32_MAX) != ids.end()) continue;

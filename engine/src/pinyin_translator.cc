@@ -245,7 +245,8 @@ bool rank_fallback_candidate(Candidate& candidate, PathMatchTier tier,
 //   ln 0.1   more for a single character read by its initial alone, the weakest reading
 //            (维生素 + 把 for "wssb" must not outrank 晚上 + 上班);
 //   0        for a final 儿 typed as r (花儿 "huar"), the erhua spelling.
-// A letter unit (u of U盘) reads like an initial: its one key, ln 0.5.
+// A letter unit (u of U盘): its one key, scored like an initial (ln 0.5); a letter word comes here
+// only for the keys that spell it in full (letter_units.h).
 int64_t typed_span_credibility(std::string_view typed, std::string_view syllables) {
     constexpr int64_t kInitial = -693;         // ln(0.5)
     constexpr int64_t kShadowedInitial = -2996;  // ln(0.05)
@@ -302,8 +303,8 @@ bool reads_as_syllables(const std::string& input, const std::vector<SegmentedPat
 }
 
 // Spelling credibility of reading `input` as these syllables, each in full or as its initial
-// (z / zh): ln(0.5) per initial, as build_pinyin_topn.py key_quality. A letter unit (u of U盘)
-// reads like an initial.
+// (z / zh): ln(0.5) per initial, as build_pinyin_topn.py key_quality. A letter unit (u of U盘) is
+// scored like an initial.
 float typed_credibility(const std::string& input, const std::string& syllables) {
     std::vector<std::string_view> parts;
     std::string_view rest(syllables);
@@ -1041,6 +1042,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             syllabifier.collect_path_metadata = true;
             segment_result = pinyin_resources_->segment(
                 pinyin, budget ? &budget->deadline : nullptr, syllabifier);
+            keep_letter_word_readings(*dict_, segment_result.paths);
             if (bounded) {
                 // The shuangpin bridge's reading: only the paths with one syllable per token.
                 auto& paths = segment_result.paths;
@@ -1273,6 +1275,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         completion_options.collect_path_metadata = true;
         auto completion_result = pinyin_resources_->segment(
             pinyin, budget ? &budget->deadline : nullptr, completion_options);
+        keep_letter_word_readings(*dict_, completion_result.paths);
         if (completion_result.deadline_exceeded) {
             deadline_hit = true;
             if (trace) {
@@ -1443,8 +1446,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     const bool input_covered = std::any_of(sorted.begin(), sorted.end(), [](const Candidate& c) {
         return c.frequency >= kCompletionBase;
     });
-    // A letter word is never typed in full that way: its letters read like initials (K歌 for "kge"
-    // keeps 看个 and the other typed-span sentences).
+    // A letter word does not count: its letter keys also read as initials (K歌 for "kge" keeps 看个
+    // and the other typed-span sentences).
     const bool input_covered_in_full =
         std::any_of(sorted.begin(), sorted.end(), [&](const Candidate& c) {
             if (c.frequency < kCompletionBase || has_letter_unit(c.syllables)) {
@@ -2710,9 +2713,11 @@ PinyinTranslator::AuxRest PinyinTranslator::add_aux_homophones(const std::string
     options.enable_terminal_completion = shuangpin;
     options.collect_path_metadata = true;
     const QueryDeadline* segment_deadline = deadline.enabled ? &deadline : nullptr;
-    const SegmentResult typed = pinyin_resources_->segment(input, segment_deadline, options);
+    SegmentResult typed = pinyin_resources_->segment(input, segment_deadline, options);
+    keep_letter_word_readings(*dict_, typed.paths);
     options.enable_terminal_completion = true;
-    const SegmentResult completed = pinyin_resources_->segment(input, segment_deadline, options);
+    SegmentResult completed = pinyin_resources_->segment(input, segment_deadline, options);
+    keep_letter_word_readings(*dict_, completed.paths);
     if (typed.deadline_exceeded || completed.deadline_exceeded) return AuxRest::kDeadline;
     if (typed.paths.size() > kMaxPaths || completed.paths.size() > kMaxPaths) return AuxRest::kUncovered;
     const bool input_is_syllables = reads_as_syllables(input, typed.paths);
@@ -3163,8 +3168,15 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
         merged.push_back(std::move(entry));
         return true;
     };
-    const std::size_t scheme_first = keys_pair ? kBridgeSchemeFirst : 0;
-    const std::size_t bridge_first = keys_pair ? kBridgeInitialsWords : bridge_wholes.size();
+    // A letter word the scheme reads (xiaohe "upj": U盘, the u key typed as the letter) has every key
+    // typed in full (letter_units.h), as when the keys pair: the scheme's list leads, not the bridge's
+    // reading of that key as an initial (收盘).
+    const bool typed_in_full =
+        keys_pair || std::any_of(sp_wholes.begin(), sp_wholes.end(), [](const CandidateEntry& entry) {
+            return has_letter_unit(entry.candidate.syllables);
+        });
+    const std::size_t scheme_first = typed_in_full ? kBridgeSchemeFirst : 0;
+    const std::size_t bridge_first = typed_in_full ? kBridgeInitialsWords : bridge_wholes.size();
     std::size_t s = 0;
     for (; s < sp_wholes.size() && s < scheme_first; ++s) add_whole(sp_wholes[s]);
     std::size_t b = 0;

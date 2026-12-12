@@ -16,7 +16,7 @@ import zipfile
 from collections import defaultdict
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tools"))
-from letter_units import is_letter_unit  # noqa: E402
+from letter_units import has_letter_unit, is_letter_unit  # noqa: E402
 
 # Binary format constants (must match short_code_cache_format.h)
 TOPN_MAGIC = b"CXTOPN\x02\x00"
@@ -96,7 +96,8 @@ def key_quality(key, syllables, erhua=False):
     last typed one, as an unfinished prefix longer than its initial (ln 0.5). complete: every
     syllable is touched; unfinished: the last one is cut. Best: complete, finished, credible.
     erhua: the word ends in 儿, whose syllable "er" is also typed as "r". A letter unit of a letter
-    word (u of U盘, letter_units.py) reads like an initial: its one key, ln 0.5.
+    word (u of U盘, letter_units.py): its one key, scored like an initial (ln 0.5); generate_keys
+    lists a letter word under its full key only.
     """
     best = None
     n = len(syllables)
@@ -199,6 +200,12 @@ def generate_keys(syllable_ids, text, frequency, key_is_syllables=lambda key: Fa
     # exact_code: full concatenation, e.g. "shurufa"
     exact = "".join(syllables)
     complete_keys = [(exact, SHORT_KEY_EXACT)]
+    # A letter word (U盘 u:pan) only under its full key: no initials, no prefixes (the engine's
+    # rule, engine/include/cxxime/letter_units.h: "u", "up", "upa" list no U盘, "wssb" no 维生素B).
+    if has_letter_unit(syllable_ids):
+        offer(exact, SHORT_KEY_EXACT, has_complete_match=True)
+        return [(key, score, flags, has_complete_match)
+                for key, (score, flags, has_complete_match) in results.items()]
 
     # abbr_code: first letters, e.g. "srf"
     abbr = "".join(s[0] for s in syllables)

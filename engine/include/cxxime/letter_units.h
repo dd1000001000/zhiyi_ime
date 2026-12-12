@@ -4,10 +4,35 @@
 // each Latin letter of such a word is a unit of its own, named by the letter in lowercase
 // (U盘 = u:pan, 卡拉OK = ka:la:o:k). a, e and o are pinyin syllables already and stay syllables.
 //
-// A letter's spelling is the letter key alone, listed as an abbreviation (kAbbreviation): every
-// place that ranks readings treats it as one initial (ln 0.5), so B站 competes with 保障 for "bz"
-// by frequency. The places that ask whether a unit was typed in full count it as typed in full
-// (spelling_types_unit_in_full, spellings_index.h).
+// THE RULE (one rule, 2026-12-12): a letter word is offered only for keys that spell it in full:
+// every letter by its own key, every Chinese syllable typed whole (a fuzzy spelling the user
+// turned on counts, as for any word), nothing left out and nothing after it. Never for an
+// abbreviation (wssb: 维生素B), a completion or longer word (u, up, us, hi, tv: U盘, USB接口, 换IP,
+// TV版), a syllable still being typed (upa) or a typo's reading (wi, zivl). A letter unit is no
+// reading anywhere else: not an initial, not a syllable of a sentence other than as part of such a
+// word (我用U盘 for "woyongupan" is fine: U盘 is spelled in full there).
+// Unlike a normal word's last syllable, a letter word's is not offered while still being typed:
+// that is how u / up / us / upa keep their own lists, and it keeps the rule one check.
+//
+// Where it is kept (each place says so):
+// - Syllabifier::segment: a reading with a letter unit has every unit typed in full
+//   (spelling_types_unit_in_full, spellings_index.h); no letter with an initial or a completion. When
+//   letters read farther than the syllables alone, the readings without letters are kept too, ending
+//   where they end.
+// - keep_letter_word_readings (pinyin_path_filter.h), on every segmentation the dictionary is looked up
+//   with: a reading keeps a letter unit only inside a letter word of the dictionary (U盘 in
+//   wo:yong:u:pan); the others go, and so the input reads as it did before letter words ("leu" 了,
+//   "wi" 我, "gi" 个, "tv" 他, "zhuhi" 珠海: no le:u, w:i, g:i, t:v, zhu:h:i).
+// - Dict::lookup_by_ids: a letter word only as an exact match of the syllables, never a longer word.
+// - The key indexes (scripts/build_pinyin_topn.py, ExtensionLexicon, UserLexicon's learned words):
+//   a letter word only under its full key.
+// - The typo corrector (pinyin_typo.cc): letter units read nothing, and no correction reads as a
+//   letter word.
+//
+// A letter's spelling is the letter key alone, listed as an abbreviation (kAbbreviation) of ln 0.5:
+// among the readings that keep the rule a letter ranks like an initial, so B站 competes with 本站
+// for "bzhan" by frequency. The places that ask whether a unit was typed in full count it as typed
+// in full (spelling_types_unit_in_full).
 //
 // The same rule is data/tools/letter_units.py (keep the two alike). Only inline functions, no
 // other header: engine/src/laya uses it too.

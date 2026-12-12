@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include <cxxime/dict.h>
+#include <cxxime/letter_units.h>
 #include <cxxime/query_budget.h>
 #include <cxxime/query_trace.h>
 
@@ -197,7 +198,8 @@ std::vector<Candidate> UserLexicon::lookup_prefix(const std::string& prefix, int
             break;
         }
         const Entry& entry = entries_[id];
-        if (entry.deleted) {
+        // A learned letter word only for the keys that spell it (letter_units.h).
+        if (entry.deleted || (entry.code != prefix && has_letter_unit(entry.syllables))) {
             continue;
         }
         ++stats->scan_count;
@@ -247,7 +249,8 @@ std::vector<Candidate> UserLexicon::lookup_indexed(const std::string& key, int l
             return false;
         }
         const Entry& entry = entries_[id];
-        if (entry.deleted) {
+        // A learned letter word (U盘 upan) only for the keys that spell it (letter_units.h), not "u", "up".
+        if (entry.deleted || (entry.code != key && has_letter_unit(entry.syllables))) {
             return true;
         }
         ++stats->scan_count;

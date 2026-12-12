@@ -3,6 +3,12 @@
 #include "pinyin_path_filter.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <numeric>
+#include <unordered_map>
+
+#include <cxxime/dict.h>
+#include <cxxime/letter_units.h>
 
 namespace cxxime {
 
@@ -27,6 +33,66 @@ bool path_consumes_entire_input(const std::string& input, const SegmentedPath& p
         consumed += length;
     }
     return consumed == input.size();
+}
+
+void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths) {
+    const auto has_letter = [](const SegmentedPath& path) {
+        return std::any_of(path.syllables.begin(), path.syllables.end(),
+                           [](const std::string& syllable) { return is_letter_unit(syllable); });
+    };
+    if (std::none_of(paths.begin(), paths.end(), has_letter)) return;
+    // Whether syllables [begin, end) of a path are a letter word, by the run ("u:pan"), looked up once.
+    std::unordered_map<std::string, bool> letter_words;
+    const auto is_letter_word = [&](const SegmentedPath& path, std::size_t begin, std::size_t end) {
+        std::string key;
+        std::vector<uint32_t> ids;
+        for (std::size_t i = begin; i < end; ++i) {
+            key += path.syllables[i] + ":";
+            ids.push_back(dict.syllable_to_id(path.syllables[i]));
+        }
+        const auto [found, added] = letter_words.try_emplace(key, false);
+        if (added && std::find(ids.begin(), ids.end(), UINT32_MAX) == ids.end()) {
+            // Only letter words have a letter unit among their syllables: any exact word is one.
+            found->second = !dict.lookup_by_ids(ids, 1, nullptr, nullptr, true).empty();
+        }
+        return found->second;
+    };
+    // Every letter unit in such a run (letter words have at most 9 units; 12 leaves room).
+    constexpr std::size_t kMaxLetterWordUnits = 12;
+    const auto letters_in_words = [&](const SegmentedPath& path) {
+        const std::size_t n = path.syllables.size();
+        std::vector<bool> covered(n, false);
+        for (std::size_t begin = 0; begin < n; ++begin) {
+            for (std::size_t end = begin + 1; end <= n && end - begin <= kMaxLetterWordUnits; ++end) {
+                bool uncovered_letter = false;
+                for (std::size_t i = begin; i < end; ++i) {
+                    uncovered_letter = uncovered_letter || (!covered[i] && is_letter_unit(path.syllables[i]));
+                }
+                if (!uncovered_letter || !is_letter_word(path, begin, end)) continue;
+                std::fill(covered.begin() + static_cast<std::ptrdiff_t>(begin),
+                          covered.begin() + static_cast<std::ptrdiff_t>(end), true);
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!covered[i] && is_letter_unit(path.syllables[i])) return false;
+        }
+        return true;
+    };
+    const auto reach = [](const SegmentedPath& path) {
+        return std::accumulate(path.input_lengths.begin(), path.input_lengths.end(), std::size_t{0});
+    };
+    std::size_t letter_word_reach = 0;  // how far the kept readings with a letter read
+    paths.erase(std::remove_if(paths.begin(), paths.end(),
+                               [&](const SegmentedPath& path) {
+                                   if (!has_letter(path)) return false;
+                                   if (!letters_in_words(path)) return true;
+                                   letter_word_reach = (std::max)(letter_word_reach, reach(path));
+                                   return false;
+                               }),
+                paths.end());
+    paths.erase(std::remove_if(paths.begin(), paths.end(),
+                               [&](const SegmentedPath& path) { return reach(path) < letter_word_reach; }),
+                paths.end());
 }
 
 // The typed span is the syllable itself, or its ü written as v (jv / qv / xv / yv for ju / qu /

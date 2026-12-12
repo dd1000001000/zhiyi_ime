@@ -374,8 +374,15 @@ typed letters (Rime with rime-ice and luna_pinyin, libpinyin, libime, Qingjian a
 Pinyin), readings from pypinyin, OpenCC and librime with the Rime schemas. These only produced
 training rows; none of them is in the model.
 
+Zhiyi zhen-feather-1212 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 1af7d6f,
+the model in the installer since 1.8.1, its ONNX file) is zhen-feather-1206 below with its decoder
+trained further to offer punctuation marks among the next words; its encoder, word-choice head and
+n-gram table are 1206's bit for bit. The new rows were cut from FineWeb-2 web text (cmn_Hani, ODC-By
+1.0) and LCCC-base chat (MIT), plus English rows from the contexts of 1206's English next-word rows,
+next to 1206's usual rows.
+
 Zhiyi zhen-feather-1206 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M, the model in the
-installer since 1.8.0, its ONNX file) is zhen-feather-1127 in the structure of our own
+installer of 1.8.0, its ONNX file) is zhen-feather-1127 in the structure of our own
 zhen-mini-1203 (without its loop): the same 8 encoder layers of width 256 and 32k tokenizer, a
 4-layer decoder of width 384 and one hashed n-gram memory table (1,000,003 rows, stored as product
 quantization) read by the tokens of the context and the candidates and by the decoder. The decoder

@@ -584,10 +584,13 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
         options.push_back(std::move(option));
     }
     if (capped) ++typo_work_.capped_searches;
-    // Best first: the larger gain, the fewer syllables, the change nearer the anchor, the better window.
+    // Best first: the larger gain, the fewer syllables, the keys as many as typed (a key changed or two
+    // swapped, the commonest slips, before a key put in or taken out: "yinweo" is yin:wei before
+    // yin:wo, the e taken out), the change nearer the anchor, the better window.
     std::stable_sort(options.begin(), options.end(), [](const Option& a, const Option& b) {
         if (a.gain != b.gain) return a.gain > b.gain;
         if (a.syllables != b.syllables) return a.syllables < b.syllables;
+        if ((a.edit.delta == 0) != (b.edit.delta == 0)) return a.edit.delta == 0;
         if (a.distance != b.distance) return a.distance < b.distance;
         return a.score.value_or(-1e300) > b.score.value_or(-1e300);
     });

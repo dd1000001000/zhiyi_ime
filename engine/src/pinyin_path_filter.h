@@ -14,7 +14,7 @@ namespace cxxime {
 class Dict;
 
 bool path_consumes_entire_input(const std::string& input, const SegmentedPath& path);
-// Whether a reading has a letter unit of a letter word (U盘's u, letter_units.h).
+// Whether a reading has a letter unit (U盘's u, letter_units.h), in a letter word or not.
 bool path_has_letter_unit(const SegmentedPath& path);
 // THE letter-word rule's dictionary half (letter_units.h): a letter unit is a reading only inside a
 // letter word. The syllabifier reads a letter by its key wherever every unit is typed in full, and

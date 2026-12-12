@@ -67,6 +67,7 @@
 | 正常拼写 | `"shu"→"shu"` | 输入=音节，完全匹配 |
 | 模糊拼写 | `"zong"→"zhong"` | 模糊音纠正（z/zh 不分） |
 | 缩写 | `"s"→"shui"` | 声母缩写，消耗 1 字符 |
+| 字母 | `"u"→"u"`（U盘 的 U） | 字母词的字母（1.7 节）：只有它自己这一个键，类型和信度同声母（缩写，ln 0.5），但算“打全了” |
 
 ### 1.2 路径枚举（enumerate_paths）
 
@@ -269,6 +270,31 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
 - **不再纠**：显示着纠错时把字母原样上屏（回车、Shift、临时英文等），记下这串字母（`Context` 记着最后一个显示过纠错的输入），
   同样的输入以后不再纠（长一点或短一点的照纠）。上屏后紧接着按退格就撤回。存在 `learning_typo.txt`（每行 `s <字母>`，
   最多 2048 行，旧的先丢），和学习偏好一起保存、导出、导入、清除（`typo_suppressions.h`）。
+
+### 1.7 字母词（U盘、B站、卡拉OK）
+
+词表 `data/pinyin_letter_words.tsv`（来自 rime-ice `others/cn_en.txt`，见 `data/README.md`）在打包时加进拼音词典。
+字母词里每个英文字母是一个单独的单位，名字是它的小写（U盘 = `u:pan`，卡拉OK = `ka:la:o:k`）；a、e、o 本来就是音节，
+不算字母（`engine/include/cxxime/letter_units.h`，Python 一侧 `data/tools/letter_units.py`，两边一致）。
+
+- **字母读得像声母**：字母的拼写只有它自己的键，类型是缩写、信度 ln 0.5（`generate_pinyin_spellings.py`，双拼由
+  `shuangpin_compiler.cc` 加，编译器版本 2）。所以组句器、模型、Top-N 都把它当一个声母打分。`bzhan` 也读作 本站、备战，
+  它们照常在前；`kge` 原来的句子（开个、看个）都还在，K歌 在后面。
+- **打全了**：字母只能这样打，所以“每个单位打全了吗”（`spelling_types_unit_in_full`、`matches_in_full`）把字母算作
+  打全。双拼的整拼路径可以有字母，但至少要有一个正常音节；全拼的整拼路径不收字母（否则带字母的读法会挤掉原来的整句），
+  带字母的句子由按段组句（`compose_typed_spans`）给出：`woyongupan` 第一是 我用U盘。
+- **只靠字母读的输入是第一**：u、i、v 没有别的读法，`upan` 第一是 U盘，`ipdizhi` 第一是 IP地址，小鹤 `upj` 第一是 U盘。
+- **不纠错**：整串被带字母的读法读通时不再纠错（`typo_translate`）；纠错也不把一个字母当声母改（`nihaob` 不会出 你好B）。
+  “输入整串都被打全了吗”（`input_covered_in_full`）不算带字母的候选。
+- **英文单词**：第 7 节“输入是完整拼音时英文单词在第 2 位”里，带字母的候选只有整串打全时才算（`english_candidate`，
+  和 `matches_in_full` 同一个判断）。所以 `upan` 是 U盘 第一、英文（有的话）第二；`up`、`us`、`it` 的英文词仍在第 1 位
+  （U盘、USB接口、IT业 都没打全）。中英混输的“有没有完整拼音读法”按同一条（`english_sentence_lane.cc`）。
+- **U / V 模式**：输入整串正好是字母词的打全读法时，字母词排最前，英文单词紧跟其后，然后才是 U 模式自己的结果
+  （`Engine::uv_mode_entries`，最多 3 个，见 [U 模式和 V 模式](uv-mode.md)）。
+- **模型**：字母在 Laya 的槽里是 `{'l', 字母}`；一个拉丁字母的分数取这个槽最好的字的分，槽写不出字时为 0
+  （`laya/model_sentences.cpp` 的 `latin_letter_ln_p`）。
+- **限制**：权重正好 100（语料里没有）的约 120 个词不进 Top-N，按段组句找不到它们（句子里的 我去V站）；单独打 `vzhan`
+  照样能出。开了 `exact_pinyin_first` 时，`bzhan` 的 B站 会被当成打全的词排第一（这个选项默认关）。
 
 ## 2. 默认排序：五笔
 
@@ -494,7 +520,7 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 |---|---|---|
 | 快捷短语（[快捷短语](custom-phrases.md)） | 文件里写的位置（1–9） | 最高 |
 | 内置日期时间（拼音读作日期 / 时间 / 星期） | 第 2 位起 | 次之 |
-| 中文输入里的英文单词（`english.position_in_pinyin`，默认第 2 位；输入不是完整拼音时第 1 位） | 第 2 位 | 再次 |
+| 中文输入里的英文单词（`english.position_in_pinyin`，默认第 2 位；输入不是完整拼音时第 1 位；带字母的候选只有打全时才算完整拼音，1.7 节） | 第 2 位 | 再次 |
 | 中英混输的英文句子（`english.mixed_in_sentence`，默认关；`engine/src/english_sentence_lane.h`） | 第 1 位、第 2 位或下一页（见下） | 再次 |
 | 读得通的打错拼音（issue #64 第 2 步，1.6 节） | 第 2 位，永远在原样第一个候选之后（`yields_to_ranked`） | 最低 |
 

@@ -6,6 +6,7 @@
 #define CXXIME_SPELLINGS_INDEX_H_
 
 #include <cstdint>
+#include <cxxime/letter_units.h>
 #include <cxxime/mapped_file.h>
 #include <memory>
 #include <string>
@@ -21,6 +22,15 @@ enum SpellingType {
     kAbbreviation = 2,
     kCompletionSpelling = 3,
 };
+
+// Whether a spelling types its unit in full: a whole syllable (a normal spelling), or a letter of a
+// letter word (U盘's u, letter_units.h), whose one key is the whole unit although the table lists it
+// as an abbreviation (it ranks like an initial). Fuzzy spellings are whole syllables too; the
+// callers that take them say so. The one rule for "typed in full" (matches_in_full, the shuangpin
+// composition paths, F2's syllables).
+inline bool spelling_types_unit_in_full(int type, std::string_view syllable) {
+    return type == kNormalSpelling || (type == kAbbreviation && is_letter_unit(syllable));
+}
 
 // Fuzzy pinyin groups. A fuzzy spelling records the groups it needs in the byte after its type
 // (SpellingEntry::padding); it is used only when all of them are enabled.

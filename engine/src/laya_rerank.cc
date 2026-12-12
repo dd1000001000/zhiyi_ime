@@ -423,6 +423,12 @@ size_t utf8_length(const std::string& s) {
 // (head_max_len 256 tokens), which then cuts every option short.
 constexpr size_t kMaxSentenceOptions = 8;
 
+// A Latin letter of a letter word (U盘): the model writes no Latin letters (laya::kLatinLetterId).
+bool is_latin_letter(const std::string& utf8_char) {
+    return utf8_char.size() == 1 && ((utf8_char[0] >= 'A' && utf8_char[0] <= 'Z') ||
+                                     (utf8_char[0] >= 'a' && utf8_char[0] <= 'z'));
+}
+
 std::string letters_only(const std::string& code) {
     std::string out;
     for (char c : code)
@@ -759,7 +765,9 @@ public:
     bool row_ln_p(const PathSentences& ps, const std::string& text, double& ln_p) const {
         const laya::UnifiedVocab& vocab = *model_->vocab();
         std::vector<int> ids;
-        for (const auto& c : laya::utf8_chars(text)) ids.push_back(vocab.char_index(c));
+        for (const auto& c : laya::utf8_chars(text)) {
+            ids.push_back(is_latin_letter(c) ? laya::kLatinLetterId : vocab.char_index(c));
+        }
         return ps.scores && laya::sentence_ln_p(*ps.scores, ids, ln_p);
     }
 
@@ -770,8 +778,13 @@ public:
         const laya::UnifiedVocab& vocab = *model_->vocab();
         ln_p = 0.0;
         for (size_t i = 0; i < chars.size(); ++i) {
+            const std::vector<float>& row = (*current_)[start + i];
+            if (is_latin_letter(chars[i])) {
+                ln_p += laya::latin_letter_ln_p(row);
+                continue;
+            }
             const int k = vocab.char_index(chars[i]);
-            ln_p += k < 0 ? -20.0 : static_cast<double>((*current_)[start + i][static_cast<size_t>(k)]);
+            ln_p += k < 0 ? -20.0 : static_cast<double>(row[static_cast<size_t>(k)]);
         }
         return true;
     }
@@ -952,6 +965,10 @@ public:
 
     bool char_ln_p(size_t prefix, const std::string& utf8_char, double& ln_p) const override {
         if (prefix >= ln_p_.size()) return false;
+        if (is_latin_letter(utf8_char)) {
+            ln_p = laya::latin_letter_ln_p(ln_p_[prefix]);
+            return true;
+        }
         const int k = model_->vocab()->char_index(utf8_char);
         if (k < 0 || static_cast<size_t>(k) >= ln_p_[prefix].size()) {
             ln_p = -20.0;  // a character the model does not write

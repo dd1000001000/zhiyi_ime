@@ -434,6 +434,11 @@ private:
     std::optional<char> uv_mode_trigger(const KeyEvent& event, const OutputOptions& opts) const;
     TranslationResult translate_uv_mode(const std::string& input, int page_index, int page_offset);
     const std::vector<CandidateEntry>& uv_mode_entries(const std::string& input);
+    // The letter words `input` spells in full, each unit typed out (U盘 for "upan", V站 for "vzhan";
+    // letter_units.h), the most used first, at most `limit`: pinyin candidates of the whole input.
+    // Full pinyin only (U / V mode is a shifted key in shuangpin and Wubi).
+    std::vector<CandidateEntry> letter_words_spelled_in_full(const std::string& input, std::size_t limit) const;
+    static constexpr std::size_t kUvLetterWords = 3;  // the letter words leading a U / V mode page
     std::string phrase_time_input_;
     std::tm phrase_time_{};
     bool phrase_committed_ = false;  // the commit is a custom phrase: not the model's context

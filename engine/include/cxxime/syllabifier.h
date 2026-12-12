@@ -92,10 +92,12 @@ public:
     // input are a dictionary continuation).
     bool matches_without_fuzzy(const std::string& input, const std::string& syllables) const;
     // True when `input` spells exactly `syllables`, every syllable in full: normal spellings,
-    // and fuzzy ones when `enable_fuzzy` allows them (issue #34). An initial, an unfinished last
-    // syllable or a word going on past the input does not match, unless `still_typing` (issue #64:
-    // the keys of a composition being typed): then the last letters may be the syllable still being
-    // typed (its initial or its first letters) and the word may go on past them.
+    // and fuzzy ones when `enable_fuzzy` allows them (issue #34), and the letter units of letter
+    // words by their letter (U盘 for "upan", spelling_types_unit_in_full). An initial, an
+    // unfinished last syllable or a word going on past the input does not match, unless
+    // `still_typing` (issue #64: the keys of a composition being typed): then the last letters may
+    // be the syllable still being typed (its initial or its first letters) and the word may go on
+    // past them.
     bool matches_in_full(const std::string& input, const std::string& syllables,
                          bool enable_fuzzy, uint16_t fuzzy_groups, bool still_typing = false) const;
 

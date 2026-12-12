@@ -15,6 +15,7 @@
 #include <utility>
 
 #include <cxxime/english_lexicon.h>
+#include <cxxime/letter_units.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/query_budget.h>
 #include <cxxime/reading_penalty.h>
@@ -115,8 +116,10 @@ public:
                     std::find(lengths.spelled.begin(), lengths.spelled.end(), spelled) == lengths.spelled.end()) {
                     lengths.spelled.push_back(spelled);
                 }
-            } else if (match.type == kAbbreviation &&
+            } else if (match.type == kAbbreviation && !is_letter_unit(match.syllable) &&
                        std::find(lengths.initial.begin(), lengths.initial.end(), length) == lengths.initial.end()) {
+                // Letter units (u of U盘) are letter words' keys, not pinyin initials: "geshiu" still
+                // does not read as typed.
                 lengths.initial.push_back(length);
             }
         }
@@ -644,6 +647,14 @@ bool PinyinTranslator::typo_translate(const TranslationRequest& request, Transla
         typed_request.page_size = (std::max)(request.page_offset + request.page_size + 1, 30);
     }
     TranslationResult typed = translate_scheme(typed_request);
+    // A letter word reads the whole input (U盘 for "upan", 我用U盘): the keys were meant that way,
+    // nothing to correct. The caller translates the input as typed (kTypoTypedWholesFirst would keep
+    // the word first anyway; this keeps the corrections off its page).
+    if (std::any_of(typed.entries.begin(), typed.entries.end(), [&](const CandidateEntry& entry) {
+            return consumes_whole(entry, whole) && has_letter_unit(entry.candidate.syllables);
+        })) {
+        return false;
+    }
     const bool more = candidate_extent_may_continue(typed.extent, static_cast<int>(typed.entries.size()));
 
     // Each reading's candidates that read the change: its whole-input ones, its parts.

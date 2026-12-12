@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include <cxxime/letter_units.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/user_dict_validation.h>
@@ -112,8 +113,11 @@ bool is_canonical_pinyin_user_code(std::string_view code, std::string_view sylla
     if (compact_code(path) != code_string) {
         return false;
     }
+    // A learned letter word comes with its reading (U盘 upan u:pan): its letters are units too.
+    // Only here: a code without a reading is read as pinyin syllables (complete_pinyin_syllables),
+    // where a lone letter is an unfinished syllable (nihaob), not a letter unit.
     return std::all_of(path.begin(), path.end(), [&](const std::string& syllable) {
-        return pinyin_segmentor().is_syllable(syllable);
+        return pinyin_segmentor().is_syllable(syllable) || is_letter_unit(syllable);
     });
 }
 

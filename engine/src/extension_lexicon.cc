@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 
 #include <cxxime/extension_lexicon.h>
+#include <cxxime/letter_units.h>
 
 #include <algorithm>
 #include <cmath>
@@ -135,6 +136,11 @@ bool key_quality(const std::string& key, const std::vector<std::string>& syllabl
                 }
                 if (i == n) continue;
                 const std::string& s = syllables[i];
+                // A letter unit (u of U盘) reads like an initial: its one key, ln 0.5.
+                if (is_letter_unit(s)) {
+                    if (key[p] == s[0]) offer(p + 1, false, credibility + kAbbreviationCredibility);
+                    continue;
+                }
                 if (key.compare(p, s.size(), s) == 0) offer(p + s.size(), false, credibility);
                 // Initials: zh / ch / sh, and the first letter.
                 const bool retroflex = is_retroflex(s) && s.size() > 2;
@@ -371,7 +377,10 @@ bool ExtensionLexicon::reads_as_syllables(const std::string& key) const {
     for (std::size_t i = 0; i < key.size(); ++i) {
         if (!ok[i]) continue;
         for (std::size_t j = i + 1; j <= key.size() && j <= i + 6; ++j) {
-            if (syllables_.count(key.substr(i, j - i))) ok[j] = true;
+            // The syllabary is the whole dictionary's, letter units included; they are no
+            // syllables here ("bj" does not read as b + j, so 北京 stays a complete match).
+            const std::string part = key.substr(i, j - i);
+            if (syllables_.count(part) && !is_letter_unit(part)) ok[j] = true;
         }
         if (i > 0 && key[i] == 'r') ok[i + 1] = true;  // erhua
     }

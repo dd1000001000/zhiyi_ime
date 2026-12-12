@@ -320,7 +320,8 @@ private:
         for (const auto& [local_end, edges] : from->second) {
             const std::size_t end = local_end + offset;
             for (const SyllableEdge& edge : edges) {
-                if (edge.type != kNormalSpelling) continue;
+                // Letter units count as typed in full (U盘 in "woyongupanxie python"), as in matches_in_full.
+                if (!spelling_types_unit_in_full(edge.type, edge.syllable)) continue;
                 if (!options_.shuangpin &&
                     !typed_as_syllable(input_, position + offset, local_end - position, edge.syllable)) {
                     continue;
@@ -404,7 +405,7 @@ private:
         bool full_start = false;  // a syllable of two or more letters typed in full starts here
         for (const auto& [local_end, edges] : from->second) {
             for (const SyllableEdge& edge : edges) {
-                if (edge.type != kNormalSpelling) continue;
+                if (!spelling_types_unit_in_full(edge.type, edge.syllable)) continue;
                 if (!options_.shuangpin && !typed_as_syllable(input_, at, local_end - position, edge.syllable)) {
                     continue;
                 }
@@ -420,7 +421,7 @@ private:
         for (const auto& [local_end, edges] : from->second) {
             std::vector<const SyllableEdge*> initials;
             for (const SyllableEdge& edge : edges) {
-                if (edge.type == kAbbreviation &&
+                if (edge.type == kAbbreviation && !is_letter_unit(edge.syllable) &&
                     typed_as_initial(input_, at, local_end - position, edge.syllable, options_.shuangpin)) {
                     initials.push_back(&edge);
                 }

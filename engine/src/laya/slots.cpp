@@ -6,6 +6,8 @@
 
 #include <json.hpp>
 
+#include <cxxime/letter_units.h>
+
 #include "text_util.h"
 
 namespace laya {
@@ -17,6 +19,15 @@ bool walk(const std::vector<std::string>& syl, const std::string& code, size_t i
   if (i == syl.size()) return pos == code.size();
   const std::string& s = syl[i];
   const bool last = i + 1 == syl.size();
+  // A letter unit of a letter word (u of U盘, cxxime/letter_units.h) has one reading, its letter:
+  // the English letter slot.
+  if (cxxime::is_letter_unit(s)) {
+    if (pos >= code.size() || code[pos] != s[0]) return false;
+    out.push_back({'l', s});
+    if (walk(syl, code, i + 1, pos + 1, out, erhua, erhua_key)) return true;
+    out.pop_back();
+    return false;
+  }
   // The full syllable first, then the prefixes from the longest: the first reading that spells
   // the rest of the code wins (p2c_common.slot_units).
   if (code.compare(pos, s.size(), s) == 0) {

@@ -66,14 +66,22 @@ std::vector<ScoredSentence> best_sentences(const std::vector<std::vector<float>>
   return out;
 }
 
+double latin_letter_ln_p(const std::vector<float>& slot) {
+  float best = kWritable;
+  for (const float v : slot) best = (std::max)(best, v);
+  return best > kWritable ? static_cast<double>(best) : 0.0;
+}
+
+double slot_ln_p(const std::vector<float>& slot, int k) {
+  if (k == kLatinLetterId) return latin_letter_ln_p(slot);
+  const bool known = k >= 0 && static_cast<size_t>(k) < slot.size() && slot[static_cast<size_t>(k)] > kWritable;
+  return known ? static_cast<double>(slot[static_cast<size_t>(k)]) : kUnwrittenLnP;
+}
+
 bool sentence_ln_p(const std::vector<std::vector<float>>& slots, const std::vector<int>& ids, double& ln_p) {
   if (ids.size() != slots.size()) return false;
   ln_p = 0.0;
-  for (size_t j = 0; j < ids.size(); ++j) {
-    const int k = ids[j];
-    const bool known = k >= 0 && static_cast<size_t>(k) < slots[j].size() && slots[j][static_cast<size_t>(k)] > kWritable;
-    ln_p += known ? static_cast<double>(slots[j][static_cast<size_t>(k)]) : kUnwrittenLnP;
-  }
+  for (size_t j = 0; j < ids.size(); ++j) ln_p += slot_ln_p(slots[j], ids[j]);
   return true;
 }
 

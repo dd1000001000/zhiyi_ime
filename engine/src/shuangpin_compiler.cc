@@ -6,6 +6,8 @@
 
 #include <cxxime/shuangpin_compiler.h>
 
+#include <cxxime/letter_units.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -21,8 +23,12 @@ namespace {
 
 constexpr int kNormal = 0;
 constexpr int kFuzzy = 1;
+constexpr int kAbbreviation = 2;
 // librime's penalty for a fuzzy spelling: log(0.5), kept as a double and stored as a float.
 constexpr double kFuzzyPenalty = -0.6931471805599453;
+// A letter unit's spelling (letter_units.h): its own key, an abbreviation of credibility ln 0.5,
+// as the full pinyin table (data/tools/generate_pinyin_spellings.py).
+constexpr double kLetterCredibility = -0.6931471805599453;
 constexpr std::size_t kMaxImportedCollisionGroups = 20;
 // More syllables than this on one code is an error even when imported or declared: no scheme
 // means that, and a group that size reads like a table taken for the wrong format.
@@ -88,10 +94,6 @@ std::string apply_rule(const FuzzyRule& rule, std::string_view s) {
     return {};
 }
 
-const std::set<std::string>& passthrough_set() {
-    static const std::set<std::string> set = {"f", "g", "i", "l", "n", "r", "u", "v"};
-    return set;
-}
 const std::set<std::string>& ignored_set() {
     static const std::set<std::string> set = {"0", "1"};
     return set;
@@ -210,10 +212,6 @@ public:
                    std::set<std::string>* used_finals = nullptr) const {
         Encoded out;
         if (ignored_set().count(s)) return out;
-        if (passthrough_set().count(s)) {
-            add(&out, s, {});
-            return out;
-        }
         if (const auto it = spec_.syllables.find(s); it != spec_.syllables.end()) {
             for (const std::string& code : it->second) add(&out, code, {});
             return out;
@@ -505,11 +503,6 @@ bool read_spellings_syllables(const std::uint8_t* data, std::size_t size, std::v
     return true;
 }
 
-const std::vector<std::string>& shuangpin_passthrough_syllables() {
-    static const std::vector<std::string> list(passthrough_set().begin(), passthrough_set().end());
-    return list;
-}
-
 const std::vector<std::string>& shuangpin_ignored_syllables() {
     static const std::vector<std::string> list(ignored_set().begin(), ignored_set().end());
     return list;
@@ -533,7 +526,6 @@ std::vector<std::string> fuzzy_only_spellings(const std::vector<std::string>& sy
     for (const std::string& s : real) {
         for (const auto& [alias, bit] : fuzzy_aliases_of(s)) {
             (void)bit;
-            if (passthrough_set().count(s) && !passthrough_set().count(alias)) continue;
             if (!real.count(alias)) out.insert(alias);
         }
     }
@@ -545,10 +537,22 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
     *out = ShuangpinCompiled();
     const std::size_t errors_before = report->error_count();
     const bool builtin = options.origin == SchemeOrigin::kBuiltin;
+    // The letter units of letter words (U盘's u, letter_units.h) are no syllables of the scheme: each
+    // is typed by its own key, outside the scheme's codes, its coverage and its fuzzy pairs.
+    std::vector<std::string> letters;
     const std::vector<std::string> syllabary = [&] {
-        std::set<std::string> unique(syllabary_in.begin(), syllabary_in.end());
+        std::set<std::string> unique;
+        for (const std::string& s : syllabary_in) {
+            if (is_letter_unit(s)) {
+                letters.push_back(s);
+            } else {
+                unique.insert(s);
+            }
+        }
         return std::vector<std::string>(unique.begin(), unique.end());  // sorted(syllabary)
     }();
+    std::sort(letters.begin(), letters.end());
+    letters.erase(std::unique(letters.begin(), letters.end()), letters.end());
     const std::set<std::string> real(syllabary.begin(), syllabary.end());
     if (spec.alphabet.empty()) {
         report->error("scheme.err_field", {"/shuangpin/alphabet", "missing"});
@@ -556,8 +560,12 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
     }
 
     // The spellings a scheme may name: the syllables, the fuzzy spellings, the other ü spelling.
+    // A letter unit's name too (schemes written for the old one-letter syllables f g i l n r u v
+    // still load); what a scheme writes for it is not used (each letter is its own key).
     std::set<std::string> known = real;
-    for (const std::string& s : passthrough_set()) known.insert(s);
+    for (char c = 'b'; c <= 'z'; ++c) {
+        if (is_letter_unit(std::string(1, c))) known.insert(std::string(1, c));
+    }
     for (const std::string& s : fuzzy_only_spellings(syllabary)) known.insert(s);
     for (const std::string& s : syllabary) {
         if (s.size() == 3 && (s[0] == 'l' || s[0] == 'n') && s.substr(1) == "ve") known.insert(s.substr(0, 1) + "ue");
@@ -684,7 +692,6 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
                 for (const FuzzyRule& rule : group.rules) {
                     const std::string alias = apply_rule(rule, s);
                     if (alias.empty() || alias == s || real.count(alias) || encoded.count(alias)) continue;
-                    if (passthrough_set().count(s) && !passthrough_set().count(alias)) continue;
                     for (const std::string& code : encoder.encode(alias).codes) by_code[code].insert(alias);
                 }
             }
@@ -722,6 +729,7 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
         encoder.encode(s, &used_initials, &used_finals);  // what the scheme's tables were used for
         for (const std::string& code : encoded[s].codes) script.merge(code, kNormal, 0.0, s, 0);
     }
+    for (const std::string& letter : letters) script.merge(letter, kAbbreviation, kLetterCredibility, letter, 0);
     std::set<std::string> partial;
     std::map<std::string, std::vector<std::string>> alias_codes;
     for (const FuzzyGroup& group : kFuzzyGroups) {
@@ -729,7 +737,6 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
             for (const FuzzyRule& rule : group.rules) {
                 const std::string alias = apply_rule(rule, s);
                 if (alias.empty() || alias == s) continue;
-                if (passthrough_set().count(s) && !passthrough_set().count(alias)) continue;
                 std::vector<std::string> codes;
                 const auto known_codes = encoded.find(alias);
                 if (known_codes != encoded.end()) {
@@ -804,7 +811,6 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
     out->uses_semicolon = spec.alphabet.find(';') != std::string::npos;
     std::set<std::string> single;
     for (const auto& [s, e] : encoded) {
-        if (passthrough_set().count(s)) continue;  // the dictionary's own, not the scheme's
         for (const std::string& code : e.codes) {
             if (code.size() == 1) single.insert(code);
         }

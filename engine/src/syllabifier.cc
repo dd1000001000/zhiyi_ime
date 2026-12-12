@@ -129,7 +129,9 @@ static bool follows_full_syllable(const SyllableGraph& graph, size_t pos) {
         if (it == ends.end()) continue;
         for (const auto& edge : it->second) {
             const bool erhua = edge.syllable == "er" && pos - start == 1;
-            // A vowel: the dictionary's letter readings (g, r, f) are no syllables typed out.
+            // A vowel: older spelling tables list one-letter readings (g, r, f) as normal spellings,
+            // and those are no syllables typed out. Letter units of letter words (u of U盘) are
+            // abbreviations, so the type check already leaves them out.
             const bool vowel = edge.syllable.find_first_of("aeiouv") != std::string::npos;
             if (edge.type <= kFuzzySpelling && vowel && !erhua) return true;
         }
@@ -546,7 +548,9 @@ bool Syllabifier::matches_in_full(const std::string& input, const std::string& s
             for (const auto& [edge_end, group] : edges->second) {
                 const bool last_letters = still_typing && edge_end == input.size();
                 for (const SyllableEdge& edge : group) {
-                    if ((edge.type == kNormalSpelling || edge.type == kFuzzySpelling || last_letters) &&
+                    // A letter key types its letter unit in full (u of U盘 for "upan").
+                    if ((spelling_types_unit_in_full(edge.type, edge.syllable) ||
+                         edge.type == kFuzzySpelling || last_letters) &&
                         edge.syllable == syllable &&
                         std::find(next.begin(), next.end(), edge_end) == next.end()) {
                         next.push_back(edge_end);

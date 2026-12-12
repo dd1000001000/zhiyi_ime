@@ -18,6 +18,7 @@
 #include <utility>
 
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/letter_units.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/query_budget.h>
@@ -244,6 +245,7 @@ bool rank_fallback_candidate(Candidate& candidate, PathMatchTier tier,
 //   ln 0.1   more for a single character read by its initial alone, the weakest reading
 //            (维生素 + 把 for "wssb" must not outrank 晚上 + 上班);
 //   0        for a final 儿 typed as r (花儿 "huar"), the erhua spelling.
+// A letter unit (u of U盘) reads like an initial: its one key, ln 0.5.
 int64_t typed_span_credibility(std::string_view typed, std::string_view syllables) {
     constexpr int64_t kInitial = -693;         // ln(0.5)
     constexpr int64_t kShadowedInitial = -2996;  // ln(0.05)
@@ -264,6 +266,10 @@ int64_t typed_span_credibility(std::string_view typed, std::string_view syllable
             }
             const std::string_view s = parts[i];
             const std::string_view rest = typed.substr(p);
+            if (is_letter_unit(s)) {
+                if (rest[0] == s[0]) walk(i + 1, p + 1, credibility + kInitial);
+                return;
+            }
             const bool typed_in_full = rest.substr(0, s.size()) == s;
             if (typed_in_full) walk(i + 1, p + s.size(), credibility);
             if (i > 0 && i + 1 == parts.size() && s == "er" && !rest.empty() && rest[0] == 'r') {
@@ -296,7 +302,8 @@ bool reads_as_syllables(const std::string& input, const std::vector<SegmentedPat
 }
 
 // Spelling credibility of reading `input` as these syllables, each in full or as its initial
-// (z / zh): ln(0.5) per initial, as build_pinyin_topn.py key_quality.
+// (z / zh): ln(0.5) per initial, as build_pinyin_topn.py key_quality. A letter unit (u of U盘)
+// reads like an initial.
 float typed_credibility(const std::string& input, const std::string& syllables) {
     std::vector<std::string_view> parts;
     std::string_view rest(syllables);
@@ -315,6 +322,10 @@ float typed_credibility(const std::string& input, const std::string& syllables) 
             }
             const std::string_view s = parts[i];
             const std::string_view typed(input.data() + p, input.size() - p);
+            if (is_letter_unit(s)) {
+                if (typed[0] == s[0]) walk(i + 1, p + 1, credibility + kAbbreviationCredibility);
+                return;
+            }
             if (typed.substr(0, s.size()) == s) walk(i + 1, p + s.size(), credibility);
             // Its initial: the first letter, or zh / ch / sh.
             const bool retroflex =
@@ -1432,9 +1443,11 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     const bool input_covered = std::any_of(sorted.begin(), sorted.end(), [](const Candidate& c) {
         return c.frequency >= kCompletionBase;
     });
+    // A letter word is never typed in full that way: its letters read like initials (K歌 for "kge"
+    // keeps 看个 and the other typed-span sentences).
     const bool input_covered_in_full =
         std::any_of(sorted.begin(), sorted.end(), [&](const Candidate& c) {
-            if (c.frequency < kCompletionBase) {
+            if (c.frequency < kCompletionBase || has_letter_unit(c.syllables)) {
                 return false;
             }
             std::string spelled;

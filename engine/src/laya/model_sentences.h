@@ -27,8 +27,20 @@ std::vector<ScoredSentence> best_sentences(const std::vector<std::vector<float>>
                                            const std::vector<std::string>& chars, size_t per_slot,
                                            size_t count);
 
-// ln P of a row given as character indices (-1 for one the head does not write), one per slot;
-// false when the lengths differ.
+// The character index of a Latin letter in a letter word (U盘, B站): the head writes no Latin
+// letters, so such a slot counts as its best character (latin_letter_ln_p), neither a gain nor a
+// loss: the rest of the word decides.
+constexpr int kLatinLetterId = -2;
+
+// What a Latin letter scores in a slot: the slot's best character, or 0 in a slot that writes none
+// (a letter unit's slot, 'l').
+double latin_letter_ln_p(const std::vector<float>& slot);
+
+// The ln P of character index k in a slot (kLatinLetterId: latin_letter_ln_p; -1, or one the slot's
+// unit cannot spell: kUnwrittenLnP).
+double slot_ln_p(const std::vector<float>& slot, int k);
+
+// ln P of a row given as character indices (slot_ln_p), one per slot; false when the lengths differ.
 bool sentence_ln_p(const std::vector<std::vector<float>>& slots, const std::vector<int>& ids, double& ln_p);
 
 }  // namespace laya

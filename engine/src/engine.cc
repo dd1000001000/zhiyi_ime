@@ -27,6 +27,7 @@
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/laya_rerank.h>
+#include <cxxime/letter_units.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/logging.h>
 #include <cxxime/output_composer.h>
@@ -43,6 +44,7 @@
 #include "candidate_placement.h"
 #include "english_sentence_lane.h"
 #include "later_pages.h"
+#include "pinyin_path_filter.h"
 #include "pinyin_query_key.h"
 
 namespace cxxime {
@@ -2554,6 +2556,11 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
         Dict& dict = runtime_->pinyin_dict();
         std::unordered_map<std::string, std::unordered_set<std::string>> reads_by_syllable;
         const CharReads char_reads = [&](const std::string& character, const std::string& syllable) {
+            // A letter of a letter word (我用U盘) reads as its letter unit (letter_units.h).
+            if (character.size() == 1 && std::isalpha(static_cast<unsigned char>(character[0]))) {
+                return syllable.size() == 1 &&
+                       std::tolower(static_cast<unsigned char>(character[0])) == syllable[0];
+            }
             auto found = reads_by_syllable.find(syllable);
             if (found == reads_by_syllable.end()) {
                 std::unordered_set<std::string> characters;
@@ -2637,11 +2644,18 @@ bool Engine::english_candidate(const std::string& input, const TranslationResult
 
     // Valid pinyin (a candidate consumes the whole input): the word goes after the leading
     // (Laya-ranked) Chinese candidate, whichever that is. Otherwise (e.g. "hello", where the
-    // pinyin candidates only cover a prefix) the word leads the page.
+    // pinyin candidates only cover a prefix) the word leads the page. A letter word counts only
+    // typed in full (U盘 for "upan", docs/candidate-ordering.md §1.7): its letters read like
+    // initials, and "up", "us", "it" stay English words first, not U盘, USB接口, IT业.
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    const PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
     const bool valid_pinyin =
         std::any_of(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& e) {
             const auto* action = std::get_if<TextSelectionAction>(&e.selection);
-            return action && action->consumed_input_bytes == input.size();
+            if (!action || action->consumed_input_bytes != input.size()) return false;
+            return !has_letter_unit(e.candidate.syllables) ||
+                   (resources && resources->matches_in_full(input, e.candidate.syllables, policy.enable_fuzzy,
+                                                            policy.fuzzy_groups));
         });
     // Shuangpin reads nearly any letters as syllables: a word only where it does not.
     if (valid_pinyin && shuangpin_input()) return false;
@@ -3672,14 +3686,62 @@ const std::vector<CandidateEntry>& Engine::uv_mode_entries(const std::string& in
         entry.hint = std::move(c.comment);
         uv_entries_.push_back(std::move(entry));
     }
-    // An English word typed in Chinese (very, user, update) stays second, as in pinyin.
+    // The letter words the input spells in full lead (U盘 for "upan", V站 for "vzhan"; docs/uv-mode.md),
+    // then an English word typed in Chinese (very, user, update), as in pinyin: after the first word.
+    std::vector<CandidateEntry> letter_words = letter_words_spelled_in_full(input, kUvLetterWords);
+    const std::size_t lead = letter_words.size();
+    uv_entries_.insert(uv_entries_.begin(), std::make_move_iterator(letter_words.begin()),
+                       std::make_move_iterator(letter_words.end()));
     CandidateEntry english;
     int slot = 0;
     if (input.size() > 1 && english_candidate(input, TranslationResult{}, &english, &slot)) {
-        const std::size_t at = uv_entries_.size() > 1 ? 1 : uv_entries_.size();
+        const std::size_t at = lead > 0 ? lead : (uv_entries_.size() > 1 ? 1 : uv_entries_.size());
         uv_entries_.insert(uv_entries_.begin() + static_cast<std::ptrdiff_t>(at), std::move(english));
     }
     return uv_entries_;
+}
+
+std::vector<CandidateEntry> Engine::letter_words_spelled_in_full(const std::string& input, std::size_t limit) const {
+    std::vector<CandidateEntry> out;
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    if (!resources || mode_ != InputMode::PINYIN || shuangpin_input() || limit == 0) return out;
+    Dict& dict = runtime_->pinyin_dict();
+    SyllabifierOptions options;
+    options.enable_fuzzy = false;
+    options.collect_path_metadata = true;  // the spelling types
+    std::vector<Candidate> words;
+    for (const SegmentedPath& path : resources->segment(input, nullptr, options).paths) {
+        if (!path_consumes_entire_input(input, path)) continue;
+        bool in_full = true;
+        bool letter = false;
+        for (std::size_t i = 0; i < path.syllables.size() && in_full; ++i) {
+            in_full = spelling_types_unit_in_full(path.spelling_types[i], path.syllables[i]);
+            letter = letter || is_letter_unit(path.syllables[i]);
+        }
+        if (!in_full || !letter) continue;
+        std::vector<uint32_t> ids;
+        for (const std::string& syllable : path.syllables) ids.push_back(dict.syllable_to_id(syllable));
+        if (std::find(ids.begin(), ids.end(), UINT32_MAX) != ids.end()) continue;
+        // Whole words only (exact_only), none going on past the input.
+        for (Candidate& word : dict.lookup_by_ids(ids, static_cast<int>(limit), nullptr, nullptr, true)) {
+            words.push_back(std::move(word));
+        }
+    }
+    dict.filter_disabled_system_candidates(words);
+    std::stable_sort(words.begin(), words.end(), [](const Candidate& a, const Candidate& b) {
+        return a.source_frequency > b.source_frequency;
+    });
+    std::unordered_set<std::string> taken;
+    for (Candidate& word : words) {
+        if (out.size() == limit) break;
+        if (!taken.insert(word.text).second) continue;
+        // A pinyin word: choosing it learns it under the letters typed.
+        word.source = CandidateSource::kPinyin;
+        word.code = input;
+        word.input_code = input;
+        out.push_back(make_text_candidate_entry(std::move(word), input.size(), input));
+    }
+    return out;
 }
 
 TranslationResult Engine::translate_uv_mode(const std::string& input, int page_index, int page_offset) {

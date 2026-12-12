@@ -5,9 +5,10 @@
 // reads, format v3), byte for byte the files data/tools/generate_pinyin_spellings.py made from
 // the old schema files (data/schemas/pinyin.<x>-shuangpin.schema.json, removed 2026-12-08).
 //
-// What the old files carried and every scheme shared is the engine's now: the syllables taken
-// as they are (passthrough: f g i l n r u v, the dictionary's one-letter syllables), the ones
-// ignored (0, 1) and the ten fuzzy pinyin pairs (the bits of FuzzyGroup in spellings_index.h).
+// What the old files carried and every scheme shared is the engine's now: the syllables ignored
+// (0, 1) and the ten fuzzy pairs (the bits of FuzzyGroup in spellings_index.h). The letter units
+// of letter words (U盘's u, letter_units.h) are typed by their own key in every scheme (xiaohe
+// "upj" is U盘): one abbreviation spelling each, outside the scheme's codes and its coverage.
 //
 // Built-in packs are strict (every syllable typed, collisions only between two spellings of one
 // reading); imported ones get warnings: missing zero-initial syllables filled in by the
@@ -31,7 +32,8 @@
 namespace cxxime {
 
 // Goes into logs, import reports and the key of a compiled scheme kept in memory.
-inline constexpr int kShuangpinCompilerVersion = 1;
+// 2: letter units by name (2026-12-11), was the passthrough list f g i l n r u v.
+inline constexpr int kShuangpinCompilerVersion = 2;
 
 // The order of the spellings that share a code, which is all that differs between the two
 // kinds of file: the dictionary bundle keeps the order they were made in (real syllables by
@@ -73,7 +75,6 @@ bool read_spellings_syllables(const std::uint8_t* data, std::size_t size, std::v
 
 // ---- The engine's constants ----
 
-const std::vector<std::string>& shuangpin_passthrough_syllables();  // f g i l n r u v
 const std::vector<std::string>& shuangpin_ignored_syllables();      // 0 1
 
 // What the fuzzy pairs make of one spelling, one rule at a time, in the engine's order:

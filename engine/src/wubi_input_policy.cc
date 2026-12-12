@@ -28,10 +28,9 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
         return WubiFifthKeyAction::kNone;
     }
     const bool wubi_mode = scheme == CompositionScheme::kWubi;
-    const bool mixed_mode = scheme == CompositionScheme::kMixed;
     const bool multiple_candidates = result.extent.known_count > 1 ||
                                      result.extent.state != CandidateExtentState::kExhausted;
-    if (config.wubi_commit_first_on_fifth_key && (wubi_mode || mixed_mode) &&
+    if (config.wubi_commit_first_on_fifth_key && wubi_mode &&
         multiple_candidates && first_candidate_is_wubi(result)) {
         return WubiFifthKeyAction::kCommitFirstAndRestart;
     }
@@ -43,12 +42,15 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
     return WubiFifthKeyAction::kNone;
 }
 
+// A unique four-key code commits itself: only the code's one Wubi candidate on the page. A custom
+// phrase (快捷短语) the user gave the same code is a second entry, so that code does not commit and
+// shows both (2 candidates): the phrase must stay reachable, and committing the word would hide
+// the phrase the user defined for that very code (decided 2026-12-12, D6).
 bool WubiInputPolicy::should_auto_commit(CompositionScheme scheme,
                                          const std::string& active_input,
                                          const TranslationResult& result,
                                          const Config& config) {
-    return config.wubi_auto_commit &&
-           (scheme == CompositionScheme::kWubi || scheme == CompositionScheme::kMixed) &&
+    return config.wubi_auto_commit && scheme == CompositionScheme::kWubi &&
            active_input.size() == kMaxWubiCodeLength && result.entries.size() == 1 &&
            result.extent.known_count == 1 &&
            result.extent.state == CandidateExtentState::kExhausted &&

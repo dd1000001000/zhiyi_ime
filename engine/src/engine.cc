@@ -43,6 +43,7 @@
 #include "candidate_placement.h"
 #include "english_sentence_lane.h"
 #include "later_pages.h"
+#include "method_traits.h"
 #include "pinyin_path_filter.h"
 #include "pinyin_query_key.h"
 #include "reading_match.h"
@@ -407,11 +408,11 @@ std::size_t composition_context_chars(const Config& config) {
     return static_cast<std::size_t>((std::min)(chars, kMaxContextChars));
 }
 
-// Shuangpin: what the Laya model reads for `input`, the full pinyin of the first candidate
-// covering it ("ni'hao" for "nihk"); empty otherwise (the model reads the input).
-std::string shuangpin_model_pinyin(const std::string& input, const TranslationResult& result,
-                                   bool shuangpin) {
-    if (!shuangpin) return {};
+// What the Laya model reads for `input` (MethodTraits::model_reading): kSyllables, the full pinyin of
+// the first candidate covering it ("ni'hao" for xiaohe "nihc"); empty otherwise (the model reads the
+// input).
+std::string model_pinyin(const std::string& input, const TranslationResult& result, ModelReading reading) {
+    if (reading != ModelReading::kSyllables) return {};
     for (const auto& entry : result.entries) {
         const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
         if (!action || action->consumed_input_bytes != input.size() ||
@@ -1430,10 +1431,8 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
             !candidate_action_applied && (input_changed || next_page_requested);
         // Pinyin and Wubi PageDown: translate_later_page past the deadline too (issue #57 §3.2b): a page seq
         // holds is shown, a pool to build counts as cut, so the next PageDown builds it without the deadline.
-        const bool later_paging =
-            refresh_candidates && next_page_requested && !input_changed && !append_raw &&
-            (context_.composition_scheme() == CompositionScheme::kPinyin ||
-             context_.composition_scheme() == CompositionScheme::kWubi);
+        const bool later_paging = refresh_candidates && next_page_requested && !input_changed && !append_raw &&
+                                  method_traits_for(context_.composition_scheme()).page_frame;
         if (refresh_candidates) {
             // Skip translate if deadline already expired (e.g. slow ascii_composer/processor)
             if (per_query_deadline.enabled && per_query_deadline.expired() && !later_paging) {
@@ -1857,9 +1856,9 @@ bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme
     // The built-in model: laya.enable, and no plugin chosen for the scenario (a chosen plugin replaces the
     // model, even while it cannot answer).
     if (!plugin) return config.laya.enable && !plugin_chosen(config, scenario);
-    // A plugin: chosen by the settings, then usable by the host, not in a private box. Compose: pinyin only
-    // (the composer makes the sentences).
-    if (scenario == ModelScenario::kCompose && scheme != CompositionScheme::kPinyin) return false;
+    // A plugin: chosen by the settings, then usable by the host, not in a private box. Compose: pinyin
+    // readings only (the composer makes the sentences).
+    if (scenario == ModelScenario::kCompose && !method_traits_for(scheme).pinyin_readings) return false;
     PluginRanker* host = scenario == ModelScenario::kRank ? plugin_ranker_ : plugin_composer_;
     return plugin_chosen(config, scenario) && host && !private_input_ && host->active();
 }
@@ -2013,8 +2012,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     if (state.active().scheme == CompositionScheme::kUvMode) {
         return translate_uv_mode(state.active().input, page_index, page_offset);
     }
-    if ((state.active().scheme == CompositionScheme::kPinyin || state.active().scheme == CompositionScheme::kWubi) &&
-        !state.active().aux_active && has_uppercase_letter(state.active().input)) {
+    if (method_traits_for(state.active().scheme).page_frame && !state.active().aux_active &&
+        has_uppercase_letter(state.active().input)) {
         return translate_literal_letters(state, page_index, page_offset, deadline, paging, paging_effort,
                                          later_pages);
     }
@@ -2054,12 +2053,12 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         request.page_size = paging;
     }
     const int page_size = runtime_->config().page_size;
-    const bool pinyin_page = request.scheme == CompositionScheme::kPinyin;
+    const MethodTraits& method = method_traits_for(request.scheme);
+    const bool pinyin_page = method.pinyin_readings;
     // The first page of pinyin and of Wubi candidates goes through the model (Wubi: the
     // candidates of a code judged by the context, no pinyin for the model to read). The later pages
     // come from the paging pool (translate_later_page).
-    const bool first_page = (pinyin_page || request.scheme == CompositionScheme::kWubi) &&
-                            page_index == 0 && page_offset == 0 && !paging_pool;
+    const bool first_page = method.page_frame && page_index == 0 && page_offset == 0 && !paging_pool;
     // Who serves each scenario (the two are independent, stage_active): the built-in model judges words
     // when no rank plugin is chosen, sentences when no compose plugin is chosen; both only with laya.enable.
     const bool builtin_rank = stage_active(ModelScenario::kRank, /*plugin=*/false, request.scheme);
@@ -2131,7 +2130,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // Not in the F1 aux state (the lattice scorer is off there too: its sentences would not keep to the aux code).
     if (span_scorer && !span_scorer->lattice() && !aux_on) {
         LayaRerank::instance().prepare_sentences(runtime_->config(), request.input,
-                                                 shuangpin_model_pinyin(request.input, result, shuangpin_input()),
+                                                 model_pinyin(request.input, result, method.model_reading),
                                                  result, *span_scorer, fuzzy ? &*fuzzy : nullptr);
     }
     if (span_scorer) {
@@ -2178,11 +2177,11 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         options.fuzzy = fuzzy ? &*fuzzy : nullptr;
         // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
         std::unordered_set<std::string> bridge_codes;
-        if (shuangpin_input()) bridge_codes = shuangpin_bridge_codes(result);
+        if (method.full_pinyin_bridge) bridge_codes = shuangpin_bridge_codes(result);
         // 1. The one model pass, over what the model serves (words, sentences or both).
         if (builtin_rank || builtin_compose) {
             LayaRerank::instance().apply(runtime_->config(), laya_context(state), request.input, result,
-                                         shuangpin_model_pinyin(request.input, result, shuangpin_input()), options);
+                                         model_pinyin(request.input, result, method.model_reading), options);
         }
         // 2. Long pinyin: the continuation head's own sentence first when it clearly beats the pick
         // (laya.model_sentences, only when the model composes): the lattice the model scored, or the
@@ -2230,24 +2229,23 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                                   !result.extent.complete);
         }
     }
-    if ((pinyin_page || request.scheme == CompositionScheme::kWubi) && page_index == 0 &&
-        page_offset == 0) {
+    if (method.page_frame && page_index == 0 && page_offset == 0) {
         // The page keeps a page; the paging pool all it has.
         const int limit = paging_pool ? 0 : page_size;
         // Candidates at fixed places (candidate_placement.h), after the ranking: custom phrases
         // and the date and time, an English word, the translator's (a typo correction); emoji
         // follow their words before, so they never move one.
-        std::vector<SlotRequest> requests = phrase_requests(request.input, pinyin_page);
+        std::vector<SlotRequest> requests = phrase_requests(request.input, method.builtin_dates);
         for (SlotRequest& slot_request : result.slot_requests) requests.push_back(std::move(slot_request));
         result.slot_requests.clear();
-        if (pinyin_page) {
+        if (method.english_words != EnglishWords::kNever) {
             SlotRequest english;
             english.priority = PlacementPriority::kEnglish;
             if (english_candidate(request.input, result, &english.entry, &english.slot)) {
                 requests.push_back(std::move(english));
             }
-            if (!aux_on && !paging_pool) add_emoji_candidates(limit, result);
         }
+        if (method.emoji_followers && !aux_on && !paging_pool) add_emoji_candidates(limit, result);
         // F2 中英混输 (english_sentence_lane.h): the English lane's sentence goes in last, below every request
         // (in the F1 aux state into the block or the tail like the others); not on the later pages (they keep
         // what the first page set aside).
@@ -2268,7 +2266,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             const int translated = static_cast<int>(result.entries.size());
             TranslationResult block;
             std::vector<CandidateEntry> tail;
-            if (pinyin_page) {
+            if (method.emoji_followers) {
                 std::vector<std::string> words;
                 words.reserve(result.entries.size());
                 for (const CandidateEntry& entry : result.entries) words.push_back(entry.candidate.text);
@@ -2373,7 +2371,8 @@ std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& 
     // initials by the full-pinyin bridge: vg 正 / 中国): a candidate of the syllable they spell keeps
     // first place.
     const PinyinResourceSet* resources = active_pinyin_resources();
-    const bool two_keys_spelled_first = shuangpin_input() && input.size() == 2;
+    const bool two_keys_spelled_first =
+        pinyin_method().two_keys_spelled_first && input.size() == 2;
     if (!resources || !(runtime_->config().laya.exact_pinyin_first || two_keys_spelled_first)) return nullptr;
     std::string typed = input;
     typed.erase(std::remove(typed.begin(), typed.end(), '\''), typed.end());
@@ -2441,10 +2440,13 @@ std::shared_ptr<PluginRankQuery> Engine::make_plugin_query(const CompositionStat
     const Config& config = runtime_->config();
     const std::string& input = state.active().input;
     auto query = std::make_shared<PluginRankQuery>();
-    const bool wubi = state.active().scheme == CompositionScheme::kWubi;
-    query->scheme = wubi ? "wubi" : "pinyin";
+    const MethodTraits& method = method_traits_for(state.active().scheme);
+    query->scheme = method.plugin_scheme;
     query->input = input;
-    if (!wubi) query->pinyin = shuangpin_model_pinyin(input, result, true);
+    // The pinyin of the readings, in full pinyin too (the plugin is told syllables, not keys).
+    if (method.model_reading != ModelReading::kNothing) {
+        query->pinyin = model_pinyin(input, result, ModelReading::kSyllables);
+    }
     // F4 (U-a): exactly the role's number, context.rank or context.compose (0-1024), even past what the
     // built-in model reads (min(number, 512 / 640)).
     const int chars = role_chars(config, role);
@@ -2555,8 +2557,8 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
         // splits (xi'an is 西安, not 先), and the initials style reads as the translator does.
         const std::string& typed = input;
         PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
-        policy.initials_only =
-            pinyin_style_ == PinyinStyle::kInitials && resources->kind() != PinyinSchemeKind::kShuangpin;
+        // The initials style (首字母) reads full pinyin's letters.
+        policy.initials_only = pinyin_style_ == PinyinStyle::kInitials && pinyin_method().keys_spell_pinyin;
         Dict& dict = runtime_->pinyin_dict();
         std::unordered_map<std::string, std::unordered_set<std::string>> reads_by_syllable;
         const CharReads char_reads = [&](const std::string& character, const std::string& syllable) {
@@ -2657,7 +2659,10 @@ bool Engine::english_candidate(const std::string& input, const TranslationResult
             return action && action->consumed_input_bytes == input.size();
         });
     // Shuangpin reads nearly any letters as syllables: a word only where it does not.
-    if (valid_pinyin && shuangpin_input()) return false;
+    if (valid_pinyin &&
+        pinyin_method().english_words == EnglishWords::kWhereKeysReadNoPinyin) {
+        return false;
+    }
     Candidate c;
     c.text = words[0].text;
     c.source = CandidateSource::kEnglish;
@@ -3140,7 +3145,7 @@ bool Engine::page_plugin_applied() const {
 bool Engine::paging_later_segments() const {
     return runtime_ && runtime_->config().advanced.later_page_segments &&
            context_.first_page_translation().segment_pages &&
-           context_.composition_scheme() == CompositionScheme::kPinyin;
+           method_traits_for(context_.composition_scheme()).pinyin_readings;
 }
 
 bool Engine::paging_aux_state() const {
@@ -3238,7 +3243,8 @@ TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, in
     const bool later = key.arranged;
     const bool aux = key.aux;
     // Only Wubi's pool grows (its snapshot's work grows with the size); pinyin's is the whole table at once.
-    const bool grows = context_.composition_scheme() == CompositionScheme::kWubi;
+    const MethodTraits& method = method_traits_for(context_.composition_scheme());
+    const bool grows = method.paging_pool_grows;
     PagingState& state = context_.paging_state();
     const auto with_deadline = [&] { return state.cuts < kPagingDeadlineTries; };
 
@@ -3306,8 +3312,8 @@ TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, in
                                                   &state.late_begin);
             state.in_block.assign(state.seq.size(), 0);
         }
-        // Issue #59: the followers of its words (pinyin's; the pool has none, Wubi's growth brings none).
-        if (context_.composition_scheme() == CompositionScheme::kPinyin) {
+        // Issue #59: the followers of its words (the pool has none, Wubi's growth brings none).
+        if (method.emoji_followers) {
             lay_out_paging_followers(visible_count, page_size);
         }
     }
@@ -3606,8 +3612,10 @@ std::optional<CandidateEntry> Engine::sentence_prefix_entry(const std::string& i
     code.erase(std::remove(code.begin(), code.end(), '\''), code.end());
     candidate.code = code;
     const std::string input_code =
-        shuangpin_input() ? canonical_pinyin_key(std::vector<std::string>(syllables.begin(), syllables.begin() + static_cast<std::ptrdiff_t>(kept)))
-                          : std::string();
+        pinyin_method().keys_spell_pinyin
+            ? std::string()
+            : canonical_pinyin_key(std::vector<std::string>(syllables.begin(),
+                                                            syllables.begin() + static_cast<std::ptrdiff_t>(kept)));
     return make_text_candidate_entry(std::move(candidate), consumed, input_code);
 }
 
@@ -3636,7 +3644,7 @@ std::optional<char> Engine::uv_mode_trigger(const KeyEvent& event, const OutputO
     const bool v = event.keycode == 'V';
     if (!(v ? advanced.v_mode : advanced.u_mode)) return std::nullopt;
     // No syllable starts with u or v in full pinyin; they are codes in shuangpin and Wubi.
-    const bool full_pinyin = mode_ == InputMode::PINYIN && !shuangpin_input();
+    const bool full_pinyin = method_traits_for(scheme_for_mode(mode_)).keys_spell_pinyin;
     if (event.is_shift() == full_pinyin) return std::nullopt;
     return v ? kVModePrefix : kUModePrefix;
 }
@@ -3703,7 +3711,7 @@ const std::vector<CandidateEntry>& Engine::uv_mode_entries(const std::string& in
 std::vector<CandidateEntry> Engine::letter_words_spelled_in_full(const std::string& input, std::size_t limit) const {
     std::vector<CandidateEntry> out;
     const PinyinResourceSet* resources = active_pinyin_resources();
-    if (!resources || mode_ != InputMode::PINYIN || shuangpin_input() || limit == 0) return out;
+    if (!resources || !method_traits_for(scheme_for_mode(mode_)).letter_words_lead || limit == 0) return out;
     Dict& dict = runtime_->pinyin_dict();
     SyllabifierOptions options;
     options.enable_fuzzy = false;
@@ -3771,7 +3779,7 @@ std::tm Engine::phrase_time(const std::string& input) {
     return phrase_time_;
 }
 
-std::vector<SlotRequest> Engine::phrase_requests(const std::string& input, bool pinyin) {
+std::vector<SlotRequest> Engine::phrase_requests(const std::string& input, bool builtin_dates) {
     std::vector<SlotRequest> requests;
     const Config& config = runtime_->config();
     if (!config.phrases.enable) return requests;
@@ -3813,7 +3821,7 @@ std::vector<SlotRequest> Engine::phrase_requests(const std::string& input, bool 
         return requests;  // the user's own rq / sj / xq replace the built-in ones
     }
     // Pinyin read as 日期 / 时间 / 星期 (riqi, rq, shijian, shij, sj, xq ...).
-    const BuiltinTime kind = pinyin ? builtin_time_for(code) : BuiltinTime::kNone;
+    const BuiltinTime kind = builtin_dates ? builtin_time_for(code) : BuiltinTime::kNone;
     const bool enabled = (kind == BuiltinTime::kDate && config.phrases.builtin_date) ||
                          (kind == BuiltinTime::kTime && config.phrases.builtin_time) ||
                          (kind == BuiltinTime::kWeek && config.phrases.builtin_week);
@@ -3825,10 +3833,17 @@ std::vector<SlotRequest> Engine::phrase_requests(const std::string& input, bool 
     return requests;
 }
 
+const MethodTraits& Engine::method_traits_for(CompositionScheme scheme) const {
+    return method_traits(input_method(scheme, shuangpin_input()));
+}
+
+const MethodTraits& Engine::pinyin_method() const { return method_traits_for(CompositionScheme::kPinyin); }
+
 std::optional<FuzzyPinyin> Engine::fuzzy_pinyin(CompositionScheme scheme) const {
     const PinyinResourceSet* resources = active_pinyin_resources();
     const PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
-    if (!resources || !policy.enable_fuzzy || scheme != CompositionScheme::kPinyin || shuangpin_input()) return {};
+    // The cost of a fuzzy reading is counted on the letters typed (full pinyin only).
+    if (!resources || !policy.enable_fuzzy || !method_traits_for(scheme).keys_spell_pinyin) return {};
     return FuzzyPinyin(*resources, policy.fuzzy_groups, runtime_->pinyin_dict().fuzzy_picks().units());
 }
 

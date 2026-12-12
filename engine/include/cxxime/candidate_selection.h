@@ -21,7 +21,6 @@ inline constexpr std::size_t kMaxSegmentedPartialCandidateCount = 32;
 enum class CompositionScheme {
     kPinyin,
     kWubi,
-    kMixed,
     kSymbol,
     kInlineAscii,
     kUvMode,  // U mode and V mode (uv_mode.h): the input starts with the u or v

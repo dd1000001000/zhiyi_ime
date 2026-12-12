@@ -49,6 +49,7 @@ add_library(cxxime-engine STATIC
     src/config_skin.cc
     src/glossary.cc
     src/candidate_placement.cc
+    src/method_traits.cc
     src/custom_phrases.cc
     src/aux_code.cc
     src/scheme_package.cc

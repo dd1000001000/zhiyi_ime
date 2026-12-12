@@ -44,6 +44,7 @@ struct SlotRequest;
 struct SymbolCategory;
 struct ContinuationWork;
 class PagingAdmission;
+struct MethodTraits;  // engine/src/method_traits.h
 
 // Which position the user picked (for the experience log): no text.
 struct CandidatePick {
@@ -284,6 +285,11 @@ private:
         return mode_ == InputMode::PINYIN && resources &&
                resources->kind() == PinyinSchemeKind::kShuangpin;
     }
+    // What the page frame does differently for the method a composition in `scheme` is typed with
+    // (method_traits.h): the page code asks these, never which method is on.
+    const MethodTraits& method_traits_for(CompositionScheme scheme) const;
+    // Pinyin mode's (full pinyin or shuangpin, as set): for the parts only pinyin pages use.
+    const MethodTraits& pinyin_method() const;
     bool symbol_input_enabled(const OutputOptions& opts) const;
     TranslationResult translate_current_composition(const QueryDeadline& deadline);
     TranslationResult translate_composition(const CompositionState& state,
@@ -426,9 +432,9 @@ private:
     // The date and time custom phrases are filled with: taken once for an input, so paging
     // through its candidates finds the same texts.
     std::tm phrase_time(const std::string& input);
-    // The custom phrases and built-in date / time (pinyin only) for the typed letters, as slot
-    // requests.
-    std::vector<SlotRequest> phrase_requests(const std::string& input, bool pinyin);
+    // The custom phrases, and the built-in date / time when `builtin_dates` (MethodTraits), for the
+    // typed letters, as slot requests.
+    std::vector<SlotRequest> phrase_requests(const std::string& input, bool builtin_dates);
     std::vector<SymbolCategory> time_symbol_categories(const std::string& input);
     // U mode and V mode (uv_mode.h).
     std::optional<char> uv_mode_trigger(const KeyEvent& event, const OutputOptions& opts) const;

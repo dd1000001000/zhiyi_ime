@@ -638,11 +638,6 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
             if (!action->preedit_boundaries.empty()) word_boundaries = &action->preedit_boundaries;
             corrected_keys = &action->corrected_keys;
         }
-        if (supports_segmented_preedit &&
-            context.composition_scheme() == cxxime::CompositionScheme::kMixed) {
-            decorate_pinyin_preedit =
-                highlighted->candidate.source == cxxime::CandidateSource::kPinyin;
-        }
     }
     const cxxime::PinyinResourceSet* pinyin_resources = entry.engine->active_pinyin_resources();
     const cxxime::CompositionPresentation composition = cxxime::derive_composition_presentation(
@@ -2144,7 +2139,6 @@ const char* composition_mode(cxxime::CompositionScheme scheme) {
     switch (scheme) {
     case cxxime::CompositionScheme::kPinyin: return "pinyin";
     case cxxime::CompositionScheme::kWubi: return "wubi";
-    case cxxime::CompositionScheme::kMixed: return "mixed";
     case cxxime::CompositionScheme::kSymbol: return "symbol";
     case cxxime::CompositionScheme::kInlineAscii: return "english";
     case cxxime::CompositionScheme::kUvMode: return "uv";

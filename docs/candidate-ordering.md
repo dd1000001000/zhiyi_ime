@@ -9,7 +9,7 @@
 
 | 步骤 | 做什么 | 代码 |
 |---|---|---|
-| 1. 查词与默认排序 | 从词典、用户词库查出候选，按词典打分排序（无个性化数据时的顺序） | `pinyin_translator.cc` / `wubi_translator.cc` / `mixed_translator.cc` |
+| 1. 查词与默认排序 | 从词典、用户词库查出候选，按词典打分排序（无个性化数据时的顺序） | 每种输入方式自己的翻译器（见下面“按输入方式分开的部分”） |
 | 2. 学习偏好 | 选过的词加分或置顶（`apply_candidate_preferences`），再按分数重排 | 同上 |
 | 3. 手动固定 | 为某个编码固定的词按指定顺序放在最前（`apply_manual_candidate_order`） | 同上 |
 | 4. 全拼长词提前 | `xian` 的“西安”这类多音节词放到第 4 位（手动固定的词多于 3 个时在它们之后） | `pinyin_translator.cc` 的 `promote_long_words` |
@@ -24,6 +24,45 @@
 - **上文推荐不动手动固定的词**：模型只在它们之后挑，挑中的放在它们后面。
 - **固定位置的候选在所有排序之后放进去**，模型看不到也挪不动它们。
 - **后页不重新排第一页**：第 2 页起从翻页池里接着取，已经显示过的候选不再出现（见 [第 8 节](#8-分页与缓存)）。
+
+### 按输入方式分开的部分
+
+一页怎么排（上表第 2-7 步）只有一份，全拼、双拼、五笔共用：学习偏好、手动固定、模型和插件、固定位置的候选、首页填满、
+同一文字只出现一次、纠错不坐第 1 位、翻页池。每种方式只有两样不同：
+
+1. **候选从哪来、打的键怎么对上词典读音**，各在自己的文件里：
+
+   | 方式 | 文件 |
+   |---|---|
+   | 全拼（含简拼、混拼、字母词、纠错、首字母方式） | `pinyin_translator.cc`；纠错 `pinyin_typo.cc` |
+   | 双拼 | 同一个 `PinyinTranslator`，用方案的拼写表读键；单打的键另经全拼读一遍（“桥”，`shuangpin_bridge.cc`） |
+   | 五笔 | `wubi_translator.cc` |
+   | 辅码（全拼、双拼共用） | `pinyin_aux.cc` |
+
+   简拼不是一种方式，是读法：同一串字母里可以混着整音节、声母和字母，全拼和双拼里都有。
+   “这些键能不能拼出这个读音”只在一处判断：`TypedReadingMatcher`（`engine/src/reading_match.h`）。每个输入建一次
+   切分图，再问任意多个读音：每个音节都要由方案的一个完整拼法打出（模糊音开着时算模糊拼法；音节后的 r 键是“儿”；
+   字母词的字母由它自己的键打出；撇号是音节边界）。`still_typing` 时最后几个键可以是没打完的音节，词也可以比键长
+   （`zhuqi` 的“住起来”）。用它的地方：`laya.exact_pinyin_first`（`Engine::exact_spelling`）、纠错的整音节检查。
+2. **几个开关**，每种方式一行数据，在 `engine/src/method_traits.cc`：
+
+   | 开关 | 全拼 | 双拼 | 五笔 |
+   |---|---|---|---|
+   | 候选按拼音读（组句、模型的音节槽位、打全优先、长拼音后页按段、什么都读不出时给字母、F2 英文通道） | 是 | 是 | 否 |
+   | 模型读什么 | 打的键 | 候选读音的全拼 | 不读拼音 |
+   | 键就是拼音字母（模糊音的代价按字母算、学习按字母记、U/V 模式不用 Shift） | 是 | 否（学习按音节的全拼记） | 否 |
+   | 内置日期、时间、星期（rq、sj、xq） | 是 | 是（2026-12-12 用户决定保留） | 否 |
+   | 中文里的英文单词 | 是 | 只在读不成拼音时 | 否 |
+   | emoji 跟在词后 | 是 | 是 | 否 |
+   | 打全的字母词置顶（U盘） | 是 | 否（由方案的键和桥读出） | 否 |
+   | 两个键时拼出的音节的候选排第一（vg 正 / 中国） | 否 | 是 | 否 |
+   | 单打的键经全拼再读一遍（桥） | 否 | 是 | 否 |
+   | 翻页池逐页变大 | 否 | 否 | 是 |
+
+   页面层的代码只问这些开关，不问现在是哪种方式。`test/data/page_layer_method_check_test.py` 检查页面层的文件
+   （`candidate_placement`、`later_pages`、`candidate_tiers`、`custom_phrases.cc`、`plugin_rank.cc`）和 `engine.cc` 里
+   排页面的函数（`translate_composition`、`translate_later_page` 等）里没有方式判断。要给一种方式开关一样东西，在
+   `method_traits.cc` 那一行里改，不在页面代码里加 `if`。
 
 相关文档：
 
@@ -399,10 +438,6 @@ score = base + bounded_frequency + recent_bonus
 
 - **拼音**（`pinyin_translator.cc`）：`lookup_indexed_fast()`（短输入快速路径）与标准管道各自生成默认排序结果后都走这三步。
 - **五笔**（`wubi_translator.cc`）：`lookup_candidates()` 从 `Dict::lookup()` 取得结果后按相同顺序处理，再按 text 去重并标记 `source = kWubi`。
-- **混输**（`mixed_translator.cc`）：先分别取得拼音与五笔两个有序列表，按混输策略（`auto` / `wubi`）合并去重；
-  合并后收集所有手动固定项，按混输顺序整体前置（`manually_ordered()` 按完整身份判定）。合并策略（`choose_order()`）：
-  四字母纯字母输入且拼音首选不显著强于五笔时五笔优先；长度 ≤ 3 时交错合并；其余拼音优先。
-  `engine.mixed_candidate_preference = wubi` 强制五笔优先交错。
 
 ### 4.1 学习偏好
 
@@ -544,7 +579,7 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 | 来源 | 位置 | 优先级 |
 |---|---|---|
 | 快捷短语（[快捷短语](custom-phrases.md)） | 文件里写的位置（1–9） | 最高 |
-| 内置日期时间（拼音读作日期 / 时间 / 星期） | 第 2 位起 | 次之 |
+| 内置日期时间（拼音读作日期 / 时间 / 星期；全拼、双拼，五笔没有） | 第 2 位起 | 次之 |
 | 中文输入里的英文单词（`english.position_in_pinyin`，默认第 2 位；输入不是完整拼音时第 1 位；带字母的候选只有打全时才算完整拼音，1.7 节） | 第 2 位 | 再次 |
 | 中英混输的英文句子（`english.mixed_in_sentence`，默认关；`engine/src/english_sentence_lane.h`） | 第 1 位、第 2 位或下一页（见下） | 再次 |
 | 读得通的打错拼音（issue #64 第 2 步，1.6 节） | 第 2 位，永远在原样第一个候选之后（`yields_to_ranked`） | 最低 |
@@ -573,6 +608,10 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
    （以及句子开头的英文词，单独一个候选）放在下一页开头（`TranslationResult::set_aside`）。F1 辅码状态里不加。
 
 拼音第一页什么都没查到（既不是拼音也不是英文单词）时，给出所打的字母本身。
+
+五笔四码唯一的字会自动上屏；这个码另有快捷短语时，页上是两个候选（字和短语），不自动上屏
+（`wubi_input_policy.cc` 的 `should_auto_commit`）。这是有意的：短语是用户给这个码定的，自动上屏就再也选不到它
+（2026-12-12 决定）。
 
 ## 8. 分页与缓存
 
@@ -658,7 +697,6 @@ struct Candidate {
 
 - **系统词隐藏**：手动固定解析出的候选若在隐藏列表且非用户词，会被过滤，即使被固定。
 - **数量截断**：固定项前置后超出 `limit` 的部分被截断，不改变未固定候选的相对顺序。
-- **混输去重**：合并按文本去重，固定项优先保留混输策略偏好的来源（五笔优先时保留五笔身份）。
 - **词典更新**：固定项按身份解析，词典重载后同身份候选仍可被固定；无法解析的固定项不产生候选。
 - **上文推荐与手动固定**：模型只在固定项之后挑，挑中的放在固定项之后。
 - **格式演进**：Top-N v3（CXTOPN v3）为 0.4 磁盘基线，候选身份字段（text + syllables）禁止重排，未来只追加字段。
@@ -669,7 +707,16 @@ struct Candidate {
 - `dictionary_format_test`、`short_cache_test`：Top-N v3 身份与候选写入；
 - `user_data_separation_test`：手动固定与偏好的事务、版本与失效语义；
 - `session_manager_status_test` / `session_manager_integration_test`：服务端加载与 IPC；
-- `wubi_engine_test`：五笔混合排序与固定/偏好；
+- `wubi_engine_test`：五笔排序、自动上屏、第五键、固定/偏好；
+- `reading_match_test`、`syllabifier_completion_test`：键能不能拼出读音（全拼、小鹤、自然码、智能 ABC、微软双拼，模糊音、儿化、
+  撇号、字母词、更长的词）；
+- `page_layer_method_check_test`：页面层的代码不判断输入方式（见“按输入方式分开的部分”）；
+- `custom_phrases_test`：快捷短语和内置日期时间的位置，双拼保留 rq / sj / xq，五笔四码有短语时不自动上屏；
+- `candidate_placement_test`、`processor_pagination_test`（含 `later_pages_test`）、`paging_pool_test`：固定位置的候选、
+  后页与翻页池；
+- `engine_test`（含 `shuangpin_test`）、`letter_words_test`、`pinyin_typo_test`、`segmented_selection_test`、
+  `candidate_quality_test`：拼音和双拼的默认排序、字母词、纠错；
+- `plugin_rank_test`、`plugin_compose_test`、`laya_promotion_test`：模型和插件的先后；
 - `dictionary_symbol_policy_test` / `symbol_catalog_test` / `ordinary_candidate_test`：系统符号剥离与用户数据的纯符号过滤；
 - `pinyin_topn_pipeline_test` / `wubi_prefix_index_test`：默认排序构建验证。
 
@@ -683,4 +730,6 @@ struct Candidate {
   （打错拼音第 2 步就是这样）。按槽位和优先级放进页面的是 `candidate_placement.h` 的函数，不用另写。
 - 新的“放到最后”的类别：在 `candidate_tiers.h` 里加判断。
 - 新的模型或插件：在 `translate_composition` 的四步里加一步，`stage_active` 判断它跑不跑。
+- 某种输入方式要不要一样东西：`method_traits.cc` 里那一行的开关；候选从哪来、键怎么读：那种方式自己的翻译器
+  （按输入方式分开的部分）。
 - 只给测试和 `laya_smoke` 看的东西：放在 `engine_diagnostics.h`，不放进 `Engine` 的接口。

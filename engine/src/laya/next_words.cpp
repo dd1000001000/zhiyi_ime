@@ -44,10 +44,12 @@ double log_sum(const float* x, const std::vector<int32_t>& rows) {
   return m + std::log(s);
 }
 
+bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
 std::string trim_spaces(const std::string& s) {
   size_t a = 0, b = s.size();
-  while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' || s[a] == '\r')) ++a;
-  while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\n' || s[b - 1] == '\r')) --b;
+  while (a < b && is_space(s[a])) ++a;
+  while (b > a && is_space(s[b - 1])) --b;
   return s.substr(a, b - a);
 }
 
@@ -74,9 +76,7 @@ std::string half_width_twin(const std::string& mark) {
   return mark;
 }
 
-bool ends_with_space(const std::string& s) {
-  return !s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\n' || s.back() == '\r');
-}
+bool ends_with_space(const std::string& s) { return !s.empty() && is_space(s.back()); }
 
 // The pages a list of k is laid out in and the marks one page may hold: the rule in one place (place_marks lays the
 // list out by it, predict_mixed sizes its search by it).

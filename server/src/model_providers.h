@@ -36,9 +36,9 @@ struct NextWordsAsk {
     std::string lang;  // "zh", "en"
     std::size_t count = 0;
     const Config* config = nullptr;  // the settings the request was made under
-    // Chinese punctuation is on (OutputOptions::chinese_punct): the built-in model may offer punctuation marks
-    // (LayaRerank::next_words). Plugins are not asked for them.
-    bool punctuation = false;
+    // Chinese punctuation is on (OutputOptions::chinese_punct): the built-in model's punctuation marks are
+    // full-width, else half-width (LayaRerank::next_words). Plugins are not asked for marks.
+    bool chinese_punctuation = false;
 };
 
 class NextWordsProvider {
@@ -68,7 +68,8 @@ public:
     }
     std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) override {
         if (source_) return source_(ask);
-        return LayaRerank::instance().next_words(*ask.config, ask.context, ask.lang, ask.count, ask.punctuation);
+        return LayaRerank::instance().next_words(*ask.config, ask.context, ask.lang, ask.count,
+                                                 ask.chinese_punctuation);
     }
     void set_source(Source source) { source_ = std::move(source); }
     bool has_source() const { return static_cast<bool>(source_); }

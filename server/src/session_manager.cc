@@ -11,6 +11,7 @@
 #include "word_list_service.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cstdio>
 #include <chrono>
@@ -2705,7 +2706,7 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
         [builtin = *next_words_builtin_, plugin = *next_words_plugin_](
             const NextWordsWorker::Request& request) mutable {
             const cxxime::NextWordsAsk ask{request.context, request.lang, request.count,
-                                           &request.runtime->config(), request.punctuation};
+                                           &request.runtime->config(), request.chinese_punctuation};
             std::vector<cxxime::NextWordsProvider*> chain;
             if (request.plugin) chain.push_back(&plugin);
             if (request.builtin) chain.push_back(&builtin);
@@ -2922,10 +2923,10 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     request.plugin = plugin;
     request.builtin = builtin;
     request.count = static_cast<size_t>((std::max)(1, (std::min)(config.page_size, 10)));
-    // Punctuation marks in the list (user 2026-12-11) as the punctuation keys would type them: Chinese ones only
-    // (the model offers no English ones). Switching the punctuation closes the page (process_key's shared state
-    // change, toggle_punct).
-    request.punctuation = cxxime::OutputOptions::from(entry.ime_status).chinese_punct;
+    // Punctuation marks in the list (user 2026-12-12) as the punctuation keys would type them: full-width with
+    // Chinese punctuation, half-width with English punctuation or in English mode. Switching the punctuation closes
+    // the page (process_key's shared state change, toggle_punct).
+    request.chinese_punctuation = cxxime::OutputOptions::from(entry.ime_status).chinese_punct;
     request.runtime = std::move(runtime);
     std::lock_guard<std::mutex> lock(continuation_mutex_);
     if (next_words_worker_) next_words_worker_->submit(id, std::move(request));
@@ -2989,8 +2990,10 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
         text = gloss;
         if (spaced && config->auto_space) text += ' ';
     } else if (s.next_lang == "en") {
-        // As a word committed with Space: the next pick must not run into it ("we" "are").
-        text += ' ';
+        // As a word committed with Space: the next pick must not run into it ("we" "are"). A punctuation mark (no
+        // letter or digit) goes as it is: the model offers there only marks that follow a space ("(", '"'), and
+        // what comes after one is the user's.
+        if (std::any_of(word.begin(), word.end(), [](unsigned char c) { return std::isalnum(c) != 0; })) text += ' ';
     } else if (const cxxime::WordSpacing& spacing = s.engine->context().word_spacing();
                spacing.on && cxxime::word_gap(spacing.left, cxxime::first_edge(word, false))) {
         // engine.auto_space (word_gap.h): the word goes right after the commit that brought the page (any

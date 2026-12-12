@@ -461,7 +461,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_double(l, "next_relative_probability", config.laya.next_relative_probability);
         load_double(l, "next_ngram_weight", config.laya.next_ngram_weight);
         load_int(l, "next_ngram_pool", config.laya.next_ngram_pool);
-        load_double(l, "next_punctuation_scale", config.laya.next_punctuation_scale);
+        load_int(l, "next_marks_per_page", config.laya.next_marks_per_page);
         load_int(l, "next_beam", config.laya.next_beam);
         load_int(l, "next_min_chars", config.laya.next_min_chars);
         load_int(l, "next_max_chars", config.laya.next_max_chars);
@@ -487,10 +487,10 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
                            lc.next_relative_probability, d.next_relative_probability);
                 lc.next_relative_probability = d.next_relative_probability;
             }
-            if (!(lc.next_punctuation_scale >= 0.0 && lc.next_punctuation_scale <= 1.0)) {
-                CXXIME_LOG(L"Config: laya.next_punctuation_scale %g not in 0..1, using %g",
-                           lc.next_punctuation_scale, d.next_punctuation_scale);
-                lc.next_punctuation_scale = d.next_punctuation_scale;
+            if (lc.next_marks_per_page < 0 || lc.next_marks_per_page > 10) {
+                CXXIME_LOG(L"Config: laya.next_marks_per_page %d not in 0..10, using %d", lc.next_marks_per_page,
+                           d.next_marks_per_page);
+                lc.next_marks_per_page = d.next_marks_per_page;
             }
         }
         load_bool(l, "english", config.laya.english);
@@ -1041,7 +1041,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["laya"]["next_relative_probability"] = config.laya.next_relative_probability;
     j["laya"]["next_ngram_weight"] = config.laya.next_ngram_weight;
     j["laya"]["next_ngram_pool"] = config.laya.next_ngram_pool;
-    j["laya"]["next_punctuation_scale"] = config.laya.next_punctuation_scale;
+    j["laya"]["next_marks_per_page"] = config.laya.next_marks_per_page;
     j["laya"]["next_beam"] = config.laya.next_beam;
     j["laya"]["next_min_chars"] = config.laya.next_min_chars;
     j["laya"]["next_max_chars"] = config.laya.next_max_chars;

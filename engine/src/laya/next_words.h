@@ -13,8 +13,9 @@
 //                  summed; stop once k words are found and no open hypothesis is above the k-th
 //   n-gram         (Chinese) the n-gram's next words (Ngram::next_words) scored by the decoder
 //                  (teacher forced, within the language's rows) and mixed with the decoder's own:
-//                  ln P_decoder + weight * ln P_ngram (bench next_flash.evaluate "with ngram"); the punctuation
-//                  marks too (predict_mixed's punctuation_scale), scored by the n-gram alone
+//                  ln P_decoder + weight * ln P_ngram (bench next_flash.evaluate "with ngram")
+//   marks          (a model whose next_rows.json lists them) punctuation marks written by the decoder as a whole next
+//                  unit, ranked with the words; at most MarkOptions::per_page of them on a page (place_marks)
 //
 // next_rows.json: each row's token id and piece, the languages' tags and masks (allow / first /
 // cont row lists), the end row, max_word_tokens, context_tokens, the CJK languages.
@@ -32,6 +33,13 @@
 // and so do a completion and a Chinese mid-text completion (predict_block with word = true); English has none; a
 // list that may hold single characters, or the decoder as a language model, goes without (word = false). Without it the scores are a language model's (about 1 nat lower, longer
 // beams): the IME's cut-off by probability (predict_mixed's min_probability) is meant for the list it makes.
+//
+// zhen-feather-1212 (bench runs/next-nsfp2, next_word/punct_marks.py; reference the export's mark_next.py MarkNext):
+// the decoder also writes punctuation marks, each one token as the whole next unit (step 0, then only the end).
+// next_rows.json lists them apart from the word rows: marks_zh (full-width) and marks_en (half-width after a word, and
+// the " X" forms after a space). A list with marks is searched as they were trained: Chinese every step's softmax over
+// the word rows, the marks and the end, a mark picked only first; English step 0's over en_start and the marks, later
+// steps as before. Without marks (MarkStyle::kNone, or a model without the lists) the search is the one before.
 //
 // Since 2026-12-08 the IME's Chinese list is ONE list in any mode (predict_mixed with min_chars 1, laya.next_min_chars):
 // single characters, words and longer pieces ranked together by the decoder's probability; max_chars
@@ -53,20 +61,35 @@ class Ngram;
 struct NextWord {
   std::string text;
   double ln_p = 0.0;  // the decoder's ln P of the word (then the end); the order may also use the n-gram
+  bool mark = false;  // a punctuation mark (MarkStyle)
 };
 
-// The punctuation marks a Chinese next-word list may offer (predict_mixed's punctuation_scale; one table).
-const std::vector<std::string>& next_punctuation_marks();
+// Which punctuation marks a list may offer, as the punctuation keys would type them now (user 2026-12-12):
+//   kFullWidth  Chinese punctuation: the model's full-width marks (marks_zh)
+//   kHalfWidth  English punctuation or English: English the model's half-width marks (marks_en: after a space only
+//               the ones written after a space, the " X" forms, as the IME's English words end with one); Chinese
+//               the full-width marks the model writes, each as its half-width twin when the model writes that one in
+//               English too (，-> , ？-> ? “-> "; 、《 and the like have none and are left out)
+enum class MarkStyle { kNone, kFullWidth, kHalfWidth };
+
+struct MarkOptions {
+  MarkStyle style = MarkStyle::kNone;
+  size_t per_page = 0;   // at most this many marks on a page (laya.next_marks_per_page; 0: none)
+  size_t page_size = 0;  // the candidate page's size (0: the list is one page; place_marks)
+};
 
 // A word with the value its list is sorted by (predict_mixed: ln P_decoder + weight x ln P_ngram).
 struct RankedWord {
   NextWord word;
   double value = 0.0;
 };
-// predict_mixed's last step (exposed for tests): the words (best first) and the punctuation marks merged by value,
-// at most k, the marks at most min(the words, k / 2) (the best of them): never more than half the list, none for
-// k 1. The words keep their order; a mark only pushes the last words off the list.
-std::vector<NextWord> merge_punctuation(std::vector<RankedWord> words, std::vector<RankedWord> marks, size_t k);
+// Where the marks go (user 2026-12-12; predict_mixed's last step, exposed for tests). The words (best first) and the
+// marks are one list in the order of their values, at most k; every page of page_size entries (0 or more than k: the
+// list is one page) holds at most min(per_page, page / 2) marks (a page of 1 none) and never marks alone. A mark
+// that finds its page's share taken waits for the next page, where it comes first (it ranks above what is left), or
+// falls off the list. The words keep their order; a mark only pushes words down.
+std::vector<NextWord> place_marks(std::vector<RankedWord> words, std::vector<RankedWord> marks, size_t k,
+                                  size_t page_size, size_t per_page);
 
 class NextWords {
  public:
@@ -109,14 +132,17 @@ class NextWords {
   // min_chars..max_chars characters (max 0: no cap), the n-gram's words too; Chinese with min_chars 1 is in any mode
   // (single characters and words in one list, the n-gram's words scored in it), with 2+ in word mode (dec_word);
   // English as before (no cut by length). The cut-off is for the scores of the mode used.
-  // punctuation_scale > 0 (user 2026-12-11, laya.next_punctuation_scale; only with the n-gram, so Chinese): the
-  // marks of next_punctuation_marks join the list, ranked with the words by the n-gram's probability times the
-  // scale (the decoder has no punctuation), those below min_probability left out (not the relative cut-off), at
-  // most half the list (merge_punctuation). 0: no marks, the list as before.
+  // marks (a model with marks; style not kNone, per_page > 0): the decoder's punctuation marks (MarkStyle) join the
+  // list, ranked with the words by the decoder's probability (with the n-gram as a word both sides give it:
+  // (1 + weight) x ln P), those below min_probability left out (not the relative cut-off), placed by place_marks.
+  // The words are then searched and scored with the marks in the softmax, as the model was trained. No marks: the
+  // list as before.
   std::vector<NextWord> predict_mixed(const std::string& context, const std::string& lang, size_t k, size_t beam,
                                       const Ngram* ngram, double weight, size_t pool, size_t ngram_pool,
                                       double min_probability, int min_chars = 2, int max_chars = 0,
-                                      double relative_probability = 0.0, double punctuation_scale = 0.0) const;
+                                      double relative_probability = 0.0, const MarkOptions& marks = {}) const;
+  // The model writes punctuation marks in `lang` (next_rows.json marks_zh / marks_en).
+  bool has_marks(const std::string& lang) const;
 
   // The block the decoder reads (exposed for tests).
   std::vector<int64_t> block(const std::string& context, const std::string& lang) const;
@@ -129,7 +155,18 @@ class NextWords {
     std::vector<int64_t> tag;                     // its tag's token ids (none for zh, en)
     std::vector<uint8_t> allow, first, cont;      // per row
     std::vector<int32_t> allow_rows, first_rows, cont_rows;  // the same as row lists
+    std::vector<int32_t> marks;  // the punctuation marks' rows (marks_zh / marks_en; none: the model has none)
   };
+  // The marks a list may write, row -> text as committed (MarkStyle); `after_space`: the context ends with white
+  // space. Empty for kNone or a model without marks.
+  using MarkTexts = std::unordered_map<int32_t, std::string>;
+  MarkTexts mark_texts(const Lang& lang, const std::string& code, MarkStyle style, bool after_space) const;
+  // predict_block with the marks given joining the search (the softmax over all the language's marks).
+  std::vector<NextWord> search(const std::vector<int64_t>& block, const std::string& lang, size_t k, size_t beam,
+                               bool word, int min_chars, int max_chars, const MarkTexts& marks) const;
+  // score() with the language's marks in the softmax (as a list with marks is searched) when `marks`.
+  std::vector<double> score_rows(const std::string& context, const std::string& lang,
+                                 const std::vector<std::string>& words, bool word, bool marks) const;
   std::string text(const std::vector<int32_t>& rows, const Lang& lang, const std::string& code) const;
   // A whole word's rows as it follows the context (bench Enc.word); empty when it cannot be written.
   std::vector<int32_t> word_rows(const std::string& word, const Lang& lang, const std::string& code) const;

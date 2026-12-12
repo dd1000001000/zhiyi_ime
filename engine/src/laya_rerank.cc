@@ -1814,7 +1814,7 @@ bool LayaRerank::has_next_words() const {
 }
 
 std::vector<std::string> LayaRerank::next_words(const Config& config, const std::string& context,
-                                                const std::string& lang, size_t k, bool punctuation) {
+                                                const std::string& lang, size_t k, bool chinese_punctuation) {
     if (!laya_needs(config).next) return {};  // a next plugin serves it, or the settings switch it off
     std::shared_ptr<laya::Reranker> model = get_model(config);
     std::shared_ptr<const laya::NextWords> next;
@@ -1828,13 +1828,17 @@ std::vector<std::string> LayaRerank::next_words(const Config& config, const std:
     }
     if (!model || !next || k == 0 || !next->has_language(lang)) return {};
     const auto& lc = config.laya;
+    // Punctuation marks as the punctuation keys type them now: full-width with Chinese punctuation, else half-width.
+    laya::MarkOptions marks;
+    marks.style = chinese_punctuation ? laya::MarkStyle::kFullWidth : laya::MarkStyle::kHalfWidth;
+    marks.per_page = static_cast<size_t>((std::max)(0, lc.next_marks_per_page));
+    marks.page_size = static_cast<size_t>((std::max)(1, config.page_size));
     std::vector<laya::NextWord> words;
     try {
         words = next->predict_mixed(context, lang, k, static_cast<size_t>((std::max)(1, lc.next_beam)), ngram.get(),
                                     lc.next_ngram_weight, k, static_cast<size_t>((std::max)(0, lc.next_ngram_pool)),
                                     lc.next_min_probability, (std::max)(1, lc.next_min_chars),
-                                    (std::max)(1, lc.next_max_chars), lc.next_relative_probability,
-                                    punctuation ? lc.next_punctuation_scale : 0.0);
+                                    (std::max)(1, lc.next_max_chars), lc.next_relative_probability, marks);
     } catch (const std::exception& e) {
         laya_log(L"next words failed: " + laya::utf8_to_wide(e.what()));
         return {};

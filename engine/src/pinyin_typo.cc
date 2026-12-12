@@ -22,6 +22,8 @@
 #include <cxxime/translator.h>
 #include <cxxime/typo_suppressions.h>
 
+#include "reading_match.h"
+
 namespace cxxime {
 
 namespace {
@@ -468,10 +470,11 @@ bool map_typo_candidate(const TypoEdit& edit, const PinyinResourceSet& pinyin, c
     // (letter_units.h); a letter word is the keys as typed only.
     if (has_letter_unit(entry.candidate.syllables)) return false;
     const std::string letters = edit.letters.substr(0, read);
-    if (!pinyin.matches_in_full(letters, entry.candidate.syllables, policy.enable_fuzzy, policy.fuzzy_groups,
-                                read == edit.letters.size())) {
-        return false;
-    }
+    TypedReadingOptions options;
+    options.enable_fuzzy = policy.enable_fuzzy;
+    options.fuzzy_groups = policy.fuzzy_groups;
+    options.still_typing = read == edit.letters.size();
+    if (!TypedReadingMatcher(pinyin, letters, options).matches(entry.candidate.syllables)) return false;
     action->consumed_input_bytes = typed_position(edit, read);
     action->corrected_keys = edit.keys;
     entry.candidate.input_code = letters;

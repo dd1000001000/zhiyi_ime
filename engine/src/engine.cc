@@ -45,6 +45,7 @@
 #include "later_pages.h"
 #include "pinyin_path_filter.h"
 #include "pinyin_query_key.h"
+#include "reading_match.h"
 
 namespace cxxime {
 
@@ -2377,9 +2378,13 @@ std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& 
     std::string typed = input;
     typed.erase(std::remove(typed.begin(), typed.end(), '\''), typed.end());
     // Every syllable in full (fuzzy readings with fuzzy pinyin on).
-    return [resources, typed, policy = runtime_->pinyin_query_policy()](const Candidate& candidate) {
-        return candidate.source == CandidateSource::kPinyin &&
-               resources->matches_in_full(typed, candidate.syllables, policy.enable_fuzzy, policy.fuzzy_groups);
+    const PinyinQueryPolicy& policy = runtime_->pinyin_query_policy();
+    TypedReadingOptions options;
+    options.enable_fuzzy = policy.enable_fuzzy;
+    options.fuzzy_groups = policy.fuzzy_groups;
+    auto matcher = std::make_shared<const TypedReadingMatcher>(*resources, std::move(typed), options);
+    return [matcher](const Candidate& candidate) {
+        return candidate.source == CandidateSource::kPinyin && matcher->matches(candidate.syllables);
     };
 }
 

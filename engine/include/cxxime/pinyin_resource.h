@@ -59,9 +59,9 @@ public:
     bool matches_without_fuzzy(const std::string& input, const std::string& syllables) const {
         return syllabifier_.matches_without_fuzzy(input, syllables);
     }
-    bool matches_in_full(const std::string& input, const std::string& syllables,
-                         bool enable_fuzzy, uint16_t fuzzy_groups, bool still_typing = false) const {
-        return syllabifier_.matches_in_full(input, syllables, enable_fuzzy, fuzzy_groups, still_typing);
+    // The syllable graph of `input` under explicit options (TypedReadingMatcher, reading_match.h).
+    SyllableGraph build_graph(const std::string& input, const SyllabifierOptions& options) const {
+        return syllabifier_.build_graph(input, options);
     }
     // The syllable graph of `input` under `policy` (edges of every type, a completion of the last
     // unfinished syllable included): what plugin_sentences.h reads sentences against.

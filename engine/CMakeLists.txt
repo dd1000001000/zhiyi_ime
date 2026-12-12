@@ -32,6 +32,7 @@ add_library(cxxime-engine STATIC
     src/fuzzy_pinyin.cc
     src/typo_suppressions.cc
     src/syllabifier.cc
+    src/reading_match.cc
     src/pinyin_composer.cc
     src/pinyin_path_filter.cc
     src/pinyin_partial_candidates.cc

@@ -27,7 +27,7 @@ enum SpellingType {
 // letter word (U盘's u, letter_units.h), whose one key is the whole unit although the table lists it
 // as an abbreviation (it ranks like an initial). Fuzzy spellings are whole syllables too; the
 // callers that take them say so. The one rule for "typed in full" (the syllabifier's letter-word
-// readings, matches_in_full).
+// readings, TypedReadingMatcher).
 inline bool spelling_types_unit_in_full(int type, std::string_view syllable) {
     return type == kNormalSpelling || (type == kAbbreviation && is_letter_unit(syllable));
 }

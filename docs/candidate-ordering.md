@@ -35,7 +35,7 @@
    | 方式 | 文件 |
    |---|---|
    | 全拼（含简拼、混拼、字母词、纠错、首字母方式） | `pinyin_translator.cc`；纠错 `pinyin_typo.cc` |
-   | 双拼 | 同一个 `PinyinTranslator`，用方案的拼写表读键；单打的键另经全拼读一遍（“桥”，`shuangpin_bridge.cc`） |
+   | 双拼 | 同一个 `PinyinTranslator`，用方案的拼写表读键；按路径的音节查词和读音闸门在 `shuangpin_source.cc`；单打的键另经全拼读一遍（“桥”，`shuangpin_bridge.cc`） |
    | 五笔 | `wubi_translator.cc` |
    | 辅码（全拼、双拼共用） | `pinyin_aux.cc` |
 
@@ -43,7 +43,25 @@
    “这些键能不能拼出这个读音”只在一处判断：`TypedReadingMatcher`（`engine/src/reading_match.h`）。每个输入建一次
    切分图，再问任意多个读音：每个音节都要由方案的一个完整拼法打出（模糊音开着时算模糊拼法；音节后的 r 键是“儿”；
    字母词的字母由它自己的键打出；撇号是音节边界）。`still_typing` 时最后几个键可以是没打完的音节，词也可以比键长
-   （`zhuqi` 的“住起来”）。用它的地方：`laya.exact_pinyin_first`（`Engine::exact_spelling`）、纠错的整音节检查。
+   （`zhuqi` 的“住起来”）。用它的地方：`laya.exact_pinyin_first`（`Engine::exact_spelling`）、纠错的整音节检查、
+   双拼的读音闸门（下面）。
+
+   **双拼的读音闸门**（`shuangpin_source.cc` 的 `keep_spellable_readings`，PR #73 提出的规则）：双拼两个键打出的是一个
+   打完的音节，边界也是定的。所以方案自己的候选，读音都必须能由所打的键拼出来：`vuqi`（zhu qi）不出 竹签
+   （zhu:qian）、主桥；小鹤 `fhan`（fang an）不出 反感（fan:gan）；`xm`（xian）不出 西安（xi:an）。学过的词、手动固定的词
+   也一样（全拼、双拼、简拼、五笔共用一份词库，词只在打的键能拼出它的地方出现）：全拼学过的 先 不出现在 `xi` 下，
+   就（jiu）不是 `jixu` 的前缀候选 ji，学过的 请求 不出现在 `qyqi` 下（`qyqq` 照常出）。放行的：最后单独一个键是正在打的
+   音节（`vuq` 出 竹签），比键长的词（`vuqi` 的 住起来），开着的模糊音（`chen` 的键出 cheng 的词），字母词的字母
+   （`upj` 的 U盘），音节后的 r（儿）。前缀候选按它占的键判断，要求打全。没有读音的候选不查。
+   - 只在一处：方案的整份列表（从第一个候选起，至少 30 个，翻页池照原样）出来以后、和桥合并之前
+     （`shuangpin_scheme_list`）。所以词典、Top-N 索引、用户词、我的词表、学习、手动固定、前缀候选、辅码列表都经过它。
+     桥的候选（`Candidate::shuangpin_bridge`，单打的键当声母读）在闸门之后合并，不查；桥自己只留拼得出它那种读法的候选。
+     辅码状态的页面按原样建好再查（查掉一个时这一页少一个）。
+   - 候选从哪来（`shuangpin_source.cc`）：每条路径有一个带边界的 key（`ShuangpinKey`：读音 `zhu:qi`，字母 `zhuqi`）。
+     词典按音节 ID 查，本来就对。Top-N 索引、用户词、我的词表、学习、手动固定是按全拼字母存的，`zhuqi` 也会查到全拼
+     那种读法的词；每条路径只留以自己读音开头的词（`finish_shuangpin_path`），快速路径向 Top-N 要一个 key 的全部
+     64 个（`lookup_shuangpin_paths`），留下的够一页就不用走慢路径，同读音词的先后和以前一样（视频、食品）。所以闸门
+     几乎不用再丢东西。
 2. **几个开关**，每种方式一行数据，在 `engine/src/method_traits.cc`：
 
    | 开关 | 全拼 | 双拼 | 五笔 |
@@ -451,7 +469,8 @@ score = base + bounded_frequency + recent_bonus
   权重高的在前；长期不用、权重衰减到 `kPinFloor` 以下时退回组内加分。
 - 五笔没有词频可以在组内加，选过一次就置顶。
 - 学习按音节而不是按打出来的字母生效：在 `xianzai` 下学过的 现在，打 `xz`、`xianz` 时同样命中（打全的排在只打
-  声母的前面，简拼的可信度计入分数）。
+  声母的前面，简拼的可信度计入分数）。双拼两键打全的音节不算没打完：学过的 先 不出现在 `xi` 下（双拼的读音闸门，
+  见“按输入方式分开的部分”）。
 - 上屏后紧接着按 Backspace 撤销这次学习；单条学习记录可在设置的词库管理里删除。
 - 只影响排序，不进入查询索引，不写入用户词库；符号（`kSymbol`）候选不记录；逐段选出来或由组句上屏的拼音整句作为
   一条整句记在同一份偏好里，规则相同，置顶后和词按权重排。
@@ -710,6 +729,8 @@ struct Candidate {
 - `wubi_engine_test`：五笔排序、自动上屏、第五键、固定/偏好；
 - `reading_match_test`、`syllabifier_completion_test`：键能不能拼出读音（全拼、小鹤、自然码、智能 ABC、微软双拼，模糊音、儿化、
   撇号、字母词、更长的词）；
+- `shuangpin_reading_gate_test`：双拼的读音闸门（`vuqi` 没有 竹签、`fhan` 没有 反感、`xm` 没有 西安，学过的 先 / 就 / 请求
+  只在拼得出的键下，住起来、`vuq` 的 竹签、模糊音、U盘、#68 的 `ty`、首页满；随机的小鹤、自然码键串，每个候选都拼得出）；
 - `page_layer_method_check_test`：页面层的代码不判断输入方式（见“按输入方式分开的部分”）；
 - `custom_phrases_test`：快捷短语和内置日期时间的位置，双拼保留 rq / sj / xq，五笔四码有短语时不自动上屏；
 - `candidate_placement_test`、`processor_pagination_test`（含 `later_pages_test`）、`paging_pool_test`：固定位置的候选、

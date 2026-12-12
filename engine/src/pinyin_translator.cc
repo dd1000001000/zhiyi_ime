@@ -377,7 +377,37 @@ struct IndexedShuangpinPath {
     PathMatchTier tier = PathMatchTier::kNormal;
     std::size_t syllable_count = 0;
     float credibility = 0.0f;
+    std::string typed;  // typed_syllables
 };
+
+// Shuangpin: the syllables ("zhu:qi") of a path each typed with both keys (normal or fuzzy
+// spellings), else empty. Such a syllable is finished, though its letters may begin a longer one
+// in full pinyin ("zhuqi": zhu:qing).
+std::string typed_syllables(const std::vector<std::string>& syllables, PathMatchTier tier) {
+    std::string typed;
+    if (tier != PathMatchTier::kNormal && tier != PathMatchTier::kFuzzy) return typed;
+    for (const std::string& syllable : syllables) {
+        if (!typed.empty()) typed += ':';
+        typed += syllable;
+    }
+    return typed;
+}
+
+// Drops the candidates that do not start with the `typed` syllables: for vu'qi, zhu:qing (a word
+// the Top-N index lists under "zhuqi", or a learned word spelled so) goes; zhu:qi, zhu:qi:lai and a
+// candidate without syllables stay.
+void keep_typed_readings(const std::string& typed, std::vector<Candidate>& candidates) {
+    if (typed.empty()) return;
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                    [&](const Candidate& candidate) {
+                                        const std::string& read = candidate.syllables;
+                                        if (read.empty()) return false;
+                                        return read.compare(0, typed.size(), typed) != 0 ||
+                                               (read.size() > typed.size() &&
+                                                read[typed.size()] != ':');
+                                    }),
+                     candidates.end());
+}
 
 } // namespace
 
@@ -934,6 +964,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     std::vector<PathMatchTier> path_tiers;
     std::vector<float> path_credibilities;
     std::vector<std::string> path_query_keys;
+    std::vector<std::string> path_typed;    // shuangpin (a query key): typed_syllables
     std::vector<uint8_t> path_abbreviated;  // the path reads some syllable by its initial
     std::vector<uint8_t> path_fuzzy;        // the path reads some syllable by a fuzzy spelling
     std::vector<uint32_t> path_erhua;       // bit i: syllable i is a 儿 typed as r
@@ -992,6 +1023,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         id_sequences.push_back(std::move(ids));
         path_tiers.push_back(tier);
         path_credibilities.push_back(credibility);
+        path_typed.push_back(query_key.empty() ? std::string{} : typed_syllables(syllables, tier));
         path_query_keys.push_back(std::move(query_key));
         path_abbreviated.push_back(abbreviated ? 1 : 0);
         path_fuzzy.push_back(fuzzy ? 1 : 0);
@@ -1013,7 +1045,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     static constexpr size_t kPlainCompositionPaths = 8;
     const size_t kMaxCompositionPaths = span_scorer_ ? kScoredCompositionPaths : kPlainCompositionPaths;
     static constexpr size_t kMaxIndexedShuangpinPaths = 8;
-    auto rank_shuangpin_path = [&](const std::string& query_key,
+    auto rank_shuangpin_path = [&](const std::string& query_key, const std::string& typed,
                                    std::vector<Candidate>& candidates) {
         if (query_key.empty()) {
             return;
@@ -1022,6 +1054,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             dict_->apply_candidate_preferences(query_key, CandidateSource::kPinyin, candidates,
                                                need);
         }
+        // After the learned words too: they match the letters as full pinyin does, the last
+        // syllable possibly unfinished (先 xian, 写 xie for "xi").
+        keep_typed_readings(typed, candidates);
         dict_->filter_disabled_system_candidates(candidates);
         for (auto& candidate : candidates) {
             candidate.input_code = query_key;
@@ -1174,6 +1209,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                 continue;
             }
             const PathMatchTier tier = classify_path(path);
+            const std::string typed = typed_syllables(path.syllables, tier);
             const auto existing = std::find_if(
                 indexed_paths.begin(), indexed_paths.end(),
                 [&](const auto& item) { return item.key == key; });
@@ -1182,9 +1218,10 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                     existing->tier = tier;
                 }
                 existing->credibility = (std::max)(existing->credibility, path.credibility);
+                if (existing->typed != typed) existing->typed.clear();  // two readings: neither is checked
                 continue;
             }
-            indexed_paths.push_back({key, tier, path.syllables.size(), path.credibility});
+            indexed_paths.push_back({key, tier, path.syllables.size(), path.credibility, typed});
             if (indexed_paths.size() >= kMaxIndexedShuangpinPaths) {
                 break;
             }
@@ -1207,7 +1244,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                                    }),
                     path_fast.candidates.end());
             }
-            rank_shuangpin_path(path.key, path_fast.candidates);
+            rank_shuangpin_path(path.key, path.typed, path_fast.candidates);
             for (auto& candidate : path_fast.candidates) {
                 merge_candidate_by_score(fast.candidates, std::move(candidate));
             }
@@ -1376,7 +1413,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                                         }),
                          candidates.end());
         if (pinyin_scheme() == PinyinSchemeKind::kShuangpin) {
-            rank_shuangpin_path(path_query_keys[live_path_index], candidates);
+            rank_shuangpin_path(path_query_keys[live_path_index], path_typed[live_path_index],
+                                candidates);
         }
         // A word reached through several paths keeps its best rank (exact over fuzzy).
         for (auto& c : candidates) {

@@ -27,7 +27,6 @@
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/laya_rerank.h>
-#include <cxxime/letter_units.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/logging.h>
 #include <cxxime/output_composer.h>
@@ -3707,11 +3706,7 @@ std::vector<CandidateEntry> Engine::letter_words_spelled_in_full(const std::stri
     std::vector<Candidate> words;
     for (const SegmentedPath& path : resources->segment(input, nullptr, options).paths) {
         // A reading with a letter unit has every unit typed in full (Syllabifier, letter_units.h).
-        if (!path_consumes_entire_input(input, path) ||
-            std::none_of(path.syllables.begin(), path.syllables.end(),
-                         [](const std::string& syllable) { return is_letter_unit(syllable); })) {
-            continue;
-        }
+        if (!path_consumes_entire_input(input, path) || !path_has_letter_unit(path)) continue;
         std::vector<uint32_t> ids;
         for (const std::string& syllable : path.syllables) ids.push_back(dict.syllable_to_id(syllable));
         if (std::find(ids.begin(), ids.end(), UINT32_MAX) != ids.end()) continue;

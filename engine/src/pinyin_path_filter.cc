@@ -35,12 +35,13 @@ bool path_consumes_entire_input(const std::string& input, const SegmentedPath& p
     return consumed == input.size();
 }
 
+bool path_has_letter_unit(const SegmentedPath& path) {
+    return std::any_of(path.syllables.begin(), path.syllables.end(),
+                       [](const std::string& syllable) { return is_letter_unit(syllable); });
+}
+
 void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths) {
-    const auto has_letter = [](const SegmentedPath& path) {
-        return std::any_of(path.syllables.begin(), path.syllables.end(),
-                           [](const std::string& syllable) { return is_letter_unit(syllable); });
-    };
-    if (std::none_of(paths.begin(), paths.end(), has_letter)) return;
+    if (std::none_of(paths.begin(), paths.end(), path_has_letter_unit)) return;
     // Whether syllables [begin, end) of a path are a letter word, by the run ("u:pan"), looked up once.
     std::unordered_map<std::string, bool> letter_words;
     const auto is_letter_word = [&](const SegmentedPath& path, std::size_t begin, std::size_t end) {
@@ -84,7 +85,7 @@ void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths) {
     std::size_t letter_word_reach = 0;  // how far the kept readings with a letter read
     paths.erase(std::remove_if(paths.begin(), paths.end(),
                                [&](const SegmentedPath& path) {
-                                   if (!has_letter(path)) return false;
+                                   if (!path_has_letter_unit(path)) return false;
                                    if (!letters_in_words(path)) return true;
                                    letter_word_reach = (std::max)(letter_word_reach, reach(path));
                                    return false;

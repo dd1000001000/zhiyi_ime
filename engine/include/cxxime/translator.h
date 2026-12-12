@@ -168,6 +168,15 @@ private:
     };
     IndexedFastResult lookup_indexed_fast(const std::string& key, int limit,
                                           QueryTrace* trace) const;
+    // Shuangpin (shuangpin_source.cc): the fast path, each whole-input path among the first
+    // `max_paths` looked up by its key in the letter-keyed stores (complete when one normal path's
+    // Top-N list holds `need` of its reading); and the candidates one path found, finished (learned
+    // words, only the path's `reading`, the disabled words out, the input code its `letters`).
+    IndexedFastResult lookup_shuangpin_paths(const std::string& pinyin, const std::vector<SegmentedPath>& paths,
+                                             std::size_t max_paths, int need, bool input_is_syllables,
+                                             QueryTrace* trace) const;
+    void finish_shuangpin_path(const std::string& reading, const std::string& letters, int need,
+                               std::vector<Candidate>& candidates) const;
     // Sentences for an input typed partly by initials ("rangwolaibsmoxing"): the Top-N index
     // looked up span by span over the typed letters. See compose_typed_spans in the source.
     // With `scorer` (prepared on the typed syllables) and `slot_offsets` (the letter offset of

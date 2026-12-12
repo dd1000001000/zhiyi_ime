@@ -1,10 +1,20 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 //
-// Shuangpin's own part of PinyinTranslator: what it translates and the one rule its candidates pass.
+// Shuangpin's own part of PinyinTranslator: where its candidates come from and the one rule they pass.
+//   lookup_shuangpin_paths   the fast path: each path's key in the letter-keyed stores;
+//   finish_shuangpin_path    what one path found (the fast path's or the dictionary's), kept to its reading;
 //   translate_shuangpin      translate() for a shuangpin scheme: the scheme's list, merged with the
 //                            full-pinyin bridge's (shuangpin_bridge.cc) when keys are typed alone;
 //   shuangpin_scheme_list    the scheme's own list (translate_scheme), through the reading gate;
 //   keep_spellable_readings  the reading gate.
+//
+// A path's key is its syllables with their bounds (ShuangpinKey: "zhu:qi" for xiaohe vu'qi). The
+// dictionary is asked by syllables (Dict::lookup_by_ids), so its words read the path. The other stores
+// (the Top-N index, the user's words and word lists, learned words, manual pins) are kept by the letters
+// of the full pinyin ("zhuqi"), which also find the words full pinyin reads there: 竹签 zhu:qian (qi still
+// being typed), 住起来 zhu:qi:lai, and for "fangan" 反感 fan:gan (the bounds elsewhere). A path keeps
+// only its reading's (住起来 stays, a longer word of the same syllables), so the reading gate after
+// the list rarely has anything left to drop.
 
 #include <cxxime/translator.h>
 
@@ -13,13 +23,34 @@
 #include <cstdlib>
 #include <iterator>
 #include <map>
+#include <string_view>
 #include <variant>
 
+#include <cxxime/short_code_cache.h>
+
+#include "pinyin_path_filter.h"
+#include "pinyin_translator_internal.h"
 #include "reading_match.h"
 
 namespace cxxime {
 
+using namespace pinyin_internal;
+
 namespace {
+
+// Whole-input paths looked up on the fast path, at most.
+constexpr std::size_t kMaxIndexedPaths = 8;
+// A path asks the Top-N index for all it holds of its letters (64 a key, scripts/build_pinyin_topn.py):
+// keeping its reading leaves fewer, and the fast path needs `need` of them.
+constexpr int kIndexFetch = 64;
+
+// Whether a candidate's `syllables` read `reading`: the same syllables, or more after them
+// (zhu:qi:lai for "zhu:qi"; not zhu:qian). No syllables: nothing to check.
+bool reads(std::string_view syllables, std::string_view reading) {
+    if (syllables.empty()) return true;
+    return syllables.size() >= reading.size() && syllables.compare(0, reading.size(), reading) == 0 &&
+           (syllables.size() == reading.size() || syllables[reading.size()] == ':');
+}
 
 // The scheme's list is asked from its first candidate and longer than the page (at least this many):
 // what the gate drops leaves the page full, and the bridge has enough of it to merge from.
@@ -31,6 +62,92 @@ std::size_t consumed_bytes(const CandidateEntry& entry, std::size_t whole) {
 }
 
 }  // namespace
+
+ShuangpinKey pinyin_internal::shuangpin_key(const std::vector<std::string>& syllables) {
+    ShuangpinKey key;
+    for (const std::string& syllable : syllables) {
+        if (!key.reading.empty()) key.reading += ':';
+        key.reading += syllable;
+        key.letters += syllable;
+    }
+    return key;
+}
+
+void PinyinTranslator::finish_shuangpin_path(const std::string& reading, const std::string& letters, int need,
+                                             std::vector<Candidate>& candidates) const {
+    if (letters.empty()) return;
+    if (candidate_learning_enabled_) {
+        dict_->apply_candidate_preferences(letters, CandidateSource::kPinyin, candidates, need);
+    }
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                    [&](const Candidate& candidate) { return !reads(candidate.syllables, reading); }),
+                     candidates.end());
+    dict_->filter_disabled_system_candidates(candidates);
+    for (auto& candidate : candidates) {
+        candidate.input_code = letters;
+    }
+}
+
+PinyinTranslator::IndexedFastResult PinyinTranslator::lookup_shuangpin_paths(
+    const std::string& pinyin, const std::vector<SegmentedPath>& paths, std::size_t max_paths, int need,
+    bool input_is_syllables, QueryTrace* trace) const {
+    struct IndexedPath {
+        ShuangpinKey key;
+        PathMatchTier tier = PathMatchTier::kNormal;
+        std::size_t syllable_count = 0;
+        float credibility = 0.0f;
+    };
+    std::vector<IndexedPath> indexed;
+    for (std::size_t index = 0; index < paths.size() && index < max_paths; ++index) {
+        const SegmentedPath& path = paths[index];
+        if (!path_consumes_entire_input(pinyin, path)) continue;
+        ShuangpinKey key = shuangpin_key(path.syllables);
+        if (key.letters.empty() || !is_indexable_key(key.letters)) continue;
+        const PathMatchTier tier = classify_path(path);
+        const auto existing = std::find_if(indexed.begin(), indexed.end(),
+                                           [&](const IndexedPath& item) { return item.key.reading == key.reading; });
+        if (existing != indexed.end()) {
+            if (static_cast<int>(tier) < static_cast<int>(existing->tier)) existing->tier = tier;
+            existing->credibility = (std::max)(existing->credibility, path.credibility);
+            continue;
+        }
+        indexed.push_back({std::move(key), tier, path.syllables.size(), path.credibility});
+        if (indexed.size() >= kMaxIndexedPaths) break;
+    }
+
+    IndexedFastResult fast;
+    for (const IndexedPath& path : indexed) {
+        IndexedFastResult found = lookup_indexed_fast(path.key.letters, (std::max)(need, kIndexFetch), trace);
+        if (path.tier != PathMatchTier::kNormal) {
+            found.candidates.erase(
+                std::remove_if(found.candidates.begin(), found.candidates.end(),
+                               [&](Candidate& candidate) {
+                                   return !rank_fallback_candidate(
+                                       candidate, path.tier, path.syllable_count, path.credibility,
+                                       input_is_syllables,
+                                       path.tier == PathMatchTier::kAbbreviation || path.tier == PathMatchTier::kMixed,
+                                       false);
+                               }),
+                found.candidates.end());
+        }
+        finish_shuangpin_path(path.key.reading, path.key.letters, need, found.candidates);
+        for (auto& candidate : found.candidates) {
+            merge_candidate_by_score(fast.candidates, std::move(candidate));
+        }
+        fast.hit = fast.hit || found.hit;
+        // One normal path: its reading's best are its Top-N list's best (asked for all of it).
+        fast.complete_index_hit =
+            indexed.size() == 1 && path.tier == PathMatchTier::kNormal && found.complete_index_hit;
+    }
+    remove_oversized_candidates(fast.candidates);
+    sort_candidates_by_score(fast.candidates);
+    if (static_cast<int>(fast.candidates.size()) > need) fast.candidates.resize(need);
+    for (auto it = indexed.rbegin(); it != indexed.rend(); ++it) {
+        dict_->apply_manual_candidate_order(it->key.letters, CandidateSource::kPinyin, fast.candidates, need,
+                                            it->key.letters);
+    }
+    return fast;
+}
 
 // THE shuangpin reading rule (PR #73 by ycbrd; user 2026-12-10: two keys are a finished syllable).
 // Every candidate of the scheme's list reads syllables the keys typed can spell, by the scheme's

@@ -31,7 +31,6 @@
 #include "candidate_tiers.h"
 #include "pinyin_path_filter.h"
 #include "pinyin_partial_candidates.h"
-#include "pinyin_query_key.h"
 #include "pinyin_translator_internal.h"
 
 namespace cxxime {
@@ -378,13 +377,6 @@ struct CompositionPathSpec {
     uint16_t rank = 0;
 };
 
-struct IndexedShuangpinPath {
-    std::string key;
-    PathMatchTier tier = PathMatchTier::kNormal;
-    std::size_t syllable_count = 0;
-    float credibility = 0.0f;
-};
-
 }  // namespace pinyin_internal
 
 using namespace pinyin_internal;
@@ -396,7 +388,7 @@ static bool contains_text(const std::vector<Candidate>& items, const std::string
     return false;
 }
 
-static void merge_candidate_by_score(std::vector<Candidate>& items, Candidate candidate) {
+void pinyin_internal::merge_candidate_by_score(std::vector<Candidate>& items, Candidate candidate) {
     for (auto& item : items) {
         if (item.text == candidate.text) {
             if (candidate.frequency > item.frequency)
@@ -415,7 +407,7 @@ static void insert_by_score(std::vector<Candidate>& items, Candidate candidate) 
     items.insert(position, std::move(candidate));
 }
 
-static void sort_candidates_by_score(std::vector<Candidate>& items) {
+void pinyin_internal::sort_candidates_by_score(std::vector<Candidate>& items) {
     std::sort(items.begin(), items.end(),
         [](const Candidate& a, const Candidate& b) {
             if (a.frequency != b.frequency) return a.frequency > b.frequency;
@@ -924,7 +916,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     auto& id_sequences = scr.id_sequences;
     std::vector<PathMatchTier> path_tiers;
     std::vector<float> path_credibilities;
-    std::vector<std::string> path_query_keys;
+    std::vector<ShuangpinKey> path_keys;    // shuangpin: each path's key (shuangpin_source.cc)
     std::vector<uint8_t> path_abbreviated;  // the path reads some syllable by its initial
     std::vector<uint8_t> path_fuzzy;        // the path reads some syllable by a fuzzy spelling
     std::vector<uint32_t> path_erhua;       // bit i: syllable i is a 儿 typed as r
@@ -971,7 +963,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
 
     auto add_path = [&](const std::vector<std::string>& syllables,
                         PathMatchTier tier, float credibility,
-                        std::string query_key = {}, bool abbreviated = false,
+                        ShuangpinKey key = {}, bool abbreviated = false,
                         bool fuzzy = false, uint32_t erhua = 0) -> size_t {
         if (syllables.empty()) return SIZE_MAX;
         std::vector<uint32_t> ids;
@@ -983,7 +975,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         id_sequences.push_back(std::move(ids));
         path_tiers.push_back(tier);
         path_credibilities.push_back(credibility);
-        path_query_keys.push_back(std::move(query_key));
+        path_keys.push_back(std::move(key));
         path_abbreviated.push_back(abbreviated ? 1 : 0);
         path_fuzzy.push_back(fuzzy ? 1 : 0);
         path_erhua.push_back(erhua);
@@ -1003,21 +995,6 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     static constexpr size_t kScoredCompositionPaths = 64;
     static constexpr size_t kPlainCompositionPaths = 8;
     const size_t kMaxCompositionPaths = options.span_scorer ? kScoredCompositionPaths : kPlainCompositionPaths;
-    static constexpr size_t kMaxIndexedShuangpinPaths = 8;
-    auto rank_shuangpin_path = [&](const std::string& query_key,
-                                   std::vector<Candidate>& candidates) {
-        if (query_key.empty()) {
-            return;
-        }
-        if (candidate_learning_enabled_) {
-            dict_->apply_candidate_preferences(query_key, CandidateSource::kPinyin, candidates,
-                                               need);
-        }
-        dict_->filter_disabled_system_candidates(candidates);
-        for (auto& candidate : candidates) {
-            candidate.input_code = query_key;
-        }
-    };
     bool deadline_hit = false;
     bool has_normal_composition_path = false;
     SegmentResult segment_result;
@@ -1054,7 +1031,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             }
             id_sequences.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
             path_tiers.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
-            path_query_keys.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
+            path_keys.reserve(std::min(segment_result.paths.size(), kMaxPaths) + 1);
             bool has_repeated_short_path = false;
             CompositionPathSpec repeated_short_spec;
             for (size_t i = 0; i < segment_result.paths.size() && i < kMaxPaths; ++i) {
@@ -1067,8 +1044,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                     segmented_path.syllables, classify_path(segmented_path),
                     segmented_path.credibility,
                     pinyin_scheme() == PinyinSchemeKind::kShuangpin
-                        ? canonical_pinyin_key(segmented_path.syllables)
-                        : std::string{},
+                        ? shuangpin_key(segmented_path.syllables)
+                        : ShuangpinKey{},
                     path_uses_initial(segmented_path), path_uses_fuzzy(segmented_path),
                     erhua_mask(segmented_path));
                 if (id_index == SIZE_MAX) {
@@ -1154,72 +1131,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     const bool input_is_syllables = reads_as_syllables(pinyin, segment_result.paths);
 
     if (pinyin_scheme() == PinyinSchemeKind::kShuangpin && !deadline_hit) {
-        std::vector<IndexedShuangpinPath> indexed_paths;
-        for (std::size_t index = 0;
-             index < segment_result.paths.size() && index < kMaxPaths; ++index) {
-            const auto& path = segment_result.paths[index];
-            if (!path_consumes_entire_input(pinyin, path)) {
-                continue;
-            }
-            const std::string key = canonical_pinyin_key(path.syllables);
-            if (key.empty() || !is_indexable_key(key)) {
-                continue;
-            }
-            const PathMatchTier tier = classify_path(path);
-            const auto existing = std::find_if(
-                indexed_paths.begin(), indexed_paths.end(),
-                [&](const auto& item) { return item.key == key; });
-            if (existing != indexed_paths.end()) {
-                if (static_cast<int>(tier) < static_cast<int>(existing->tier)) {
-                    existing->tier = tier;
-                }
-                existing->credibility = (std::max)(existing->credibility, path.credibility);
-                continue;
-            }
-            indexed_paths.push_back({key, tier, path.syllables.size(), path.credibility});
-            if (indexed_paths.size() >= kMaxIndexedShuangpinPaths) {
-                break;
-            }
-        }
-        for (const auto& path : indexed_paths) {
-            IndexedFastResult path_fast = lookup_indexed_fast(path.key, need, trace);
-            for (auto& candidate : path_fast.candidates) {
-                candidate.input_code = path.key;
-            }
-            if (path.tier != PathMatchTier::kNormal) {
-                path_fast.candidates.erase(
-                    std::remove_if(path_fast.candidates.begin(), path_fast.candidates.end(),
-                                   [&](Candidate& candidate) {
-                                       return !rank_fallback_candidate(
-                                           candidate, path.tier, path.syllable_count,
-                                           path.credibility, input_is_syllables,
-                                           path.tier == PathMatchTier::kAbbreviation ||
-                                               path.tier == PathMatchTier::kMixed,
-                                           false);
-                                   }),
-                    path_fast.candidates.end());
-            }
-            rank_shuangpin_path(path.key, path_fast.candidates);
-            for (auto& candidate : path_fast.candidates) {
-                merge_candidate_by_score(fast.candidates, std::move(candidate));
-            }
-            fast.hit = fast.hit || path_fast.hit;
-            fast.complete_index_hit = indexed_paths.size() == 1 &&
-                                      path.tier == PathMatchTier::kNormal &&
-                                      path_fast.complete_index_hit;
-        }
-        if (indexed_paths.size() != 1) {
-            fast.complete_index_hit = false;
-        }
-        remove_oversized_candidates(fast.candidates);
-        sort_candidates_by_score(fast.candidates);
-        if (static_cast<int>(fast.candidates.size()) > need) {
-            fast.candidates.resize(need);
-        }
-        for (auto it = indexed_paths.rbegin(); it != indexed_paths.rend(); ++it) {
-            dict_->apply_manual_candidate_order(it->key, CandidateSource::kPinyin,
-                                                fast.candidates, need, it->key);
-        }
+        fast = lookup_shuangpin_paths(pinyin, segment_result.paths, kMaxPaths, need, input_is_syllables, trace);
         if (finish_complete_fast_path()) {
             return page;
         }
@@ -1297,8 +1209,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                 add_path(completion_path.syllables, classify_path(completion_path),
                          completion_path.credibility,
                          pinyin_scheme() == PinyinSchemeKind::kShuangpin
-                             ? canonical_pinyin_key(completion_path.syllables)
-                             : std::string{},
+                             ? shuangpin_key(completion_path.syllables)
+                             : ShuangpinKey{},
                          path_uses_initial(completion_path), path_uses_fuzzy(completion_path),
                          erhua_mask(completion_path));
             }
@@ -1369,7 +1281,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
                                         }),
                          candidates.end());
         if (pinyin_scheme() == PinyinSchemeKind::kShuangpin) {
-            rank_shuangpin_path(path_query_keys[live_path_index], candidates);
+            finish_shuangpin_path(path_keys[live_path_index].reading, path_keys[live_path_index].letters, need,
+                                  candidates);
         }
         // A word reached through several paths keeps its best rank (exact over fuzzy).
         for (auto& c : candidates) {
@@ -1478,8 +1391,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             path.syllables = &segment_result.paths[spec.segmented_path_index].syllables;
             // Where the typist put apostrophes (ni'anzhao: no ambiguous joint at ni|an).
             path.input_lengths = &segment_result.paths[spec.segmented_path_index].input_lengths;
-            if (!path_query_keys[spec.id_sequence_index].empty()) {
-                path.input_code = &path_query_keys[spec.id_sequence_index];
+            if (!path_keys[spec.id_sequence_index].letters.empty()) {
+                path.input_code = &path_keys[spec.id_sequence_index].letters;
             }
             path.kind = spec.kind;
             path.rank = spec.rank;
@@ -1809,7 +1722,8 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         keep_separator_matches(pinyin, sorted);  // learned words under the letters alone
     } else {
         std::vector<std::string> query_keys;
-        for (const auto& query_key : path_query_keys) {
+        for (const auto& path_key : path_keys) {
+            const std::string& query_key = path_key.letters;
             if (!query_key.empty() &&
                 std::find(query_keys.begin(), query_keys.end(), query_key) == query_keys.end()) {
                 query_keys.push_back(query_key);

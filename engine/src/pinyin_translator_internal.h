@@ -3,7 +3,8 @@
 // PinyinTranslator's ranking helpers, shared by its three files:
 //   pinyin_translator.cc  the scheme's own list (translate_page and the paging pool);
 //   pinyin_aux.cc         the aux code lists (the pool of words a code is matched against);
-//   shuangpin_bridge.cc   shuangpin keys typed alone, read through the full-pinyin translator.
+//   shuangpin_bridge.cc   shuangpin keys typed alone, read through the full-pinyin translator;
+//   shuangpin_source.cc   shuangpin's lookups by its paths' keys and its reading gate.
 // Defined in pinyin_translator.cc. Not part of the engine's interface.
 #pragma once
 
@@ -47,6 +48,19 @@ bool rank_fallback_candidate(Candidate& candidate, PathMatchTier tier, std::size
 bool reads_as_syllables(const std::string& input, const std::vector<SegmentedPath>& paths);
 
 void remove_oversized_candidates(std::vector<Candidate>& candidates);
+// Adds `candidate` to `items`, or keeps the higher score of the two with its text.
+void merge_candidate_by_score(std::vector<Candidate>& items, Candidate candidate);
+// By score, then the shorter text, then the text.
+void sort_candidates_by_score(std::vector<Candidate>& items);
+
+// A shuangpin path's key (shuangpin_source.cc): its syllables with their bounds ("zhu:qi"), what its
+// candidates must read; and the letters of its full pinyin ("zhuqi"), what the letter-keyed stores
+// (the Top-N index, the user's words and word lists, learned words, manual pins) are asked by.
+struct ShuangpinKey {
+    std::string reading;
+    std::string letters;
+};
+ShuangpinKey shuangpin_key(const std::vector<std::string>& syllables);
 bool contains_ids(const std::vector<std::vector<uint32_t>>& items, const std::vector<uint32_t>& ids);
 
 // The leading whole-input choices, then the parts, then the other wholes; extension words past the

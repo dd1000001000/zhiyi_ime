@@ -22,10 +22,10 @@
               no private key needed, for anyone who wants to check a release's latest.json
 
   python scripts/update_signing.py verify-pub latest.json latest.json.sig
-  python scripts/update_signing.py check --installer zhiyi-v1.8.1-setup.exe --version 1.8.1 latest.json
+  python scripts/update_signing.py check --installer zhiyi-v1.8.2-setup.exe --version 1.8.2 latest.json
 
 The private key (default %USERPROFILE%\\.zhiyi-release\\update-signing.pem, or the
-ZHIYI_UPDATE_KEY variable) is never in the repository. From 1.8.1 on, the release workflow signs
+ZHIYI_UPDATE_KEY variable) is never in the repository. From 1.8.2 on, the release workflow signs
 with it: the key file (encrypted with a passphrase) and the passphrase are the secrets
 ZHIYI_UPDATE_KEY_PEM and ZHIYI_UPDATE_KEY_PASSPHRASE of the GitHub environment "release", which
 needs the maintainer's approval for every run and accepts only v* tags; the maintainer approves only

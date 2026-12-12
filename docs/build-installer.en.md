@@ -92,12 +92,12 @@ manifest of that installer (version, download address, size, `sha256`, release n
 two in a **checkout of the release's tag** (`git checkout v1.8.0`): they compare with the public key
 and the `docs/release-notes` of that checkout.
 
-From 1.8.1 on, `latest.json` is signed by the job `sign` of the same workflow run (1.8.0 was signed
+From 1.8.2 on, `latest.json` is signed by the job `sign` of the same workflow run (1.8.0 was signed
 on the maintainer's computer). The signing key (a passphrase-protected key file) and its passphrase
 are two secrets of the GitHub environment `release`, which only accepts `v*` tags and needs the
 maintainer's approval for every run; only the job `sign` uses it, only for a pushed tag, after the
 job `verify` and the draft, only one of its steps gets the secrets, and the key file it writes is
 deleted when the job ends. A signature can not be taken back, so the maintainer approves the signing
 only after rebuilding and comparing the build and running the end-to-end tests on this installer on
-their own computer, and then publishes the release by hand. From 1.8.1 on, `latest.json` and
+their own computer, and then publishes the release by hand. From 1.8.2 on, `latest.json` and
 `latest.json.sig` are attested too (the first command above works for them).

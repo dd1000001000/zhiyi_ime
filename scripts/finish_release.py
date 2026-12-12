@@ -2,10 +2,10 @@
 # Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 """Maintainer's last steps of a release, after the release workflow built the installer (RELEASING.md).
 
-  python scripts/finish_release.py v1.8.1     # check, rebuild, compare, e2e; then wait while the
+  python scripts/finish_release.py v1.8.2     # check, rebuild, compare, e2e; then wait while the
                                               # maintainer approves the workflow's job sign, and
                                               # check the latest.json it adds; uploads nothing
-  python scripts/finish_release.py v1.8.1 --manifest-only
+  python scripts/finish_release.py v1.8.2 --manifest-only
                                               # steps 8 and 9 only, after an earlier run passed the
                                               # e2e tests and stopped waiting for the approval
   python scripts/finish_release.py v1.8.0 --sign-local
@@ -14,7 +14,7 @@
                                               # rejected): sign here and add the manifest;
                                               # reject a job sign still waiting for approval on
                                               # the web first
-  python scripts/finish_release.py v1.8.1 --dry-run --no-e2e --run-id <id>
+  python scripts/finish_release.py v1.8.2 --dry-run --no-e2e --run-id <id>
                                               # trial on a manually started run: signs with a
                                               # throwaway key, uploads nothing
   python scripts/finish_release.py v1.8.0 --upload-only

@@ -82,9 +82,9 @@ python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.0-setu
 （版本、下载地址、大小、`sha256`、发布说明）。后两条要在**这个版本的 tag 的源码检出**里运行
 （`git checkout v1.8.0`）：它们用检出里的公钥和 `docs/release-notes` 比较。
 
-从 1.8.1 起，`latest.json` 由同一次 workflow 的 `sign` 任务签名（1.8.0 是在维护者电脑上签的）。签名私钥
+从 1.8.2 起，`latest.json` 由同一次 workflow 的 `sign` 任务签名（1.8.0 是在维护者电脑上签的）。签名私钥
 （加了口令的密钥文件）和口令是 GitHub 环境 `release` 的两个 secret：这个环境只接受 `v*` tag，每次运行都要
 维护者在网页上批准；只有 `sign` 任务用它，只在推送 tag 时、`verify` 通过并建好 draft 之后运行，只有其中一步
 拿到 secret，写出的密钥文件在任务结束时删除。签名撤不回，所以维护者先在自己电脑上重建比较、装上这个安装包
-跑完端到端测试，通过之后才批准签名，然后手动发布 release。从 1.8.1 起，`latest.json` 和 `latest.json.sig`
+跑完端到端测试，通过之后才批准签名，然后手动发布 release。从 1.8.2 起，`latest.json` 和 `latest.json.sig`
 也有 attestation，可以用上面第一条命令同样验证。

@@ -18,9 +18,9 @@ a release is made, how you can check one, and how you can build the installer yo
 The workflow attaches the first four files to a draft release. The maintainer checks the draft on
 their own computer (below), and only then approves the signing; the workflow adds `latest.json` and
 `latest.json.sig` to the draft, and the maintainer publishes it by hand. The first four files carry
-a build provenance attestation; from 1.8.1 on, `latest.json` and `latest.json.sig` do too.
+a build provenance attestation; from 1.8.2 on, `latest.json` and `latest.json.sig` do too.
 
-From 1.8.1 on, `latest.json` is signed by the workflow. The update signing key is never in the
+From 1.8.2 on, `latest.json` is signed by the workflow. The update signing key is never in the
 repository: the key file, encrypted with a passphrase, and the passphrase are secrets of the GitHub
 environment `release`. That environment only accepts `v*` tags and needs the maintainer's approval
 for every run; only the job `sign` uses it, it runs only for a pushed tag, after the job `verify`
@@ -55,12 +55,12 @@ the workflow.)
 
    ```
    python scripts\update_signing.py verify-pub latest.json latest.json.sig
-   python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.1-setup.exe --version 1.8.1
+   python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.2-setup.exe --version 1.8.2
    ```
 
    The first checks the signature with the public key the program ships; the second also checks
    that `latest.json` is exactly the manifest of that installer (version, address, size, SHA-256,
-   release notes). From 1.8.1 on, `latest.json` and `latest.json.sig` are attested like the other
+   release notes). From 1.8.2 on, `latest.json` and `latest.json.sig` are attested like the other
    files (`gh attestation verify latest.json ...` as above): they were made by the job `sign` of
    the run that built the installer.
 

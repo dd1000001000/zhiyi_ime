@@ -84,6 +84,9 @@ public:
 
     struct Lengths {
         std::vector<std::size_t> whole;
+        // Of those, the ones a change may read as: the letters are the syllable's own (or a fuzzy
+        // spelling the user turned on), not one of the table's own corrections ("fagn" for fang).
+        std::vector<std::size_t> meant;
         std::vector<std::size_t> initial;
         std::vector<std::pair<std::size_t, std::string>> spelled;  // normal spellings: (length, syllable)
     };
@@ -101,6 +104,10 @@ public:
                 if (is_single_vowel(match.syllable)) continue;
                 if (std::find(lengths.whole.begin(), lengths.whole.end(), length) == lengths.whole.end()) {
                     lengths.whole.push_back(length);
+                }
+                if ((match.type == kFuzzySpelling || window.compare(0, length, match.syllable) == 0) &&
+                    std::find(lengths.meant.begin(), lengths.meant.end(), length) == lengths.meant.end()) {
+                    lengths.meant.push_back(length);
                 }
                 const std::pair<std::size_t, std::string> spelled{length, match.syllable};
                 if (match.type == kNormalSpelling &&
@@ -314,9 +321,12 @@ EditReading read_edit(TypoSpellings& spellings, const KeyReadings& keys, const T
             finish(p, p, cost[p - lo]);
             continue;
         }
-        for (const std::size_t length : spellings.at(s, p).whole) {
+        const TypoSpellings::Lengths& lengths = spellings.at(s, p);
+        for (const std::size_t length : lengths.whole) {
             const std::size_t k = p + length;
             if (k > m || (k > b && k < e)) continue;  // past the end, or a cut inside the change
+            // A syllable with changed letters in it is spelled as meant.
+            if (k > b && std::find(lengths.meant.begin(), lengths.meant.end(), length) == lengths.meant.end()) continue;
             if (k >= e) {
                 finish(p, k, cost[p - lo] + 1);
             } else if (cost[p - lo] + 1 < cost[k - lo]) {
@@ -513,8 +523,11 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
         ++new_windows;
         ++typo_work_.windows_scored;
         const std::optional<double> score = compose_window(*dict_, spellings, letters, deadline);
+        // A composition the deadline cut is no score: it may miss the best sentence, and the gate
+        // would compare it as if it were whole.
+        if (deadline.expired()) return std::nullopt;
         if (typo_window_scores_.size() >= kMaxTypoWindowScores) typo_window_scores_.clear();
-        if (!deadline.expired()) typo_window_scores_.emplace(letters, score);  // a cut composition is not kept
+        typo_window_scores_.emplace(letters, score);
         return score;
     };
 

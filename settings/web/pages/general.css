@@ -56,6 +56,16 @@ html.dark .sp-kbd {
 .kb-ini { color: var(--accent-text); font-weight: 600; }
 .kb-fin { color: var(--kb-fin); }
 .kb-zero { color: var(--kb-mod); font-size: 9.5px; }
+/* Keys the scheme uses are blue (2026-12-11 maintainer): a deeper blue on the light page, a lighter
+   one on the dark page; their legends take matching blues so they stay readable. */
+.kb-key.kb-used { background: #bcd3f5; }
+.kb-used .kb-cap { color: #0b3a80; }
+.kb-used .kb-ini { color: #0b4fb8; }
+.kb-used .kb-fin, .kb-used .kb-zero { color: #24497f; }
+html.dark .kb-key.kb-used { background: #4d6fa6; }
+html.dark .kb-used .kb-cap { color: #ffffff; }
+html.dark .kb-used .kb-ini { color: #d4e5ff; }
+html.dark .kb-used .kb-fin, html.dark .kb-used .kb-zero { color: #e8effb; }
 /* A narrow window: smaller legends, so "caps lock" and "零声母" still fit. */
 @container (max-width: 640px) {
   .sp-kbd { --kb-gap: 4px; margin: 0 12px 14px; padding: 6px; }

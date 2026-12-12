@@ -67,7 +67,7 @@
         var sub = m.initials.map(function (s) { return '<span class="kb-ini">' + esc(s) + "</span>"; }).join("") +
           m.finals.map(function (s) { return '<span class="kb-fin">' + esc(s) + "</span>"; }).join("") +
           (map.zeroKey === k ? '<span class="kb-zero">' + esc(t("general.shuangpin_zero_key")) + "</span>" : "");
-        return '<div class="kb-key" data-key="' + esc(k) + '"><span class="kb-cap">' + esc(k.toUpperCase()) + "</span>" +
+        return '<div class="kb-key' + (sub ? " kb-used" : "") + '" data-key="' + esc(k) + '"><span class="kb-cap">' + esc(k.toUpperCase()) + "</span>" +
           (sub ? '<span class="kb-map">' + sub + "</span>" : "") + "</div>";
       }).join("") + "</div>";
     }).join("");

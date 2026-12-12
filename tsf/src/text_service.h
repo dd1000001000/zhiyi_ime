@@ -220,6 +220,7 @@ public:
     // While composing, the candidate window's left edge stays where the composition starts, as
     // Microsoft Pinyin places it (docs/candidate-window.md); edit_session.cpp measures it.
     void set_composition_start(const RECT& rc) { _compositionStartRect = rc; }
+    bool composition_start_measured() const { return cxxime_tsf::is_valid_caret_rect(_compositionStartRect); }
     void remember_viewport_caret(const RECT& view_rect, const RECT& caret_rect) {
         _caretViewportTracker.remember(_uiTargetGeneration, view_rect, caret_rect);
     }

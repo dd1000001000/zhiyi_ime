@@ -382,6 +382,9 @@ STDMETHODIMP TextService::OnSetThreadFocus() {
 }
 
 STDMETHODIMP TextService::OnKillThreadFocus() {
+    // The focus left: the key calls of the keys taken so far will not come here.
+    _testKeyDownsEaten.reset();
+    _testKeyUpsEaten.reset();
     if (!_activated) {
         return S_OK;
     }

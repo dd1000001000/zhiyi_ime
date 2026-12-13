@@ -600,8 +600,12 @@ private:
     bool _inputFocused = false;
     bool _inputTargetUnavailable = false;
     unsigned int _runtimeTargetValidationFailures = 0;
-    bool _fTestKeyDownPending = false;
-    bool _fTestKeyUpPending = false;
+    // Keys taken in OnTestKeyDown / OnTestKeyUp whose OnKeyDown / OnKeyUp has not come yet. That
+    // call, or the same test asked again, is eaten so the key is not typed twice.
+    // One mark per key: with one flag for all keys, fast overlapping keys in World of Warcraft
+    // 2.4.3 lost the second key (#74).
+    std::bitset<256> _testKeyDownsEaten;
+    std::bitset<256> _testKeyUpsEaten;
     // The key claimed in OnTestKeyDown and typed in OnKeyDown (0: none), see
     // _defers_key_down.
     WPARAM _deferredKeyDown = 0;

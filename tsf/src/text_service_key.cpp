@@ -99,6 +99,15 @@ bool indicates_unavailable_input_target(const char* block_reason) {
                             std::strcmp(block_reason, "context_not_foreground") == 0);
 }
 
+// A key in a per-key table (#74); virtual-key codes, anything past the table is never marked.
+bool key_marked(const std::bitset<256>& keys, WPARAM key) {
+    return key < keys.size() && keys.test(key);
+}
+
+void mark_key(std::bitset<256>& keys, WPARAM key, bool on) {
+    if (key < keys.size()) keys.set(key, on);
+}
+
 // TSF reports a modifier as the generic key: the switch keys may tell the two sides apart.
 uint32_t modifier_vk_with_side(WPARAM vk, LPARAM lparam) {
     return cxxime::modifier_key_with_side(static_cast<uint32_t>(vk), static_cast<uint32_t>(lparam));
@@ -137,10 +146,10 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
 STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     wParam = static_cast<WPARAM>(modifier_vk_with_side(wParam, lParam));
     _note_sink_alt(wParam, false);
-    _fTestKeyUpPending = false;
+    mark_key(_testKeyUpsEaten, wParam, false);
     _deferredKeyDown = 0;  // a key claimed before whose OnKeyDown never came
-    if (_fTestKeyDownPending) {
-        *pfEaten = TRUE;
+    if (key_marked(_testKeyDownsEaten, wParam)) {
+        *pfEaten = TRUE;  // asked again before its OnKeyDown: taken once already
         return S_OK;
     }
 
@@ -165,19 +174,19 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
     // go on.
     if (_handle_voice_text_key(pic, wParam, lParam)) {
         *pfEaten = TRUE;
-        _fTestKeyDownPending = true;
+        mark_key(_testKeyDownsEaten, wParam, true);
         return S_OK;
     }
     if (_feed_key_gesture(static_cast<uint32_t>(wParam), false)) {
         *pfEaten = TRUE;  // the voice key: the text service reads it
-        _fTestKeyDownPending = true;
+        mark_key(_testKeyDownsEaten, wParam, true);
         return S_OK;
     }
     const int switch_slot = _held_switch_key();
     if (switch_slot >= 0 && wParam == _switch_key(switch_slot).virtual_key &&
         !_claim_switch_key_press(switch_slot)) {
         *pfEaten = TRUE;  // already run for this press (a system hotkey)
-        _fTestKeyDownPending = true;
+        mark_key(_testKeyDownsEaten, wParam, true);
         return S_OK;
     }
     if (_defers_key_down(wParam)) {
@@ -198,7 +207,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
     if (wParam == VK_CAPITAL) {
         *pfEaten = TRUE;
     }
-    _fTestKeyDownPending = *pfEaten != FALSE;
+    mark_key(_testKeyDownsEaten, wParam, *pfEaten != FALSE);
 
     OutputDebugStringA("[ZhiyiIME] OnTestKeyDown\n");
     CXXIME_LOG(L"OnTestKeyDown: vk=%u, eaten=%d, sessionId=%u", (unsigned int)wParam, *pfEaten, _sessionId);
@@ -208,14 +217,14 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
 STDMETHODIMP TextService::OnTestKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     wParam = static_cast<WPARAM>(modifier_vk_with_side(wParam, lParam));
     _note_sink_alt(wParam, true);
-    _fTestKeyDownPending = false;
-    if (_fTestKeyUpPending) {
+    mark_key(_testKeyDownsEaten, wParam, false);
+    if (key_marked(_testKeyUpsEaten, wParam)) {
         *pfEaten = TRUE;
         return S_OK;
     }
     if (_feed_key_gesture(static_cast<uint32_t>(wParam), true)) {
         *pfEaten = TRUE;
-        _fTestKeyUpPending = true;
+        mark_key(_testKeyUpsEaten, wParam, true);
         return S_OK;
     }
     if (_deferredKeyDown != 0 && _deferredKeyDown == wParam) {
@@ -234,7 +243,7 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lPa
     if (wParam != VK_CAPITAL && _ProcessKeyUp(wParam, lParam)) {
         *pfEaten = TRUE;
     }
-    _fTestKeyUpPending = *pfEaten != FALSE;
+    mark_key(_testKeyUpsEaten, wParam, *pfEaten != FALSE);
     return S_OK;
 }
 
@@ -246,8 +255,9 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         *pfEaten = _ProcessKeyEvent(pic, wParam, lParam, pfEaten);
         return S_OK;
     }
-    if (_fTestKeyDownPending) {
-        _fTestKeyDownPending = false;
+    mark_key(_testKeyUpsEaten, wParam, false);
+    if (key_marked(_testKeyDownsEaten, wParam)) {
+        mark_key(_testKeyDownsEaten, wParam, false);
         *pfEaten = TRUE;
         return S_OK;
     }
@@ -276,8 +286,9 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
 STDMETHODIMP TextService::OnKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     wParam = static_cast<WPARAM>(modifier_vk_with_side(wParam, lParam));
     _note_sink_alt(wParam, true);
-    if (_fTestKeyUpPending) {
-        _fTestKeyUpPending = false;
+    mark_key(_testKeyDownsEaten, wParam, false);
+    if (key_marked(_testKeyUpsEaten, wParam)) {
+        mark_key(_testKeyUpsEaten, wParam, false);
         *pfEaten = TRUE;
         return S_OK;
     }

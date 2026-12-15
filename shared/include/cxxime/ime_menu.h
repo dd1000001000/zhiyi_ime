@@ -138,6 +138,8 @@ inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese,
     text += L" · ";
     if (status.input_mode == InputMode::WUBI) {
         text += chinese ? L"五笔" : L"Wubi";
+    } else if (status.input_mode == InputMode::SHAPE) {
+        text += chinese ? L"形码" : L"Shape";
     } else if (status.pinyin_style() == PinyinStyle::kShuangpin) {
         text += chinese ? L"双拼（" : L"Shuangpin (";
         text += shuangpin_scheme_name(status.shuangpin_scheme(), chinese, imported_name);

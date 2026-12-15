@@ -37,6 +37,8 @@ enum class InputMode : uint32_t {
     PINYIN = 0,
     WUBI = 1,
     MIXED = 2,
+    // 用户导入的通用形码方案。沿用五笔的按键与上屏规则，但词库和学习记录独立。
+    SHAPE = 3,
 };
 
 // Chinese pinyin input style (InputMode::PINYIN): full pinyin, initials only (首字母) or

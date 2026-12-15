@@ -319,7 +319,7 @@ private:
     HWND hPanels_[kPanelCount] = {};
 
     // General
-    HWND hFullPinyin_ = nullptr, hInitials_ = nullptr, hWubi_ = nullptr, hShuangpin_ = nullptr;
+    HWND hFullPinyin_ = nullptr, hInitials_ = nullptr, hWubi_ = nullptr, hShuangpin_ = nullptr, hShape_ = nullptr;
     HWND hShuangpinScheme_ = nullptr;
     // The settings window's own look: follow the system, light, dark (ui.settings_theme).
     HWND hSettingsSystem_ = nullptr, hSettingsLight_ = nullptr, hSettingsDark_ = nullptr;

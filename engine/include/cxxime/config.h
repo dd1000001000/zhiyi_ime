@@ -40,9 +40,11 @@ struct LayoutConfig {
     int preedit_highlight_border_width = 1; // focused input border
 };
 
-// engine.input_style: the Chinese input style, Wubi (input_mode 1) or a pinyin style.
+// engine.input_style: the Chinese input style, Wubi (input_mode 1), imported generic
+// shape codes (input_mode 3), or a pinyin style.
 inline const char* input_style_name(int input_mode, PinyinStyle style) {
     return input_mode == 1                    ? "wubi"
+           : input_mode == 3                  ? "shape"
            : style == PinyinStyle::kInitials  ? "initials"
            : style == PinyinStyle::kShuangpin ? "shuangpin"
                                               : "full";
@@ -63,9 +65,9 @@ struct Config {
     // engine
     // Candidates per page (settings: 3-10). Laya compares the first 2 * page_size candidates.
     int page_size = 7;
-    // engine.input_style (full | initials | wubi | shuangpin) is read into these two: Chinese
-    // input 0=pinyin, 1=wubi, and the pinyin style. The style key cycles full pinyin, initials,
-    // Wubi and shuangpin. Older configs: engine.input_mode and engine.pinyin_initials.
+    // engine.input_style (full | initials | wubi | shuangpin | shape) is read into these two:
+    // Chinese input 0=pinyin, 1=wubi, 3=通用形码, and the pinyin style. Older configs:
+    // engine.input_mode and engine.pinyin_initials.
     int input_mode = 0;
     PinyinStyle pinyin_style = PinyinStyle::kFull;
     // The base spelling table: full pinyin (a shuangpin id here is read as shuangpin_scheme).

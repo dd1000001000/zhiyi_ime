@@ -41,6 +41,7 @@ enum ControlId {
     kInitialsId,
     kWubiId,
     kShuangpinId,
+    kShapeId,
     kShuangpinSchemeId,
     kSettingsLightId,
     kSettingsDarkId,
@@ -188,8 +189,9 @@ void EditorApp::create_general_panel(HWND panel) {
                             {{kFullPinyinId, "general.full_pinyin"},
                              {kInitialsId, "general.initials"},
                              {kWubiId, "general.wubi"},
-                             {kShuangpinId, "general.shuangpin"}},
-                            {&hFullPinyin_, &hInitials_, &hWubi_, &hShuangpin_});
+                             {kShuangpinId, "general.shuangpin"},
+                             {kShapeId, "general.shape"}},
+                            {&hFullPinyin_, &hInitials_, &hWubi_, &hShuangpin_, &hShape_});
     y += kRowH;
     make_hint(tr("general.input_style_hint"), x, y - S(6), S(480), panel, 1);
     y += S(20);
@@ -488,6 +490,7 @@ void EditorApp::populate_controls() {
     set_check(hInitials_, style == "initials");
     set_check(hWubi_, style == "wubi");
     set_check(hShuangpin_, style == "shuangpin");
+    set_check(hShape_, style == "shape");
     fill_scheme_combos(config_.shuangpin_scheme, config_.advanced.aux_code_scheme);  // by id (F8)
     // The window's own look (ui.settings_theme: system, light or dark); the candidate box's theme
     // is not shown here.
@@ -556,6 +559,7 @@ bool EditorApp::read_controls(bool report_errors) {
     set_input_style(c, get_check(hWubi_)         ? "wubi"
                        : get_check(hInitials_)  ? "initials"
                        : get_check(hShuangpin_) ? "shuangpin"
+                       : get_check(hShape_)     ? "shape"
                                                 : "full");
     // By id: a scheme not found keeps its row and is written back as it was (F8 §5.1).
     c.shuangpin_scheme = chosen_shuangpin_scheme();

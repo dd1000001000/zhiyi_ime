@@ -302,7 +302,7 @@ bool Engine::apply_runtime_state(std::shared_ptr<const EngineRuntimeState> runti
             }
         } else {
             const PinyinResourceSet* resources = active_pinyin_resources();
-            const bool same_scheme = mode_ == InputMode::WUBI ||
+            const bool same_scheme = mode_ == InputMode::WUBI || mode_ == InputMode::SHAPE ||
                                      (resources && kept_resources && resources->scheme_id() == kept_scheme &&
                                       resources->kind() == kept_resources->kind());
             if (same_scheme) {
@@ -752,7 +752,7 @@ bool Engine::record_search_result(const std::string& input, const std::string& r
         return false;
     }
     Dict* dict = candidate->source == CandidateSource::kWubi
-                     ? runtime_->wubi_dict()
+                     ? (mode_ == InputMode::SHAPE ? runtime_->shape_dict() : runtime_->wubi_dict())
                      : &runtime_->pinyin_dict();
     const std::string& learning_code =
         candidate->source == CandidateSource::kPinyin && !candidate->input_code.empty()
@@ -3871,7 +3871,9 @@ void Engine::apply_commit_learning_plan() {
         if (event.target == LearningTarget::kPinyin) {
             dictionary = &runtime_->pinyin_dict();
         } else if (event.target == LearningTarget::kWubi) {
-            dictionary = runtime_->wubi_dict();
+            // 形码与五笔共用按键策略，但学习必须记到当前主词典：形码写自己的偏好，
+            // 不污染原五笔；切回五笔后走原来的 wubi_dict。
+            dictionary = mode_ == InputMode::SHAPE ? runtime_->shape_dict() : runtime_->wubi_dict();
         }
         CandidatePreferenceReceipt receipt;
         if (dictionary && event.candidate.source != CandidateSource::kSymbol &&
@@ -3949,7 +3951,8 @@ bool Engine::dispatch_candidate_selection(int index, const QueryDeadline& deadli
 }
 
 CompositionScheme Engine::scheme_for_mode(InputMode mode) {
-    return mode == InputMode::WUBI ? CompositionScheme::kWubi : CompositionScheme::kPinyin;
+    return mode == InputMode::WUBI || mode == InputMode::SHAPE ? CompositionScheme::kWubi
+                                                                  : CompositionScheme::kPinyin;
 }
 
 void Engine::set_sentence_composition_enabled(bool enabled) {
@@ -4018,11 +4021,14 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
     }
     Dict& pinyin_dict = runtime_->pinyin_dict();
     Dict* wubi_dict = runtime_->wubi_dict();
+    Dict* shape_dict = runtime_->shape_dict();
     const Config& config = runtime_->config();
 
     // Chinese input is pinyin or Wubi (mixed input was removed). Fall back to pinyin when the
     // optional Wubi dictionary is unavailable.
-    if (mode != InputMode::WUBI || !wubi_dict)
+    if ((mode != InputMode::WUBI && mode != InputMode::SHAPE) ||
+        (mode == InputMode::WUBI && !wubi_dict) ||
+        (mode == InputMode::SHAPE && !shape_dict))
         mode = InputMode::PINYIN;
 
     if (!force && mode == mode_) return;
@@ -4031,10 +4037,10 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
 
     mode_ = mode;
     context_.set_ime_scheme(scheme_for_mode(mode_));
-    if (mode == InputMode::WUBI) {
+    if (mode == InputMode::WUBI || mode == InputMode::SHAPE) {
         processor_ = std::make_unique<WubiProcessor>();
         auto wubi_trans = std::make_unique<WubiTranslator>();
-        wubi_trans->set_dict(wubi_dict);
+        wubi_trans->set_dict(mode == InputMode::SHAPE ? shape_dict : wubi_dict);
         translator_ = std::move(wubi_trans);
     } else {
         // Full pinyin, initials (full pinyin's spellings, one letter a syllable) or shuangpin

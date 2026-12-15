@@ -98,6 +98,7 @@ namespace {
 struct DictionaryResources {
     std::shared_ptr<cxxime::Dict> dict;
     std::shared_ptr<cxxime::Dict> wubi_dict;
+    std::shared_ptr<cxxime::Dict> shape_dict;  // 可选：用户导入的通用形码词典
     std::shared_ptr<const cxxime::PinyinResourceSet> pinyin_resources;
     std::shared_ptr<const cxxime::PinyinResourceSet> shuangpin_resources;  // may be null
     std::string dict_path;
@@ -844,6 +845,24 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
     // The user's enabled word lists (word_list_service.h).
     apply_word_lists(loaded_dict.get(), loaded_wubi_dict.get());
 
+    // 通用形码方案与五笔 86 完全分账：数据目录有自己的运行时词典，用户目录有独立的
+    // learning_shape.tsv 等文件。文件不存在或损坏时只关闭形码模式，不影响原五笔和拼音。
+    auto loaded_shape_dict = std::make_shared<cxxime::Dict>(cxxime::UserDictKind::WUBI);
+    if (loaded_shape_dict->open_wubi_bundle(
+            cxxime::data_path("xiaohe_shape.dict.bin"),
+            cxxime::user_data_path("user_shape.tsv"),
+            cxxime::data_path("xiaohe_shape.dict.idx")) &&
+        loaded_shape_dict->load_candidate_preferences(
+            cxxime::user_data_path("learning_shape.tsv")) &&
+        loaded_shape_dict->load_manual_candidate_order(
+            cxxime::user_data_path("candidate_order_shape.tsv")) &&
+        loaded_shape_dict->load_disabled_system_entries(
+            cxxime::user_data_path("disabled_shape.tsv"))) {
+        CXXIME_LOG(L"SharedResources: imported shape dict loaded");
+        out.shape_dict = std::move(loaded_shape_dict);
+    } else {
+        CXXIME_LOG(L"SharedResources: shape dict unavailable, shape mode disabled");
+    }
     out.dict = std::move(loaded_dict);
     out.wubi_dict = std::move(loaded_wubi_dict);
     out.pinyin_resources = std::move(loaded_pinyin_resources);
@@ -896,7 +915,8 @@ bool SharedResources::load(const std::string& dict_path,
     }
     auto loaded_runtime = cxxime::EngineRuntimeState::create(
         *loaded_config, dictionaries.dict, dictionaries.wubi_dict,
-        dictionaries.pinyin_resources, loaded_symbol_table, dictionaries.shuangpin_resources);
+        dictionaries.pinyin_resources, loaded_symbol_table, dictionaries.shuangpin_resources,
+        dictionaries.shape_dict);
     if (!loaded_runtime) {
         return false;
     }
@@ -961,6 +981,7 @@ bool SharedResources::reload_dictionaries() {
     std::uint64_t base_generation = 0;
     std::shared_ptr<cxxime::Dict> old_dict;
     std::shared_ptr<cxxime::Dict> old_wubi_dict;
+    std::shared_ptr<cxxime::Dict> old_shape_dict;
     {
         std::lock_guard<std::mutex> lock(mutex);
         current_manifest_path = manifest_path;
@@ -969,6 +990,7 @@ bool SharedResources::reload_dictionaries() {
         if (current_runtime) {
             old_dict = current_runtime->pinyin_dict_ptr();
             old_wubi_dict = current_runtime->wubi_dict_ptr();
+            old_shape_dict = current_runtime->shape_dict_ptr();
         }
     }
     if (current_manifest_path.empty() || !current_runtime)
@@ -979,7 +1001,10 @@ bool SharedResources::reload_dictionaries() {
                       !old_dict->save_disabled_system_entries())) ||
         (old_wubi_dict && (!old_wubi_dict->save_user_dict() ||
                            !old_wubi_dict->save_candidate_preferences() ||
-                           !old_wubi_dict->save_disabled_system_entries()))) {
+                           !old_wubi_dict->save_disabled_system_entries())) ||
+        (old_shape_dict && (!old_shape_dict->save_user_dict() ||
+                            !old_shape_dict->save_candidate_preferences() ||
+                            !old_shape_dict->save_disabled_system_entries()))) {
         CXXIME_LOG(L"%s", L"SharedResources: user data flush before reload FAILED");
         return false;
     }
@@ -992,7 +1017,7 @@ bool SharedResources::reload_dictionaries() {
     auto next_runtime = cxxime::EngineRuntimeState::create(
         current_runtime->config(), dictionaries.dict, dictionaries.wubi_dict,
         dictionaries.pinyin_resources, current_runtime->symbol_table_ptr(),
-        dictionaries.shuangpin_resources);
+        dictionaries.shuangpin_resources, dictionaries.shape_dict);
     if (!next_runtime) {
         return false;
     }
@@ -1338,7 +1363,7 @@ bool SharedResources::prepare_config(const std::shared_ptr<const cxxime::Config>
     auto next_runtime = cxxime::EngineRuntimeState::create(
         *next_config, current_runtime->pinyin_dict_ptr(), current_runtime->wubi_dict_ptr(),
         std::move(next_pinyin_resources), current_runtime->symbol_table_ptr(),
-        std::move(next_shuangpin_resources));
+        std::move(next_shuangpin_resources), current_runtime->shape_dict_ptr());
     if (!next_runtime) {
         cxxime::log_problem("config", "the input engine cannot be set up with these settings");
         return false;
@@ -1717,11 +1742,13 @@ cxxime::IPCStatus SharedResources::save_user_dict(cxxime::UserDictKind kind) {
 bool SharedResources::save_candidate_preferences(bool force) {
     std::shared_ptr<cxxime::Dict> pinyin;
     std::shared_ptr<cxxime::Dict> wubi;
+    std::shared_ptr<cxxime::Dict> shape;
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (runtime) {
             pinyin = runtime->pinyin_dict_ptr();
             wubi = runtime->wubi_dict_ptr();
+            shape = runtime->shape_dict_ptr();
         }
     }
     constexpr auto kSaveDelay = std::chrono::milliseconds(1500);
@@ -1731,7 +1758,10 @@ bool SharedResources::save_candidate_preferences(bool force) {
     const bool wubi_saved = !wubi || (force ? wubi->save_candidate_preferences()
                                             : wubi->save_candidate_preferences_if_due(
                                                   kSaveDelay));
-    return pinyin_saved && wubi_saved;
+    const bool shape_saved = !shape || (force ? shape->save_candidate_preferences()
+                                              : shape->save_candidate_preferences_if_due(
+                                                    kSaveDelay));
+    return pinyin_saved && wubi_saved && shape_saved;
 }
 
 bool SharedResources::close_english_learning() { return cxxime::EnglishLearning::close_shared(); }
@@ -2040,19 +2070,25 @@ SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style) {
 
 void SessionManager::cycle_input_style(const cxxime::EngineRuntimeState* runtime,
                                        GlobalVisibleState& state) {
-    enum Step { kFull, kInitials, kWubi, kShuangpin, kSteps };
+    enum Step { kFull, kInitials, kWubi, kShuangpin, kShape, kSteps };
     int step = state.input_mode == cxxime::InputMode::WUBI         ? kWubi
+               : state.input_mode == cxxime::InputMode::SHAPE      ? kShape
                : state.pinyin_style == cxxime::PinyinStyle::kInitials  ? kInitials
                : state.pinyin_style == cxxime::PinyinStyle::kShuangpin ? kShuangpin
                                                                       : kFull;
     for (int tries = 0; tries < kSteps; ++tries) {
         step = (step + 1) % kSteps;
         if (step == kWubi && !(runtime && runtime->wubi_dict())) continue;
+        if (step == kShape && !(runtime && runtime->shape_dict())) continue;
         if (step == kShuangpin && !(runtime && runtime->shuangpin_resources_ptr())) continue;
         break;
     }
     if (step == kWubi) {
         state.input_mode = cxxime::InputMode::WUBI;  // the pinyin style stays for later
+        return;
+    }
+    if (step == kShape) {
+        state.input_mode = cxxime::InputMode::SHAPE;
         return;
     }
     state.input_mode = cxxime::InputMode::PINYIN;
@@ -3413,6 +3449,9 @@ bool SessionManager::freeze_and_save_candidate_preferences() {
     if (resources.runtime && resources.runtime->wubi_dict()) {
         resources.runtime->wubi_dict()->freeze_candidate_preferences();
     }
+    if (resources.runtime && resources.runtime->shape_dict()) {
+        resources.runtime->shape_dict()->freeze_candidate_preferences();
+    }
     return shared_.save_candidate_preferences(true);
 }
 
@@ -3434,7 +3473,10 @@ void SessionManager::persist_input_style() {
         const GlobalVisibleState state = snapshot_global_state();
         nlohmann::json patch;
         patch["engine"]["input_style"] = cxxime::input_style_name(
-            state.input_mode == cxxime::InputMode::WUBI ? 1 : 0, state.pinyin_style);
+            state.input_mode == cxxime::InputMode::WUBI   ? 1
+            : state.input_mode == cxxime::InputMode::SHAPE ? 3
+                                                           : 0,
+            state.pinyin_style);
         // A merge patch removes the keys older versions wrote.
         patch["engine"]["input_mode"] = nullptr;
         patch["engine"]["pinyin_initials"] = nullptr;

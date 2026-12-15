@@ -375,7 +375,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         if (config.page_size > 100) config.page_size = 100;
         load_int(e, "input_mode", config.input_mode);
         if (config.input_mode < 0) config.input_mode = 0;
-        if (config.input_mode > 1) config.input_mode = 0;
+        if (config.input_mode > 1 && config.input_mode != 3) config.input_mode = 0;
         load_string(e, "pinyin_scheme", config.pinyin_scheme);
         if (!find_pinyin_scheme(config.pinyin_scheme)) {
             CXXIME_LOG(L"Config: unknown pinyin scheme '%S', falling back to full Pinyin",
@@ -410,6 +410,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_string(e, "input_style", style);
         if (style == "wubi") {
             config.input_mode = 1;
+        } else if (style == "shape") {
+            config.input_mode = 3;
         } else if (style == "full" || style == "initials" || style == "shuangpin") {
             config.input_mode = 0;
             config.pinyin_style = style == "initials"    ? PinyinStyle::kInitials

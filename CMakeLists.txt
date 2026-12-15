@@ -131,3 +131,19 @@ if(CXXIME_BUILD_TOOLS)
 endif()
 
 add_subdirectory(settings)
+
+# 通用形码最小版的验收程序（真实引擎按键）；只在使用者显式构建该目标时生成。
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/shape_smoke/main.cpp")
+    add_executable(cxxime-shape-smoke tools/shape_smoke/main.cpp)
+    target_link_libraries(cxxime-shape-smoke PRIVATE cxxime-engine cxxime-shared)
+    if(LAYA_ORT_RUNTIME_FILES)
+        add_custom_command(TARGET cxxime-shape-smoke POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LAYA_ORT_RUNTIME_FILES} $<TARGET_FILE_DIR:cxxime-shape-smoke>)
+    endif()
+endif()
+
+# 使用真实后台进程与公开 IPC 客户端的集成验收（仍需自行启动后台与设置形码配置）。
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/shape_ipc_smoke/main.cpp")
+    add_executable(cxxime-shape-ipc-smoke tools/shape_ipc_smoke/main.cpp)
+    target_link_libraries(cxxime-shape-ipc-smoke PRIVATE cxxime-ipc cxxime-shared)
+endif()

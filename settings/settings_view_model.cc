@@ -15,6 +15,7 @@ namespace settings {
 
 std::string input_style_of(const Config& config) {
     if (config.input_mode == 1) return "wubi";
+    if (config.input_mode == 3) return "shape";
     switch (config.pinyin_style) {
     case PinyinStyle::kInitials:
         return "initials";
@@ -28,6 +29,10 @@ std::string input_style_of(const Config& config) {
 bool set_input_style(Config& config, const std::string& style) {
     if (style == "wubi") {
         config.input_mode = 1;
+        return true;
+    }
+    if (style == "shape") {
+        config.input_mode = 3;
         return true;
     }
     if (style != "full" && style != "initials" && style != "shuangpin") return false;
@@ -166,7 +171,7 @@ struct Field {
 
 const std::vector<Field>& fields() {
     static const std::vector<Field> table = {
-        {"engine.input_style", Kind::kEnum, {"full", "initials", "wubi", "shuangpin"}},
+    {"engine.input_style", Kind::kEnum, {"full", "initials", "wubi", "shuangpin", "shape"}},
         {"engine.shuangpin_scheme", Kind::kScheme, {}},
         {"advanced.aux_code", Kind::kBool, {}},
         {"advanced.aux_code_scheme", Kind::kScheme, {}},

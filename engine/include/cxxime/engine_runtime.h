@@ -19,7 +19,8 @@ public:
     create(Config config, std::shared_ptr<Dict> pinyin_dict, std::shared_ptr<Dict> wubi_dict,
            std::shared_ptr<const PinyinResourceSet> pinyin_resources,
            std::shared_ptr<const SymbolTable> symbol_table = nullptr,
-           std::shared_ptr<const PinyinResourceSet> shuangpin_resources = nullptr);
+           std::shared_ptr<const PinyinResourceSet> shuangpin_resources = nullptr,
+           std::shared_ptr<Dict> shape_dict = nullptr);
 
     EngineRuntimeState(const EngineRuntimeState&) = delete;
     EngineRuntimeState& operator=(const EngineRuntimeState&) = delete;
@@ -29,11 +30,14 @@ public:
     const Config& config() const { return config_; }
     Dict& pinyin_dict() const { return *pinyin_dict_; }
     Dict* wubi_dict() const { return wubi_dict_.get(); }
+    // 用户导入的通用形码词典；与内置五笔分开，未导入时为空。
+    Dict* shape_dict() const { return shape_dict_.get(); }
     const PinyinResourceSet& pinyin_resources() const { return *pinyin_resources_; }
     const SymbolTable* symbol_table() const { return symbol_table_.get(); }
     PinyinQueryPolicy pinyin_query_policy() const { return pinyin_query_policy_; }
     const std::shared_ptr<Dict>& pinyin_dict_ptr() const { return pinyin_dict_; }
     const std::shared_ptr<Dict>& wubi_dict_ptr() const { return wubi_dict_; }
+    const std::shared_ptr<Dict>& shape_dict_ptr() const { return shape_dict_; }
     const std::shared_ptr<const PinyinResourceSet>& pinyin_resources_ptr() const {
         return pinyin_resources_;
     }
@@ -49,11 +53,13 @@ private:
                        std::shared_ptr<Dict> wubi_dict,
                        std::shared_ptr<const PinyinResourceSet> pinyin_resources,
                        std::shared_ptr<const SymbolTable> symbol_table,
-                       std::shared_ptr<const PinyinResourceSet> shuangpin_resources);
+                       std::shared_ptr<const PinyinResourceSet> shuangpin_resources,
+                       std::shared_ptr<Dict> shape_dict);
 
     const Config config_;
     const std::shared_ptr<Dict> pinyin_dict_;
     const std::shared_ptr<Dict> wubi_dict_;
+    const std::shared_ptr<Dict> shape_dict_;
     const std::shared_ptr<const PinyinResourceSet> pinyin_resources_;
     const std::shared_ptr<const SymbolTable> symbol_table_;
     const std::shared_ptr<const PinyinResourceSet> shuangpin_resources_;

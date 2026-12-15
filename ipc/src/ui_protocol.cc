@@ -377,7 +377,7 @@ bool is_valid_ui_command(const UiCommand& command) {
         return false;
     }
     if (command.type == UiCommandType::kSwitchInputMode &&
-        command.value > static_cast<std::uint32_t>(InputMode::MIXED)) {
+        command.value > static_cast<std::uint32_t>(InputMode::SHAPE)) {
         return false;
     }
     if (command.type == UiCommandType::kRefreshInputIndicator) {

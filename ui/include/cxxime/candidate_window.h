@@ -163,6 +163,9 @@ private:
     void move_window_now(int x, int y);
     bool restore_if_minimized();
     bool calculate_target_position(const RECT& caret_rect, int width, int height, POINT& target);
+    // 竖直候选框翻到光标上方后，1 号必须离光标最近：从光标旁往上依次吃 1、2、3……
+    // （下方展示时本来就是从上往下 1、2、3……）。只调整显示坐标的顺序，cr.index 仍是逻辑序号。
+    void sync_vertical_candidate_order();
     void update_window_region(int width, int height, int corner);
     int monitor_work_width() const;
     void update_content(const CandidatePage& page);
@@ -294,6 +297,8 @@ private:
     RECT last_caret_rect_{};
     CandidatePlacementSide placement_side_ = CandidatePlacementSide::Unset;
     HMONITOR placement_monitor_ = nullptr;
+    // 当前排版是否采用“上方展示”的反向行序（1 号在底）；逻辑选词序号始终以 cr.index 为准。
+    bool vertical_candidates_reversed_ = false;
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 };

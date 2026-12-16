@@ -67,7 +67,9 @@ LayoutResult calculate_vertical_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
     const LayoutConfig& cfg, UINT dpi = USER_DEFAULT_SCREEN_DPI, bool letter_labels = false,
-    const GlassLayout& glass = {});
+    const GlassLayout& glass = {}, bool reverse = false);
+    // reverse=true：竖直候选框在光标上方，视觉上从下往上为 1、2、3……。
+    // 只改每个候选占用的行，cr.index 与标签仍是原来的逻辑序号。
 
 } // namespace cxxime
 #endif

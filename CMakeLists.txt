@@ -147,3 +147,9 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/tools/shape_ipc_smoke/main.cpp")
     add_executable(cxxime-shape-ipc-smoke tools/shape_ipc_smoke/main.cpp)
     target_link_libraries(cxxime-shape-ipc-smoke PRIVATE cxxime-ipc cxxime-shared)
 endif()
+
+# 竖直候选框翻到光标上方时，第一候选必须在离光标最近的一端；此回归只使用隐藏窗口。
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/candidate_direction_smoke/main.cpp")
+    add_executable(cxxime-candidate-direction-smoke tools/candidate_direction_smoke/main.cpp)
+    target_link_libraries(cxxime-candidate-direction-smoke PRIVATE cxxime-ui cxxime-engine)
+endif()

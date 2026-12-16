@@ -929,6 +929,7 @@ void CandidateWindow::apply_pending_move() {
     if (calculate_target_position(last_caret_rect_, window_rect.right - window_rect.left,
                                   window_rect.bottom - window_rect.top, target)) {
         move_window_now(target.x, target.y);
+        sync_vertical_candidate_order();
     }
     sync_overlays();
 }
@@ -1081,6 +1082,7 @@ void CandidateWindow::show() {
                                       wr.bottom - wr.top,
                                       target)) {
             move_window_now(target.x, target.y);
+            sync_vertical_candidate_order();
         }
         pending_move_ = false;
     }
@@ -1315,6 +1317,20 @@ void CandidateWindow::move_window_now(int x, int y) {
     SetWindowPos(hwnd_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+void CandidateWindow::sync_vertical_candidate_order() {
+    const bool reverse = layout_orientation_ == "vertical" &&
+                         placement_side_ == CandidatePlacementSide::Above;
+    if (reverse == vertical_candidates_reversed_)
+        return;
+    if (!hwnd_ || candidate_rects_.empty()) {
+        vertical_candidates_reversed_ = reverse;
+        return;
+    }
+    // 不能只翻指针顺序：每个矩形带着按自己的文字量出来的宽高。按新方向重新排版。
+    const CandidatePage current = page_;
+    update_content(current);
+}
+
 bool CandidateWindow::calculate_target_position(const RECT& caret_rect, int width, int height,
                                                 POINT& target) {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
@@ -1417,6 +1433,8 @@ void CandidateWindow::move_to_caret(const RECT& caretRect) {
     if (refresh_dpi_scale()) {
         recreate_renderers_for_dpi();
         update_content(page_);
+    } else {
+        sync_vertical_candidate_order();
     }
 }
 
@@ -1631,6 +1649,9 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     const bool learning_mode = !config_->chinese_gloss_target.empty() ||
                                !config_->english_gloss_target.empty();
     const int min_gloss_lines = (std::max)(kept_gloss_lines_, learning_mode ? 1 : 0);
+    // 放在光标上方才倒序：光标附近的底行给 1 号，往上依次 2、3……；横排不受影响。
+    const bool reverse_vertical = layout_orientation_ == "vertical" &&
+                                  placement_side_ == CandidatePlacementSide::Above;
     auto calculate_layout = [&]() {
         if (layout_orientation_ == "horizontal") {
             return calculate_horizontal_layout(
@@ -1639,7 +1660,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         }
         return calculate_vertical_layout(
             hdc, page.candidates, config_->font_name, config_->font_size, cfg, window_dpi,
-            letter_labels_, glass_layout);
+            letter_labels_, glass_layout, reverse_vertical);
     };
     LayoutResult lr = calculate_layout();
     kept_gloss_lines_ = (std::max)(kept_gloss_lines_, lr.gloss_lines);
@@ -1998,6 +2019,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
 
     candidate_rects_ = std::move(lr.rects);
     visible_candidate_count_ = static_cast<int>(candidate_rects_.size());
+    vertical_candidates_reversed_ = reverse_vertical;
     rebuild_render_context(cfg, lr.width);
     // Extend width for page nav buttons if present
     const int glass_edge = theme_.glass_style ? glass_layout.edge : cfg.margin_x;
@@ -2018,6 +2040,34 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     if (border > 0) {
         lr.width += border * 2;
         lr.height += border * 2;
+    }
+    // 还没显示时 move_to_caret 用的是旧窗口尺寸；这里按本次内容排好的最终宽高先定方向。
+    // 万一方向因此改变，按新方向重新排一遍再呈现，避免先闪一帧错误顺序。方向只影响
+    // 行的分配，不改变窗口尺寸；分页按钮已经按反向后的末行（1 号）重新放置。
+    if (hwnd_ && has_last_caret_rect_) {
+        POINT target = {};
+        if (calculate_target_position(last_caret_rect_, lr.width, lr.height, target)) {
+            const bool reverse_now = layout_orientation_ == "vertical" &&
+                                     placement_side_ == CandidatePlacementSide::Above;
+            if (reverse_now != vertical_candidates_reversed_) {
+                const CandidatePage current = page_;
+                update_content(current);
+                return;
+            }
+            if (page_total_ > 1) {
+                const int nav_right = render_ctx_.next_button_rect.right;
+                if (nav_right > lr.width)
+                    lr.width = nav_right + glass_edge;
+                if (layout_orientation_ == "vertical") {
+                    const int nav_bottom = render_ctx_.next_button_rect.bottom +
+                        (theme_.glass_style ? glass_edge
+                         : skin_corners()   ? cfg.margin_y
+                                            : cfg.hilite_padding_y);
+                    if (nav_bottom > lr.height)
+                        lr.height = nav_bottom;
+                }
+            }
+        }
     }
     if (per_pixel_window() && !offscreen_) {
         // Position, size and picture change in one call. A skin's layered window has no region;

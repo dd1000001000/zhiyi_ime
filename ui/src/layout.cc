@@ -433,7 +433,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
 LayoutResult calculate_vertical_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
-    const LayoutConfig& cfg, UINT dpi, bool letter_labels, const GlassLayout& glass) {
+    const LayoutConfig& cfg, UINT dpi, bool letter_labels, const GlassLayout& glass, bool reverse) {
     LayoutResult result;
     LayoutFont font(font_name, font_size, dpi);
     const HFONT hf = font.get();
@@ -497,9 +497,21 @@ LayoutResult calculate_vertical_layout(HDC hdc,
     }
     const int gloss_x = text_x + widest_text + gloss_gap;
 
-    // Second pass: add candidates, stop when height exceeded
+    // Second pass: add candidates, stop when height exceeded. 反向展示时先确定能放下几行，
+    // 再把这些逻辑候选倒着放在从上到下的位置上：底部始终是 1 号、紧挨着光标。
     int y = cfg.margin_y;
-    for (int i = 0; i < (int)candidates.size(); ++i) {
+    int visible_count = static_cast<int>(candidates.size());
+    if (max_h > 0) {
+        visible_count = 0;
+        int slot_y = y;
+        while (visible_count < static_cast<int>(candidates.size()) &&
+               slot_y + rh + cfg.margin_y <= max_h) {
+            ++visible_count;
+            slot_y += rh + cfg.row_spacing;
+        }
+    }
+    for (int slot = 0; slot < visible_count; ++slot) {
+        const int i = reverse ? visible_count - 1 - slot : slot;
         // Height limit: stop if this row wouldn't fit
         if (max_h > 0 && y + rh + cfg.margin_y > max_h)
             break;

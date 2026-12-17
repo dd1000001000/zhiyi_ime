@@ -181,6 +181,12 @@ public:
     const ExpandedPanelState& expanded_panel() const { return expanded_panel_; }
     ExpandedPanelState& expanded_panel() { return expanded_panel_; }
     void close_expanded_panel();
+    // Issue #69: the panel's highlighted cell when the highlight is after the page shown (a later
+    // candidate), the panel open for this composition, caret and page; else none (the page's
+    // highlight is the highlighted candidate, set_highlighted).
+    const CandidateEntry* expanded_highlight_cell() const;
+    // The highlighted candidate a commit takes: the panel's cell above, else the page's.
+    const CandidateEntry* highlighted_entry() const;
     // Issue #69: puts the highlight on candidate `index` of the page shown (the panel's row 0);
     // an index past the candidates the window shows changes nothing.
     void set_highlighted(int index);
@@ -191,7 +197,10 @@ public:
 
     void set_commit_source(CommitSource source) { commit_source_ = source; }
     CommitSource commit_source() const { return commit_source_; }
-    std::pair<std::string, CommitSource> commit_with_source();
+    // Commits the highlighted candidate (highlighted_entry), or `chosen` in its place; one
+    // reading only part of the input confirms that part and the rest as typed. The expanded panel
+    // closes.
+    std::pair<std::string, CommitSource> commit_with_source(const CandidateEntry* chosen = nullptr);
 
     std::unordered_map<std::string, bool> pair_open;
     std::unordered_map<std::string, int> alt_index;

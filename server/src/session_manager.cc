@@ -602,7 +602,8 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         (entry.client_capabilities & cxxime::kClientCapabilitySegmentedPreeditPresentation) != 0;
     bool decorate_pinyin_preedit = supports_segmented_preedit &&
         context.composition_scheme() == cxxime::CompositionScheme::kPinyin;
-    const cxxime::CandidateEntry* highlighted = context.candidate_entry(context.highlighted());
+    // The highlighted candidate: the expanded panel's when it is on a later one (issue #69).
+    const cxxime::CandidateEntry* highlighted = context.highlighted_entry();
     if (highlighted) {
         if (const auto* action =
                 std::get_if<cxxime::TextSelectionAction>(&highlighted->selection)) {
@@ -2324,11 +2325,16 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     if (!event.is_key_up) engine.set_expand_supported(expand_supported && expanded_panel_client(s));
     auto result = engine.process_key(event, opts, static_cast<int>(visible_candidate_count));
     if (result == cxxime::ProcessResult::COMMIT_TRANSLATION) {
-        // Ctrl+1..9 in learning mode: the first sense of the translation the window shows.
+        // Ctrl+1..9 in learning mode: the first sense of the translation the window shows. The
+        // candidate by its global index: the bar's, or a later one in the expanded panel's
+        // highlighted row (issue #69), whose translation that row shows (add_expanded_glosses).
         std::string translation;
         bool spaced = false;
         const std::optional<int> index = engine.take_translation_request();
-        const cxxime::Candidate* candidate = index ? engine.context().candidate(*index) : nullptr;
+        const std::vector<cxxime::CandidateEntry> read =
+            index && *index >= engine.context().page_offset() ? engine.peek_candidates(*index, 1)
+                                                              : std::vector<cxxime::CandidateEntry>{};
+        const cxxime::Candidate* candidate = read.empty() ? nullptr : &read.front().candidate;
         if (candidate && resources.runtime) {
             const cxxime::Config& config = resources.runtime->config();
             const std::string context =

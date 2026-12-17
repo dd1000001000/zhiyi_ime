@@ -197,7 +197,9 @@ public:
         caret_shift_ = 0;
         return shift;
     }
-    // After COMMIT_TRANSLATION: the candidate whose translation Ctrl+1..9 asked for, once.
+    // After COMMIT_TRANSLATION: the candidate whose translation Ctrl+1..9 asked for, once. A
+    // global index (page offsets, as select_global): the bar's number on the page shown, or the
+    // place in the expanded panel's highlighted row (issue #69); peek_candidates reads it.
     std::optional<int> take_translation_request() {
         auto index = translation_request_;
         translation_request_.reset();
@@ -222,12 +224,13 @@ public:
     // kVoiceKeyPress / kVoiceKeyRelease / kVoiceKeyCancel; the voice shortcut and toggle_voice
     // taps then do nothing here.
     void set_voice_key_from_client(bool from_client);
-    // Types `translation` in place of candidate `index` (text confirmed before it stays; input
+    // Types `translation` in place of candidate `index`, a global index as
+    // take_translation_request gives it (text confirmed before it stays; input
     // after it is typed on), with the space of engine.auto_space after it when `spaced` (its
     // language writes spaces between words, learning.space_languages) and the input ends there
     // (issue #28). Nothing happens (ACCEPTED)
-    // without a translation; COMMITTED otherwise. Teaches nothing: the translation is not a
-    // pick of the candidate.
+    // without a translation or such a candidate; COMMITTED otherwise (the expanded panel
+    // closes). Teaches nothing: the translation is not a pick of the candidate.
     ProcessResult commit_translation(int index, const std::string& translation,
                                      bool spaced = false);
     void set_partial_selection_enabled(bool enabled) {
@@ -423,6 +426,14 @@ private:
     bool step_expanded_highlight(int step);
     // Commits the candidate at global index `index` after the page (as the page it is on).
     bool select_grid_candidate(int index);
+    // The candidate at global index `index` (the page shown or a later one), as
+    // peek_candidates reads it; none before the page or past the end.
+    std::optional<CandidateEntry> candidate_at(int index);
+    // Learning mode's number keys (docs/learning-mode.md): a translation target is set;
+    // swapped: learning.digits_type_translation (the number types the translation, Ctrl+number
+    // picks the candidate).
+    bool learning_number_keys() const;
+    bool learning_number_keys_swapped() const;
     bool replace_active_input(const ReplaceActiveInputAction& action,
                               const QueryDeadline& deadline);
     // Fuzzy pinyin for a translation in `scheme` (fuzzy_pinyin.h): full pinyin with a group on, else none.
@@ -602,6 +613,10 @@ private:
     uint32_t swallow_repeat_key_ = 0;
     std::optional<CandidatePick> last_pick_;
     std::optional<int> translation_request_;
+    // Issue #69: the expanded panel's highlighted cell after the page, kept while the key that
+    // closed the panel goes on, so a symbol key commits it before the symbol
+    // (commit_with_punctuation) as it commits the bar's highlight. Cleared after every key.
+    std::optional<CandidateEntry> expanded_choice_;
     int caret_shift_ = 0;  // take_caret_shift
     // Set while a swapped Ctrl+number (learning.digits_type_translation) is handled as the
     // number, so that it picks the candidate instead of asking for its translation.

@@ -793,6 +793,7 @@ ProcessResult Engine::process_key(const KeyEvent& event, const OutputOptions& op
         context_.set_word_spacing(spacing);
     }
     const ProcessResult result = process_key_event(event, opts, visible_candidate_count);
+    expanded_choice_.reset();  // the key that closed the panel is done
     // Holding Backspace or Delete stops where the typed code runs out (issue #64): the press
     // that emptied the composition (nothing committed) swallows the key's auto-repeat until the
     // key is released (process_key_event). A new press then goes to the program as before.
@@ -1025,9 +1026,8 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     // is typed. While typing Ctrl+0..9 is ours either way, so it never reaches the application
     // (a browser would switch tabs); auto-repeat and the key-up are swallowed too.
     const Config* config = runtime_ ? &runtime_->config() : nullptr;
-    const bool learning_keys =
-        config && (!config->chinese_gloss_target.empty() || !config->english_gloss_target.empty());
-    const bool swapped_keys = learning_keys && config->digits_type_translation;
+    const bool learning_keys = learning_number_keys();
+    const bool swapped_keys = learning_number_keys_swapped();
     const bool zero_picks = !SymbolProcessor::is_active(context_) &&
                             context_.selectable_candidate_count() >= 10;
     const bool digits_typed = UvModeProcessor::digits_are_input(context_);
@@ -1079,7 +1079,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
         }
         handled_shortcut_key_ = event.keycode;
         if (!digit_picks) return ProcessResult::ACCEPTED;  // Ctrl+number past the page
-        translation_request_ = digit_index;
+        translation_request_ = context_.page_offset() + digit_index;  // a global index
         return ProcessResult::COMMIT_TRANSLATION;
     }
 
@@ -1582,12 +1582,16 @@ void Engine::commit_with_punctuation(Context& context, const std::string& output
         if (index < 0 || index >= selectable_count) {
             index = 0;
         }
-        if (context.commit_candidate(index)) {
+        // Issue #69: the cell the expanded panel highlighted when this key closed it, else the
+        // page's highlight.
+        const CandidateEntry* chosen = expanded_choice_ ? &*expanded_choice_ : nullptr;
+        const CandidateEntry* entry = chosen ? chosen : context.candidate_entry(index);
+        if (entry && context.commit_entry(*entry)) {
             context.committed_text += output;
             context.set_commit_source(CommitSource::kCandidate);
         } else {
             context.set_commit_source(CommitSource::kRawCodePreserveCase);
-            auto committed = context.commit_with_source();
+            auto committed = context.commit_with_source(chosen);
             context.committed_text = std::move(committed.first) + output;
             context.set_commit_source(CommitSource::kRawCodePreserveCase);
         }
@@ -1847,7 +1851,7 @@ bool Engine::select_candidate(int index) {
 
 ProcessResult Engine::commit_translation(int index, const std::string& translation,
                                          bool spaced) {
-    const CandidateEntry* entry = context_.candidate_entry(index);
+    const std::optional<CandidateEntry> entry = candidate_at(index);
     const auto* action = entry ? std::get_if<TextSelectionAction>(&entry->selection) : nullptr;
     if (!action || translation.empty() ||
         action->consumed_input_bytes > context_.active_input().size()) {
@@ -1865,6 +1869,7 @@ ProcessResult Engine::commit_translation(int index, const std::string& translati
         text += ' ';
     }
     reset_composition_state();
+    context_.close_expanded_panel();
     english_composing_ = false;
     if (!rest.empty() && !english &&
         context_.start_composition(scheme_for_mode(mode_), rest, rest.size())) {
@@ -3728,6 +3733,23 @@ std::vector<CandidateEntry> Engine::peek_candidates(int offset, int count) {
     return read_candidates(offset, count, nullptr);
 }
 
+std::optional<CandidateEntry> Engine::candidate_at(int index) {
+    if (index < context_.page_offset()) return std::nullopt;
+    std::vector<CandidateEntry> read = read_candidates(index, 1, nullptr);
+    if (read.empty()) return std::nullopt;
+    return std::move(read.front());
+}
+
+bool Engine::learning_number_keys() const {
+    if (!runtime_) return false;
+    const Config& config = runtime_->config();
+    return !config.chinese_gloss_target.empty() || !config.english_gloss_target.empty();
+}
+
+bool Engine::learning_number_keys_swapped() const {
+    return learning_number_keys() && runtime_->config().digits_type_translation;
+}
+
 bool Engine::select_global(int index) {
     drop_stale_expanded_panel();
     const int offset = context_.page_offset();
@@ -3819,9 +3841,11 @@ bool Engine::handle_expanded_key(const KeyEvent& event, ProcessResult* result) {
     const int row = expanded_row_of(panel, panel.highlighted);
     const PageKey page = event.is_ctrl() || event.is_alt() ? PageKey::kNone
                                                            : page_key(event, context_);
-    // Digits as the processors take them: Shift may be held, not Ctrl or Alt.
-    const bool digit = !event.is_ctrl() && !event.is_alt() && event.keycode >= '0' &&
-                       event.keycode <= '9';
+    // The number keys as the bar takes them: the number, and Ctrl+number in learning mode.
+    // Shift+number is a symbol there (typed after the highlighted candidate), so it is below.
+    const bool learning = learning_number_keys();
+    const bool digit = !event.is_shift() && !event.is_alt() && (!event.is_ctrl() || learning) &&
+                       event.keycode >= '0' && event.keycode <= '9';
     // A page candidate as its click (select_candidate), a later one as the page it is on.
     const auto commit = [&](int index) {
         if (!select_global(index)) return;
@@ -3849,19 +3873,36 @@ bool Engine::handle_expanded_key(const KeyEvent& event, ProcessResult* result) {
         context_.close_expanded_panel();  // the second Esc clears the input
     } else if (digit) {
         // The highlighted row's candidates by their place in it; 0 the tenth. Past the row:
-        // eaten. Row 0's page candidates are the bar's numbers: the processors pick them.
+        // eaten. Row 0's page candidates are the bar's numbers: the keys go on as on the bar.
         const int at = event.keycode == '0' ? 9 : static_cast<int>(event.keycode - '1');
-        if (at < expanded_row_size(panel, row)) {
-            const int index = panel.row_first[static_cast<std::size_t>(row)] + at;
-            if (row == 0 && index < panel.grid_offset) return false;
+        const int index = at < expanded_row_size(panel, row)
+                              ? panel.row_first[static_cast<std::size_t>(row)] + at
+                              : -1;
+        if (row == 0 && index >= 0 && index < panel.grid_offset) return false;
+        // Learning mode as on the bar: Ctrl+number types the candidate's translation, the
+        // number picks it; learning.digits_type_translation swaps them. The key-up and the
+        // auto-repeat of a learning key are ours.
+        const bool translate = learning && event.is_ctrl() != learning_number_keys_swapped();
+        if (event.is_ctrl() || translate) handled_shortcut_key_ = event.keycode;
+        if (index < 0) {
+            // past the row: nothing
+        } else if (translate) {
+            translation_request_ = index;  // the server types it (commit_translation)
+            *result = ProcessResult::COMMIT_TRANSLATION;
+        } else {
             commit(index);
         }
-    } else if (plain && event.keycode == VK_SPACE) {
-        // A page candidate on row 0: the processors commit the page's highlight (the same one).
+    } else if (!event.is_ctrl() && !event.is_alt() && event.keycode == VK_SPACE) {
+        // Shift+Space too (when it is not the full/half width switch, above): the processors
+        // commit the highlight with it as with Space. A page candidate on row 0: the processors
+        // commit the page's highlight (the same one).
         if (row == 0 && panel.highlighted < panel.grid_offset) return false;
         commit(panel.highlighted);
     } else {
-        // Any other key closes it first, then does what it did.
+        // Any other key closes it first, then does what it did. A symbol key commits the
+        // highlighted candidate before the symbol: the panel's cell (expanded_choice_), not the
+        // bar's.
+        if (const CandidateEntry* cell = context_.expanded_highlight_cell()) expanded_choice_ = *cell;
         context_.close_expanded_panel();
         return false;
     }

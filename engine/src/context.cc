@@ -285,7 +285,7 @@ std::string Context::commit() {
     return text;
 }
 
-std::pair<std::string, CommitSource> Context::commit_with_source() {
+std::pair<std::string, CommitSource> Context::commit_with_source(const CandidateEntry* chosen) {
     std::string text;
     CommitSource source = commit_source_;
     bool finalized = false;
@@ -305,7 +305,7 @@ CommitLearningPlan learning_plan;
         }
     } else {
         bool finalized_candidate = false;
-        const CandidateEntry* entry = candidate_entry(highlighted());
+        const CandidateEntry* entry = chosen ? chosen : highlighted_entry();
         const CompositionScheme scheme = composition_scheme();
         const auto* action =
             entry ? std::get_if<TextSelectionAction>(&entry->selection) : nullptr;
@@ -354,6 +354,7 @@ CommitLearningPlan learning_plan;
     committed_text.clear();
     clear_translation();
     reset_pagination();
+    close_expanded_panel();
     commit_source_ = CommitSource::kRawCode;
     composition_origin_.reset();
     if (generated_learning_plan) {
@@ -422,6 +423,23 @@ void Context::close_expanded_panel() {
     const std::uint64_t revision = expanded_panel_.revision + 1;
     expanded_panel_ = {};
     expanded_panel_.revision = revision;
+}
+
+const CandidateEntry* Context::expanded_highlight_cell() const {
+    const ExpandedPanelState& panel = expanded_panel_;
+    if (!panel.open || panel.highlighted < panel.grid_offset || !is_composing() ||
+        panel.composition_revision != preedit_revision() || panel.caret != preedit_cursor() ||
+        panel.row0_offset != page_offset()) {
+        return nullptr;
+    }
+    const int at = panel.highlighted - panel.cells_offset;  // the highlighted row is on screen
+    if (at < 0 || at >= static_cast<int>(panel.cells.size())) return nullptr;
+    return &panel.cells[static_cast<std::size_t>(at)];
+}
+
+const CandidateEntry* Context::highlighted_entry() const {
+    const CandidateEntry* cell = expanded_highlight_cell();
+    return cell ? cell : candidate_entry(highlighted());
 }
 
 void Context::set_highlighted(int index) {

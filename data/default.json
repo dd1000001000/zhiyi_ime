@@ -26,6 +26,7 @@
         "font_face": "Microsoft YaHei UI",
         "font_point": 14,
         "layout": "vertical",
+        "expand_on_down": true,
         "render_backend": "d2d",
         "candidate_count": 7,
         "preedit_type": "composition",

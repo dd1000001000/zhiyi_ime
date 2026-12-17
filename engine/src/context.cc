@@ -417,6 +417,18 @@ void Context::replace_composition(CompositionState&& state, TranslationResult&& 
     update_translation(std::move(result));
 }
 
+void Context::close_expanded_panel() {
+    if (!expanded_panel_.open) return;
+    const std::uint64_t revision = expanded_panel_.revision + 1;
+    expanded_panel_ = {};
+    expanded_panel_.revision = revision;
+}
+
+void Context::set_highlighted(int index) {
+    if (index < 0 || index >= selectable_candidate_count() || translation_.aux_error) return;
+    translation_.highlighted = index;
+}
+
 void Context::reset_pagination() {
     translation_.page_index = 0;
     translation_.page_offset = 0;

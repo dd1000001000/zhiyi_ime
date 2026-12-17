@@ -1092,7 +1092,7 @@ void CandidateWindow::show() {
         // Painting only: focus and the foreground window do not change.
         SendMessageW(hwnd_, WM_NCACTIVATE, TRUE, 0);
     }
-    visible_candidate_count_ = static_cast<int>(candidate_rects_.size());
+    visible_candidate_count_ = row0_rect_count_;
     const bool redraw = !skip_redraw && !per_pixel_window();
     skip_next_show_redraw_ = false;
     if (redraw) {
@@ -1317,17 +1317,38 @@ bool CandidateWindow::calculate_target_position(const RECT& caret_rect, int widt
     MONITORINFO mi = {sizeof(mi)};
     if (!GetMonitorInfo(hMon, &mi))
         return false;
+    if (work_area_override_) mi.rcWork = *work_area_override_;
 
     if (placement_monitor_ != hMon) {
         placement_side_ = CandidatePlacementSide::Unset;
         placement_monitor_ = hMon;
     }
 
+    // The expanded panel keeps its side while open: it grows away from the caret instead.
     const CandidateWindowPlacement placement = calculate_candidate_window_position(
-        caret_rect, width, height, kCandidateCaretGapPx, mi.rcWork, placement_side_);
+        caret_rect, width, height, kCandidateCaretGapPx, mi.rcWork, placement_side_,
+        expanded_open_);
     placement_side_ = placement.side;
     target = placement.position;
     return true;
+}
+
+int CandidateWindow::fit_expanded_grid_rows(int full_height, const ExpandedLayout& layout) {
+    if (!has_last_caret_rect_) return layout.grid_rows;
+    ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
+    HMONITOR monitor = MonitorFromRect(&last_caret_rect_, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info = {sizeof(info)};
+    if (!GetMonitorInfo(monitor, &info)) return layout.grid_rows;
+    if (work_area_override_) info.rcWork = *work_area_override_;
+    if (placement_monitor_ != monitor) {
+        placement_side_ = CandidatePlacementSide::Unset;
+        placement_monitor_ = monitor;
+    }
+    const ExpandedPanelFit fit = fit_expanded_panel(
+        last_caret_rect_, full_height, layout.grid_row_pitch, layout.grid_rows,
+        kExpandedMinGridRows, kCandidateCaretGapPx, info.rcWork, placement_side_);
+    placement_side_ = fit.side;
+    return fit.grid_rows;
 }
 
 int CandidateWindow::monitor_work_width() const {
@@ -1494,6 +1515,35 @@ void CandidateWindow::rebuild_render_context(const LayoutConfig& cfg, int window
             render_ctx_.page_indicator_rect = {};
         }
     }
+
+    // Issue #69: the closed bar's open button, after the page arrows (or the last candidate when
+    // there are none). The open panel's comes with its layout (update_content).
+    render_ctx_.expand_button_rect = {};
+    render_ctx_.expand_button_open = false;
+    render_ctx_.scrollbar_track_rect = {};
+    render_ctx_.scrollbar_thumb_rect = {};
+    if (!expanded_open_ && expanded_view_.expandable && layout_orientation_ == "horizontal" &&
+        !candidate_rects_.empty()) {
+        const bool glass = theme_.glass_style;
+        const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi(), glass);
+        const int width = expanded_button_width(dpi(), glass);
+        RECT button = {};
+        if (page_total_ > 1) {
+            button = render_ctx_.next_button_rect;
+            button.left = button.right + nav.gap;
+        } else {
+            const RECT& last = candidate_rects_.back().highlight_rect;
+            button.left = last.right + nav.leading_gap;
+            button.top = last.top;
+            button.bottom = last.bottom;
+            if (glass) {
+                button.top = (last.top + last.bottom - nav.button_height) / 2;
+                button.bottom = button.top + nav.button_height;
+            }
+        }
+        button.right = button.left + width;
+        render_ctx_.expand_button_rect = button;
+    }
 }
 
 void CandidateWindow::update(const CandidatePresentationPage& presentation) {
@@ -1592,6 +1642,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     scaled_cfg_.min_width = (int)(scaled_cfg_.min_width * s);
     scaled_cfg_.max_width = (int)(scaled_cfg_.max_width * s);
     scaled_cfg_.max_height = (int)(scaled_cfg_.max_height * s);
+    scaled_cfg_.expanded_cell_min_width = (int)(scaled_cfg_.expanded_cell_min_width * s);
     int work_width = monitor_work_width();
     if (work_width > 0) {
         int window_width_limit = work_width;
@@ -1619,11 +1670,59 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     const bool learning_mode = !config_->chinese_gloss_target.empty() ||
                                !config_->english_gloss_target.empty();
     const int min_gloss_lines = (std::max)(kept_gloss_lines_, learning_mode ? 1 : 0);
+    // Issue #69: the expanded panel (horizontal only). Its width and rows are fixed while it stays
+    // open on this page; a new page or closing starts afresh.
+    const bool horizontal = layout_orientation_ == "horizontal";
+    expanded_open_ = horizontal && expanded_view_.open && expanded_view_.columns > 0 &&
+                     !page.candidates.empty();
+    if (!expanded_open_ || expanded_view_.row0_offset != expanded_row0_offset_) {
+        expanded_panel_width_ = 0;
+        expanded_grid_rows_ = 0;
+        expanded_first_row_ = -1;
+        wheel_remainder_ = 0;
+    }
+    expanded_row0_offset_ = expanded_open_ ? expanded_view_.row0_offset : -1;
+    // The closed bar keeps the button's room while the panel is on for the session, drawn or
+    // not (expandable), so the bar's width never depends on it (#81).
+    const int expand_button_w = horizontal && (expanded_open_ || expanded_view_.allowed ||
+                                               expanded_view_.expandable)
+                                    ? expanded_button_width(window_dpi, theme_.glass_style)
+                                    : 0;
+    ExpandedLayout expanded;
     auto calculate_layout = [&]() {
-        if (layout_orientation_ == "horizontal") {
+        if (expanded_open_) {
+            ExpandedLayoutRequest request;
+            request.row0 = &page.candidates;
+            request.view = &expanded_view_;
+            request.font_name = config_->font_name;
+            request.font_size = config_->font_size;
+            request.cfg = &cfg;
+            request.dpi = window_dpi;
+            request.letter_labels = letter_labels_;
+            request.glass = glass_layout;
+            request.min_gloss_lines = min_gloss_lines;
+            request.page_total = page_total_;
+            request.panel_width = expanded_panel_width_;
+            request.grid_rows =
+                expanded_grid_rows_ > 0 ? expanded_grid_rows_ : kExpandedVisibleGridRows;
+            // The engine scrolls for the rows it assumes; with fewer the window scrolls itself.
+            request.first_row = request.grid_rows < kExpandedVisibleGridRows &&
+                                        expanded_first_row_ >= 0
+                                    ? expanded_first_row_
+                                    : expanded_view_.scroll_row;
+            expanded = calculate_expanded_layout(hdc, request);
+            LayoutResult result;
+            result.rects = expanded.rects;
+            result.width = expanded.width;
+            result.height = expanded.height;
+            result.row_height = expanded.row_height;
+            result.gloss_lines = expanded.gloss_lines;
+            return result;
+        }
+        if (horizontal) {
             return calculate_horizontal_layout(
                 hdc, page.candidates, config_->font_name, config_->font_size, cfg, page_total_,
-                window_dpi, letter_labels_, glass_layout, min_gloss_lines);
+                window_dpi, letter_labels_, glass_layout, min_gloss_lines, expand_button_w);
         }
         return calculate_vertical_layout(
             hdc, page.candidates, config_->font_name, config_->font_size, cfg, window_dpi,
@@ -1633,7 +1732,8 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     kept_gloss_lines_ = (std::max)(kept_gloss_lines_, lr.gloss_lines);
     if (page.extent.known_count > 0 ||
         page.extent.state != CandidateExtentState::kExhausted) {
-        int visible_count = static_cast<int>(lr.rects.size());
+        int visible_count =
+            expanded_open_ ? expanded.row0_count : static_cast<int>(lr.rects.size());
         bool has_next = candidate_extent_may_continue(
             page.extent, page.page_offset + visible_count);
         int adjusted_page_total = page_current_ + (has_next ? 1 : 0);
@@ -1803,6 +1903,9 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             cr.mark_rect.top += preedit_h;        cr.mark_rect.bottom += preedit_h;
             cr.gloss_rect.top += preedit_h;       cr.gloss_rect.bottom += preedit_h;
         }
+        OffsetRect(&expanded.expand_button, 0, preedit_h);
+        OffsetRect(&expanded.scrollbar_track, 0, preedit_h);
+        OffsetRect(&expanded.scrollbar_thumb, 0, preedit_h);
         // GDI clips each run to its drawing bounds, including the last glyph's overhang: the
         // window is wide enough for it, and a scrolled line (below) keeps it in view too.
         const LONG ink_right = render_ctx_.preedit_runs.empty()
@@ -1905,9 +2008,44 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     }
     ReleaseDC(hwnd_, hdc);
 
+    int border = cfg.border_width > 0 ? cfg.border_width : 0;
+    if (expanded_open_) {
+        // The panel just opened: as many grid rows as fit by the caret (at least two), then laid
+        // out again with them. Its width stays from now on.
+        expanded_panel_width_ = expanded.panel_width;
+        if (expanded_grid_rows_ == 0) {
+            expanded_grid_rows_ = fit_expanded_grid_rows(lr.height + border * 2, expanded);
+            if (expanded_grid_rows_ != expanded.grid_rows) {
+                update_content(page);
+                return;
+            }
+        }
+        expanded_first_row_ = expanded.first_row;
+    }
+
     candidate_rects_ = std::move(lr.rects);
-    visible_candidate_count_ = static_cast<int>(candidate_rects_.size());
+    row0_rect_count_ =
+        expanded_open_ ? expanded.row0_count : static_cast<int>(candidate_rects_.size());
+    visible_candidate_count_ = row0_rect_count_;
     rebuild_render_context(cfg, lr.width);
+    if (expanded_open_) {
+        // The panel: its own highlight (the snapshot's is row 0's), no page arrows, the close
+        // button and the scroll bar.
+        render_ctx_.highlighted = aux_error_ ? -1 : expanded.highlighted;
+        render_ctx_.page_total = 1;
+        render_ctx_.prev_button_rect = {};
+        render_ctx_.next_button_rect = {};
+        render_ctx_.nav_separator_x = 0;
+        render_ctx_.expand_button_rect = expanded.expand_button;
+        render_ctx_.expand_button_open = true;
+        render_ctx_.scrollbar_track_rect = expanded.scrollbar_track;
+        render_ctx_.scrollbar_thumb_rect = expanded.scrollbar_thumb;
+        render_ctx_.scrollbar_solid = high_contrast_enabled();
+    }
+    if (render_ctx_.expand_button_rect.right > lr.width) {
+        lr.width = render_ctx_.expand_button_rect.right +
+                   (theme_.glass_style ? glass_layout.edge : cfg.margin_x);
+    }
     // Extend width for page nav buttons if present
     const int glass_edge = theme_.glass_style ? glass_layout.edge : cfg.margin_x;
     if (page_total_ > 1 && render_ctx_.next_button_rect.right > lr.width)
@@ -1923,7 +2061,6 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                                              : cfg.hilite_padding_y);
         if (nav_bottom > lr.height) lr.height = nav_bottom;
     }
-    int border = cfg.border_width > 0 ? cfg.border_width : 0;
     if (border > 0) {
         lr.width += border * 2;
         lr.height += border * 2;
@@ -2024,6 +2161,15 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
         }
         POINT pt = lp2pt(lp);
+        // Issue #69: the expanded panel's button opens or closes it.
+        if (PtInRect(&self->render_ctx_.expand_button_rect, pt)) {
+            if (self->expanded_action_cb_) {
+                self->expanded_action_cb_(self->render_ctx_.expand_button_open
+                                              ? ExpandedPanelAction::kClose
+                                              : ExpandedPanelAction::kOpen);
+            }
+            return 0;
+        }
         if (PtInRect(&self->render_ctx_.prev_button_rect, pt) && self->page_current_ > 1) {
             if (self->page_cb_) {
                 self->page_cb_(CandidatePageDirection::Previous);
@@ -2039,7 +2185,12 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
         for (const auto& cr : self->candidate_rects_) {
             if (PtInRect(&cr.highlight_rect, pt)) {
-                if (self->candidate_selection_cb_ && cr.index >= 0) {
+                // A cell of the expanded panel by its global index; row 0 by its place.
+                if (cr.global_index >= 0) {
+                    if (self->expanded_selection_cb_) {
+                        self->expanded_selection_cb_(static_cast<std::size_t>(cr.global_index));
+                    }
+                } else if (self->candidate_selection_cb_ && cr.index >= 0) {
                     self->candidate_selection_cb_(static_cast<std::size_t>(cr.index));
                 }
                 break;
@@ -2067,12 +2218,17 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 return self->render_ctx_.prev_button_rect;
             } else if (target == CandidateHoverTarget::NextPage) {
                 return self->render_ctx_.next_button_rect;
+            } else if (target == CandidateHoverTarget::ExpandButton) {
+                return self->render_ctx_.expand_button_rect;
             }
             return {};
         };
         old_r = find_rect(old_target, old_candidate_index);
 
-        if (PtInRect(&self->render_ctx_.prev_button_rect, pt)) {
+        if (PtInRect(&self->render_ctx_.expand_button_rect, pt)) {
+            hovered_target = CandidateHoverTarget::ExpandButton;
+            new_r = self->render_ctx_.expand_button_rect;
+        } else if (PtInRect(&self->render_ctx_.prev_button_rect, pt)) {
             hovered_target = CandidateHoverTarget::PreviousPage;
             new_r = self->render_ctx_.prev_button_rect;
         } else if (PtInRect(&self->render_ctx_.next_button_rect, pt)) {
@@ -2096,6 +2252,22 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             if (new_r.right > new_r.left) self->request_redraw(&new_r);
         }
         TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, hwnd, 0}; TrackMouseEvent(&tme);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        // Issue #69: over the open panel the wheel steps the highlight one candidate a notch,
+        // down to the next (along the row, then the next row's start), up back. Closed: as before.
+        if (!self || !self->expanded_open_ || !self->expanded_action_cb_) break;
+        self->wheel_remainder_ += GET_WHEEL_DELTA_WPARAM(wp);
+        const ExpandedActionCallback step = self->expanded_action_cb_;
+        while (self->wheel_remainder_ >= WHEEL_DELTA) {
+            self->wheel_remainder_ -= WHEEL_DELTA;
+            step(ExpandedPanelAction::kStepPrevious);
+        }
+        while (self->wheel_remainder_ <= -WHEEL_DELTA) {
+            self->wheel_remainder_ += WHEEL_DELTA;
+            step(ExpandedPanelAction::kStepNext);
+        }
         return 0;
     }
     case WM_MOUSELEAVE:

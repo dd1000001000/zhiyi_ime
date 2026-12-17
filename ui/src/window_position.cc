@@ -170,7 +170,7 @@ POINT clamp_window_position_to_work_area(int x, int y, int width, int height,
 
 CandidateWindowPlacement calculate_candidate_window_position(
     const RECT& caret_rect, int width, int height, int caret_gap, const RECT& work_area,
-    CandidatePlacementSide previous_side) {
+    CandidatePlacementSide previous_side, bool keep_side) {
     const int window_width = (std::max)(0, width);
     const int window_height = (std::max)(0, height);
     const int gap = (std::max)(0, caret_gap);
@@ -195,6 +195,8 @@ CandidateWindowPlacement calculate_candidate_window_position(
             side = available_below >= available_above ? CandidatePlacementSide::Below
                                                       : CandidatePlacementSide::Above;
         }
+    } else if (keep_side) {
+        // The expanded panel does not jump to the other side while it is open.
     } else if (side == CandidatePlacementSide::Below && !below_fits && above_fits) {
         side = CandidatePlacementSide::Above;
     } else if (side == CandidatePlacementSide::Above && !above_fits && below_fits) {
@@ -205,6 +207,36 @@ CandidateWindowPlacement calculate_candidate_window_position(
     const POINT position = clamp_window_position_to_work_area(
         caret_rect.left, clamp_to_long(requested_y), window_width, window_height, work_area);
     return {position, side};
+}
+
+ExpandedPanelFit fit_expanded_panel(const RECT& caret_rect, int full_height, int row_pitch,
+                                    int wanted, int min_rows, int caret_gap,
+                                    const RECT& work_area, CandidatePlacementSide side) {
+    const int gap = (std::max)(0, caret_gap);
+    min_rows = (std::clamp)(min_rows, 1, (std::max)(1, wanted));
+    const auto height = [&](int rows) {
+        return static_cast<long long>(full_height) - static_cast<long long>(wanted - rows) *
+                                                         (std::max)(0, row_pitch);
+    };
+    const auto fits_below = [&](int rows) {
+        return static_cast<long long>(caret_rect.bottom) + gap + height(rows) <= work_area.bottom;
+    };
+    const auto fits_above = [&](int rows) {
+        return static_cast<long long>(caret_rect.top) - gap - height(rows) >= work_area.top;
+    };
+    const auto most_rows = [&](auto fits) {
+        for (int rows = wanted; rows >= min_rows; --rows) {
+            if (fits(rows)) return rows;
+        }
+        return 0;
+    };
+    if (side == CandidatePlacementSide::Above) {
+        const int rows = most_rows(fits_above);
+        return {rows > 0 ? rows : min_rows, CandidatePlacementSide::Above};
+    }
+    if (const int rows = most_rows(fits_below)) return {rows, CandidatePlacementSide::Below};
+    if (const int rows = most_rows(fits_above)) return {rows, CandidatePlacementSide::Above};
+    return {min_rows, CandidatePlacementSide::Below};
 }
 
 bool logical_screen_rect_to_physical(HWND window, const RECT& source, RECT* result) {

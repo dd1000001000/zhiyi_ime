@@ -65,6 +65,8 @@
   switch to Zhiyi IME).
 - **Candidate window**: vertical (default) or horizontal, light and dark themes, three font sizes;
   Chinese and English interface.
+- **More candidates at a glance**: in the horizontal layout, Down opens rows of more candidates under the bar
+  (one page per row), picked with the arrow keys, Tab, the mouse wheel or a click.
 - **Skins**: change the candidate window's colors, spacing and background, or put small pictures beside it; a
   command line tool checks and previews them ([skins](docs/skins.en.md)).
 - **Self-learning**: words you use move up; Backspace right after a commit undoes what it learned.

@@ -135,7 +135,10 @@ UTF-8，不超过 64 KB。机器可读的格式定义：
 - `geometry`（不给的项按你的布局设置）：`corner_radius` 0–32、`border_width` 0–4、
   `padding` {x, y} 0–300、`preedit_gap` 0–40、`candidate_gap` / `row_gap` / `label_gap` 0–60、
   `highlight_padding` {x, y} 0–24、`highlight_corner_radius` 0–16、`min_width` 0–2000、
-  `max_width` 0–4000（0 为自动）。
+  `max_width` 0–4000（0 为自动）。`row_gap` 是竖排的行距，也是横排按 ↓ 展开的候选面板里各行的行距。
+- `expanded`：横排按 ↓ 展开的候选面板（#69），只有 `cell_min_width` 一项（0–400 DIP，格子的最小宽度；
+  不写或 0 按字号定）。竖排没有这个面板，所以写在 `layouts.horizontal` 里，例如
+  `"layouts": {"horizontal": {"expanded": {"cell_min_width": 72}}}`。面板的颜色、圆角等都跟横排候选框一样。
 - `background_image`：`{ src, scale, slice, opacity }`。`slice` 是九宫格 `[上, 右, 下, 左]`，单位是
   图片像素，相对的两边加起来不能超过图片大小（192 像素宽的图，左右各 96 是最大的合法值，各 100 会报
   “切片超出图片大小”）；**不写 `slice` 就是把整张图拉伸铺满候选框**，四个角也跟着变形（`validate` 会警告）。

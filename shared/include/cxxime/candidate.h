@@ -137,6 +137,38 @@ struct CandidatePage {
     std::vector<Candidate> candidates;
 };
 
+// Issue #69 (dev/design/issue69/contract.md): the expanded candidate panel of the horizontal
+// layout as the window draws it. Candidates are numbered by their global index, the page offset:
+// row 0 is the page shown (CandidatePage, page_offset + i), grid row r >= 1 holds `columns`
+// candidates from grid_offset + (r - 1) * columns. The engine makes it, the server passes it to
+// the window next to the page; it never goes to the client.
+struct ExpandedCandidateView {
+    std::uint64_t revision = 0;  // the engine's panel revision: equal revisions, equal views
+    // The session's candidate revision when the view was made (the server sets it): the window
+    // draws the view with the client's snapshot of that revision (0: with any snapshot).
+    std::uint64_t candidate_revision = 0;
+    // The panel is on for this session (style.expand_on_down, horizontal, the server's window and
+    // a client that sends its mouse actions): the closed bar keeps the button's room, so its
+    // width does not change when `expandable` does (#81).
+    bool allowed = false;
+    bool expandable = false;     // closed: Down (or the button) would open it; shows the button
+    bool open = false;
+    int columns = 0;             // cells per grid row (the page size, 1 - kCandidateCapacity)
+    int row0_offset = 0;         // global index of row 0's first candidate (the page's offset)
+    int row0_count = 0;          // candidates row 0 shows (the window's visible count)
+    int grid_offset = 0;         // global index of grid row 1's first cell
+    int highlighted = -1;        // global index of the highlight (row 0 or a grid cell)
+    int first_row = 1;           // grid row of cells[0] (cells start at a row)
+    // The first row the engine wants on screen, row 0 counted (0: the bar shows on top); the
+    // whole panel scrolls, kExpandedVisibleRows rows from it.
+    int scroll_row = 0;
+    int known_rows = 0;          // grid rows known so far (the scroll bar's length)
+    bool has_more = false;       // the pool may hold rows after known_rows
+    // At most kExpandedCandidateCapacity, from grid row first_row on: text, comment, recommended
+    // and learned are filled.
+    std::vector<Candidate> cells;
+};
+
 // Candidate page cache with user dictionary version for invalidation.
 struct CachedCandidatePage {
     uint64_t user_dict_version = 0;

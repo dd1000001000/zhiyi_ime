@@ -294,6 +294,48 @@ bool TextService::navigate_candidate_page_from_ui(bool previous) {
     return applied;
 }
 
+bool TextService::select_global_candidate_from_ui(uint32_t global_index,
+                                                  uint64_t candidate_revision) {
+    if (!_candidatePresentation.has_candidates() || !_ensure_ipc_session()) {
+        return false;
+    }
+    const cxxime::CandidateSelectionCallResult result =
+        _client.select_global_candidate_with_revision(_sessionId, global_index,
+                                                      candidate_revision);
+    if (!result.transport_success) {
+        return false;
+    }
+    if (result.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
+        _recreate_ipc_session_preserving_status();
+        _hide_candidate_window("hide:select_invalid_session");
+        _end_reading_ui_element("hide:select_invalid_session_reading");
+        _composing = false;
+        return false;
+    }
+    ITfContext* context = _current_edit_context_for_composition();
+    BOOL eaten = FALSE;
+    const bool applied = _apply_engine_response(context, result.response, &eaten);
+    if (context) {
+        context->Release();
+    }
+    return applied;
+}
+
+bool TextService::expanded_panel_from_ui(cxxime::ExpandedPanelAction action) {
+    cxxime::IPCResponse response = {};
+    if (!_ensure_ipc_session() ||
+        !_client.expanded_panel(_sessionId, action, response, _candidate_ui_context())) {
+        return false;
+    }
+    ITfContext* context = _current_edit_context_for_composition();
+    BOOL eaten = FALSE;
+    const bool applied = _apply_engine_response(context, response, &eaten);
+    if (context) {
+        context->Release();
+    }
+    return applied;
+}
+
 bool TextService::refresh_candidates_from_server() {
     cxxime::IPCResponse response = {};
     if (!_ensure_ipc_session() ||

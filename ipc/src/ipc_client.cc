@@ -283,6 +283,32 @@ CandidateSelectionCallResult IpcClient::select_candidate_with_revision(
     return result;
 }
 
+CandidateSelectionCallResult IpcClient::select_global_candidate_with_revision(
+    uint32_t session_id, uint32_t global_index, uint64_t candidate_revision) {
+    IPCRequest request = {};
+    request.command = IPCCommand::SELECT_GLOBAL_CANDIDATE;
+    request.session_id = session_id;
+    request.candidate_index = global_index;
+    request.candidate_revision = candidate_revision;
+
+    CandidateSelectionCallResult result;
+    result.transport_success = send_request(request, result.response);
+    if (result.transport_success) {
+        result.status = result.response.status;
+    }
+    return result;
+}
+
+bool IpcClient::expanded_panel(uint32_t session_id, ExpandedPanelAction action,
+                               IPCResponse& response, CandidateUiContext candidate_ui) {
+    IPCRequest req = {};
+    req.command = IPCCommand::EXPANDED_PANEL;
+    req.session_id = session_id;
+    req.candidate_index = static_cast<uint32_t>(action);
+    req.candidate_ui = candidate_ui;
+    return send_request(req, response) && response.status == IPCStatus::OK;
+}
+
 bool IpcClient::commit_composition(uint32_t session_id, IPCResponse& response) {
     IPCRequest req = {};
     req.command = IPCCommand::COMMIT_COMPOSITION;

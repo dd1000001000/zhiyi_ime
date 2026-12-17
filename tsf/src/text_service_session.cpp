@@ -89,7 +89,8 @@ bool TextService::_ensure_ipc_session() {
         cxxime::kClientCapabilityVoiceKey |
         cxxime::kClientCapabilityNextWords |
         cxxime::kClientCapabilityAuxCode |
-        cxxime::kClientCapabilityLongContext;  // F4: SET_CONTEXT with a head
+        cxxime::kClientCapabilityLongContext |  // F4: SET_CONTEXT with a head
+        cxxime::kClientCapabilityExpandedPanel;  // #69: the panel's clicks and wheel
     if (!_client.start_session(session_id, kClientCapabilities) ||
         session_id == 0) {
         CXXIME_LOG(L"Failed to start IPC session");

@@ -703,6 +703,10 @@ bool Engine::refresh_continuation(const std::string& key) {
         context_.page_index() != 0 || context_.page_offset() != 0 || context_.highlighted() > 0) {
         return false;
     }
+    // Issue #69: not under an open expanded panel. Its grid highlight is not the page's, and a new
+    // first page would close the panel under the user (the next Space would pick from row 0).
+    // The late answer is dropped; the next key composes again.
+    if (expanded_panel_current()) return false;
     if (english_composing_ && context_.composition().active().scheme == CompositionScheme::kInlineAscii) {
         // English word completion: a rank plugin's answer for the typed word came in
         // (rank_english_with_plugin); the list is built again with it.
@@ -843,6 +847,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     context_.visible_candidate_count = (std::max)(0, visible_candidate_count);
     context_.page_up_key = runtime_ ? runtime_->config().page_up_key : 0;
     context_.page_down_key = runtime_ ? runtime_->config().page_down_key : 0;
+    context_.expand_allowed = expand_allowed();
 
     // Initialize the trace for this query when tracing is enabled.
     // Preserve session_id/revision set by caller (server) before this call.
@@ -997,6 +1002,15 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                                      : ProcessResult::TOGGLE_ENGLISH_STYLE;
         }
         return ProcessResult::INPUT_MODE_SHORTCUT_HANDLED;
+    }
+
+    // Issue #69: Down opening the expanded panel, and the keys of the open panel.
+    {
+        ProcessResult expanded = ProcessResult::ACCEPTED;
+        if (handle_expanded_key(event, &expanded)) {
+            record_total_us(trace_, total_start, trace_enabled_);
+            return expanded;
+        }
     }
 
     // Learning mode: Ctrl+number types that candidate's translation (docs/learning-mode.md), and
@@ -3383,6 +3397,345 @@ TranslationResult Engine::translate_later_page(const QueryDeadline& deadline, in
     return page;
 }
 
+// Issue #69: the expanded candidate panel (dev/design/issue69/contract.md). A view of the pages:
+// its grid reads the page shown and the paging seq as PageDown would (translate_later_page, which
+// may build or grow the pool as the next PageDown would), never the page history, so the pages
+// after the panel closes are the ones before it opened.
+
+bool Engine::expand_allowed() const {
+    return expand_supported_ && runtime_ && runtime_->config().layout == "horizontal" &&
+           runtime_->config().expand_on_down;
+}
+
+bool Engine::can_expand() const {
+    // Pinyin, shuangpin and Wubi candidates; not English completion, symbols, U/V mode, raw
+    // letters (CapsLock's append style) or aux codes matching nothing.
+    if (!context_.expand_allowed || !runtime_ || !context_.is_composing() || english_composing_ ||
+        !method_traits_for(context_.composition_scheme()).page_frame ||
+        context_.commit_source() == CommitSource::kRawCodePreserveCase ||
+        context_.translation().aux_error) {
+        return false;
+    }
+    const int visible = context_.selectable_candidate_count();
+    if (visible <= 0) return false;
+    if (context_.candidate_count() > visible) return true;
+    // After the page shown: the seq says when it is built. Before, more may come even when the
+    // page says it is the end (as PageDown, which pages the pool all the same: nv's rare
+    // characters); Down then finds nothing and does what it did.
+    const int next = context_.page_offset() + visible;
+    if (paging_state_current(visible, next)) {
+        const PagingState& state = context_.paging_state();
+        return state.seq_base + static_cast<int>(state.seq.size()) > next || !state.pool_complete;
+    }
+    return true;
+}
+
+bool Engine::expanded_panel_current() const {
+    const ExpandedPanelState& panel = context_.expanded_panel();
+    return panel.open && context_.expand_allowed && context_.is_composing() &&
+           !english_composing_ && context_.preedit_revision() == panel.composition_revision &&
+           context_.preedit_cursor() == panel.caret &&
+           context_.page_offset() == panel.row0_offset &&
+           paging_lead_key(context_, panel.row0_count) == panel.lead;
+}
+
+void Engine::drop_stale_expanded_panel() {
+    if (context_.expanded_panel().open && !expanded_panel_current()) {
+        context_.close_expanded_panel();
+    }
+}
+
+std::vector<CandidateEntry> Engine::read_candidates(int offset, int count, bool* ended) {
+    std::vector<CandidateEntry> out;
+    bool end = true;
+    const int visible = context_.selectable_candidate_count();
+    const int page_offset = context_.page_offset();
+    const int next = page_offset + visible;
+    for (int i = (std::max)(offset, page_offset); i < next && static_cast<int>(out.size()) < count;
+         ++i) {
+        out.push_back(*context_.candidate_entry(i - page_offset));
+    }
+    if (runtime_ && visible > 0 && static_cast<int>(out.size()) < count &&
+        context_.is_composing() && method_traits_for(context_.composition_scheme()).page_frame) {
+        const QueryDeadline deadline = QueryDeadline::from_now(query_deadline_ms_);
+        // The seq for the page after the one shown, built as that page's PageDown builds it.
+        if (!paging_state_current(visible, next)) translate_later_page(deadline, visible, next);
+        if (!paging_state_current(visible, next)) {
+            end = false;  // not built in time: the next read builds it without the deadline
+        } else {
+            // From `offset` when the seq reaches it, else from the next page (Wubi grows on).
+            int at = paging_state_current(visible, offset) ? (std::max)(offset, next) : next;
+            while (static_cast<int>(out.size()) < count) {
+                const TranslationResult page = translate_later_page(deadline, visible, at);
+                if (!page.usable()) {
+                    end = false;
+                    break;
+                }
+                if (page.entries.empty()) break;  // the end
+                for (const CandidateEntry& entry : page.entries) {
+                    if (at >= offset && static_cast<int>(out.size()) < count) out.push_back(entry);
+                    ++at;
+                }
+            }
+        }
+    }
+    if (static_cast<int>(out.size()) >= count) end = false;  // more may come
+    if (ended) *ended = end;
+    return out;
+}
+
+void Engine::fill_expanded_cells(int row) {
+    ExpandedPanelState& panel = context_.expanded_panel();
+    const int start = expanded_index_at(panel, row, 0);
+    const int capacity = static_cast<int>(kExpandedCandidateCapacity);
+    const bool held = start == panel.cells_offset && !panel.cells.empty() &&
+                      (static_cast<int>(panel.cells.size()) == capacity || !panel.has_more);
+    if (held) return;
+    bool ended = false;
+    std::vector<CandidateEntry> cells = read_candidates(start, capacity + 1, &ended);
+    panel.has_more = static_cast<int>(cells.size()) > capacity || !ended;
+    if (static_cast<int>(cells.size()) > capacity) {
+        cells.erase(cells.begin() + capacity, cells.end());
+    }
+    panel.cells_offset = start;
+    panel.cells = std::move(cells);
+    panel.known_count = (std::max)(panel.known_count, start - panel.grid_offset +
+                                                          static_cast<int>(panel.cells.size()));
+}
+
+bool Engine::open_expanded_panel() {
+    if (context_.expanded_panel().open || !can_expand()) return false;
+    ExpandedPanelState& panel = context_.expanded_panel();
+    const std::uint64_t revision = panel.revision;
+    panel.open = true;
+    panel.columns = (std::clamp)(runtime_->config().page_size, 1,
+                                 static_cast<int>(kCandidateCapacity));
+    panel.row0_offset = context_.page_offset();
+    panel.row0_count = context_.selectable_candidate_count();
+    panel.grid_offset = panel.row0_offset + panel.row0_count;
+    panel.scroll_row = 0;
+    panel.composition_revision = context_.preedit_revision();
+    panel.caret = context_.preedit_cursor();
+    panel.lead = paging_lead_key(context_, panel.row0_count);
+    fill_expanded_cells(1);
+    if (panel.cells.empty()) {
+        // Nothing after the page, or its pool cut by the deadline: Down does what it did.
+        panel = {};
+        panel.revision = revision;
+        return false;
+    }
+    panel.highlighted = panel.grid_offset;
+    panel.revision = revision + 1;
+    return true;
+}
+
+bool Engine::move_expanded_highlight(int row, int column, bool exact) {
+    ExpandedPanelState& panel = context_.expanded_panel();
+    if (!panel.open || row < 0 || column < 0) return false;
+    const ExpandedPanelState before = panel;
+    // The whole panel scrolls, row 0 too (user 12-16): kExpandedVisibleRows rows from scroll_row,
+    // one row at a time when the highlight goes past the top or the bottom one.
+    if (row < panel.scroll_row) {
+        panel.scroll_row = row;
+    } else if (row >= panel.scroll_row + kExpandedVisibleRows) {
+        panel.scroll_row = row - kExpandedVisibleRows + 1;
+    }
+    fill_expanded_cells((std::max)(1, panel.scroll_row));
+    int length = panel.row0_count;
+    if (row > 0) {
+        const int first = expanded_index_at(panel, row, 0) - panel.cells_offset;
+        length = (std::clamp)(static_cast<int>(panel.cells.size()) - first, 0, panel.columns);
+    }
+    if (length <= 0 || (exact && column >= length)) {
+        panel = before;  // no such row or cell
+        return false;
+    }
+    column = (std::min)(column, length - 1);
+    panel.highlighted = expanded_index_at(panel, row, column);
+    if (panel.highlighted == before.highlighted && panel.scroll_row == before.scroll_row) {
+        return false;
+    }
+    // Row 0 is the page: the highlight stays there when the panel closes.
+    if (row == 0) context_.set_highlighted(column);
+    ++panel.revision;
+    return true;
+}
+
+bool Engine::step_expanded_highlight(int step) {
+    const ExpandedPanelState& panel = context_.expanded_panel();
+    const int target = panel.highlighted + step;
+    if (!panel.open || target < panel.row0_offset) return false;
+    return move_expanded_highlight(expanded_row_of(panel, target),
+                                   expanded_column_of(panel, target), true);
+}
+
+bool Engine::select_grid_candidate(int index) {
+    if (!runtime_) return false;
+    // The open panel's numbering (the rows it showed), else the page's as it would open now.
+    const ExpandedPanelState& panel = context_.expanded_panel();
+    const bool open = expanded_panel_current();
+    const int grid_offset = open ? panel.grid_offset
+                                 : context_.page_offset() + context_.selectable_candidate_count();
+    if (index < grid_offset) return false;
+    // Its row is the page it would be on (one page a row): the pick reads as that page's. Only
+    // while every page fills page_size: a horizontal page the window cut short (long candidates
+    // at max_width) moves the later pages' starts, and the grid keeps page_size a row.
+    const int columns = open ? panel.columns
+                             : (std::clamp)(runtime_->config().page_size, 1,
+                                            static_cast<int>(kCandidateCapacity));
+    const int row_start = grid_offset + (index - grid_offset) / columns * columns;
+    const std::vector<CandidateEntry> row = read_candidates(row_start, columns, nullptr);
+    const int at = index - row_start;
+    if (at >= static_cast<int>(row.size())) return false;
+    CandidatePick pick;
+    pick.index = at;
+    pick.recommended = row[static_cast<std::size_t>(at)].candidate.recommended;
+    for (std::size_t i = 0; i < row.size() && !pick.had_recommendation; ++i) {
+        pick.had_recommendation = row[i].candidate.recommended;
+        pick.plugin = row[i].candidate.plugin_ranked;
+    }
+    if (!dispatch_entry_selection(row[static_cast<std::size_t>(at)], pick,
+                                  QueryDeadline::from_now(query_deadline_ms_))) {
+        return false;
+    }
+    context_.close_expanded_panel();
+    return true;
+}
+
+std::vector<CandidateEntry> Engine::peek_candidates(int offset, int count) {
+    return read_candidates(offset, count, nullptr);
+}
+
+bool Engine::select_global(int index) {
+    drop_stale_expanded_panel();
+    const int offset = context_.page_offset();
+    const int row0_count = context_.expanded_panel().open ? context_.expanded_panel().row0_count
+                                                          : context_.selectable_candidate_count();
+    if (index >= offset && index < offset + row0_count) {
+        if (!select_candidate(index - offset)) return false;
+        context_.close_expanded_panel();
+        return true;
+    }
+    if (!select_grid_candidate(index)) return false;
+    if (!context_.is_composing()) apply_commit_learning_plan();
+    return true;
+}
+
+bool Engine::expanded_panel_action(ExpandedPanelAction action, int visible_candidate_count) {
+    // 0: the window's count is not known for this presentation; the key's stays (the panel's
+    // numbering was made with it).
+    if (visible_candidate_count > 0) context_.visible_candidate_count = visible_candidate_count;
+    context_.expand_allowed = expand_allowed();
+    drop_stale_expanded_panel();
+    const bool open = context_.expanded_panel().open;
+    switch (action) {
+    case ExpandedPanelAction::kOpen:
+        return !open && open_expanded_panel();
+    case ExpandedPanelAction::kClose:
+        if (!open) return false;
+        context_.close_expanded_panel();
+        return true;
+    case ExpandedPanelAction::kStepNext:
+        return open && step_expanded_highlight(1);
+    case ExpandedPanelAction::kStepPrevious:
+        return open && step_expanded_highlight(-1);
+    default:
+        return false;
+    }
+}
+
+ExpandedCandidateView Engine::expanded_candidate_view() const {
+    const ExpandedPanelState& panel = context_.expanded_panel();
+    const bool current = expanded_panel_current();
+    ExpandedCandidateView view;
+    // A panel gone stale reads as closed, one revision on (as closing it will make it).
+    view.revision = panel.open && !current ? panel.revision + 1 : panel.revision;
+    view.allowed = context_.expand_allowed;
+    if (!current) {
+        view.expandable = can_expand();
+        return view;
+    }
+    view.expandable = true;
+    view.open = true;
+    view.columns = panel.columns;
+    view.row0_offset = panel.row0_offset;
+    view.row0_count = panel.row0_count;
+    view.grid_offset = panel.grid_offset;
+    view.highlighted = panel.highlighted;
+    view.first_row =
+        panel.cells.empty() ? (std::max)(1, panel.scroll_row)
+                            : expanded_row_of(panel, panel.cells_offset);
+    view.scroll_row = panel.scroll_row;
+    view.known_rows = (panel.known_count + panel.columns - 1) / panel.columns;
+    view.has_more = panel.has_more;
+    view.cells.reserve(panel.cells.size());
+    for (const CandidateEntry& entry : panel.cells) {
+        Candidate candidate = entry.candidate;
+        candidate.comment = entry.hint;
+        view.cells.push_back(std::move(candidate));
+    }
+    return view;
+}
+
+bool Engine::handle_expanded_key(const KeyEvent& event, ProcessResult* result) {
+    if (event.is_key_up || is_modifier_key(event.keycode)) return false;
+    drop_stale_expanded_panel();
+    const ExpandedPanelState& panel = context_.expanded_panel();
+    const bool plain = !event.is_shift() && !event.is_ctrl() && !event.is_alt();
+    if (!panel.open) {
+        // Closed: only Down opens it; every other key as before.
+        if (!plain || event.keycode != VK_DOWN || !open_expanded_panel()) return false;
+        *result = ProcessResult::ACCEPTED;
+        return true;
+    }
+    const int row = expanded_row_of(panel, panel.highlighted);
+    const int column = expanded_column_of(panel, panel.highlighted);
+    const PageKey page = event.is_ctrl() || event.is_alt() ? PageKey::kNone
+                                                           : page_key(event, context_);
+    // Digits as the processors take them: Shift may be held, not Ctrl or Alt.
+    const bool digit = !event.is_ctrl() && !event.is_alt() && event.keycode >= '0' &&
+                       event.keycode <= '9';
+    const auto commit = [&](int index) {
+        if (!select_grid_candidate(index)) return;
+        if (context_.is_composing()) return;  // a part taken: the rest goes on
+        apply_commit_learning_plan();
+        *result = ProcessResult::COMMITTED;
+    };
+    *result = ProcessResult::ACCEPTED;
+    // Down and the page keys: a row on (one page a row); Up and PageUp: a row back, Up from row 0
+    // closes the panel. Left / Right, Tab and the wheel: a candidate on or back, across rows.
+    if ((plain && event.keycode == VK_DOWN) || page == PageKey::kNext) {
+        move_expanded_highlight(row + 1, column, false);
+    } else if (plain && event.keycode == VK_UP) {
+        if (row == 0) {
+            context_.close_expanded_panel();
+        } else {
+            move_expanded_highlight(row - 1, column, false);
+        }
+    } else if (page == PageKey::kPrevious) {
+        if (row > 0) move_expanded_highlight(row - 1, column, false);
+    } else if (plain && (event.keycode == VK_LEFT || event.keycode == VK_RIGHT)) {
+        step_expanded_highlight(event.keycode == VK_LEFT ? -1 : 1);
+    } else if (is_cycle_key(event)) {
+        step_expanded_highlight(event.is_shift() ? -1 : 1);
+    } else if (plain && event.keycode == VK_ESCAPE) {
+        context_.close_expanded_panel();  // the second Esc clears the input
+    } else if (row == 0 && (digit || (plain && event.keycode == VK_SPACE))) {
+        return false;  // row 0 is the page: the processors pick from it (the commit closes it)
+    } else if (digit) {
+        // The current row's candidates only; 0 the tenth of ten columns. Past the row: eaten.
+        const int at = event.keycode == '0' ? 9 : static_cast<int>(event.keycode - '1');
+        if (at < panel.columns) commit(expanded_index_at(panel, row, at));
+    } else if (plain && event.keycode == VK_SPACE) {
+        commit(panel.highlighted);
+    } else {
+        // Any other key closes it first, then does what it did.
+        context_.close_expanded_panel();
+        return false;
+    }
+    return true;
+}
+
 std::vector<CandidateEntry> Engine::arrange_long_pinyin_pages(std::vector<CandidateEntry> pool,
                                                               const std::string& input, std::size_t caret,
                                                               const TranslationResult& first_page, std::size_t shown,
@@ -3947,8 +4300,13 @@ bool Engine::dispatch_candidate_selection(int index, const QueryDeadline& deadli
         pick.had_recommendation = entry && entry->candidate.recommended;
         pick.plugin = entry && entry->candidate.plugin_ranked;
     }
+    return dispatch_entry_selection(*current, pick, deadline);
+}
+
+bool Engine::dispatch_entry_selection(const CandidateEntry& chosen, const CandidatePick& pick,
+                                      const QueryDeadline& deadline) {
     last_pick_ = pick;
-    CandidateEntry entry = *current;
+    CandidateEntry entry = chosen;  // `chosen` may be in the candidate list, which a commit frees
     if (const auto* replacement = std::get_if<ReplaceActiveInputAction>(&entry.selection)) {
         return replace_active_input(*replacement, deadline);
     }

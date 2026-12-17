@@ -396,12 +396,15 @@ bool TextService::_is_current_ui_command(const cxxime::UiCommand& command) const
     }
     switch (command.type) {
     case cxxime::UiCommandType::kSelectCandidate:
+    case cxxime::UiCommandType::kSelectGlobalCandidate:
+    case cxxime::UiCommandType::kExpandedPanel:
     case cxxime::UiCommandType::kPagePrevious:
     case cxxime::UiCommandType::kPageNext:
         return command.composition_generation == _candidatePresentation.generation() &&
                command.presentation_generation ==
                    _candidatePresentation.presentation_generation() &&
-               (command.type != cxxime::UiCommandType::kSelectCandidate ||
+               ((command.type != cxxime::UiCommandType::kSelectCandidate &&
+                 command.type != cxxime::UiCommandType::kSelectGlobalCandidate) ||
                 command.candidate_revision == _candidatePresentation.candidate_revision()) &&
                _candidatePresentation.presenter() ==
                    cxxime_tsf::CandidatePresenter::kServer;
@@ -436,6 +439,12 @@ void TextService::_handle_ui_command(const cxxime::UiCommand& command) {
     switch (command.type) {
     case cxxime::UiCommandType::kSelectCandidate:
         select_candidate_from_ui(command.candidate_index, command.candidate_revision);
+        break;
+    case cxxime::UiCommandType::kSelectGlobalCandidate:
+        select_global_candidate_from_ui(command.candidate_index, command.candidate_revision);
+        break;
+    case cxxime::UiCommandType::kExpandedPanel:
+        expanded_panel_from_ui(static_cast<cxxime::ExpandedPanelAction>(command.value));
         break;
     case cxxime::UiCommandType::kPagePrevious:
         navigate_candidate_page_from_ui(true);

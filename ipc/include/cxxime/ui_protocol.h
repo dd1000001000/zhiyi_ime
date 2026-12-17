@@ -159,7 +159,15 @@ enum class UiCommandType : std::uint32_t {
     // in): the client fetches them (IPCCommand::REFRESH_CANDIDATES). Clients from before
     // ignore it.
     kRefreshCandidates = 16,
+    // Issue #69: a click on a cell of the expanded panel: candidate_index is the candidate's
+    // global index (ExpandedCandidateView), candidate_revision the presentation's. The client
+    // sends IPCCommand::SELECT_GLOBAL_CANDIDATE. Clients from before ignore it.
+    kSelectGlobalCandidate = 17,
+    // Issue #69: the panel's button or the wheel: value is an ExpandedPanelAction. The client
+    // sends IPCCommand::EXPANDED_PANEL.
+    kExpandedPanel = 18,
 };
+constexpr UiCommandType kLastUiCommandType = UiCommandType::kExpandedPanel;
 
 struct UiCommand {
     std::uint64_t session_id = 0;

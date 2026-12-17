@@ -52,11 +52,14 @@ int calculate_auto_candidate_window_max_width(int work_area_width, float dpi_sca
 // Learning mode translations go under their candidates, wrapped onto more lines when long; the
 // page gets the lines its longest one needs, at least `min_gloss_lines` (the window keeps the
 // height while typing). No translation on the page and min_gloss_lines 0: no gloss lines.
+// expand_button_width > 0 (issue #69): room for the expanded panel's open / close button after
+// the page arrows, kept like theirs.
 LayoutResult calculate_horizontal_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
     const LayoutConfig& cfg, int page_total = 1, UINT dpi = USER_DEFAULT_SCREEN_DPI,
-    bool letter_labels = false, const GlassLayout& glass = {}, int min_gloss_lines = 0);
+    bool letter_labels = false, const GlassLayout& glass = {}, int min_gloss_lines = 0,
+    int expand_button_width = 0);
 
 // A learning mode translation in lines at most `width` pixels wide in `font`: broken after a
 // space or around a CJK character, inside a word only when the word alone is wider.

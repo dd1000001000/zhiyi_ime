@@ -16,6 +16,7 @@
 #include <cxxime/ascii_composer.h>
 #include <cxxime/commit_learning.h>
 #include <cxxime/composition_state.h>
+#include <cxxime/expanded_panel.h>
 #include <cxxime/output_options.h>
 #include <cxxime/translation_result.h>
 
@@ -85,6 +86,9 @@ public:
     // Config::page_up_key / page_down_key, copied by the engine for the processors.
     char page_up_key = 0;
     char page_down_key = 0;
+    // Issue #69: Down may open the expanded panel: the horizontal layout, style.expand_on_down
+    // and a window that draws it (Engine::set_expand_supported). Set by the engine every key.
+    bool expand_allowed = false;
 
     bool is_composing() const { return composition_.is_composing(); }
     const std::string& active_input() const { return composition_.active().input; }
@@ -172,6 +176,14 @@ public:
     // the first and before the first the last (no page turn).
     void cycle_highlight(bool backward);
     int selectable_candidate_count() const;
+    // Issue #69: the expanded candidate panel (expanded_panel.h). close_expanded_panel() closes
+    // it (no-op when closed); the engine calls it on a commit, an input change or a caret move.
+    const ExpandedPanelState& expanded_panel() const { return expanded_panel_; }
+    ExpandedPanelState& expanded_panel() { return expanded_panel_; }
+    void close_expanded_panel();
+    // Issue #69: puts the highlight on candidate `index` of the page shown (the panel's row 0);
+    // an index past the candidates the window shows changes nothing.
+    void set_highlighted(int index);
 
     const std::optional<CompositionOrigin>& composition_origin() const {
         return composition_origin_;
@@ -217,6 +229,7 @@ private:
     std::optional<int> requested_candidate_index_;
     std::optional<CandidateNavigationRequest> requested_navigation_;
     PagingState paging_state_;
+    ExpandedPanelState expanded_panel_;
     std::optional<CompositionOrigin> composition_origin_;
     WordSpacing word_spacing_;
     // Issue #64: the input of the last page that showed a typo correction (pinyin_typo.h). Kept while

@@ -288,6 +288,11 @@ bool same_candidate_page(const cxxime::CandidatePresentationPage& left,
                       same_candidate_item);
 }
 
+// Issue #69: the client sends the panel's clicks and wheel (an older TSF DLL would drop them).
+bool expanded_panel_client(const SessionEntry& entry) {
+    return (entry.client_capabilities & cxxime::kClientCapabilityExpandedPanel) != 0;
+}
+
 bool same_candidate_state(const CandidateStateToken& left, const CandidateStateToken& right) {
     return left.composition_revision == right.composition_revision &&
            same_candidate_page(left.presentation, right.presentation) &&
@@ -1177,7 +1182,8 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityVoiceKey |
                                cxxime::kClientCapabilityNextWords |
                                cxxime::kClientCapabilityAuxCode |
-                               cxxime::kClientCapabilityLongContext);
+                               cxxime::kClientCapabilityLongContext |
+                               cxxime::kClientCapabilityExpandedPanel);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
     const bool segmented_selection =
@@ -2248,7 +2254,8 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
 
 ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent& event,
                                              uint32_t visible_candidate_count,
-                                             const cxxime::CaretText& caret) {
+                                             const cxxime::CaretText& caret,
+                                             bool expand_supported) {
     // Two-phase lock: lookup session and copy shared_ptr, then lock session
     std::shared_ptr<SessionEntry> entry;
     {
@@ -2341,6 +2348,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // 4. call Engine
     const bool was_composing = engine.context().is_composing();
     const auto key_start = std::chrono::steady_clock::now();
+    engine.set_expand_supported(expand_supported && expanded_panel_client(s));
     auto result = engine.process_key(event, opts, static_cast<int>(visible_candidate_count));
     if (result == cxxime::ProcessResult::COMMIT_TRANSLATION) {
         // Ctrl+1..9 in learning mode: the first sense of the translation the window shows.
@@ -2581,7 +2589,7 @@ bool SessionManager::record_search_result(const std::string& input,
 }
 
 ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
-                                                  uint64_t candidate_revision) {
+                                                  uint64_t candidate_revision, bool global) {
     std::shared_ptr<SessionEntry> entry;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -2605,7 +2613,7 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     advance_candidate_revision(s, candidate_state_before_alignment);
     auto opts = cxxime::OutputOptions::from(s.ime_status);
     // A click on a next word types it.
-    if (!s.next_words.empty() && !s.engine->context().is_composing() && index >= 0 &&
+    if (!global && !s.next_words.empty() && !s.engine->context().is_composing() && index >= 0 &&
         static_cast<size_t>(index) < s.next_words.size()) {
         return commit_next_word(id, s, static_cast<size_t>(index), false, opts);
     }
@@ -2634,7 +2642,7 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     const CandidateStateToken candidate_state_before = candidate_state_token(*s.engine);
     const bool was_composing = s.engine->context().is_composing();
     std::optional<cxxime::CandidatePick> pick;
-    if (s.engine->select_candidate(index)) {
+    if (global ? s.engine->select_global(index) : s.engine->select_candidate(index)) {
         pick = s.engine->take_candidate_pick();
         if (pick) cxxime::ExperienceLog::instance().record_pick(*pick);
         if (s.engine->context().is_composing()) {
@@ -2997,6 +3005,46 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     schedule_next_words(id, s, s.next_lang, text);  // the next page follows, after the word or its translation
     fill_next_words_presentation(s, ret);
     return ret;
+}
+
+ProcessKeyResult SessionManager::expanded_panel_action(uint32_t id,
+                                                       cxxime::ExpandedPanelAction action,
+                                                       uint32_t visible_candidate_count,
+                                                       bool expand_supported) {
+    auto entry = lookup_session(id);
+    ProcessKeyResult ret;
+    if (!entry) return ret;  // ERR_INVALID_SESSION
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->closing) return ret;
+    auto& s = *entry;
+    ret.ime_status = s.ime_status;
+    // Nothing typed, or an action this server does not know (a newer client): nothing changes.
+    const bool known_action = action >= cxxime::ExpandedPanelAction::kOpen &&
+                              action <= cxxime::ExpandedPanelAction::kStepPrevious;
+    if (!s.engine->context().is_composing() || !known_action) {
+        ret.status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
+        fill_session_presentation(s, ret);
+        return ret;
+    }
+    const CandidateStateToken candidate_state_before = candidate_state_token(*s.engine);
+    s.engine->set_expand_supported(expand_supported && expanded_panel_client(s));
+    s.engine->expanded_panel_action(action, static_cast<int>(visible_candidate_count));
+    advance_candidate_revision(s, candidate_state_before);
+    ret.status = cxxime::IPCStatus::OK;
+    ret.result = cxxime::ProcessResult::ACCEPTED;
+    ret.composing = true;
+    fill_session_presentation(s, ret);
+    return ret;
+}
+
+bool SessionManager::expanded_candidate_view(uint32_t id, cxxime::ExpandedCandidateView* view) {
+    auto entry = lookup_session(id);
+    if (!entry || !view) return false;
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->closing) return false;
+    *view = entry->engine->expanded_candidate_view();
+    view->candidate_revision = entry->candidate_revision;
+    return true;
 }
 
 ProcessKeyResult SessionManager::refresh_candidates(uint32_t id) {

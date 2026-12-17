@@ -539,8 +539,14 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
                 : 0;
         const std::uint32_t visible_candidate_count =
             cxxime::candidate_ui_visible_count(request.candidate_ui, server_visible_count);
+        // Issue #69: the expanded panel only where the server's window draws the candidates
+        // (not a program's own list or the local fallback window). The presenter, not a measured
+        // count: that is 0 until the window has shown this composition, and the first key's bar
+        // would then lack the button's room the second key's has (#81).
+        const bool expand_supported =
+            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER;
         auto r = session_mgr_.process_key(request.session_id, event, visible_candidate_count,
-                                          cxxime::caret_text(request));
+                                          cxxime::caret_text(request), expand_supported);
 
         fill_process_response(r, &response);
         response.key_handled =
@@ -574,6 +580,30 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     case cxxime::IPCCommand::SELECT_CANDIDATE: {
         const auto r = session_mgr_.select_candidate(
             request.session_id, request.candidate_index, request.candidate_revision);
+        fill_process_response(r, &response);
+        break;
+    }
+
+    case cxxime::IPCCommand::SELECT_GLOBAL_CANDIDATE: {
+        const auto r = session_mgr_.select_candidate(
+            request.session_id, static_cast<int>(request.candidate_index),
+            request.candidate_revision, true);
+        fill_process_response(r, &response);
+        break;
+    }
+
+    case cxxime::IPCCommand::EXPANDED_PANEL: {
+        const std::uint32_t server_visible_count =
+            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER
+                ? ui_presentation_controller_.visible_candidate_count(
+                      request.session_id, request.candidate_ui)
+                : 0;
+        // The window's count when known for this presentation, else 0: the engine keeps the
+        // one the panel was opened with.
+        const auto r = session_mgr_.expanded_panel_action(
+            request.session_id, static_cast<cxxime::ExpandedPanelAction>(request.candidate_index),
+            server_visible_count,
+            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER);
         fill_process_response(r, &response);
         break;
     }
@@ -773,6 +803,14 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         break;
     }
 
+    // Issue #69: the session's expanded panel goes to the window with every answer (the
+    // controller skips a revision it has); the client's snapshot never carries it.
+    if (request.session_id != 0 && request.command != cxxime::IPCCommand::END_SESSION) {
+        cxxime::ExpandedCandidateView view;
+        if (session_mgr_.expanded_candidate_view(request.session_id, &view)) {
+            ui_presentation_controller_.set_expanded_view(request.session_id, view);
+        }
+    }
     return response;
 }
 

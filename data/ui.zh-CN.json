@@ -92,6 +92,8 @@
     "skin.status_mode_in_use": "Windows 为标签上的模式时，候选框用这个皮肤。",
     "skin.pinyin_in_box": "在候选框内显示拼音",
     "skin.pinyin_in_box_hint": "中文模式下，候选词上面多一行显示正在输入的拼音（按音节分开，和程序里的一样）。程序里的输入文字不变。",
+    "skin.expand_on_down": "横排时按 ↓ 展开更多候选",
+    "skin.expand_on_down_hint": "横排时按 ↓ 在候选下面展开几行更多候选，每行一页，可用方向键、Tab、滚轮或鼠标选；按 Esc 收起。竖排时 ↓ 仍是下一个候选。",
     "skin.preview_first": "知意",
     "skin.preview_second": "输入",
     "skin.list_label": "皮肤列表",

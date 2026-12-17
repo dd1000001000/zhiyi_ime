@@ -196,6 +196,8 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         pending_snapshot_.reset();
         rendered_presentation_.reset();
+        pending_expanded_session_ = 0;
+        pending_expanded_ = {};
         pending_candidate_placement_cycle_ = 0;
         applied_candidate_placement_cycle_ = 0;
         clear_visible_candidate_count();
@@ -279,6 +281,28 @@ public:
         return true;
     }
 
+    void set_expanded_view(std::uint32_t session_id, const cxxime::ExpandedCandidateView& view) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_) return;
+        const cxxime::ExpandedCandidateView& before = pending_expanded_;
+        const bool same = pending_expanded_session_ == session_id &&
+                          before.revision == view.revision &&
+                          before.expandable == view.expandable && before.allowed == view.allowed;
+        // The panel off before and after (style.expand_on_down off, the vertical layout, a
+        // program's own list): nothing to draw differently.
+        const bool idle = !view.open && !view.allowed && !before.open && !before.allowed;
+        if (same || idle) {
+            // No redraw; the next snapshot's draw takes this one (its candidate revision).
+            pending_expanded_session_ = session_id;
+            pending_expanded_ = view;
+            return;
+        }
+        pending_expanded_session_ = session_id;
+        pending_expanded_ = view;
+        ++presentation_revision_;
+        SetEvent(update_event_);
+    }
+
     void update_config(const std::shared_ptr<const cxxime::Config>& config) {
         if (!config) {
             return;
@@ -348,6 +372,14 @@ private:
         candidate_window_.set_candidate_selection_callback([this](std::size_t index) {
             dispatch_command(cxxime::UiCommandType::kSelectCandidate,
                              static_cast<std::uint32_t>(index));
+        });
+        candidate_window_.set_expanded_selection_callback([this](std::size_t global_index) {
+            dispatch_command(cxxime::UiCommandType::kSelectGlobalCandidate,
+                             static_cast<std::uint32_t>(global_index));
+        });
+        candidate_window_.set_expanded_action_callback([this](cxxime::ExpandedPanelAction action) {
+            dispatch_command(cxxime::UiCommandType::kExpandedPanel, 0,
+                             static_cast<std::uint32_t>(action));
         });
         candidate_window_.set_page_callback([this](cxxime::CandidatePageDirection direction) {
             dispatch_command(direction == cxxime::CandidatePageDirection::Previous
@@ -463,6 +495,14 @@ private:
         const bool has_preedit = has_flag(current, cxxime::UiSnapshotFlag::kHasPreedit);
         candidate_window_.set_corrected_keys(has_preedit ? current.corrected_preedit_start_bytes : 0,
                                              has_preedit ? current.corrected_preedit_end_bytes : 0);
+        // Issue #69: the expanded panel of this very session and page; else the plain bar.
+        const cxxime::ExpandedCandidateView expanded = expanded_view_for_snapshot(
+            applied_expanded_session_, applied_expanded_, shown_expanded_session_,
+            shown_expanded_, current.session_id, current.candidate_revision,
+            static_cast<int>(current.candidate_page.offset));
+        shown_expanded_session_ = current.session_id;
+        shown_expanded_ = expanded;
+        candidate_window_.set_expanded(expanded);
         candidate_window_.update(cxxime::candidate_page_from_snapshot(current));
         candidate_window_.show();
         applied.candidate_visible = candidate_window_.is_visible();
@@ -561,6 +601,8 @@ private:
             config_revision = config_revision_;
             presentation_revision = presentation_revision_;
             candidate_placement_cycle = pending_candidate_placement_cycle_;
+            applied_expanded_session_ = pending_expanded_session_;
+            applied_expanded_ = pending_expanded_;
         }
         const bool config_changed = config_revision != applied_config_revision_;
         // Window geometry callbacks must not reconcile against the previous target
@@ -655,6 +697,15 @@ private:
     std::shared_ptr<const cxxime::Config> current_config_;
     std::optional<RoutedPresentation> pending_snapshot_;
     std::optional<RoutedPresentation> rendered_presentation_;
+    // Issue #69: the latest expanded panel (set_expanded_view; under mutex_) and the one applied
+    // (UI thread).
+    std::uint64_t pending_expanded_session_ = 0;
+    cxxime::ExpandedCandidateView pending_expanded_;
+    std::uint64_t applied_expanded_session_ = 0;
+    cxxime::ExpandedCandidateView applied_expanded_;
+    // The one the window draws now (expanded_view_for_snapshot; UI thread).
+    std::uint64_t shown_expanded_session_ = 0;
+    cxxime::ExpandedCandidateView shown_expanded_;
     bool applying_presentation_ = false;
     std::uint64_t config_revision_ = 1;
     std::uint64_t presentation_revision_ = 0;
@@ -706,6 +757,35 @@ bool UiPresentationController::make_command(std::uint32_t session_id, cxxime::Ui
 void UiPresentationController::add_glosses(
     const std::vector<std::pair<std::string, std::string>>& glosses) {
     impl_->add_glosses(glosses);
+}
+
+cxxime::ExpandedCandidateView expanded_view_for_snapshot(
+    std::uint64_t latest_session, const cxxime::ExpandedCandidateView& latest,
+    std::uint64_t shown_session, const cxxime::ExpandedCandidateView& shown,
+    std::uint64_t snapshot_session, std::uint64_t snapshot_revision, int page_offset) {
+    if (latest_session != snapshot_session) return {};
+    cxxime::ExpandedCandidateView view = latest;
+    if (view.candidate_revision != 0 && view.candidate_revision != snapshot_revision &&
+        shown_session == snapshot_session && shown.candidate_revision == snapshot_revision) {
+        view = shown;  // the client's snapshot for `latest` has not come yet
+    }
+    const bool own_page = view.row0_offset == page_offset &&
+                          (view.candidate_revision == 0 ||
+                           view.candidate_revision == snapshot_revision);
+    if (view.open && !own_page) {
+        cxxime::ExpandedCandidateView closed;
+        closed.revision = view.revision;
+        closed.candidate_revision = view.candidate_revision;
+        closed.allowed = view.allowed;
+        closed.expandable = view.expandable;
+        view = closed;
+    }
+    return view;
+}
+
+void UiPresentationController::set_expanded_view(std::uint32_t session_id,
+                                                 const cxxime::ExpandedCandidateView& view) {
+    impl_->set_expanded_view(session_id, view);
 }
 
 std::uint32_t UiPresentationController::visible_candidate_count(

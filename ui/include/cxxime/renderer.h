@@ -39,6 +39,9 @@ private:
     void draw_glass_edge(const RenderContext& ctx, const D2D1_SIZE_F& size);
     void draw_glass_page_button(const RenderContext& ctx, const RECT& button, bool next,
                                 bool enabled, bool hovered);
+    // Issue #69: the expanded panel's scroll bar and open / close button (when the context has
+    // them); its cells are candidate rects like any other.
+    void draw_expanded_panel_parts(const RenderContext& ctx);
     // A smaller font's text on the baseline of candidate text centred in `row`.
     void draw_on_baseline(const std::wstring& text, IDWriteTextFormat* format, float baseline,
                           const RECT& row, ID2D1Brush* brush);

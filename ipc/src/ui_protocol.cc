@@ -59,6 +59,8 @@ bool valid_command_type(UiCommandType type) {
     case UiCommandType::kOpenAbout:
     case UiCommandType::kRefreshInputIndicator:
     case UiCommandType::kRefreshCandidates:
+    case UiCommandType::kSelectGlobalCandidate:
+    case UiCommandType::kExpandedPanel:
         return true;
     default:
         return false;  // also the removed status window commands (4 - 8, 14)
@@ -267,7 +269,7 @@ UiPacketParseResult decode_ui_command_packet(const void* data, std::size_t size,
     if (result != UiPacketParseResult::kAccepted) {
         return result;
     }
-    if (parsed.type > UiCommandType::kRefreshCandidates) {
+    if (parsed.type > kLastUiCommandType) {
         return UiPacketParseResult::kIgnored;
     }
     if (!is_valid_ui_command(parsed)) {
@@ -370,6 +372,11 @@ bool is_valid_ui_command(const UiCommand& command) {
     }
     if (command.type == UiCommandType::kSelectCandidate &&
         command.candidate_index >= static_cast<std::uint32_t>(kCandidateCapacity)) {
+        return false;
+    }
+    if (command.type == UiCommandType::kExpandedPanel &&
+        (command.value < static_cast<std::uint32_t>(ExpandedPanelAction::kOpen) ||
+         command.value > static_cast<std::uint32_t>(ExpandedPanelAction::kStepPrevious))) {
         return false;
     }
     if (command.type == UiCommandType::kRefreshCandidates &&

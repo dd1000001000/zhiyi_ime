@@ -77,7 +77,9 @@ bool requests_visible_ui(const cxxime::UiPresentationSnapshot& snapshot) {
 bool is_candidate_command(cxxime::UiCommandType type) {
     return type == cxxime::UiCommandType::kSelectCandidate ||
            type == cxxime::UiCommandType::kPagePrevious ||
-           type == cxxime::UiCommandType::kPageNext;
+           type == cxxime::UiCommandType::kPageNext ||
+           type == cxxime::UiCommandType::kSelectGlobalCandidate ||
+           type == cxxime::UiCommandType::kExpandedPanel;
 }
 
 bool command_is_allowed(const cxxime::UiPresentationSnapshot& snapshot,

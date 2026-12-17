@@ -13,6 +13,17 @@
 #include <cxxime/config.h>
 #include <cxxime/ui_channel.h>
 
+// Issue #69: the expanded panel the window draws with the client's snapshot of session
+// `snapshot_session`, candidate revision `snapshot_revision`, page offset `page_offset`. `latest`
+// is the server's newest view for `latest_session`, `shown` the one drawn now. The server sends a
+// view before the client's snapshot of the same key comes (its candidate revision tells): till
+// then `shown` stays, rather than a frame of the old candidates in the closed bar (#81). An open
+// view only over its own page; else closed, keeping the button's room.
+cxxime::ExpandedCandidateView expanded_view_for_snapshot(
+    std::uint64_t latest_session, const cxxime::ExpandedCandidateView& latest,
+    std::uint64_t shown_session, const cxxime::ExpandedCandidateView& shown,
+    std::uint64_t snapshot_session, std::uint64_t snapshot_revision, int page_offset);
+
 class UiPresentationController {
 public:
     using CommandHandler = std::function<void(cxxime::UiEndpointId, const cxxime::UiCommand&)>;
@@ -37,6 +48,9 @@ public:
     // generations it carries are that presentation's); false when it is another's.
     bool make_command(std::uint32_t session_id, cxxime::UiCommandType type,
                       cxxime::UiEndpointId* endpoint, cxxime::UiCommand* command) const;
+    // Issue #69: session `session_id`'s expanded panel (Engine::expanded_candidate_view), drawn
+    // with that session's next or current presentation. The same revision again changes nothing.
+    void set_expanded_view(std::uint32_t session_id, const cxxime::ExpandedCandidateView& view);
     std::uint32_t visible_candidate_count(
         std::uint32_t session_id, const cxxime::CandidateUiContext& context) const;
 

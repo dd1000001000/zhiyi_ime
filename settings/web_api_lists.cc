@@ -7,7 +7,8 @@
 // immediate, as on the Win32 pages; the box card and the phrase switches are config rows (Apply).
 //
 // Settings (config.view / config.set): style.font_point (small | medium | large), style.layout,
-// style.pinyin_in_candidates (bool, #61), engine.page_size (3..10), phrases.enable,
+// style.pinyin_in_candidates (bool, #61), style.expand_on_down (bool, #69; horizontal layout only),
+// engine.page_size (3..10), phrases.enable,
 // phrases.builtin_date / builtin_time / builtin_week.
 // Messages (answers are {..., view?}; a failure is {code, text} with the text to show):
 //   skin.list -> {rows, follow}    rows: lists::skin_rows + status, renameStart, deleteText;

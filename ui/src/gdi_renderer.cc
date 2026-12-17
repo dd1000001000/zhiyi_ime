@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <cxxime/config.h>
 #include <cxxime/skin_painter.h>
@@ -231,6 +232,61 @@ static void draw_on_baseline(HDC dc, HFONT main, HFONT font, const std::wstring&
     SelectObject(dc, old);
 }
 
+// Issue #69: the expanded panel's scroll bar (a thin thumb over a fainter track, the text colour
+// mixed into the background) and its open / close button (a chevron down, or up when open).
+static void draw_expanded_panel_parts(HDC dc, const RenderContext& ctx, HBRUSH hover_brush,
+                                      COLORREF nav_color) {
+    if (!ctx.theme) return;
+    const Color back = ctx.theme->background;
+    const RECT& track = ctx.scrollbar_track_rect;
+    const RECT& thumb = ctx.scrollbar_thumb_rect;
+    if (track.right > track.left && track.bottom > track.top) {
+        const int round = track.right - track.left;
+        HPEN old_pen = (HPEN)SelectObject(dc, GetStockObject(NULL_PEN));
+        Color color = ctx.theme->text;
+        // High contrast: no faint track, the thumb in the full text colour.
+        const bool solid = ctx.scrollbar_solid;
+        for (const auto& [part, alpha] : {std::pair{track, solid ? 0 : 26},
+                                          std::pair{thumb, solid ? 255 : 102}}) {
+            if (part.bottom <= part.top || alpha == 0) continue;
+            color.a = static_cast<uint8_t>(alpha);
+            HBRUSH brush = CreateSolidBrush(clr(over(color, back)));
+            HBRUSH old_brush = (HBRUSH)SelectObject(dc, brush);
+            RoundRect(dc, part.left, part.top, part.right + 1, part.bottom + 1, round, round);
+            SelectObject(dc, old_brush);
+            DeleteObject(brush);
+        }
+        SelectObject(dc, old_pen);
+    }
+    const RECT& r = ctx.expand_button_rect;
+    if (r.right <= r.left) return;
+    if (ctx.hovered_target == CandidateHoverTarget::ExpandButton) {
+        HBRUSH ob = (HBRUSH)SelectObject(dc, hover_brush);
+        HPEN op = (HPEN)SelectObject(dc, GetStockObject(NULL_PEN));
+        const int c = static_cast<int>(8 * ctx.scale + 0.5f);
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, c, c);
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+    }
+    LOGBRUSH brush = {BS_SOLID, glass(ctx) ? clr(ctx.theme->glass.nav) : nav_color, 0};
+    HPEN pen = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND,
+                            (std::max)(1, static_cast<int>(1.7f * ctx.scale + 0.5f)), &brush, 0,
+                            nullptr);
+    HPEN op = (HPEN)SelectObject(dc, pen);
+    const float s = ctx.scale;
+    const float left = (r.left + r.right) / 2.0f - 5.0f * s;
+    const float top = (r.top + r.bottom) / 2.0f - 5.0f * s;
+    const bool up = ctx.expand_button_open;
+    const auto at = [&](float x, float y) {
+        return POINT{static_cast<LONG>(std::lround(left + x * s)),
+                     static_cast<LONG>(std::lround(top + (up ? 10.0f - y : y) * s))};
+    };
+    const POINT points[] = {at(1.6f, 3.3f), at(5.0f, 6.7f), at(8.4f, 3.3f)};
+    Polyline(dc, points, 3);
+    SelectObject(dc, op);
+    DeleteObject(pen);
+}
+
 void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
     HDC target_dc = hdc;
     HDC buffer_dc = nullptr;
@@ -365,7 +421,9 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
                                                    hl_text_color_))
                         : label_color_);
         const std::wstring label = cr.label.empty() ? candidate_label(i) : cr.label;
-        if (glass(ctx) && label_font_) {
+        if (cr.label_hidden) {
+            // Issue #69: a row of the expanded panel other than the highlight's.
+        } else if (glass(ctx) && label_font_) {
             draw_on_baseline(target_dc, hfont_, label_font_, label, cr.label_rect);
         } else {
             DrawTextW(target_dc, label.c_str(), -1, const_cast<RECT*>(&cr.label_rect),
@@ -508,6 +566,7 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
         SelectObject(target_dc, old_nav);
     }
 
+    draw_expanded_panel_parts(target_dc, ctx, hover_brush_, nav_color_);
     draw_border(target_dc, clip, ctx);
 
     SelectObject(target_dc, old_font);

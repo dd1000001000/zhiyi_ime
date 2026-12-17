@@ -1,6 +1,7 @@
 // The Skin page (INVENTORY §3.2): the skin list with a preview of each, Use / Import / Rename /
 // Delete / Refresh / Open folder as on the Win32 page (editor_skin_panel.cc), and the candidate box
-// card (font size, layout, the typed pinyin in the box (#61), candidates per page).
+// card (font size, layout, the typed pinyin in the box (#61), Down opens more candidates (#69,
+// grayed in the vertical layout: lists::enabled), candidates per page).
 // Over the list, the switch "follow Windows' light / dark mode" (user 2026-12-11): while it is on,
 // Use becomes "light mode" / "dark mode", which choose the skin of each mode, and the rows are
 // tagged with the mode they are the look of. The list's actions and the switch are immediate (the
@@ -48,6 +49,8 @@
         ctl: U.seg("style.layout", [["vertical", "general.vertical"], ["horizontal", "general.horizontal"]]) }) +
       row({ anchor: "pinyin-in-box", title: esc(t("skin.pinyin_in_box")), desc: esc(t("skin.pinyin_in_box_hint")),
         ctl: U.sw("style.pinyin_in_candidates") }) +
+      row({ anchor: "expand-on-down", title: esc(t("skin.expand_on_down")), desc: esc(t("skin.expand_on_down_hint")),
+        ctl: U.sw("style.expand_on_down") }) +
       row({ anchor: "page-size", title: esc(label("general.page_size")), ctl: U.sel("engine.page_size") }) +
       '<div class="card-foot">' + esc(t("skin.box_hint")) + "</div>"
     );
@@ -233,6 +236,7 @@
     { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.small", "general.medium", "general.large"], keywords: "字号 字体大小 文字大小 font size" },
     { id: "layout", title: "general.layout", desc: "general.layout_hint", path: "style.layout", options: ["general.vertical", "general.horizontal"], keywords: "竖排 横排 排列 方向 layout vertical horizontal" },
     { id: "pinyin-in-box", title: "skin.pinyin_in_box", desc: "skin.pinyin_in_box_hint", path: "style.pinyin_in_candidates", keywords: "拼音 输入码 编码 候选框 显示拼音 上方 预编辑 pinyin preedit composition input code" },
+    { id: "expand-on-down", title: "skin.expand_on_down", desc: "skin.expand_on_down_hint", path: "style.expand_on_down", keywords: "展开 更多候选 下箭头 方向键 候选面板 多行 翻页 微信 expand more candidates down arrow panel grid" },
     { id: "page-size", title: "general.page_size", path: "engine.page_size", keywords: "候选个数 每页 数量 candidates per page" },
   ];
 

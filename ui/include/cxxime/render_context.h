@@ -84,7 +84,12 @@ inline constexpr float kGlassAnnotationScale = 0.74f;
 
 struct CandidateRect {
     int index;
+    // Issue #69: a cell of the expanded panel's grid: its global index (a click selects it by
+    // that, ExpandedCandidateView); -1 for the page's own candidates (row 0, `index`).
+    int global_index = -1;
     std::wstring label;  // candidate_label()
+    // Issue #69: the expanded panel labels only the highlight's row; the others keep the room.
+    bool label_hidden = false;
     std::string text;
     std::string comment;
     RECT label_rect{};
@@ -151,7 +156,7 @@ Theme build_theme_from_config(const Config& cfg);
 struct LayoutConfig;
 struct SkinStyle;    // skin_painter.h
 class SkinPainter;
-enum class CandidateHoverTarget { None, Candidate, PreviousPage, NextPage };
+enum class CandidateHoverTarget { None, Candidate, PreviousPage, NextPage, ExpandButton };
 // AuxSuffix / AuxError: the aux-code lead key and letters (F1), in the accent colour, or in the
 // warning colour when they match no candidate. Corrected (issue #64): typed keys the highlighted
 // candidate reads as other letters, faded and struck through.
@@ -211,6 +216,15 @@ struct RenderContext {
     float glass_corner = 0.0f;
     Color backdrop_tint{};
     int nav_separator_x = 0;
+    // Issue #69, the expanded panel (expanded_layout.h): the button at row 0's right end (empty:
+    // none), drawn open (an up arrow, collapses) or closed; the grid's scroll bar (empty track: no
+    // bar). The cells are in `rects` after row 0's candidates.
+    RECT expand_button_rect{};
+    bool expand_button_open = false;
+    RECT scrollbar_track_rect{};
+    RECT scrollbar_thumb_rect{};
+    // High contrast: the scroll bar's thumb in the full text colour, no faint track.
+    bool scrollbar_solid = false;
 };
 
 } // namespace cxxime

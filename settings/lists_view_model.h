@@ -52,12 +52,14 @@ std::string one_line(const std::string& utf8);
 //   style.font_point     "small" | "medium" | "large" (12 / 14 / 17 pt, as the Win32 radios)
 //   style.layout         "vertical" | "horizontal"
 //   style.pinyin_in_candidates   bool: the typed pinyin on a line above the candidates (#61)
+//   style.expand_on_down   bool: Down opens the expanded candidate panel (#69); enabled only in
+//                          the horizontal layout
 //   engine.page_size     3 .. 10
 //   phrases.enable, phrases.builtin_date, phrases.builtin_time, phrases.builtin_week   bool
 const std::vector<std::string>& paths();
 nlohmann::json value(const Config& config, const std::string& path);
 // The three built-in phrases only while phrases are on (the Win32 page grayed them; they keep their
-// value).
+// value); style.expand_on_down only in the horizontal layout (it keeps its value too).
 bool enabled(const Config& config, const std::string& path);
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value);
 

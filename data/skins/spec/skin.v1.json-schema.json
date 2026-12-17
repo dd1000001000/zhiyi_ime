@@ -156,6 +156,17 @@
           },
           "description": "Pictures around the box. An array replaces the whole list. Those of one layout take at most 1000x1000 DIP together."
         },
+        "expanded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/expanded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The expanded candidate panel (Down in the horizontal layout). Only the horizontal layout has it: write it under layouts.horizontal."
+        },
         "layouts": {
           "anyOf": [
             {
@@ -166,6 +177,20 @@
             }
           ],
           "description": "Overrides for one candidate layout."
+        }
+      }
+    },
+    "expanded": {
+      "type": "object",
+      "properties": {
+        "cell_min_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 400,
+          "description": "The narrowest cell of the expanded panel's grid (DIP); 0 = by the font size."
         }
       }
     },
@@ -490,7 +515,7 @@
           ],
           "minimum": 0,
           "maximum": 60,
-          "description": "Between candidate rows (DIP)."
+          "description": "Between candidate rows (DIP): the vertical layout and the rows of the horizontal layout's expanded panel."
         },
         "label_gap": {
           "type": [

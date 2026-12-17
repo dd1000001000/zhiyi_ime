@@ -661,6 +661,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         if (config.font_size < 8) config.font_size = 8;
         if (config.font_size > 72) config.font_size = 72;
         load_string(s, "layout", config.layout);
+        load_bool(s, "expand_on_down", config.expand_on_down);
         load_string(s, "render_backend", config.render_backend);
         load_string(s, "candidate_backdrop", config.candidate_backdrop);
         load_string(s, "preedit_type", config.preedit_type);
@@ -1125,6 +1126,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["style"]["font_face"] = config.font_name;
     j["style"]["font_point"] = config.font_size;
     j["style"]["layout"] = config.layout;
+    j["style"]["expand_on_down"] = config.expand_on_down;
     j["style"]["render_backend"] = config.render_backend;
     if (config.candidate_backdrop != "auto") {
         j["style"]["candidate_backdrop"] = config.candidate_backdrop;

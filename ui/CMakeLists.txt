@@ -4,6 +4,7 @@ add_library(cxxime-ui STATIC
     src/candidate_glass.cc
     src/candidate_window.cc
     src/d2d_renderer.cc
+    src/expanded_layout.cc
     src/gdi_renderer.cc
     src/layout.cc
     src/skin_painter.cc

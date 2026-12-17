@@ -92,6 +92,8 @@
     "skin.status_mode_in_use": "The candidate box uses this skin while Windows is in the mode on its tag.",
     "skin.pinyin_in_box": "Show pinyin in the candidate box",
     "skin.pinyin_in_box_hint": "In Chinese mode, a line above the candidates shows the pinyin being typed, split into syllables as in the program. The text typed in the program stays the same.",
+    "skin.expand_on_down": "Down opens more candidates (horizontal layout)",
+    "skin.expand_on_down_hint": "In the horizontal layout, Down opens rows of more candidates under the bar, one page per row; pick with the arrow keys, Tab, the mouse wheel or a click, and Esc closes them. In the vertical layout Down still moves to the next candidate.",
     "skin.preview_first": "Zhiyi",
     "skin.preview_second": "input",
     "skin.list_label": "Skins",

@@ -85,6 +85,29 @@ public:
     // key's aux state (its letters are not in the input: CompositionState::aux_suffix).
     std::size_t typed_aux_input_bytes() const;
     bool select_candidate(int index);
+    // Issue #69 (dev/design/issue69/contract.md), the expanded candidate panel:
+    // Whether the window this session's keys answer draws the panel (the server's window with a
+    // visible count; not a program's own candidate list or the client's local window). The
+    // session manager sets it before each key and EXPANDED_PANEL; false keeps Down as before.
+    void set_expand_supported(bool supported) { expand_supported_ = supported; }
+    // Down would open the panel now: Context::expand_allowed, a pinyin / shuangpin / Wubi
+    // composition with Chinese candidates (not English completion, symbols, U/V, next words)
+    // and candidates after the page shown.
+    bool can_expand() const;
+    // Up to `count` candidates from global index `offset` on (page offsets, issue #57 order),
+    // read from the page shown and PagingState::seq (built first as the first PageDown would).
+    // Changes no page state: the page history and the seen sets stay. Fewer at the end.
+    std::vector<CandidateEntry> peek_candidates(int offset, int count);
+    // Commits the candidate at global index `index` (a row-0 one as select_candidate would)
+    // through the usual commit and learning path, and closes the panel. False when out of range.
+    bool select_global(int index);
+    // The button and the wheel (ExpandedPanelAction): kOpen as Down, kClose as Esc's first
+    // press, kStepNext / kStepPrevious as Tab / Shift+Tab inside the panel. False when it changed
+    // nothing (a step while closed, kOpen when !can_expand()).
+    bool expanded_panel_action(ExpandedPanelAction action, int visible_candidate_count);
+    // The panel as the window draws it: the cells from the first grid row on screen, at most
+    // kExpandedCandidateCapacity; `expandable` = can_expand() while closed.
+    ExpandedCandidateView expanded_candidate_view() const;
     // The trailing text the Laya model gets as context (at most `max_chars` characters). F4: the engine
     // keeps the last 1024 characters (code points; cut back once past 1280), so any role's number fits.
     std::string laya_context(std::size_t max_chars) const;
@@ -271,6 +294,10 @@ public:
 private:
     ProcessResult process_key_event(const KeyEvent& event, const OutputOptions& opts,
                                     int visible_candidate_count);
+    // Issue #69: a key while the panel is open, or Down that opens it. True when the key was
+    // the panel's (*result set); false: the processors take it as before. Called from
+    // process_key_event before the processors.
+    bool handle_expanded_key(const KeyEvent& event, ProcessResult* result);
     void init_per_session(const Config& config);
     void reset_composition_state();
     void rebuild_pipeline(InputMode mode, bool force = false);
@@ -353,6 +380,33 @@ private:
                                      const std::unordered_set<std::string>& trailing, TranslationResult& result);
     bool dispatch_candidate_selection(int index, const QueryDeadline& deadline);
     bool finalize_selection(const CandidateEntry& entry);
+    // Commits `entry` (or takes the part it reads) as picking it from a page would; `pick`: what
+    // the pick tells the experience log (dispatch_candidate_selection, select_global).
+    bool dispatch_entry_selection(const CandidateEntry& entry, const CandidatePick& pick,
+                                  const QueryDeadline& deadline);
+    // Issue #69, the expanded panel (engine.cc, next to translate_later_page):
+    // style.expand_on_down, the horizontal layout and a window that draws the panel.
+    bool expand_allowed() const;
+    // The panel is open and still for this composition, caret, page and first page.
+    bool expanded_panel_current() const;
+    // Closes a panel that is no longer current (expanded_panel_current).
+    void drop_stale_expanded_panel();
+    // Up to `count` candidates from global index `offset` on (the page shown, then the paging
+    // seq); *ended: no more come after them (false when the deadline cut the pool).
+    std::vector<CandidateEntry> read_candidates(int offset, int count, bool* ended);
+    // Opens the panel with the highlight on grid row 1's first cell. False when the grid would be
+    // empty (nothing after the page, or the pool not built in time: the next try builds it).
+    bool open_expanded_panel();
+    // Reads the panel's cells from grid row `row` on (kExpandedCandidateCapacity of them) unless
+    // it holds them already; known_count and has_more follow.
+    void fill_expanded_cells(int row);
+    // Moves the highlight to `row`, `column` (the row's last cell when it is shorter, unless
+    // `exact`), scrolling the grid to show it. False when nothing moved.
+    bool move_expanded_highlight(int row, int column, bool exact);
+    // The highlight one candidate on (`step` 1) or back (-1), across rows.
+    bool step_expanded_highlight(int step);
+    // Commits the candidate at global index `index` behind row 0 (a grid cell).
+    bool select_grid_candidate(int index);
     bool replace_active_input(const ReplaceActiveInputAction& action,
                               const QueryDeadline& deadline);
     // Fuzzy pinyin for a translation in `scheme` (fuzzy_pinyin.h): full pinyin with a group on, else none.
@@ -491,6 +545,7 @@ private:
     std::vector<std::string> english_corrections_shown_;  // corrections in english_entries_
     bool english_composing_ = false;
     bool english_word_mode_ = true;
+    bool expand_supported_ = false;  // issue #69: set_expand_supported
     PinyinStyle pinyin_style_ = PinyinStyle::kFull;
     KeyboardShortcut english_style_shortcut_;
     KeyboardShortcut ascii_toggle_shortcut_;

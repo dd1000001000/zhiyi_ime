@@ -117,6 +117,7 @@ void apply_skin_to_config(Config* config, std::shared_ptr<const SkinPackage> ski
     put(geometry.highlight_corner_radius, &layout.round_corner);
     put(geometry.min_width, &layout.min_width);
     put(geometry.max_width, &layout.max_width);
+    put(look.expanded_cell_min_width, &layout.expanded_cell_min_width);  // #69, horizontal only
 
     if (!look.font.empty()) config->font_name = look.font;
     config->skin_glass = skin->glass;

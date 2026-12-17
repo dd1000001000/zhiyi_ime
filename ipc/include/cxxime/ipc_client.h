@@ -43,6 +43,12 @@ public:
     bool select_candidate(uint32_t session_id, int index, IPCResponse& response);
     CandidateSelectionCallResult select_candidate_with_revision(uint32_t session_id, int index,
                                                                 uint64_t candidate_revision);
+    // Issue #69: SELECT_GLOBAL_CANDIDATE, a cell of the expanded panel by its global index.
+    CandidateSelectionCallResult select_global_candidate_with_revision(
+        uint32_t session_id, uint32_t global_index, uint64_t candidate_revision);
+    // Issue #69: EXPANDED_PANEL (the panel's button, the wheel).
+    bool expanded_panel(uint32_t session_id, ExpandedPanelAction action, IPCResponse& response,
+                        CandidateUiContext candidate_ui = {});
     bool commit_composition(uint32_t session_id, IPCResponse& response);
     bool refresh_candidates(uint32_t session_id, IPCResponse& response,
                             CandidateUiContext candidate_ui = {});

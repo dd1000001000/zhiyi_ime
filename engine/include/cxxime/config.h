@@ -24,7 +24,7 @@ struct LayoutConfig {
     int margin_y = 12;
     int spacing = 10;          // preedit to candidates gap
     int candidate_spacing = 8; // between candidate cells
-    int row_spacing = 4;       // between candidate rows (vertical layout)
+    int row_spacing = 4;       // between candidate rows (vertical layout, expanded panel)
     int hilite_spacing = 4;    // inner gap: label↔text
     int hilite_padding_x = 4;  // highlight rect horizontal padding (InflateRect)
     int hilite_padding_y = 2;  // highlight rect vertical padding (InflateRect)
@@ -34,6 +34,9 @@ struct LayoutConfig {
     int label_font_point = 0;  // preedit font size, 0 = derive from font_point
     int preedit_confirmed_gap = 6;          // confirmed text to active input
     int preedit_boundary_gap = 1;           // spacing on either side of focused input
+    // Issue #69: the narrowest cell of the expanded panel's grid; 0 = from the font. Skins:
+    // candidate.layouts.horizontal.expanded.cell_min_width. The grid's row gap is row_spacing.
+    int expanded_cell_min_width = 0;
 };
 
 // engine.input_style: the Chinese input style, Wubi (input_mode 1) or a pinyin style.
@@ -184,6 +187,10 @@ struct Config {
     std::string font_name = "Microsoft YaHei UI";
     int font_size = 14;
     std::string layout = "vertical";  // vertical | horizontal (translations under the candidates)
+    // Issue #69: in the horizontal layout Down opens the expanded candidate panel (rows of the
+    // later pages under the page). Off, and in the vertical layout: Down is the next candidate.
+    // style.expand_on_down.
+    bool expand_on_down = true;
     std::string render_backend = "d2d";  // gdi | d2d
     // What is typed is shown in the document, underlined (pinyin with syllable boundaries,
     // the English word being typed). Always on, not a setting: the popup-only mode left a

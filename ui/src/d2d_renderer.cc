@@ -438,7 +438,9 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         const std::wstring label = cr.label.empty() ? candidate_label(i) : cr.label;
         D2D1_RECT_F lr = {(float)cr.label_rect.left, (float)cr.label_rect.top,
                           (float)cr.label_rect.right, (float)cr.label_rect.bottom};
-        if (glass) {
+        if (cr.label_hidden) {
+            // Issue #69: a row of the expanded panel other than the highlight's.
+        } else if (glass) {
             draw_on_baseline(label, fmt_label_, label_baseline_, cr.label_rect,
                              hl ? static_cast<ID2D1Brush*>(on_pill) : label_brush_);
         } else {
@@ -529,9 +531,70 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         }
     }
 
+    draw_expanded_panel_parts(ctx);
     draw_border();
 
     return render_target_->EndDraw();
+}
+
+void D2DRenderer::draw_expanded_panel_parts(const RenderContext& ctx) {
+    const bool glass = ctx.theme && ctx.theme->glass_style;
+    // Issue #69: the scroll bar, a thin rounded thumb over a fainter track in the text colour.
+    const RECT& track = ctx.scrollbar_track_rect;
+    const RECT& thumb = ctx.scrollbar_thumb_rect;
+    if (ctx.theme && track.right > track.left && track.bottom > track.top) {
+        const float radius = (track.right - track.left) / 2.0f;
+        Color color = ctx.theme->text;
+        // High contrast: no faint track, the thumb in the full text colour.
+        if (!ctx.scrollbar_solid) {
+            color.a = 26;
+            render_target_->FillRoundedRectangle(
+                {D2D1::RectF((float)track.left, (float)track.top, (float)track.right,
+                             (float)track.bottom), radius, radius},
+                scratch(color));
+        }
+        if (thumb.bottom > thumb.top) {
+            color.a = ctx.scrollbar_solid ? 255 : 102;
+            render_target_->FillRoundedRectangle(
+                {D2D1::RectF((float)thumb.left, (float)thumb.top, (float)thumb.right,
+                             (float)thumb.bottom), radius, radius},
+                scratch(color));
+        }
+    }
+    // The open / close button: a chevron down (opens) or up (closes), like the page arrows.
+    const RECT& button = ctx.expand_button_rect;
+    if (!ctx.theme || button.right <= button.left) return;
+    const D2D1_RECT_F area = D2D1::RectF((float)button.left, (float)button.top,
+                                         (float)button.right, (float)button.bottom);
+    if (ctx.hovered_target == CandidateHoverTarget::ExpandButton) {
+        const float corner = 4.0f * ctx.scale;
+        render_target_->FillRoundedRectangle({area, corner, corner},
+                                             glass ? scratch(ctx.theme->glass.hover)
+                                                   : static_cast<ID2D1Brush*>(hover_brush_));
+    }
+    ID2D1PathGeometry* path = nullptr;
+    ID2D1GeometrySink* sink = nullptr;
+    if (FAILED(d2d_factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) {
+        if (path) path->Release();
+        return;
+    }
+    // In a 10 x 10 DIP box: M1.6 3.3 5 6.7 8.4 3.3, upside down when open.
+    const float s = ctx.scale;
+    const float left = (area.left + area.right) / 2.0f - 5.0f * s;
+    const float top = (area.top + area.bottom) / 2.0f - 5.0f * s;
+    const bool up = ctx.expand_button_open;
+    const auto at = [&](float x, float y) {
+        return D2D1::Point2F(left + x * s, top + (up ? 10.0f - y : y) * s);
+    };
+    sink->BeginFigure(at(1.6f, 3.3f), D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddLine(at(5.0f, 6.7f));
+    sink->AddLine(at(8.4f, 3.3f));
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    sink->Close();
+    sink->Release();
+    render_target_->DrawGeometry(path, glass ? scratch(ctx.theme->glass.nav) : nav_brush_,
+                                 1.7f * s, round_stroke_);
+    path->Release();
 }
 
 ID2D1LinearGradientBrush* D2DRenderer::make_recommend_gradient(const D2D1_RECT_F& area,

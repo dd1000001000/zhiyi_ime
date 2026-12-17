@@ -134,6 +134,7 @@ const std::vector<std::string>& paths() {
     static const std::vector<std::string> list = {
         "style.font_point",     "style.layout",         "engine.page_size",     "phrases.enable",
         "phrases.builtin_date", "phrases.builtin_time", "phrases.builtin_week", "style.pinyin_in_candidates",
+        "style.expand_on_down",
     };
     return list;
 }
@@ -146,6 +147,7 @@ nlohmann::json value(const Config& config, const std::string& path) {
     }
     if (path == "style.layout") return config.layout == "horizontal" ? "horizontal" : "vertical";
     if (path == "style.pinyin_in_candidates") return config.pinyin_in_candidates;
+    if (path == "style.expand_on_down") return config.expand_on_down;
     if (path == "engine.page_size") return std::clamp(config.page_size, kMinPageSize, kMaxPageSize);
     if (path == "phrases.enable") return config.phrases.enable;
     if (path == "phrases.builtin_date") return config.phrases.builtin_date;
@@ -158,6 +160,8 @@ bool enabled(const Config& config, const std::string& path) {
     if (path == "phrases.builtin_date" || path == "phrases.builtin_time" || path == "phrases.builtin_week") {
         return config.phrases.enable;
     }
+    // Issue #69: the expanded panel is for the horizontal layout only.
+    if (path == "style.expand_on_down") return config.layout == "horizontal";
     return std::find(paths().begin(), paths().end(), path) != paths().end();
 }
 
@@ -184,6 +188,11 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
     if (path == "style.pinyin_in_candidates") {
         if (!value.is_boolean()) return SetError::kWrongType;
         config.pinyin_in_candidates = value.get<bool>();
+        return SetError::kNone;
+    }
+    if (path == "style.expand_on_down") {
+        if (!value.is_boolean()) return SetError::kWrongType;
+        config.expand_on_down = value.get<bool>();
         return SetError::kNone;
     }
     if (!value.is_string()) return SetError::kWrongType;

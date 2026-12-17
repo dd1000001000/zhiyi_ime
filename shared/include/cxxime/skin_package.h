@@ -183,6 +183,10 @@ struct SkinCandidate {
     std::optional<SkinPreeditIcon> preedit_icon;
     std::optional<SkinShadow> shadow;
     std::vector<SkinDecoration> decorations;  // those for this layout, in file order
+    // Issue #69: "expanded": {"cell_min_width": n}, the narrowest cell (DIP) of the expanded
+    // candidate panel (LayoutConfig::expanded_cell_min_width). Only the horizontal layout has the
+    // panel, so a skin writes it under layouts.horizontal. Empty: the user's value (0: by font).
+    std::optional<int> expanded_cell_min_width;
 
     // The box itself needs per-pixel alpha (a layered window, grayscale text).
     bool needs_layered_box() const {

@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -16,6 +17,8 @@
 #include <cxxime/candidate_glass.h>
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/config.h>
+#include <cxxime/expanded_layout.h>
+#include <cxxime/ipc_protocol.h>
 #include <cxxime/layout.h>
 #include <cxxime/render_context.h>
 #include <cxxime/window_position.h>
@@ -32,6 +35,10 @@ public:
     using CandidateSelectionCallback = std::function<void(std::size_t)>;
     using LayoutChangedCallback = std::function<void()>;
     using PageCallback = std::function<void(CandidatePageDirection)>;
+    // Issue #69: a click on a cell of the expanded panel (its global index), and the panel's
+    // button (kOpen / kClose) or the wheel over the panel (kStepNext down, kStepPrevious up).
+    using ExpandedSelectionCallback = std::function<void(std::size_t)>;
+    using ExpandedActionCallback = std::function<void(ExpandedPanelAction)>;
 
     CandidateWindow();
     ~CandidateWindow();
@@ -68,6 +75,15 @@ public:
     void set_corrected_keys(size_t start, size_t end) {
         corrected_start_ = start;
         corrected_end_ = end;
+    }
+    // Issue #69: the expanded panel for the page of the next update (open: the panel; closed
+    // and expandable: the bar with the open button; else the plain bar). Horizontal layout only.
+    void set_expanded(const ExpandedCandidateView& view) { expanded_view_ = view; }
+    void set_expanded_selection_callback(ExpandedSelectionCallback cb) {
+        expanded_selection_cb_ = std::move(cb);
+    }
+    void set_expanded_action_callback(ExpandedActionCallback cb) {
+        expanded_action_cb_ = std::move(cb);
     }
     void move_to_caret(const RECT& caretRect);
     void move_to_screen_position(int x, int y);
@@ -147,6 +163,13 @@ public:
     }
     int highlighted_for_test() const { return render_ctx_.highlighted; }
     const std::vector<CandidateRect>& candidate_rects_for_test() const { return candidate_rects_; }
+    // Issue #69: the expanded panel's button, scroll bar and grid as drawn.
+    RECT expand_button_rect_for_test() const { return render_ctx_.expand_button_rect; }
+    RECT scrollbar_thumb_rect_for_test() const { return render_ctx_.scrollbar_thumb_rect; }
+    int expanded_grid_rows_for_test() const { return expanded_open_ ? expanded_grid_rows_ : 0; }
+    CandidatePlacementSide placement_side_for_test() const { return placement_side_; }
+    // Tests: the caret and work area the window places itself by, without a real monitor.
+    void set_work_area_for_test(const RECT& work_area) { work_area_override_ = work_area; }
 
 private:
     void rebuild_render_context(const LayoutConfig& cfg, int window_width);
@@ -160,6 +183,9 @@ private:
     void move_window_now(int x, int y);
     bool restore_if_minimized();
     bool calculate_target_position(const RECT& caret_rect, int width, int height, POINT& target);
+    // Issue #69: the grid rows the panel opening now gets (`layout` with all it asked for, the
+    // window `full_height` tall); may move the window above the caret (fit_expanded_panel).
+    int fit_expanded_grid_rows(int full_height, const ExpandedLayout& layout);
     void update_window_region(int width, int height, int corner);
     int monitor_work_width() const;
     void update_content(const CandidatePage& page);
@@ -264,6 +290,20 @@ private:
     CandidateSelectionCallback candidate_selection_cb_;
     LayoutChangedCallback layout_changed_cb_;
     PageCallback page_cb_;
+    // Issue #69: the panel as last set, its callbacks, and its width while it stays open.
+    ExpandedCandidateView expanded_view_;
+    ExpandedSelectionCallback expanded_selection_cb_;
+    ExpandedActionCallback expanded_action_cb_;
+    int expanded_panel_width_ = 0;
+    // The panel as drawn: open, its grid rows (fixed when it opens: fewer when there is no room
+    // under the caret), the first grid row shown, and the page it opened on (-1: closed).
+    bool expanded_open_ = false;
+    int expanded_grid_rows_ = 0;
+    int expanded_first_row_ = -1;  // the rows shown from (row 0 counted); -1: not laid out
+    int expanded_row0_offset_ = -1;
+    int wheel_remainder_ = 0;     // WM_MOUSEWHEEL delta short of a step
+    int row0_rect_count_ = 0;     // the page's candidates drawn (the rects before the cells)
+    std::optional<RECT> work_area_override_;
     bool draggable_ = false;
     std::vector<CandidateRect> candidate_rects_;
     RenderContext render_ctx_;

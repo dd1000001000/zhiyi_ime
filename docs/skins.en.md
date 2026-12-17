@@ -151,7 +151,13 @@ skins; the dark one has `"base": "moon_dark"` and gives every color it uses.
 - `geometry` (what you leave out follows the user's layout): `corner_radius` 0–32, `border_width`
   0–4, `padding` {x, y} 0–300, `preedit_gap` 0–40, `candidate_gap` / `row_gap` / `label_gap` 0–60,
   `highlight_padding` {x, y} 0–24, `highlight_corner_radius` 0–16, `min_width` 0–2000, `max_width`
-  0–4000 (0: automatic).
+  0–4000 (0: automatic). `row_gap` is the gap between rows in the vertical layout and between the
+  rows of the panel that Down opens in the horizontal layout.
+- `expanded`: the panel of more candidates that Down opens in the horizontal layout (#69). Its one
+  key is `cell_min_width` (0–400 DIP, the narrowest cell; left out or 0: by the font size). The
+  vertical layout has no such panel, so write it under `layouts.horizontal`, for example
+  `"layouts": {"horizontal": {"expanded": {"cell_min_width": 72}}}`. The panel takes its colors,
+  corners and so on from the horizontal candidate box.
 - `background_image`: `{ src, scale, slice, opacity }`. `slice` is the nine-slice
   `[top, right, bottom, left]` in image pixels; opposite sides may not add up to more than the
   image (for a picture 192 pixels wide, 96 on the left and right is the largest valid value; 100

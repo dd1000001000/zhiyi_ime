@@ -248,13 +248,24 @@ public:
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> sync_caps_lock(uint32_t id, bool caps_lock);
 
     // caret: the text around the caret the client read with the key (issue #63, pairing symbols).
+    // expand_supported (issue #69): the server's window draws this session's candidates, so Down
+    // may open the expanded panel (Engine::set_expand_supported).
     ProcessKeyResult process_key(uint32_t id, const cxxime::KeyEvent& event,
                                  uint32_t visible_candidate_count = 0,
-                                 const cxxime::CaretText& caret = {});
+                                 const cxxime::CaretText& caret = {},
+                                 bool expand_supported = false);
     cxxime::CandidatePage search_candidates(const std::string& input);
     bool record_search_result(const std::string& input, const std::string& result);
+    // global (issue #69, SELECT_GLOBAL_CANDIDATE): `index` is a global index of the expanded
+    // panel (Engine::select_global), else the index on the page shown.
     ProcessKeyResult select_candidate(uint32_t id, int index,
-                                      uint64_t candidate_revision = 0);
+                                      uint64_t candidate_revision = 0, bool global = false);
+    // Issue #69 EXPANDED_PANEL: the panel's button or the wheel (Engine::expanded_panel_action).
+    ProcessKeyResult expanded_panel_action(uint32_t id, cxxime::ExpandedPanelAction action,
+                                           uint32_t visible_candidate_count,
+                                           bool expand_supported);
+    // Issue #69: the session's expanded panel as its window draws it; false: no such session.
+    bool expanded_candidate_view(uint32_t id, cxxime::ExpandedCandidateView* view);
     ProcessKeyResult commit_composition(uint32_t id);
     ProcessKeyResult clear_composition(uint32_t id);
     ProcessKeyResult focus_in(uint32_t id);

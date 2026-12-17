@@ -222,6 +222,22 @@ enum class IPCCommand : uint32_t {
     // (an imported scheme): commit_text the Chinese short name, preedit the English one (UTF-8,
     // set_scheme_name_response). An older server answers ERR_UNKNOWN_COMMAND ("custom").
     GET_SCHEME_NAME = 35,
+    // Issue #69: a click on a cell of the expanded candidate panel. candidate_index: the
+    // candidate's global index (its page offset, ExpandedCandidateView), candidate_revision as
+    // for SELECT_CANDIDATE. Answered like SELECT_CANDIDATE.
+    SELECT_GLOBAL_CANDIDATE = 36,
+    // Issue #69: the expanded panel's button or the mouse wheel over it. candidate_index: an
+    // ExpandedPanelAction; candidate_ui as for PROCESS_KEY. Answered like PROCESS_KEY (no commit).
+    EXPANDED_PANEL = 37,
+};
+
+// Issue #69: EXPANDED_PANEL's candidate_index and UiCommandType::kExpandedPanel's value.
+enum class ExpandedPanelAction : uint32_t {
+    kNone = 0,
+    kOpen = 1,          // the button while the panel is closed (as Down would)
+    kClose = 2,         // the button while it is open (as Esc's first press)
+    kStepNext = 3,      // wheel down: the next candidate, as Tab
+    kStepPrevious = 4,  // wheel up: the previous candidate, as Shift+Tab
 };
 
 // IPCResponse::voice_state.
@@ -273,6 +289,10 @@ constexpr uint64_t kClientCapabilityAuxCode = 1ULL << 6;
 // F4: the client sends SET_CONTEXT with a head (up to 1024 UTF-16 units read before the caret).
 // Correctness does not depend on it (an older server drops the head); for the log.
 constexpr uint64_t kClientCapabilityLongContext = 1ULL << 7;
+// Issue #69: the client sends the expanded panel's mouse actions (UiCommandType
+// kSelectGlobalCandidate / kExpandedPanel as SELECT_GLOBAL_CANDIDATE / EXPANDED_PANEL). Only its
+// sessions get the panel: an older DLL still loaded in a running program would drop the clicks.
+constexpr uint64_t kClientCapabilityExpandedPanel = 1ULL << 8;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,

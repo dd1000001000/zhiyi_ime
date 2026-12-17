@@ -7,6 +7,8 @@
 #include <utility>
 
 #include <cxxime/config.h>
+#include <cxxime/expanded_layout.h>
+#include <cxxime/input_limits.h>
 
 namespace cxxime {
 
@@ -126,8 +128,12 @@ static int candidate_content_right(const CandidateRect& rect) {
     return rect.comment.empty() ? rect.text_rect.right : rect.comment_rect.right;
 }
 
+// Cuts `text` in the middle with "…" to fit `available_width` (70% of the room to the start).
+// `keep_last` (the expanded grid's narrow cells, issue #69): keep at least the last character
+// when the room is so small that the 30% share would hold none, so the cut is still in the
+// middle; and the room the split leaves unused goes to the start.
 static std::string truncate_middle(HDC hdc, const std::string& text, HFONT hf,
-                                   int available_width) {
+                                   int available_width, bool keep_last = false) {
     std::wstring wide_text = to_wstr(text);
     if (measure_wstr(hdc, hf, wide_text).cx <= available_width) {
         return text;
@@ -168,6 +174,26 @@ static std::string truncate_middle(HDC hdc, const std::string& text, HFONT hf,
         }
     }
 
+    if (keep_last && best_suffix == 0 && text_length > 1) {
+        // The last character takes the room the 70/30 split left over, else one of the start's.
+        const int last_w = measure_wstr(hdc, hf, wide_text.substr(text_length - 1)).cx;
+        const int prefix_w = measure_wstr(hdc, hf, wide_text.substr(0, best_prefix)).cx;
+        if (prefix_w + last_w <= target_width) {
+            best_suffix = 1;
+        } else if (best_prefix > 1) {
+            --best_prefix;
+            best_suffix = 1;
+        }
+    }
+    if (keep_last) {
+        const int suffix_w =
+            measure_wstr(hdc, hf, wide_text.substr(text_length - best_suffix)).cx;
+        while (best_prefix + best_suffix < text_length &&
+               measure_wstr(hdc, hf, wide_text.substr(0, best_prefix + 1)).cx + suffix_w <=
+                   target_width) {
+            ++best_prefix;
+        }
+    }
     if (best_prefix + best_suffix >= text_length) {
         return text;
     }
@@ -184,6 +210,17 @@ constexpr wchar_t kSenseDot = L'\u00B7';
 static bool breaks_around(wchar_t ch) {
     return (ch >= 0x3000 && ch <= 0x30FF) || (ch >= 0x3400 && ch <= 0x9FFF) ||
            (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0xFF00 && ch <= 0xFFEF);
+}
+
+// A learning mode translation with all its senses, as the horizontal layout shows it.
+static std::wstring all_senses(const Candidate& candidate) {
+    std::wstring shown;
+    for (const GlossPart& part : decode_candidate_gloss(candidate.gloss)) {
+        if (!shown.empty()) shown += std::wstring{L' ', kSenseDot, L' '};
+        if (!part.label.empty()) shown += to_wstr(part.label) + kNoBreakSpace;
+        shown += to_wstr(part.text);
+    }
+    return shown;
 }
 
 static std::wstring without_trailing_spaces(std::wstring text) {
@@ -259,7 +296,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
     const std::vector<Candidate>& candidates,
     const std::string& font_name, int font_size,
     const LayoutConfig& cfg, int page_total, UINT dpi, bool letter_labels,
-    const GlassLayout& glass, int min_gloss_lines) {
+    const GlassLayout& glass, int min_gloss_lines, int expand_button_width) {
     LayoutResult result;
     LayoutFont font(font_name, font_size, dpi);
     const HFONT hf = font.get();
@@ -281,9 +318,13 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
 
     int max_w = cfg.max_width > 0 ? cfg.max_width : 600;
     int nav_extra = 0;
-    if (page_total > 1) {
+    const bool page_arrows = page_total > 1;
+    if (page_arrows || expand_button_width > 0) {
         const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi, glass.enabled);
-        const int nav_buttons_width = nav.button_width * 2 + nav.gap;
+        int nav_buttons_width = page_arrows ? nav.button_width * 2 + nav.gap : 0;
+        if (expand_button_width > 0) {
+            nav_buttons_width += (page_arrows ? nav.gap : 0) + expand_button_width;
+        }
         int nav_overlap = cfg.hilite_padding_x + nav.leading_gap - cfg.candidate_spacing;
         // Glass: the buttons follow the last pill, and the edge follows them.
         nav_extra = glass.enabled ? nav.leading_gap + nav_buttons_width
@@ -320,13 +361,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
         std::vector<std::wstring> gloss;
         int gloss_w = 0;
         if (!candidates[i].gloss.empty()) {
-            std::wstring shown;
-            for (const GlossPart& part : decode_candidate_gloss(candidates[i].gloss)) {
-                if (!shown.empty()) shown += std::wstring{L' ', kSenseDot, L' '};
-                if (!part.label.empty()) shown += to_wstr(part.label) + kNoBreakSpace;
-                shown += to_wstr(part.text);
-            }
-            gloss = wrap_gloss_lines(hdc, gf, shown, gloss_wrap_w);
+            gloss = wrap_gloss_lines(hdc, gf, all_senses(candidates[i]), gloss_wrap_w);
             for (const std::wstring& line : gloss) {
                 gloss_w = (std::max)(gloss_w, static_cast<int>(measure_wstr(hdc, gf, line).cx));
             }
@@ -574,6 +609,242 @@ LayoutResult calculate_vertical_layout(HDC hdc,
     if (!result.rects.empty())
         y -= cfg.row_spacing;
     result.height = y + cfg.margin_y;
+    return result;
+}
+
+// ===== Expanded panel of the horizontal layout (issue #69) =====
+
+// The grid row of global index `index`: 0 for row 0 (ExpandedCandidateView's numbering).
+static int expanded_view_row(const ExpandedCandidateView& view, int columns, int index) {
+    if (index < view.grid_offset) return 0;
+    return 1 + (index - view.grid_offset) / columns;
+}
+
+ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& request) {
+    ExpandedLayout result;
+    if (!request.row0 || !request.view || !request.cfg) return result;
+    const ExpandedCandidateView& view = *request.view;
+    const LayoutConfig& cfg = *request.cfg;
+    const UINT dpi = request.dpi == 0 ? USER_DEFAULT_SCREEN_DPI : request.dpi;
+    const auto px = [&](int dips) {
+        return (std::max)(1, MulDiv(dips, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI));
+    };
+    const bool glass = request.glass.enabled;
+    const int columns = (std::clamp)(view.columns, 1, static_cast<int>(kCandidateCapacity));
+
+    // Row 0: the candidates the closed bar showed, one a column like the grid rows (user 12-17).
+    std::vector<Candidate> row0 = *request.row0;
+    int row0_count = static_cast<int>(row0.size());
+    if (view.row0_count > 0) row0_count = (std::min)(row0_count, view.row0_count);
+    row0_count = (std::min)(row0_count, columns);
+    row0.resize(row0_count);
+    // The closed bar of the same candidates: the row height, its learning mode lines and its
+    // width (the panel is at least as wide).
+    const LayoutResult bar = calculate_horizontal_layout(
+        hdc, row0, request.font_name, request.font_size, cfg, request.page_total, dpi,
+        request.letter_labels, request.glass, request.min_gloss_lines,
+        expanded_button_width(dpi, glass));
+    result.row0_count = row0_count;
+    result.row_height = bar.row_height;
+    result.gloss_lines = bar.gloss_lines;
+    const int rh = bar.row_height;
+    const int text_slack = text_render_slack(rh);
+
+    LayoutFont font(request.font_name, request.font_size, dpi);
+    LayoutFont label_font(request.font_name, request.font_size * kGlassLabelScale, dpi);
+    LayoutFont annotation_font(request.font_name, request.font_size * kGlassAnnotationScale, dpi);
+    const HFONT hf = font.get();
+    const HFONT lf = glass ? label_font.get() : hf;
+    const HFONT af = glass ? annotation_font.get() : hf;
+
+    // Equal cells: every column's label as wide as the widest, so a row's text does not move
+    // when it gets or loses its labels. The narrowest cell: the skin's, else a label and three
+    // characters.
+    int label_w = 0;
+    for (int c = 0; c < columns; ++c) {
+        label_w = (std::max)(label_w, static_cast<int>(measure_wstr(
+                                          hdc, lf, candidate_label(c, request.letter_labels)).cx));
+    }
+    const int inner_gap = (std::max)(0, cfg.candidate_spacing - cfg.hilite_padding_x * 2);
+    int min_cell = cfg.expanded_cell_min_width;
+    if (min_cell <= 0) {
+        min_cell = label_w + cfg.hilite_spacing + measure_wstr(hdc, hf, L"\u4E2D\u4E2D\u4E2D").cx +
+                   text_slack + cfg.hilite_padding_x * 2 + inner_gap;
+    }
+    // Outside the cells: what the closed bar has left of its first highlight; then a column at
+    // the right for the close button (top) and the thin scroll bar (under it), whose room is
+    // always kept: the cells do not change width when the bar shows, and the button stays clear
+    // of the cells when row 0 scrolls out of view.
+    const int side = (std::max)(0, cfg.margin_x - cfg.hilite_padding_x);
+    const PageNavigationMetrics nav = candidate_page_navigation_metrics(dpi, glass);
+    const int bar_w = px(4);
+    const int column_w = (std::max)(bar_w, nav.button_width);
+    const int column_gap = px(4);
+    int panel = request.panel_width;
+    if (panel <= 0) {
+        const int max_w = cfg.max_width > 0 ? cfg.max_width : 600;
+        panel = side * 2 + columns * min_cell - inner_gap + column_gap + column_w;
+        panel = (std::max)(bar.width, (std::min)(panel, max_w));
+    }
+    result.panel_width = panel;
+    result.width = panel;
+    const int grid_left = side;
+    const int grid_right = panel - side - column_gap - column_w;
+    const int cell_w = (std::max)(1, (grid_right - grid_left + inner_gap) / columns);
+
+    // Learning mode: row 0's translations wrapped to their cells; the rows below start after the
+    // most lines, at least the closed bar's (the closed bar keeps its own count).
+    LayoutFont gloss_font(request.font_name, gloss_font_point(request.font_size), dpi);
+    const HFONT gf = gloss_font.get();
+    const int gloss_line_h = get_font_height(hdc, gf);
+    const int gloss_wrap_w =
+        (std::max)(1, (cell_w - inner_gap - cfg.hilite_padding_x * 2 - text_slack) * 20 / 21);
+    std::vector<std::vector<std::wstring>> glosses(row0_count);
+    int gloss_lines = bar.gloss_lines;
+    for (int c = 0; c < row0_count; ++c) {
+        if (row0[c].gloss.empty()) continue;
+        glosses[c] = wrap_gloss_lines(hdc, gf, all_senses(row0[c]), gloss_wrap_w);
+        gloss_lines = (std::max)(gloss_lines, static_cast<int>(glosses[c].size()));
+    }
+    const int gloss_h = gloss_lines * gloss_line_h;
+
+    // Rows on screen: row 0 and `grid_rows` grid rows, fewer when the list has fewer. The whole
+    // panel scrolls (user 12-16): from `first` on, row 0 only when first is 0.
+    int grid_rows = (std::clamp)(request.grid_rows, 1, kExpandedVisibleGridRows);
+    if (!view.has_more) grid_rows = (std::min)(grid_rows, (std::max)(1, view.known_rows));
+    const int shown_rows = grid_rows + 1;
+    const int cell_rows = (static_cast<int>(view.cells.size()) + columns - 1) / columns;
+    const int last_row = (std::max)(view.known_rows, view.first_row + cell_rows - 1);
+    const int highlight_row = expanded_view_row(view, columns, view.highlighted);
+    int first = (std::max)(0, request.first_row);
+    if (!view.has_more && first + shown_rows - 1 > last_row) {
+        first = (std::max)(0, last_row - shown_rows + 1);
+    }
+    // Not before the cells (row 0 needs none; the grid rows from first_row on are there).
+    if (first > 0 || view.first_row > 1) first = (std::max)(first, view.first_row);
+    if (highlight_row < first) first = highlight_row;
+    if (highlight_row >= first + shown_rows) first = highlight_row - shown_rows + 1;
+    result.first_row = first;
+    result.grid_rows = grid_rows;
+    result.row0_shown = first == 0;
+
+    // One cell: label, text and comment in the column's box, labels on the highlight's row only
+    // (the other rows keep their room). A long candidate is cut in the middle; the text goes
+    // before its comment: the comment shows only when the whole text fits with it.
+    const auto make_cell = [&](const Candidate& candidate, int row, int column, int top) {
+        const int left = grid_left + column * cell_w;
+        const int right = left + cell_w - inner_gap;
+        CandidateRect cr;
+        cr.index = static_cast<int>(result.rects.size());
+        cr.label = candidate_label(column, request.letter_labels);
+        cr.label_hidden = row != highlight_row;
+        cr.recommended = candidate.recommended;
+        const int content_left = left + cfg.hilite_padding_x;
+        const int content_right = right - cfg.hilite_padding_x;
+        cr.label_rect = {content_left, top, content_left + label_w, top + rh};
+        const int text_left = content_left + label_w + cfg.hilite_spacing;
+        const int mark_w = cr.recommended ? recommendation_mark_width(rh) : 0;
+        std::string comment = format_comment(candidate);
+        int comment_w = comment.empty() ? 0 : measure_wstr(hdc, af, to_wstr(comment)).cx;
+        const int room = content_right - text_left - text_slack - mark_w;
+        const int full_text_w = measure_wstr(hdc, hf, to_wstr(candidate.text)).cx;
+        if (comment_w > 0 && full_text_w + comment_w > room) {
+            comment.clear();
+            comment_w = 0;
+        }
+        cr.text = truncate_middle(hdc, candidate.text, hf, (std::max)(0, room - comment_w), true);
+        const int text_w = measure_wstr(hdc, hf, to_wstr(cr.text)).cx;
+        cr.text_rect = {text_left, top, text_left + text_w + text_slack, top + rh};
+        if (!comment.empty()) {
+            cr.comment = std::move(comment);
+            cr.comment_rect = {text_left + text_w, top,
+                               text_left + text_w + comment_w + text_slack, top + rh};
+        }
+        const int content_end = candidate_content_right(cr);
+        cr.mark_rect = {content_end, top, content_end + mark_w, top + rh};
+        cr.highlight_rect = {left, top - cfg.hilite_padding_y, right,
+                             top + rh + cfg.hilite_padding_y};
+        return cr;
+    };
+
+    // Row 0 (on top when shown): the page's candidates by their place on it, each translation
+    // under its candidate, every box down over the gloss lines (as the closed bar has them).
+    // Fewer candidates than columns leave the last cells empty.
+    if (result.row0_shown) {
+        for (int c = 0; c < row0_count; ++c) {
+            CandidateRect cr = make_cell(row0[c], 0, c, cfg.margin_y);
+            if (!glosses[c].empty()) {
+                for (const std::wstring& line : glosses[c]) {
+                    if (!cr.gloss.empty()) cr.gloss += '\n';
+                    cr.gloss += to_utf8(line);
+                }
+                cr.gloss_line_height = gloss_line_h;
+                const int top = cfg.margin_y + rh;
+                cr.gloss_rect = {cr.label_rect.left, top,
+                                 cr.highlight_rect.right - cfg.hilite_padding_x,
+                                 top + static_cast<int>(glosses[c].size()) * gloss_line_h};
+            }
+            cr.highlight_rect.bottom += gloss_h;
+            result.rects.push_back(std::move(cr));
+        }
+    }
+
+    // One pitch a grid row. Under row 0 the grid starts after its gloss lines; scrolled, the rows
+    // start at row 0's place and the panel keeps its height (the gloss lines' room at the end).
+    const int pitch = rh + cfg.hilite_padding_y * 2 + cfg.row_spacing;
+    result.grid_row_pitch = pitch;
+    const int cells_offset = view.grid_offset + (view.first_row - 1) * columns;
+    for (int k = result.row0_shown ? 1 : 0; k < shown_rows; ++k) {
+        const int row = first + k;
+        const int top = cfg.margin_y + (result.row0_shown ? gloss_h : 0) + k * pitch;
+        for (int c = 0; c < columns; ++c) {
+            const int global = view.grid_offset + (row - 1) * columns + c;
+            const int cell = global - cells_offset;
+            if (cell < 0 || cell >= static_cast<int>(view.cells.size())) continue;
+            CandidateRect cr = make_cell(view.cells[cell], row, c, top);
+            cr.global_index = global;
+            result.rects.push_back(std::move(cr));
+        }
+    }
+    // The same height however far it scrolls (no jitter, #81).
+    result.height = cfg.margin_y * 2 + gloss_h + grid_rows * pitch + rh;
+
+    // The highlight: a row 0 candidate by its place on the page, a cell by its global index.
+    if (highlight_row == 0) {
+        const int place = view.highlighted - view.row0_offset;
+        if (result.row0_shown && place >= 0 && place < result.row0_count) {
+            result.highlighted = place;
+        }
+    } else {
+        for (const CandidateRect& cr : result.rects) {
+            if (cr.global_index == view.highlighted) result.highlighted = cr.index;
+        }
+    }
+
+    // The close button at the top of the right column, centred on the top row's text, whichever
+    // row that is.
+    const int button_h = glass ? nav.button_height : rh + cfg.hilite_padding_y * 2;
+    const int button_top = cfg.margin_y + rh / 2 - button_h / 2;
+    result.expand_button = {panel - side - nav.button_width, button_top, panel - side,
+                            button_top + button_h};
+
+    // The scroll bar under the button: only when the list has more rows than show (row 0
+    // counted). One more row counts for a list that may go on.
+    const int total_rows =
+        (std::max)(last_row, first + shown_rows - 1) + 1 + (view.has_more ? 1 : 0);
+    if (total_rows > shown_rows) {
+        const int track_top = (std::max)(cfg.margin_y + pitch - cfg.hilite_padding_y,
+                                         static_cast<int>(result.expand_button.bottom) + px(2));
+        const int track_bottom = result.height - cfg.margin_y + cfg.hilite_padding_y;
+        const int bar_left = panel - side - (column_w + bar_w) / 2;
+        result.scrollbar_track = {bar_left, track_top, bar_left + bar_w, track_bottom};
+        const int track_h = track_bottom - track_top;
+        const int thumb_h = (std::max)(px(12), track_h * shown_rows / total_rows);
+        const int thumb_top =
+            track_top + (track_h - thumb_h) * first / (std::max)(1, total_rows - shown_rows);
+        result.scrollbar_thumb = {bar_left, thumb_top, bar_left + bar_w,
+                                  (std::min)(track_bottom, thumb_top + thumb_h)};
+    }
     return result;
 }
 

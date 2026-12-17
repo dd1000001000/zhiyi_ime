@@ -47,7 +47,6 @@ struct GlassColors {
     Color hover{19, 99, 216, 26};
     Color divider{0, 0, 0, 23};
     Color nav{54, 60, 72, 255}, nav_disabled{20, 25, 35, 61};
-    Color preedit_active_back{19, 99, 216, 23}, preedit_active_border{19, 99, 216, 77};
     Color gloss{54, 60, 72, 255};
     Color aux_error{119, 24, 19, 255};
     Color greyed{81, 86, 96, 255};       // candidates while the aux code matches nothing
@@ -60,8 +59,6 @@ struct Theme {
     Color label_text{128, 128, 128, 255};   // label "1. " text
     Color preedit_text{128, 128, 128, 255}; // preedit text
     Color preedit_separator{102, 102, 102, 255};
-    Color preedit_active_back{232, 240, 248, 255};
-    Color preedit_active_border{176, 200, 224, 255};
     Color preedit_cursor{0, 120, 215, 255}; // static cursor in popup preedit
     Color hilited_text{255, 255, 255, 255}; // highlighted candidate text
     Color hilited_back{0, 120, 215, 255};   // highlighted candidate background
@@ -186,10 +183,7 @@ struct RenderContext {
     CandidateHoverTarget hovered_target = CandidateHoverTarget::None;
     int hovered_candidate_index = -1;
     RECT preedit_rect{};
-    RECT preedit_active_rect{};
     RECT preedit_cursor_rect{};
-    int preedit_corner_radius = 3;
-    int preedit_border_width = 1;
     bool high_contrast = false;
     // F1 aux codes matching nothing: the list is greyed (comment colour) and has no highlight.
     bool candidates_greyed = false;

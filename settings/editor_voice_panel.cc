@@ -246,6 +246,7 @@ void EditorApp::show_voice_device() {
 
 // Times the chosen device: a card and then the CPU, or the CPU alone.
 void EditorApp::start_voice_test() {
+#ifdef _WIN64  // The voice benchmark requires the x64 ONNX Runtime.
     // SenseVoice only: Qwen3-ASR runs on the CPU.
     voice::InstalledModel installed;
     if (voice_busy_ != VoiceBusy::kNone || chosen_model(config_) != voice::VoiceModel::kSenseVoice ||
@@ -274,6 +275,7 @@ void EditorApp::start_voice_test() {
         }
         if (!PostMessageW(window, kVoiceTestedMessage, 0, reinterpret_cast<LPARAM>(tested))) delete tested;
     }).detach();
+#endif
 }
 
 void EditorApp::populate_voice() {

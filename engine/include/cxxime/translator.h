@@ -206,8 +206,8 @@ private:
     // learned and manual orders over kPagingPoolMax), then all the parts (32 a reading, none cut over
     // all), shaped as translate() shapes its list; then cut to request.paging whole-input entries.
     // Complete (extent) when no deadline cut it and fewer whole-input entries than request.paging were
-    // found. request.paging_effort is not read: the prefix scan is the first page's (the initials mode's
-    // at the most effort, kInitialsPagingEffort).
+    // found. request.paging_effort is not read: full-pinyin consonant abbreviations use the
+    // maximum prefix scan effort, other queries use the first page's budget.
     TranslationResult translate_paging(const TranslationRequest& request);
     static constexpr int kPagingPoolMax = 1 << 20;
     // translate(): a long input whose last syllable is still being typed and that has no whole-input
@@ -226,7 +226,7 @@ private:
     //   - else, when every reading of the input is one syllable (typed in full, by its initial, by
     //     a fuzzy spelling or completed: "ji", "j", "x") and nothing composed, the head, then every
     //     other word of those readings (the hundreds of homophones of "ji" or "yi"), by score;
-    //   - else (two syllables and their sentences, the initials mode, too many readings) the full
+    //   - else (two syllables and their sentences, too many readings) the full
     //     scan itself: translate_page for kAuxFullScanPool candidates (`whole`).
     // The code, its scheme, the match mode and the table do not change it: a code letter typed or
     // deleted only partitions it again. Kept by (input, dictionary versions) when complete (no
@@ -283,8 +283,6 @@ private:
     // input reaches only through fuzzy spellings.
     void annotate_fuzzy_matches(const std::string& input, std::vector<CandidateEntry>& entries,
                                 int begin, int end) const;
-    // Initials mode: drops candidates whose syllables do not match `pinyin` as initials.
-    void keep_initials_matches(const std::string& pinyin, std::vector<Candidate>& candidates) const;
     // Moves the longer words that spell the whole input (西安 for "xian") up to the first page.
     void promote_long_words(const std::string& pinyin, std::vector<Candidate>& sorted,
                             const QueryBudget* budget) const;

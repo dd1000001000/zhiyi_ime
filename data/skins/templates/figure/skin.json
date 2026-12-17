@@ -16,8 +16,6 @@
       "preedit_text": "#8A4A43",
       "preedit_separator": "#D3A9A3",
       "preedit_caret": "#D9594B",
-      "preedit_active_background": "#FBE3DF",
-      "preedit_active_border": "#EFC2BA",
       "highlight_background": "#C95348",
       "highlight_text": "#FFFFFF",
       "highlight_label": "#FFE3DF",

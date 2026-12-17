@@ -32,7 +32,6 @@ namespace {
 constexpr int kPreeditCursorMinimumWidthDips = 2;
 constexpr int kPreeditCursorMaximumWidthDips = 20;
 constexpr int kPreeditCursorHeightPercent = 80;
-constexpr int kPreeditCursorBorderGapDips = 1;
 constexpr int kPreeditCursorTextGapDips = 1;
 constexpr int kPreeditCursorIdleAccentPercent = 65;
 constexpr UINT_PTR kPreeditCursorEmphasisTimerId = 1;
@@ -92,8 +91,6 @@ Theme theme_for_rendering(const Theme& configured, bool high_contrast) {
     result.label_text = system_color(COLOR_WINDOWTEXT);
     result.preedit_text = system_color(COLOR_WINDOWTEXT);
     result.preedit_separator = system_color(COLOR_WINDOWTEXT);
-    result.preedit_active_back = system_color(COLOR_HIGHLIGHT);
-    result.preedit_active_border = system_color(COLOR_HIGHLIGHTTEXT);
     result.preedit_cursor = system_color(COLOR_WINDOWTEXT);
     result.hilited_text = system_color(COLOR_HIGHLIGHTTEXT);
     result.hilited_back = system_color(COLOR_HIGHLIGHT);
@@ -131,8 +128,6 @@ LayoutConfig glass_layout_config(const LayoutConfig& configured) {
         {&LayoutConfig::round_corner_ex, 4, 4, kGlassCornerDips},
         {&LayoutConfig::border_width, 1, 1, 0},  // the 1 px edge is DWM's or drawn in the box
         {&LayoutConfig::spacing, 10, 10, 14},
-        {&LayoutConfig::preedit_highlight_padding_x, 4, 4, 5},
-        {&LayoutConfig::preedit_highlight_corner, 3, 3, 4},
     };
     for (const Metric& metric : kMetrics) {
         int& value = cfg.*metric.field;
@@ -1592,15 +1587,8 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     scaled_cfg_.round_corner = (int)(scaled_cfg_.round_corner * s);
     scaled_cfg_.round_corner_ex = (int)(scaled_cfg_.round_corner_ex * s);
     scaled_cfg_.border_width = (int)(scaled_cfg_.border_width * s);
-    scaled_cfg_.preedit_highlight_padding_x =
-        (int)(scaled_cfg_.preedit_highlight_padding_x * s);
-    scaled_cfg_.preedit_highlight_padding_y =
-        (int)(scaled_cfg_.preedit_highlight_padding_y * s);
     scaled_cfg_.preedit_confirmed_gap = (int)(scaled_cfg_.preedit_confirmed_gap * s);
     scaled_cfg_.preedit_boundary_gap = (int)(scaled_cfg_.preedit_boundary_gap * s);
-    scaled_cfg_.preedit_highlight_corner = (int)(scaled_cfg_.preedit_highlight_corner * s);
-    scaled_cfg_.preedit_highlight_border_width =
-        (int)(scaled_cfg_.preedit_highlight_border_width * s);
     scaled_cfg_.min_width = (int)(scaled_cfg_.min_width * s);
     scaled_cfg_.max_width = (int)(scaled_cfg_.max_width * s);
     scaled_cfg_.max_height = (int)(scaled_cfg_.max_height * s);
@@ -1657,7 +1645,6 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     }
 
     render_ctx_.preedit_runs.clear();
-    render_ctx_.preedit_active_rect = {};
     render_ctx_.preedit_cursor_rect = {};
     render_ctx_.preedit_cursor_in_focus = false;
     render_ctx_.preedit_icon_rect = {};
@@ -1672,30 +1659,13 @@ void CandidateWindow::update_content(const CandidatePage& page) {
     } else {
         render_theme_ = theme_for_rendering(theme_, high_contrast);
     }
-    const int preedit_padding_x = (std::max)(0, cfg.preedit_highlight_padding_x);
-    const int preedit_padding_y = (std::max)(0, cfg.preedit_highlight_padding_y);
     const int converted_active_gap = (std::max)(0, cfg.preedit_confirmed_gap);
     const int focused_boundary_gap = (std::max)(0, cfg.preedit_boundary_gap);
-    render_ctx_.preedit_corner_radius = (std::max)(0, cfg.preedit_highlight_corner);
-    render_ctx_.preedit_border_width =
-        (std::max)(0, cfg.preedit_highlight_border_width);
-    const int preedit_cursor_border_gap =
-        (std::max)(1, MulDiv(kPreeditCursorBorderGapDips, static_cast<int>(window_dpi),
-                             USER_DEFAULT_SCREEN_DPI));
     const int preedit_cursor_text_gap =
         (std::max)(1, MulDiv(kPreeditCursorTextGapDips, static_cast<int>(window_dpi),
                              USER_DEFAULT_SCREEN_DPI));
     const int preedit_cursor_slot_width =
         preedit_cursor_width_ + preedit_cursor_text_gap * 2;
-    const int preedit_cursor_safe_inset =
-        (render_ctx_.preedit_border_width + 1) / 2 + preedit_cursor_border_gap;
-    const int preedit_cursor_horizontal_safe_inset =
-        preedit_cursor_safe_inset + render_ctx_.preedit_corner_radius;
-    const int focused_padding_left =
-        (std::max)(preedit_padding_x, preedit_cursor_horizontal_safe_inset);
-    const int focused_padding_right =
-        (std::max)(preedit_padding_x, preedit_cursor_horizontal_safe_inset);
-
     // Preedit layout is measured once and shared by GDI and D2D renderers.
     if (!preedit_text_.empty()) {
         HFONT hf = CreateFontW(-MulDiv(theme_.preedit_font_size,
@@ -1726,7 +1696,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         }
         const int text_left = cfg.margin_x + icon_space;
         const int content_height =
-            (std::max)((std::max)(text_height + preedit_padding_y * 2, row_h), icon_height);
+            (std::max)((std::max)(text_height, row_h), icon_height);
         const int text_top = cfg.margin_y + (content_height - text_height) / 2;
         int x = text_left;
         if (icon_space > 0) {
@@ -1751,24 +1721,13 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         const std::string before_focus = preedit_text_.substr(converted, focused_start - converted);
         append_preedit_runs(render_ctx_, hdc, hf, before_focus, PreeditRunKind::Active,
                             preedit_has_syllable_boundaries_, false, text_top, text_height, x);
-        const int focus_left = x;
         const std::string focused_text =
             preedit_text_.substr(focused_start, focused_end - focused_start);
         if (!focused_text.empty()) {
-            x += focused_padding_left;
+            if (!before_focus.empty()) x += focused_boundary_gap;
             append_preedit_runs(render_ctx_, hdc, hf, focused_text, PreeditRunKind::Active,
                                 preedit_has_syllable_boundaries_, true, text_top, text_height, x);
-            render_ctx_.preedit_active_rect = {
-                focus_left,
-                text_top - preedit_padding_y,
-                x + focused_padding_right,
-                text_top + text_height + preedit_padding_y,
-            };
-            if (focused_end < preedit_text_.size()) {
-                x = render_ctx_.preedit_active_rect.right + focused_boundary_gap;
-            } else {
-                x = render_ctx_.preedit_active_rect.right;
-            }
+            if (focused_end < preedit_text_.size()) x += focused_boundary_gap;
         }
         const std::string after_focus = preedit_text_.substr(focused_end);
         append_preedit_runs(render_ctx_, hdc, hf, after_focus, PreeditRunKind::Active,
@@ -1804,15 +1763,14 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                                       hdc, hf, preedit_text_.substr(converted, cursor - converted));
             }
             position += measure_text_width(hdc, hf, before_focus);
-            if (!focused_text.empty()) {
-                position += focused_padding_left;
-            }
+            if (!before_focus.empty() && !focused_text.empty()) position += focused_boundary_gap;
             if (cursor <= focused_end) {
                 return position + measure_text_width(
                     hdc, hf, preedit_text_.substr(focused_start, cursor - focused_start));
             }
-            position += measure_text_width(hdc, hf, focused_text) + focused_padding_right +
-                        focused_boundary_gap;
+            if (!focused_text.empty()) {
+                position += measure_text_width(hdc, hf, focused_text) + focused_boundary_gap;
+            }
             return position + measure_text_width(
                                   hdc, hf, preedit_text_.substr(focused_end, cursor - focused_end));
         };
@@ -1824,40 +1782,16 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             render_ctx_.preedit_cursor_in_focus =
                 !focused_text.empty() && preedit_cursor_ >= focused_start &&
                 preedit_cursor_ <= focused_end;
-            int safe_top = text_top;
-            int safe_bottom = text_top + text_height;
-            if (render_ctx_.preedit_cursor_in_focus) {
-                safe_top = (std::max)(safe_top,
-                                        static_cast<int>(render_ctx_.preedit_active_rect.top) +
-                                             preedit_cursor_safe_inset);
-                safe_bottom = (std::min)(safe_bottom,
-                                         static_cast<int>(render_ctx_.preedit_active_rect.bottom) -
-                                             preedit_cursor_safe_inset);
-            }
-            const int available_height = safe_bottom - safe_top;
-            const int desired_height = (std::max)(
-                1, (text_height * kPreeditCursorHeightPercent + 50) / 100);
-            if (available_height > 0) {
-                const int cursor_height = (std::min)(desired_height, available_height);
-                const int centered_top = text_top + (text_height - cursor_height) / 2;
-                const int cursor_top = (std::clamp)(
-                    centered_top, safe_top, safe_bottom - cursor_height);
-                render_ctx_.preedit_cursor_rect = {
-                    caret_x + preedit_cursor_text_gap,
-                    cursor_top,
-                    caret_x + preedit_cursor_text_gap + preedit_cursor_width_,
-                    cursor_top + cursor_height,
-                };
-            }
+            const int cursor_height =
+                (std::max)(1, (text_height * kPreeditCursorHeightPercent + 50) / 100);
+            const int cursor_top = text_top + (text_height - cursor_height) / 2;
+            const int cursor_left = caret_x + preedit_cursor_text_gap;
+            render_ctx_.preedit_cursor_rect = {cursor_left, cursor_top,
+                                               cursor_left + preedit_cursor_width_,
+                                               cursor_top + cursor_height};
             insert_preedit_cursor_slot(render_ctx_, hdc, hf, preedit_cursor_, caret_x,
                                       preedit_cursor_slot_width);
             x += preedit_cursor_slot_width;
-            if (render_ctx_.preedit_cursor_in_focus) {
-                render_ctx_.preedit_active_rect.right += preedit_cursor_slot_width;
-            } else if (!focused_text.empty() && preedit_cursor_ < focused_start) {
-                render_ctx_.preedit_active_rect.left += preedit_cursor_slot_width;
-                render_ctx_.preedit_active_rect.right += preedit_cursor_slot_width;
-            }
         }
 
         const int preedit_h = content_height + cfg.spacing;
@@ -1869,7 +1803,13 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             cr.mark_rect.top += preedit_h;        cr.mark_rect.bottom += preedit_h;
             cr.gloss_rect.top += preedit_h;       cr.gloss_rect.bottom += preedit_h;
         }
-        int preedit_w = x + cfg.margin_x;
+        // GDI clips each run to its drawing bounds, including the last glyph's overhang: the
+        // window is wide enough for it, and a scrolled line (below) keeps it in view too.
+        const LONG ink_right = render_ctx_.preedit_runs.empty()
+                                   ? x
+                                   : render_ctx_.preedit_runs.back().rect.right;
+        const LONG line_right = (std::max)(static_cast<LONG>(x), ink_right);
+        int preedit_w = line_right + cfg.margin_x;
         if (cfg.max_width > 0) {
             preedit_w = (std::min)(preedit_w, cfg.max_width);
         }
@@ -1890,9 +1830,8 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         std::optional<PreeditTextRun> preedit_ellipsis;
         const LONG preedit_keep_right =
             cursor_slot_right >= 0
-                ? (std::min)(static_cast<LONG>(x),
-                             static_cast<LONG>(cursor_slot_right + focused_padding_right))
-                : static_cast<LONG>(x);
+                ? (std::min)(static_cast<LONG>(x), static_cast<LONG>(cursor_slot_right))
+                : line_right;  // the end with its last glyph's overhang
         if (preedit_keep_right > preedit_clip_right) {
             const std::string ellipsis = "\xE2\x80\xA6";  // U+2026
             const int ellipsis_width = measure_text_width(hdc, hf, ellipsis) +
@@ -1906,7 +1845,6 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                     rect.right -= shift;
                 }
             };
-            move_left(render_ctx_.preedit_active_rect);
             move_left(render_ctx_.preedit_cursor_rect);
             std::vector<PreeditTextRun> kept;
             kept.reserve(render_ctx_.preedit_runs.size());
@@ -1942,38 +1880,9 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             preedit_ellipsis = std::move(mark);
             preedit_clip_left = runs_left;
         }
-        clip_preedit_rect(render_ctx_.preedit_active_rect);
-        if (render_ctx_.preedit_active_rect.right <= render_ctx_.preedit_active_rect.left) {
-            render_ctx_.preedit_cursor_in_focus = false;
-        }
         if (draw_preedit_cursor) {
-            const LONG cursor_width = render_ctx_.preedit_cursor_rect.right -
-                                      render_ctx_.preedit_cursor_rect.left;
-            LONG cursor_clip_left = preedit_clip_left;
-            LONG cursor_clip_right = preedit_clip_right;
-            if (render_ctx_.preedit_cursor_in_focus) {
-                cursor_clip_left = (std::max)(
-                    cursor_clip_left,
-                    render_ctx_.preedit_active_rect.left +
-                        preedit_cursor_horizontal_safe_inset);
-                cursor_clip_right = (std::min)(
-                    cursor_clip_right,
-                    render_ctx_.preedit_active_rect.right -
-                        preedit_cursor_horizontal_safe_inset);
-            }
-            const LONG available_width = cursor_clip_right - cursor_clip_left;
-            if (available_width <= 0 || cursor_width <= 0) {
-                render_ctx_.preedit_cursor_rect = {};
-            } else {
-                render_ctx_.preedit_cursor_rect.left = (std::max)(
-                    render_ctx_.preedit_cursor_rect.left, cursor_clip_left);
-                render_ctx_.preedit_cursor_rect.right = (std::min)(
-                    render_ctx_.preedit_cursor_rect.right, cursor_clip_right);
-                if (render_ctx_.preedit_cursor_rect.right <=
-                    render_ctx_.preedit_cursor_rect.left) {
-                    render_ctx_.preedit_cursor_rect = {};
-                }
-            }
+            clip_preedit_rect(render_ctx_.preedit_cursor_rect);
+            if (IsRectEmpty(&render_ctx_.preedit_cursor_rect)) render_ctx_.preedit_cursor_rect = {};
         }
         for (auto& run : render_ctx_.preedit_runs) {
             clip_preedit_rect(run.rect);

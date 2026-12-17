@@ -32,11 +32,12 @@ namespace basic {
 // engine.fuzzy_pinyin, engine.fuzzy_groups, voice.key_mode, shortcuts.page_up,
 // shortcuts.page_down, advanced.u_mode, advanced.v_mode, advanced.aux_code_key,
 // advanced.aux_code_match, advanced.aux_code_show, privacy.experience_program,
-// privacy.collect_input, update.notify, punctuation.auto_pair (punctuation.keys:
-// punctuation_table.h; the five switch keys: keys:: below).
+// privacy.collect_input, update.notify, punctuation.auto_pair, engine.fuzzy_presets
+// (punctuation.keys: punctuation_table.h; the five switch keys: keys:: below).
 const std::vector<std::string>& paths();
 
-// engine.fuzzy_groups: the FuzzyGroup bits (spellings_index.h), ten pairs.
+// engine.fuzzy_groups: the FuzzyGroup bits (spellings_index.h), ten pairs. engine.fuzzy_presets:
+// the saved presets as [{name, groups}], set as a whole list (each entry: add_fuzzy_preset).
 inline constexpr int kFuzzyGroupCount = 10;
 
 nlohmann::json value(const Config& config, const std::string& path);

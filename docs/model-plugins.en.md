@@ -180,7 +180,7 @@ Called after a word is committed.
 
 ### rank (word choice)
 
-The **words** on the first page of pinyin (full, initials, shuangpin) and Wubi candidates, and the word completions of English typing
+The **words** on the first page of pinyin (full, shuangpin) and Wubi candidates, and the word completions of English typing
 (`scheme` `"english"`, below); not called
 with fewer than two words to compare, nor when the first candidate covering the whole code is a
 composed sentence (that is `compose`'s job). Word choice only **reorders** dictionary words; it never makes new ones.
@@ -253,11 +253,11 @@ that they read as the typed pinyin before showing them), and may do both. A plug
   for `rank`.
 - `scores` (optional): one per hint, the rules of `rank` (higher is better, `null` is no opinion; a wrong length makes this member ignored).
 - `sentences` (optional): sentences the plugin wrote, `[{"text":…,"score":…}]`, 16 read at most, 1 to 64 characters each. **Zhiyi checks that each
-  one reads as the typed pinyin** (every character must be one of the readings the dictionary gives it for its syllable; in initials input one
-  letter stands for one character; the last unfinished syllable may be completed; fuzzy pinyin counts when on; `huar` may be written 花儿) and
+  one reads as the typed pinyin** (every character must be one of the readings the dictionary gives it for its syllable;
+  the last unfinished syllable may be completed; fuzzy pinyin counts when on; `huar` may be written 花儿) and
   drops what does not, without showing it or reporting an error. Repeats of a hint or of another candidate are merged or dropped; at most
-  `16 - number of hints` are added to the page. Once the hints and your sentences are ordered by score, **only the best 5 whole sentences stay in
-  front** and the rest move to the end of the list, so give the best the highest score and list it first.
+  `16 - number of hints` are added to the page. Once the hints and your sentences are ordered by score, **up to three sentences per reading stay
+  in front**, up to five in total. Learned and pinned entries keep their places. The rest move to the end of the list. Give the best answer the highest score and list it first.
 - `scores` and `sentences` share one scale: the sum of the characters' log-probabilities (not length-normalised). With nothing usable in
   either, there is no opinion.
 - The hints and the written sentences are put in the order of their scores, highest first, and the first is marked as recommended; hints

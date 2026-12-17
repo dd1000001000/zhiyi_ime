@@ -36,7 +36,6 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
                                                         const std::string& preferred_syllables,
                                                         bool terminal_completion,
                                                         bool enable_fuzzy,
-                                                        bool initials_only,
                                                         uint16_t fuzzy_groups,
                                                         const std::vector<std::size_t>* word_boundaries,
                                                         std::size_t aux_letter_bytes,
@@ -75,7 +74,6 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
         SyllabifierOptions options;
         options.enable_fuzzy = enable_fuzzy;
         options.fuzzy_groups = fuzzy_groups;
-        options.initials_only = initials_only;
         options.enable_terminal_completion = terminal_completion;
         options.collect_path_metadata = true;
         std::size_t at = 0;
@@ -104,7 +102,6 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
         SyllabifierOptions options;
         options.enable_fuzzy = enable_fuzzy;
         options.fuzzy_groups = fuzzy_groups;
-        options.initials_only = initials_only;
         options.enable_terminal_completion = terminal_completion;
         options.collect_path_metadata = true;
         const SegmentResult segmented =

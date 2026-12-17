@@ -41,17 +41,12 @@ static QueryBudget aux_head_budget(const std::string& input, int head, const Que
 // The scan budget of an aux call for the whole list (the full-scan pool, the constrained list): the
 // full scan's (translate_aux_full_scan: no budget, so no scan limit and no cap), only the caller's
 // deadline. An input-length budget would cut a reading's words (1 letter: 128 + 512 entries) that
-// the full scan lists. The initials mode reads no prefix entry for the paths no longer word can
-// spell the input by (translate_page, exact_only: "y", "jx"); the others ("zh": zhi:hui spells z h)
-// keep the input length's prefix limit, and a scan cut there leaves the list incomplete (scan_cut:
-// not cached, kStableDegraded) rather than reading every zhi:* word.
-static QueryBudget aux_full_scan_budget(const std::string& input, const QueryBudget& caller,
-                                        bool initials_only) {
+// the full scan lists.
+static QueryBudget aux_full_scan_budget(const QueryBudget& caller) {
     constexpr uint32_t kNoLimit = (std::numeric_limits<uint32_t>::max)();
     QueryBudget budget;
     budget.max_exact_scan = kNoLimit;
-    budget.max_prefix_scan =
-        initials_only ? make_budget(static_cast<int>(input.size()), 1).max_prefix_scan : kNoLimit;
+    budget.max_prefix_scan = kNoLimit;
     budget.max_results_before_merge = 0;  // no cap: the page's own limit
     budget.topk = 0;
     budget.max_user_scan = kNoLimit;
@@ -97,8 +92,7 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
             from_cache = false;
             QueryBudget budget;
             if (request.budget) {
-                budget = aux_full_scan_budget(request.input, *request.budget,
-                                              pinyin_query_policy_.initials_only);
+                budget = aux_full_scan_budget(*request.budget);
             }
             trace->scan_budget_truncated = false;
             PageOptions options;
@@ -108,8 +102,8 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
             constrained = translate_page(request.input, 0, kAuxFullScanPool, trace,
                                          request.budget ? &budget : nullptr, request.scratch, 0, true, options)
                               .candidates;
-            // A scan cut short (the initials mode's prefix limit, aux_full_scan_budget) leaves the
-            // list incomplete, as a deadline does: not cached, kStableDegraded.
+            // A scan cut short leaves the list incomplete, as a deadline does: not cached,
+            // kStableDegraded.
             complete = complete && !trace->deadline_exceeded && !trace->scan_budget_truncated;
             head = &constrained;
             if (!request.span_scorer && complete) {
@@ -230,7 +224,7 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
         QueryBudget page_budget;
         if (budget) {
             page_budget = size >= kAuxFullScanPool
-                              ? aux_full_scan_budget(input, *budget, pinyin_query_policy_.initials_only)
+                              ? aux_full_scan_budget(*budget)
                               : aux_head_budget(input, size, *budget);
         }
         const bool truncated_before = trace->scan_budget_truncated;
@@ -269,8 +263,7 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
         pool.rest.clear();
         pool.head = plain_page(kAuxFullScanPool);
         pool.whole = true;
-        // A scan cut short (the initials mode's prefix limit, aux_full_scan_budget): incomplete, as
-        // after a deadline (not cached, kStableDegraded).
+        // A scan cut short: incomplete, as after a deadline (not cached, kStableDegraded).
         complete = !trace->deadline_exceeded && !scan_cut;
     }
     pool.complete = complete;
@@ -292,9 +285,8 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
 PinyinTranslator::AuxRest PinyinTranslator::add_aux_homophones(const std::string& input,
                                                                const QueryDeadline& deadline,
                                                                AuxPool& pool) {
-    // Not for the homophones to stand for: the initials mode (keep_initials_matches drops words),
-    // sentences (composed, or over the typed letters).
-    if (!dict_ || !pinyin_resources_ || pinyin_query_policy_.initials_only || pool.plain.typed_spans ||
+    // Not for the homophones to stand for: sentences (composed, or over the typed letters).
+    if (!dict_ || !pinyin_resources_ || pool.plain.typed_spans ||
         !pool.plain.sentences.empty()) {
         return AuxRest::kUncovered;
     }

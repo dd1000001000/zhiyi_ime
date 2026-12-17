@@ -253,7 +253,7 @@ TranslationResult PinyinTranslator::translate_shuangpin(const TranslationRequest
     TranslationResult result = std::move(list);
     const int available = static_cast<int>(result.entries.size());
     const int begin = (std::min)(request.page_offset, available);
-    const int end = (std::min)(begin + request.page_size, available);
+    const int end = pinyin_page_end(request, result.entries);
     result.entries.erase(result.entries.begin() + end, result.entries.end());
     result.entries.erase(result.entries.begin(), result.entries.begin() + begin);
     result.page_index = request.page_index;

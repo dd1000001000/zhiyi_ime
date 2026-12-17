@@ -106,8 +106,6 @@ GlassColors glass_colors(bool dark) {
     g.divider = rgb(255, 255, 255, 23);
     g.nav = rgb(204, 210, 220);
     g.nav_disabled = rgb(255, 255, 255, 61);
-    g.preedit_active_back = rgb(161, 196, 247, 33);
-    g.preedit_active_border = rgb(161, 196, 247, 92);
     g.gloss = rgb(209, 215, 224);
     g.aux_error = rgb(255, 200, 206);
     g.greyed = rgb(166, 173, 185);
@@ -137,8 +135,6 @@ Theme glass_theme(bool dark) {
     t.label_text = dark ? rgb(209, 214, 223) : rgb(54, 60, 72);
     t.preedit_text = dark ? rgb(230, 233, 239) : rgb(42, 47, 58);
     t.preedit_separator = dark ? rgb(156, 164, 177) : rgb(87, 93, 104);
-    t.preedit_active_back = over(g.preedit_active_back);
-    t.preedit_active_border = over(g.preedit_active_border);
     t.preedit_cursor = dark ? rgb(161, 196, 247) : rgb(19, 99, 216);
     t.hilited_text = dark ? rgb(11, 26, 51) : rgb(255, 255, 255);
     t.hilited_back = t.preedit_cursor;  // the accent
@@ -168,8 +164,6 @@ GlassColors high_contrast_glass_colors(const Theme& system) {
     g.divider = system.border;
     g.nav = system.text;
     g.nav_disabled = gray;
-    g.preedit_active_back = system.preedit_active_back;
-    g.preedit_active_border = system.preedit_active_border;
     g.gloss = system.text;
     g.aux_error = system.text;
     g.greyed = gray;

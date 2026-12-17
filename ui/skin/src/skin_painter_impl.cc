@@ -208,8 +208,6 @@ public:
         style_.background = to_color(colors.background);
         style_.border = to_color(colors.border);
         style_.highlight_background = to_color(colors.highlight_background);
-        style_.preedit_active_background = to_color(colors.preedit_active_background);
-        style_.preedit_active_border = to_color(colors.preedit_active_border);
         style_.preedit_separator = flattened(colors.preedit_separator, theme.background);
         style_.highlight_label = flattened(colors.highlight_label, theme.hilited_back);
         style_.highlight_comment = flattened(colors.highlight_comment, theme.hilited_back);

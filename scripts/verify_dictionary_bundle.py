@@ -40,6 +40,7 @@ SHUANGPIN_SCHEME_IDS = (
     "ziranma_shuangpin",
     "sogou_shuangpin",
     "abc_shuangpin",
+    "shoudao_shuangpin",
 )
 
 # Sample keys whose Top-N lists must be complete. ("sddf" is not complete with the compact

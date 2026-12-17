@@ -25,6 +25,7 @@
 #include <cxxime/custom_phrases.h>
 #include <cxxime/word_list_control.h>
 
+#include "fuzzy_regions.h"
 #include "i18n.h"
 #include "scheme_choices.h"
 #include "scheme_dialogs.h"
@@ -319,7 +320,7 @@ private:
     HWND hPanels_[kPanelCount] = {};
 
     // General
-    HWND hFullPinyin_ = nullptr, hInitials_ = nullptr, hWubi_ = nullptr, hShuangpin_ = nullptr;
+    HWND hFullPinyin_ = nullptr, hWubi_ = nullptr, hShuangpin_ = nullptr;
     HWND hShuangpinScheme_ = nullptr;
     // The settings window's own look: follow the system, light, dark (ui.settings_theme).
     HWND hSettingsSystem_ = nullptr, hSettingsLight_ = nullptr, hSettingsDark_ = nullptr;
@@ -345,6 +346,8 @@ private:
 
     // Fuzzy pinyin: master switch and one check box per pair (FuzzyGroup bit order)
     HWND hFuzzyEnabled_ = nullptr;
+    HWND hFuzzyRegion_ = nullptr;
+    FuzzyRegionSelection fuzzy_region_;
     HWND hFuzzyGroups_[10] = {};
 
     // Keys

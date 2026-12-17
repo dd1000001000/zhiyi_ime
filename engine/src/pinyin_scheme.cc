@@ -25,6 +25,8 @@ const std::vector<PinyinSchemeDescriptor> kBuiltInPinyinSchemes = {
      "pinyin_spellings_sogou_shuangpin", "pinyin.sogou-shuangpin.spellings.bin", "ni'hk"},
     {"abc_shuangpin", L"智能ABC双拼", PinyinSchemeKind::kShuangpin,
      "pinyin_spellings_abc_shuangpin", "pinyin.abc-shuangpin.spellings.bin", "ni'hk"},
+    {"shoudao_shuangpin", L"首道双拼", PinyinSchemeKind::kShuangpin,
+     "pinyin_spellings_shoudao_shuangpin", "pinyin.shoudao-shuangpin.spellings.bin", "ni'hd"},
 };
 
 } // namespace

@@ -102,8 +102,8 @@ pinyin.dict.db.zip
   -> 临时 SQLite
   -> 加入 pinyin_additions.tsv 的手工补词、pinyin_letter_words.tsv 的字母词
   -> repair_pinyin_dictionary.py 修正音节、为 tencent 词注音，裁剪到权重 ≥100
-  -> 拼写规则与四种内置双拼映射分别展开
-  -> 共享 dict.bin + 五份 spellings.bin + syllable idx + reverse idx
+  -> 拼写规则与六种内置双拼映射分别展开
+  -> 共享 dict.bin + 七份 spellings.bin（全拼一份、双拼六份） + syllable idx + reverse idx
 ```
 
 五笔：

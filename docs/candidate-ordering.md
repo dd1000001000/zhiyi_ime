@@ -34,7 +34,7 @@
 
    | 方式 | 文件 |
    |---|---|
-   | 全拼（含简拼、混拼、字母词、纠错、首字母方式） | `pinyin_translator.cc`；纠错 `pinyin_typo.cc` |
+   | 全拼（含简拼、混拼、字母词、纠错） | `pinyin_translator.cc`；纠错 `pinyin_typo.cc` |
    | 双拼 | 同一个 `PinyinTranslator`，用方案的拼写表读键；按路径的音节查词和读音闸门在 `shuangpin_source.cc`；单打的键另经全拼读一遍（“桥”，`shuangpin_bridge.cc`） |
    | 五笔 | `wubi_translator.cc` |
    | 辅码（全拼、双拼共用） | `pinyin_aux.cc` |
@@ -211,12 +211,10 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
 
 - 句子分数 = Σ（ln(词频 / 1e8) + ln(1e-6)），每多一个词扣 ln(1e-6)，所以词越少、越常用越好；
 - 每段音节取最多 3 个同音词，只取词频不低于该段最高者 10% 的（改/该 保留，瓦/哇 不要）；
-- 歧义切点（两边合起来也是一个音节，如 `xia` 的 xi|a、`xian` 的 xi|an）不能做词的边界，跨过它的词
-  （西安）扣 ln 0.1：`nikanxia` 不会出现"你看洗啊"；
-- 只有一个词的"句子"不输出（词典候选已有）；
-- 按分数输出至多 5 句：先取与上一句相差不超过 10% 的（相差阈值随句数收紧，同 Rime 的 MakeSentences），
-  再给其他音节切法各留最好的一句（与最好的一句相差不超过 45%，如 `nikanxiane` 的 你看限额 / 你看下呢）。
-  上文推荐在这些整句里挑首选（见[第 6 节](#6-上文推荐)）；
+- 歧义切点两边合起来也能读作一个音节，如 `xian` 的 xi|an。跨过切点或从切点起词都扣 ln 10。手动键入分隔符时不扣分；
+- 只有一个词的组合不输出，词典候选已有；
+- 常规组句先选至多 5 句。至少 4 个音节且没有整词覆盖或启用评分器时先选至多 8 句。其他切法的最佳结果足够接近时还可补入至多 3 句。第一页前排的自动组句仍最多 5 句；
+- 没有词图评分器时按词频和切分代价排序。词频无法判断语义，例如 `xianhenre` 的“先很热”可能排在“西安很热”之前。输 `xi'anhenre` 可指定切分。开启上文推荐后，实际顺序还取决于模型、上文和词语 n-gram；
 - 每段的同音词按词频从高到低存放，取够后即停止扫描，13 个音节以上的长句不会因扫描预算
   （`max_entry_scans = 2048`）用完而缺最后几段；ü 打成 v 的拼写（jv、lve）也参与组句；
 - 最后一个音节还没打完（`…yizhengj`）时没有整句候选：第一个候选是已打完部分的整句（`…yizheng` 的组句），
@@ -295,7 +293,7 @@ Rime 按分数：常用词的 ln(词频) + ln 0.05 远高于两个以上词各�
 #### 第 1 步：读不通
 
 - **什么时候纠**：只在全拼。输入至少 4 个字母，切不成整音节（最后一个音节可以没打完，如 `yinwe`），也读不成简拼或混拼，
-  也不是英文单词或单词的开头。首字母方案、辅助码状态、双拼都不纠。
+  也不是英文单词或单词的开头。辅助码状态、双拼都不纠。
 - **怎么纠**：在卡住的位置或之后改一处（上表四种）。最多 `kTypoMaxReadings`（2）条读法
   （`yinweo`：yin:wei 和 yin:wo）。
 - **怎么排**：纠错候选只加，不替换原样的候选。原样的第一个整句候选在前，纠错读法的整句紧跟其后，纠错的部分候选排在原样的
@@ -551,22 +549,23 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 
 ## 6. 上文推荐
 
-只作用于拼音和五笔的第一页。`engine.cc` 的 `translate_composition` 里按顺序写着四步，每步一个 `if`：
+只作用于拼音和五笔的第一页。`engine.cc` 的 `translate_composition` 里，模型、插件和同音组句按以下顺序处理。
 
 | 顺序 | 谁 | 什么时候跑 | 代码 |
 |---|---|---|---|
 | 1 | 内置模型选词（也给整句打分） | `laya.enable`，且选词或组句没有选插件 | `LayaRerank::apply` |
-| 2 | 内置组句：续写头自己的整句放到首位；整句不超过 5 个 | 前一半：`laya.enable`，组句没有选插件，拼音；后一半（`move_extra_sentences_back`）总是跑 | `promote_model_sentence` |
+| 2 | 内置组句：续写头自己的整句放到首位 | 开启内置组句且续写头可用 | `promote_model_sentence` |
 | 3 | 组句插件 | 选了组句插件，插件可用，不是隐私输入框，拼音 | `Engine::compose_with_plugin` |
-| 4 | 选词插件 | 选了选词插件，插件可用，不是隐私输入框 | `Engine::rank_with_plugin` |
+| 4 | 同音整句后移 | 普通输入。辅助码输入改在第 5 步后过滤，再分组 | `move_extra_sentences_back` |
+| 5 | 选词插件 | 选了选词插件，插件可用，不是隐私输入框 | `Engine::rank_with_plugin` |
 
 谁在服务哪个场景只有一个函数判断：`Engine::stage_active`（`plugin` 参数分内置模型和插件）。
 “只让拼全的词排第一”（issue #34，`laya.exact_pinyin_first`；双拼两键也用）由 `Engine::exact_spelling`
-做成一个判断函数，四步都用同一个（`TypedReadingMatcher`，打的撇号是音节边界：`xi'an` 只算 西安，不算 先）。
+做成一个判断函数，模型和插件共用这个判断（`TypedReadingMatcher`，打的撇号是音节边界：`xi'an` 只算 西安，不算 先）。
 
-内置模型这一步（`LayaRerank::apply`）：
+### 第一页的处理细节
 
-1. **取 2 页**：第一页先取 `laya_candidate_count()` 个候选（`laya.max_candidates`，0 即每页候选数的 2 倍）。
+1. **取候选**：启用模型或插件时，第一页先取 `laya_candidate_count()` 个候选（`laya.max_candidates`，0 即每页候选数的 2 倍）。
 2. **只比覆盖整个输入的候选**：其中拼出全部输入的候选参与比较（显示 / 西安市、今天 / 今天是），只覆盖一部分输入的
    （`piaol` 的 飘）留在原位；**手动固定的词不参与，也不动**。可比较的候选少于 `laya.min_candidates`（2）时不调整。
 3. **打分**：模型按光标前的文字（最多“模型”页“选词”一行的“上文”字数，`context.rank`，默认 128 字，内置模型最多读 512 字）和所打拼音给这些候选打分，再加上：
@@ -578,8 +577,9 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
    勾选 `laya.exact_pinyin_first`（默认不勾，issue #34）时，候选里有每个音节都打全的词，就只在这些词里挑。
 5. **长拼音的整句**：续写头自己写出的句子（`laya.model_sentences`）在明显好过首选时放到首位（`promote_model_sentence`），
    同样在手动固定的词之后。
-6. **整句不超过 5 个**：多出来的组句候选挪到后面（`move_extra_sentences_back`），然后截回一页。截下来的候选放在
-   `TranslationResult::set_aside`，第 2 页开头先放它们。
+6. **组句插件和同音整句**。组句插件排完后，按完整音节序列分组，长短句都适用。每种读音最多把前三句放在分段词前，**自动组句最多 5 个排在前面**。学过或手动固定的整句不因同音后移，也不占这五个名额。例如 `xianhenre` 的“先很热”和“现很热”同音，“西安很热”按另一种切分单独计数。没有模型时也会多取分段词来填补空位。
+7. **选词插件和辅助码**。选词插件处理词的顺序。使用辅助码时，在这一步之后过滤不匹配的模型或插件结果，命中区和未命中区分别按读音排序。辅助码页只列完整候选，优先展示每种读音的前三句。有空位时继续用命中的同音句填充，所有命中项都排在未命中项之前。
+8. **截回一页**。超出一页的候选保存在 `TranslationResult::set_aside`，翻页时仍可选择。
 
 不是“照原样读”的候选要扣分，所有扣分的数字都在 `engine/include/cxxime/reading_penalty.h` 一个文件里：
 模糊音（组句、选词、解码器句子、词条各一个权重）和打错的拼音（选词一个权重）。
@@ -750,7 +750,7 @@ struct Candidate {
   `requests` 的地方（`phrase_requests` 旁边）加一个 `SlotRequest`；翻译器自己的放在 `TranslationResult::slot_requests`
   （打错拼音第 2 步就是这样）。按槽位和优先级放进页面的是 `candidate_placement.h` 的函数，不用另写。
 - 新的“放到最后”的类别：在 `candidate_tiers.h` 里加判断。
-- 新的模型或插件：在 `translate_composition` 的四步里加一步，`stage_active` 判断它跑不跑。
+- 新的模型或插件：在 `translate_composition` 里加入相应步骤，`stage_active` 判断它跑不跑。
 - 某种输入方式要不要一样东西：`method_traits.cc` 里那一行的开关；候选从哪来、键怎么读：那种方式自己的翻译器
   （按输入方式分开的部分）。
 - 只给测试和 `laya_smoke` 看的东西：放在 `engine_diagnostics.h`，不放进 `Engine` 的接口。

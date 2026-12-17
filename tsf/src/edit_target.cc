@@ -3,6 +3,7 @@
 #include "edit_target.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <imm.h>
 
@@ -524,5 +525,18 @@ bool text_rect_requires_composition_refresh(const RECT& view_rect,
         text_rect.top >= view_rect.top &&
         text_rect.top < view_rect.bottom;
     return at_view_origin || outside_right_boundary;
+}
+
+RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start) {
+    RECT rc = caret;
+    OffsetRect(&rc, composition_start.left - rc.left, 0);
+    // Only a pixel or two apart: the same line, measured two ways.
+    constexpr LONG kSameLine = 2;
+    if (std::abs(caret.top - composition_start.top) <= kSameLine &&
+        std::abs(caret.bottom - composition_start.bottom) <= kSameLine) {
+        rc.top = composition_start.top;
+        rc.bottom = composition_start.bottom;
+    }
+    return rc;
 }
 } // namespace cxxime_tsf

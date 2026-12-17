@@ -54,7 +54,6 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
                                                         const std::string& preferred_syllables = {},
                                                         bool terminal_completion = false,
                                                         bool enable_fuzzy = true,
-                                                        bool initials_only = false,
                                                         uint16_t fuzzy_groups = 0x3FF,
                                                         const std::vector<std::size_t>* word_boundaries = nullptr,
                                                         std::size_t aux_letter_bytes = 0,

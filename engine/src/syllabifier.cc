@@ -29,7 +29,7 @@ float syllable_log_share(std::string_view syllable) {
     return -25.0f;
 }
 
-// Initials mode: a syllable span is one letter, or one of the two-letter initials zh/ch/sh.
+// An initial span: one letter, or one of the two-letter initials zh/ch/sh.
 bool is_initial_span(std::string_view input, size_t length) {
     if (length == 1) {
         return true;
@@ -175,9 +175,6 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
             if (m.input_key_len == 0 || m.input_key_len > remaining.size()) {
                 continue;
             }
-            if (options.initials_only && !is_initial_span(remaining, m.input_key_len)) {
-                continue;
-            }
             size_t end_pos = pos + m.input_key_len;
             if (end_pos > input.size())
                 continue;
@@ -199,7 +196,6 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
         // stay as abbreviations. After an initial only as the last letter (一会儿 "yhr"): in
         // the middle ("zgrm") the r is an initial too, not 儿 (职工而没).
         if (pos > 0 && erhua_key_ != 0 && !remaining.empty() && remaining[0] == erhua_key_ &&
-            !options.initials_only &&
             (after_separators(input, pos + 1) == input.size() || follows_full_syllable(graph, pos))) {
             const size_t end_pos = after_separators(input, pos + 1);
             graph[pos][end_pos].push_back(
@@ -210,7 +206,7 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
         }
     }
 
-    if (options.enable_terminal_completion && !options.initials_only) {
+    if (options.enable_terminal_completion) {
         static constexpr float kCompletionPenalty = -0.69314718f;
         const size_t end_position = input.size();
         for (size_t position = 0; position < end_position; ++position) {

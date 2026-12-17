@@ -22,6 +22,7 @@
 #include <cxxime/translator.h>
 #include <cxxime/typo_suppressions.h>
 
+#include "pinyin_translator_internal.h"
 #include "reading_match.h"
 
 namespace cxxime {
@@ -496,7 +497,7 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
                                                    const QueryBudget* budget) {
     std::vector<TypoEdit> chosen;
     if (!typo_correction_ || !dict_ || !pinyin_resources_ ||
-        pinyin_resources_->kind() != PinyinSchemeKind::kFullPinyin || pinyin_query_policy_.initials_only ||
+        pinyin_resources_->kind() != PinyinSchemeKind::kFullPinyin ||
         input.size() < kTypoMinLetters || !is_lowercase_word(input)) {
         return chosen;
     }
@@ -698,7 +699,7 @@ bool PinyinTranslator::typo_translate(const TranslationRequest& request, Transla
     result.page_size = request.page_size;
     const int available = static_cast<int>(merged.size());
     const int begin = (std::min)(request.page_offset, available);
-    const int end = (std::min)(begin + request.page_size, available);
+    const int end = pinyin_internal::pinyin_page_end(request, merged);
     result.extent = make_candidate_extent((std::max)(available, more ? end + 1 : 0), end,
                                           result.status != TranslationStatus::kSuccess || !typed.extent.complete);
     result.entries.assign(std::make_move_iterator(merged.begin() + begin),

@@ -15,8 +15,9 @@ ma`mz       马 (a single-part character: its initial m + its first stroke, turn
 
 - The **lead key** is the backtick key `` ` `` by default, or the slash key `/`. Every letter after it is an aux code.
 - **Uppercase letters work too**: right after the pinyin, hold Shift and type the code letters (uppercase), e.g. Xiaohe `uiR` = shi + aux r. The matching candidates come first, and page 1 ends with the sentence with the letter itself (e.g. 是R) for when you want the letter. The lead key and lowercase letters are the unambiguous way.
-- Full pinyin, initials and the five shuangpin schemes all work the same, e.g. Xiaohe `vh`, lead key, `gc` gives 张.
+- Full pinyin (including abbreviations) and all six built-in shuangpin schemes all work the same, e.g. Xiaohe `vh`, lead key, `gc` gives 张.
 - Words and long sentences work too: by default the **last character** is looked at (`shijian`mr` puts 时间 first: 间 = 门 + 日); a setting looks at **any character of the word** instead.
+- After the lead key, the first three automatically composed sentences for each reading take priority. Once you type an aux code, the IME filters matches before ranking them. More matching sentences fill any remaining slots. Learned and pinned sentences are exempt.
 - The aux letters are shown after the pinyin (the composition reads `zhang`gc`).
 - A matching candidate shows the aux letters you typed in parentheses, only those, in the case you typed them: `shiR` gives 是(R) 时(R), `` shi`r `` gives 是(r); a word shows the letters alone, `shijianMR` gives 时间(MR). A candidate that already shows a fuzzy-pinyin reading keeps one pair of parentheses, the reading first: 是(shi · R) (when both do not fit, the aux letters alone). Candidates that do not match, the sentence with the letters themselves (是R) and the state where nothing matches show no aux letters (with "show the code after single-character candidates" on, such single characters still show their first code).
 

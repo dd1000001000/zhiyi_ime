@@ -468,7 +468,7 @@ SkinPoint outer_pivot(SkinPoint anchor) {
 // The colors that paint text or a background: a fully transparent one of these is never right.
 bool visible_color_key(const std::string& key) {
     static const char* const kKeys[] = {
-        "background", "text", "label", "comment", "preedit_text", "preedit_active_background",
+        "background", "text", "label", "comment", "preedit_text",
         "highlight_background", "highlight_text", "highlight_label", "highlight_comment",
         "hover_background", "placeholder_text"};
     return std::find(std::begin(kKeys), std::end(kKeys), key) != std::end(kKeys);

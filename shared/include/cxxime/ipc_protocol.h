@@ -39,11 +39,11 @@ enum class InputMode : uint32_t {
     MIXED = 2,
 };
 
-// Chinese pinyin input style (InputMode::PINYIN): full pinyin, initials only (首字母) or
+// Chinese pinyin input style (InputMode::PINYIN): full pinyin or
 // shuangpin in the scheme chosen in settings (engine.shuangpin_scheme).
 enum class PinyinStyle : uint32_t {
     kFull = 0,
-    kInitials = 1,
+    kInitials = 1,  // Legacy wire value. The server maps it to full pinyin.
     kShuangpin = 2,
 };
 
@@ -54,10 +54,11 @@ enum class ImeStatusFlag : uint32_t {
     CHINESE_PUNCT = 1u << 3,
     // English mode style: word completion (set) or plain letter-by-letter input (clear).
     ENGLISH_WORDS = 1u << 4,
-    // Chinese pinyin style: initials only (set) or full pinyin (clear).
+    // Reserved for older clients that supported initials-only input.
     PINYIN_INITIALS = 1u << 5,
     // Chinese pinyin style: shuangpin (PINYIN_INITIALS clear), in the scheme numbered by the
-    // three SHUANGPIN_SCHEME bits (0 Microsoft, 1 Xiaohe, 2 Ziranma, 3 Sogou, 4 Smart ABC).
+    // three SHUANGPIN_SCHEME bits (0 Microsoft, 1 Xiaohe, 2 Ziranma, 3 Sogou, 4 Smart ABC,
+    // 5 Shoudao).
     SHUANGPIN = 1u << 6,
     SHUANGPIN_SCHEME_LOW = 1u << 7,
     SHUANGPIN_SCHEME_HIGH = 1u << 8,
@@ -148,7 +149,7 @@ struct ImeStatus {
         set_flag(ImeStatusFlag::SHUANGPIN, style == PinyinStyle::kShuangpin);
     }
 
-    // The shuangpin scheme (0-4, see SHUANGPIN), shown in the taskbar menu.
+    // The shuangpin scheme (0-5, see SHUANGPIN), shown in the taskbar menu.
     uint32_t shuangpin_scheme() const noexcept {
         return (has_flag(ImeStatusFlag::SHUANGPIN_SCHEME_LOW) ? 1u : 0u) |
                (has_flag(ImeStatusFlag::SHUANGPIN_SCHEME_HIGH) ? 2u : 0u) |
@@ -194,9 +195,9 @@ enum class IPCCommand : uint32_t {
     // The program and window title of the focused input (search_query: program file name,
     // search_result: window title, UTF-8). Sent only while input collection is allowed.
     SET_INPUT_TARGET = 28,
-    // The pinyin style (full pinyin / initials) or the English style (word completion /
+    // The pinyin style (full pinyin / shuangpin) or the English style (word completion /
     // letter by letter), from the taskbar menu. candidate_index: bit 0 selects the English
-    // style, bit 1 is the value (initials, word completion).
+    // style, bit 1 is English word completion (formerly initials for Chinese), bit 2 shuangpin.
     SET_INPUT_STYLE = 29,
     // The text before the caret, read when a composition starts (UTF-8, search_query then
     // search_result continuing it, both cut from the end on character boundaries; since F4 an

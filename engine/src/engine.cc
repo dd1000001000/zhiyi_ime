@@ -46,6 +46,7 @@
 #include "method_traits.h"
 #include "pinyin_path_filter.h"
 #include "pinyin_query_key.h"
+#include "pinyin_translator_internal.h"
 #include "reading_match.h"
 
 namespace cxxime {
@@ -327,7 +328,8 @@ void Engine::init_per_session(const Config& config) {
                                 ? config.voice_input_shortcut
                                 : KeyboardShortcut{};
     english_word_mode_ = config.english.word_mode;
-    pinyin_style_ = config.pinyin_style;
+    pinyin_style_ =
+        config.pinyin_style == PinyinStyle::kInitials ? PinyinStyle::kFull : config.pinyin_style;
     // Start loading the Laya model in the background so it is ready by the first keystroke.
     LayaRerank::instance().preload(config);
 }
@@ -466,18 +468,23 @@ bool is_one_character(const std::string& text) {
     return length != 0 && length == text.size();
 }
 
-// For a long input the composer offers the context model up to 8 sentences to choose among
-// (pinyin_translator.cc kWideSentenceSyllables); the page shows the first kShownSentences of
-// them, after reranking, and the rest go to the end, behind the words for part of the input
-// (这个输入法), so those stay on the first page.
+// Keep three automatic sentences per reading ahead of the parts (#80).
+// Distinct segmentations (yue vs yu'e) are useful even on the first page (#80).
 void move_extra_sentences_back(const std::string& input, TranslationResult& result) {
     constexpr std::size_t kShownSentences = 5;
+    std::unordered_map<std::string, int> readings;
     std::vector<CandidateEntry> extra;
     std::size_t sentences = 0;
     for (std::size_t i = 0; i < result.entries.size();) {
-        const auto* action = std::get_if<TextSelectionAction>(&result.entries[i].selection);
-        if (result.entries[i].candidate.origin == CandidateOrigin::kComposed && action &&
-            action->consumed_input_bytes == input.size() && ++sentences > kShownSentences) {
+        const auto& entry = result.entries[i];
+        const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+        const bool whole = entry.candidate.origin == CandidateOrigin::kComposed && action &&
+                           action->consumed_input_bytes == input.size();
+        const bool repeated =
+            pinyin_internal::groupable_sentence(entry, input.size()) &&
+            ++readings[entry.candidate.syllables] > pinyin_internal::kSentencesPerReading;
+        if (repeated || (whole && !entry.candidate.pinned && !entry.candidate.learned &&
+                         ++sentences > kShownSentences)) {
             extra.push_back(std::move(result.entries[i]));
             result.entries.erase(result.entries.begin() + static_cast<std::ptrdiff_t>(i));
         } else {
@@ -981,7 +988,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
 
     // Style shortcut: in English mode word completion <-> letter by letter (a word being typed
     // stays open; the new style applies from the next word); in Chinese mode the next input
-    // style (full pinyin, initials, Wubi, shuangpin; the server applies it).
+    // style (full pinyin, Wubi, shuangpin; the server applies it).
     if (!event.is_key_up && english_style_shortcut_.matches(event)) {
         record_total_us(trace_, total_start, trace_enabled_);
         if (handled_shortcut_key_ == 0) {
@@ -1117,7 +1124,19 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
 
     // Enter always submits the exact active preedit without changing the persistent mode.
     if (!event.is_key_up && event.keycode == VK_RETURN && context_.is_composing()) {
-        context_.finalize_raw(CommitSource::kRawCodePreserveCase);
+        const CompositionScheme scheme = context_.composition().active().scheme;
+        const std::string typed = context_.composition().active().input;
+        const bool finalized = context_.finalize_raw(CommitSource::kRawCodePreserveCase);
+        // Issue #85: letters typed in full pinyin and committed as they are (wokao + Enter) are
+        // an English word, learned as in English mode. Not in shuangpin or Wubi, whose raw keys
+        // (nihk, aaaa) are not words. Nothing converted, no aux code (a private box: see
+        // learn_english_commit).
+        const PinyinResourceSet* resources = active_pinyin_resources();
+        const bool full_pinyin = scheme == CompositionScheme::kPinyin &&
+                                 (!resources || resources->kind() == PinyinSchemeKind::kFullPinyin);
+        if (finalized && full_pinyin && context_.committed_text == typed) {
+            learn_english_commit(typed, typed);
+        }
         apply_commit_learning_plan();
         ascii_composer_.finish_temporary_ascii();
         record_total_us(trace_, total_start, trace_enabled_);
@@ -2085,6 +2104,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     request.aux = aux;
     // Issue #57: the later pages of long pinyin also list the first syllable's characters.
     request.first_syllable_chars = later_pages;
+    request.include_sentence_parts = first_page && pinyin_page && !aux_on;
     // Long pinyin: the model's continuation head scores the composer's lattice (laya.continuation);
     // only when the model composes. With a compose plugin chosen the translator composes as with
     // laya.enable off: the plugin gets those sentences as its hints.
@@ -2187,28 +2207,31 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             LayaRerank::instance().promote_model_sentence(runtime_->config(), request.input, result, *span_scorer,
                                                           spells_exactly);
         }
-        // The sentences beyond the shown ones go back (always: the composer's own structure).
-        move_extra_sentences_back(request.input, result);
         // 3, 4. A plugin's say comes last, before the candidates at fixed places: the sentences' order
         // when a sentence leads the page, else the word to put first.
         if (compose_on) compose_with_plugin(state, result, spells_exactly, &request.aux);
+        // The auxiliary block must be filtered before grouping by reading.
+        if (!aux_on) move_extra_sentences_back(request.input, result);
         if (plugin_on) rank_with_plugin(state, result, spells_exactly);
         result.plugin_ordered =
             (compose_on && !compose_plugin_.shown_key.empty()) || (plugin_on && !rank_plugin_.shown_key.empty());
         shuangpin_bridge_learning_keys(bridge_codes, result);
         if (aux_on) {
             // The block holds matches only (a stage's own sentence that does not match goes); the
-            // tail's sentences past the shown ones go back as the block's did.
+            // tail rejoins after filtering.
             result.entries.erase(std::remove_if(result.entries.begin(), result.entries.end(),
                                                 [&](const CandidateEntry& entry) {
                                                     return !aux_matches(aux, entry.candidate.text);
                                                 }),
                                  result.entries.end());
+            // No parts on an auxiliary page. Fill spare slots with matching
+            // homophones before considering anything from the unmatched tail.
+            move_extra_sentences_back(request.input, result);
             result.aux_block_size = static_cast<int>(result.entries.size());
             TranslationResult tail;
             tail.entries = std::move(aux_tail);
             move_extra_sentences_back(request.input, tail);
-            for (CandidateEntry& entry : tail.entries) result.entries.push_back(std::move(entry));
+            for (auto& entry : tail.entries) result.entries.push_back(std::move(entry));
         }
         for (CandidateEntry& entry : trailing) {
             trailing_ids.insert(paging_identity(entry));
@@ -2217,7 +2240,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             });
             if (!listed) result.entries.push_back(std::move(entry));
         }
-        if (fetch_wide && static_cast<int>(result.entries.size()) > page_size) {
+        if ((fetch_wide || request.include_sentence_parts) &&
+            static_cast<int>(result.entries.size()) > page_size) {
             // Issue #57: what the page does not keep, for the next pages (TranslationResult::set_aside).
             result.set_aside.assign(result.entries.begin() + page_size, result.entries.end());
             result.entries.resize(page_size);
@@ -2522,7 +2546,6 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
                 put_plugin_order(result, block, plugin_order_by_texts(result, block, previous));
                 std::vector<std::string> order = texts_of(block);
                 result.extent.known_count += static_cast<int>(block.size() - compared.size());
-                move_extra_sentences_back(input, result);
                 std::vector<CandidateEntry> kept;
                 for (const CandidateEntry& entry : previous_generated) {
                     if (std::any_of(block.begin(), block.end(), [&](std::size_t i) {
@@ -2550,11 +2573,9 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
     const PinyinResourceSet* resources = active_pinyin_resources();
     if (!answer->sentences.empty() && resources) {
         // Read as typed, apostrophes included: the syllable graph takes them as the user's syllable
-        // splits (xi'an is 西安, not 先), and the initials style reads as the translator does.
+        // splits (xi'an is 西安, not 先).
         const std::string& typed = input;
         PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
-        // The initials style (首字母) reads full pinyin's letters.
-        policy.initials_only = pinyin_style_ == PinyinStyle::kInitials && pinyin_method().keys_spell_pinyin;
         Dict& dict = runtime_->pinyin_dict();
         std::unordered_map<std::string, std::unordered_set<std::string>> reads_by_syllable;
         const CharReads char_reads = [&](const std::string& character, const std::string& syllable) {
@@ -2627,7 +2648,6 @@ void Engine::compose_with_plugin(const CompositionState& state, TranslationResul
     put_plugin_order(result, block, order);
     std::vector<std::string> shown = texts_of(block);
     result.extent.known_count += static_cast<int>(proposals.size());
-    move_extra_sentences_back(input, result);
     remember(std::move(shown), std::move(proposals));
 }
 
@@ -2907,7 +2927,8 @@ void Engine::follow_english_navigation() {
 }
 
 void Engine::learn_english_commit(const std::string& typed, const std::string& committed) {
-    if (!runtime_ || !runtime_->config().candidate_learning) return;
+    // Nothing typed in a password or private box is learned.
+    if (!runtime_ || !runtime_->config().candidate_learning || private_input_) return;
     const std::shared_ptr<EnglishLearning> learning = EnglishLearning::shared();
     const std::shared_ptr<const EnglishLexicon> lexicon = EnglishLexicon::shared();
     if (!learning || !lexicon) return;
@@ -3845,7 +3866,8 @@ std::optional<FuzzyPinyin> Engine::fuzzy_pinyin(CompositionScheme scheme) const 
 
 void Engine::apply_commit_learning_plan() {
     CommitLearningPlan plan = context_.take_commit_learning_plan();
-    if (!runtime_ || !runtime_->config().candidate_learning || plan.empty()) {
+    // Nothing typed in a password or private box is learned.
+    if (!runtime_ || !runtime_->config().candidate_learning || private_input_ || plan.empty()) {
         return;
     }
     last_learning_ = {};
@@ -3970,6 +3992,7 @@ void Engine::switch_mode(InputMode mode) {
 }
 
 void Engine::set_pinyin_style(PinyinStyle style) {
+    if (style == PinyinStyle::kInitials) style = PinyinStyle::kFull;
     if (pinyin_style_ == style) {
         return;
     }
@@ -4052,7 +4075,6 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
         auto pinyin_trans = std::make_unique<PinyinTranslator>();
         pinyin_trans->set_dict(&pinyin_dict);
         PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
-        policy.initials_only = pinyin_style_ == PinyinStyle::kInitials && !shuangpin;
         pinyin_trans->bind_pinyin(resources, policy);
         pinyin_trans->set_typo_composer_weight(config.typo_composer_weight);
         if (pinyin_dict.has_short_cache()) {

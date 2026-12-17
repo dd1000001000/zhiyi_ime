@@ -4,9 +4,9 @@
 
 - `pinyin.full-pinyin.schema.json`：全拼方案的拼写代数（spelling algebra）规则，规则语法与 librime schema 兼容；本 README 自「文件结构」起的逐条说明即针对该文件。
 
-双拼方案（微软、小鹤、自然码、搜狗、智能ABC）以前是这里的 `pinyin.<方案名>-shuangpin.schema.json`，2026-12-08 起换成方案包
+原有的五种双拼方案（微软、小鹤、自然码、搜狗、智能ABC）以前是这里的 `pinyin.<方案名>-shuangpin.schema.json`，2026-12-08 起换成方案包
 `data/schemes/shuangpin/<id>/scheme.json`（格式见 [docs/schemes.md](../../docs/schemes.md)）：输入法在内存里编译它们，
-词典包里的 `pinyin.<方案名>-shuangpin.spellings.bin` 由 `zhiyi-scheme compile` 从同一个包编译，和以前的文件逐字节相同。
+新增的首道双拼也使用方案包。词典包里的六份 `pinyin.<方案名>-shuangpin.spellings.bin` 由 `zhiyi-scheme compile` 从同一个包编译，其中原有五种与旧版文件逐字节相同。
 j/q/x/y 后的 u 按 u 键或方案的 ü 键都能打（issue #49）、十组模糊音、按原样输入的单字母音节这些规则现在是编译器的
 （`engine/include/cxxime/shuangpin_compiler.h`），不再写在每个方案里。
 

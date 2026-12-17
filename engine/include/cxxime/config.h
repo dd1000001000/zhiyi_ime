@@ -32,23 +32,37 @@ struct LayoutConfig {
     int round_corner_ex = 4;   // window corner radius
     int border_width = 1;      // window border
     int label_font_point = 0;  // preedit font size, 0 = derive from font_point
-    int preedit_highlight_padding_x = 4;    // focused input horizontal padding
-    int preedit_highlight_padding_y = 2;    // focused input vertical padding
     int preedit_confirmed_gap = 6;          // confirmed text to active input
-    int preedit_boundary_gap = 1;           // focused input to following syllable mark
-    int preedit_highlight_corner = 3;       // focused input corner radius
-    int preedit_highlight_border_width = 1; // focused input border
+    int preedit_boundary_gap = 1;           // spacing on either side of focused input
 };
 
 // engine.input_style: the Chinese input style, Wubi (input_mode 1) or a pinyin style.
 inline const char* input_style_name(int input_mode, PinyinStyle style) {
     return input_mode == 1                    ? "wubi"
-           : style == PinyinStyle::kInitials  ? "initials"
            : style == PinyinStyle::kShuangpin ? "shuangpin"
                                               : "full";
 }
 
 struct SkinPackage;  // cxxime/skin_package.h
+
+// A fuzzy pinyin preset the user saved (engine.fuzzy_presets, issue #77): a name and the
+// FuzzyGroup bits.
+struct FuzzyPreset {
+    std::string name;
+    uint16_t groups = 0;
+
+    bool operator==(const FuzzyPreset& other) const {
+        return name == other.name && groups == other.groups;
+    }
+};
+inline constexpr size_t kMaxFuzzyPresets = 20;
+inline constexpr size_t kMaxFuzzyPresetNameChars = 20;
+// The name with spaces around it (U+3000 too) removed, or "" when that is empty or longer than
+// kMaxFuzzyPresetNameChars characters.
+std::string fuzzy_preset_name(const std::string& text);
+// Adds a preset when the name is valid (fuzzy_preset_name) and not used yet, at least one pair
+// is chosen and the list has room.
+bool add_fuzzy_preset(std::vector<FuzzyPreset>& presets, const std::string& name, uint16_t groups);
 
 struct Config {
     bool load(const std::string& path);
@@ -63,15 +77,15 @@ struct Config {
     // engine
     // Candidates per page (settings: 3-10). Laya compares the first 2 * page_size candidates.
     int page_size = 7;
-    // engine.input_style (full | initials | wubi | shuangpin) is read into these two: Chinese
-    // input 0=pinyin, 1=wubi, and the pinyin style. The style key cycles full pinyin, initials,
+    // engine.input_style (full | wubi | shuangpin) is read into these two: Chinese
+    // input 0=pinyin, 1=wubi, and the pinyin style. The style key cycles full pinyin,
     // Wubi and shuangpin. Older configs: engine.input_mode and engine.pinyin_initials.
     int input_mode = 0;
     PinyinStyle pinyin_style = PinyinStyle::kFull;
     // The base spelling table: full pinyin (a shuangpin id here is read as shuangpin_scheme).
     std::string pinyin_scheme = "full_pinyin";
     // engine.shuangpin_scheme: microsoft_shuangpin | xiaohe_shuangpin | ziranma_shuangpin |
-    // sogou_shuangpin | abc_shuangpin.
+    // sogou_shuangpin | abc_shuangpin | shoudao_shuangpin.
     std::string shuangpin_scheme = "xiaohe_shuangpin";
     bool wubi_auto_commit = true;  // Auto-commit the only candidate at four codes.
     // engine.auto_space (issue #28): in English mode, and for learning-mode translations, a word
@@ -151,6 +165,8 @@ struct Config {
     // Fuzzy pinyin: master switch and the enabled pairs (FuzzyGroup bits, spellings_index.h).
     bool fuzzy_pinyin = false;
     uint16_t fuzzy_groups = 0;
+    // engine.fuzzy_presets: the user's saved presets, listed after the regions in Settings.
+    std::vector<FuzzyPreset> fuzzy_presets;
     // engine.typo_composer_weight: issue #64 step 2's gate (pinyin_typo.h). Input that reads as
     // typed is corrected only when the dictionary composer reads the changed keys' window better
     // than the same keys as typed by more than this (ln). Larger = fewer corrections; 0-100
@@ -547,8 +563,6 @@ struct Config {
         int comment_text_color = -1;
         int prevpage_color = -1;
         int nextpage_color = -1;
-        int preedit_active_back_color = -1;
-        int preedit_active_border_color = -1;
     };
     std::unordered_map<std::string, SchemeColors> preset_color_schemes;
     std::vector<std::string> preset_color_scheme_order;

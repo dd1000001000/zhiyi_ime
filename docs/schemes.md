@@ -1,6 +1,6 @@
 # 输入方案包
 
-知意输入法的双拼方案和辅助码方案用同一种格式写：一个文件夹（或打成 zip），里面一个 `scheme.json` 清单，辅助码方案另有一个 `chars.tsv` 码表。内置的五种双拼也是这样写的（安装目录 `data\schemes\shuangpin\<id>\scheme.json`），可以照着改。
+知意输入法的双拼方案和辅助码方案用同一种格式写：一个文件夹（或打成 zip），里面一个 `scheme.json` 清单，辅助码方案另有一个 `chars.tsv` 码表。内置的六种双拼也是这样写的（安装目录 `data\schemes\shuangpin\<id>\scheme.json`），可以照着改。
 
 ## 包的样子
 

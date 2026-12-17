@@ -29,7 +29,7 @@ namespace fs = std::filesystem;
 // The built-in shuangpin schemes' labels, in built_in_pinyin_schemes() order after full pinyin.
 const char* const kShuangpinLabels[] = {
     "general.shuangpin_microsoft", "general.shuangpin_xiaohe", "general.shuangpin_ziranma",
-    "general.shuangpin_sogou", "general.shuangpin_abc",
+    "general.shuangpin_sogou", "general.shuangpin_abc", "general.shuangpin_shoudao",
 };
 // The built-in aux-code schemes (the column release and the packs) and "user" (aux_user.tsv).
 const char* const kAuxIds[] = {"components", "wubi", "strokes", "user"};

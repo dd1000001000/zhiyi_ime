@@ -94,7 +94,7 @@
   function render(p) {
     var chinese = U.card(
       row({ anchor: "input-style", title: esc(label("general.chinese_input")), desc: esc(t("general.input_style_hint")),
-        ctl: U.seg("engine.input_style", [["full", "general.full_pinyin"], ["initials", "general.initials"], ["wubi", "general.wubi"], ["shuangpin", "general.shuangpin"]]) }) +
+        ctl: U.seg("engine.input_style", [["full", "general.full_pinyin"], ["wubi", "general.wubi"], ["shuangpin", "general.shuangpin"]]) }) +
       row({ anchor: "shuangpin-scheme", title: esc(label("general.shuangpin_scheme")), ctl: U.sel("engine.shuangpin_scheme", "wide") + schemeButtons("shuangpin") }) +
       '<div class="collapsible closed sp-kbd-wrap" id="sp-kbd-wrap"><div class="inner"><div class="sp-kbd" id="sp-kbd" role="group" aria-label="' +
         esc(t("general.shuangpin_keyboard")) + '">' + keyboardHtml({}) + "</div></div></div>" +
@@ -168,9 +168,9 @@
   // The settings search (search.js): one entry per row, `id` = the row's anchor.
   var search = [
     { id: "input-style", title: "general.chinese_input", desc: "general.input_style_hint", path: "engine.input_style",
-      options: ["general.full_pinyin", "general.initials", "general.wubi", "general.shuangpin"], keywords: "拼音 简拼 输入方式 pinyin input method" },
+      options: ["general.full_pinyin", "general.wubi", "general.shuangpin"], keywords: "拼音 简拼 输入方式 pinyin input method" },
     { id: "shuangpin-scheme", title: "general.shuangpin_scheme", path: "engine.shuangpin_scheme",
-      options: ["general.shuangpin_microsoft", "general.shuangpin_xiaohe", "general.shuangpin_ziranma", "general.shuangpin_sogou", "general.shuangpin_abc", "scheme.import", "scheme.manage"],
+      options: ["general.shuangpin_microsoft", "general.shuangpin_xiaohe", "general.shuangpin_ziranma", "general.shuangpin_sogou", "general.shuangpin_abc", "general.shuangpin_shoudao", "scheme.import", "scheme.manage"],
       keywords: "方案 导入 管理 键盘 键位 键位图 double pinyin scheme layout keyboard key map" },
     { id: "aux-code", title: "general.aux_code", desc: "general.aux_code_hint", path: "advanced.aux_code", keywords: "形码 选字 aux code shape code auxiliary code" },
     { id: "aux-scheme", title: "advanced.aux_code_scheme", path: "advanced.aux_code_scheme",

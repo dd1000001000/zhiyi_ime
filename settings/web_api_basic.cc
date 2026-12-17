@@ -5,7 +5,8 @@
 // basic_view_model.h and punctuation_table.h, what needs Windows in basic_services.h.
 //
 // Settings (config.view / config.set, saved with Apply):
-//   engine.fuzzy_pinyin, engine.fuzzy_groups (the ten pairs' bits), voice.key_mode,
+//   engine.fuzzy_pinyin, engine.fuzzy_groups (the ten pairs' bits), engine.fuzzy_presets
+//   ([{name, groups}], the whole list; view.fuzzyRegions are the built-in ones), voice.key_mode,
 //   shortcuts.page_up / page_down, advanced.u_mode / v_mode / aux_code_key / aux_code_match /
 //   aux_code_show, privacy.experience_program / collect_input, update.notify, punctuation.keys,
 //   punctuation.auto_pair, and the five switch keys shortcuts.ascii_toggle / english_style /
@@ -50,6 +51,7 @@
 
 #include "basic_services.h"
 #include "basic_view_model.h"
+#include "fuzzy_regions.h"
 #include "punctuation_table.h"
 
 namespace cxxime {
@@ -470,6 +472,12 @@ void register_basic_handlers(WebApi& api) {
             items.push_back(std::move(item));
         }
         view["options"]["advanced.aux_code_key"] = std::move(items);
+        auto regions = nlohmann::json::array();
+        for (const auto& region : kFuzzyRegions) {
+            regions.push_back({{"label", region.label}, {"mask", region.mask}});
+        }
+        view["fuzzyRegions"] = std::move(regions);
+        view["fuzzyPresetMax"] = kMaxFuzzyPresets;  // engine.fuzzy_presets
         view["update"] = self->update_json();
         if (!self->start_page.empty()) view["startPage"] = self->start_page;
     });

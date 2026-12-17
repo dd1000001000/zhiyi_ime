@@ -22,7 +22,7 @@
 namespace cxxime {
 namespace settings {
 
-// engine.input_style: "full", "initials", "wubi" or "shuangpin" from input_mode + pinyin_style.
+// engine.input_style: "full", "wubi" or "shuangpin" from input_mode + pinyin_style.
 std::string input_style_of(const Config& config);
 // False (nothing changed) for any other value.
 bool set_input_style(Config& config, const std::string& style);

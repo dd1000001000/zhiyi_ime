@@ -7,6 +7,7 @@ SHUANGPIN_SCHEME_NAMES = (
     "ziranma",
     "sogou",
     "abc",
+    "shoudao",
 )
 
 SHUANGPIN_MANIFEST_FILES = tuple(

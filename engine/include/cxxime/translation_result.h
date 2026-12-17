@@ -72,6 +72,9 @@ struct TranslationRequest {
     // prefix scan fixed); only the budget's deadline is read. Off for every first page.
     int paging = 0;
     uint32_t paging_effort = 0;
+    // Engine will rank long sentences before trimming the first page. Include enough
+    // parts to fill the slots vacated by the lower-ranked sentences.
+    bool include_sentence_parts = false;
 };
 
 struct CandidateEntry {

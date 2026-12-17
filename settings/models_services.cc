@@ -669,11 +669,15 @@ public:
     }
 
     double time_voice(int gpu_index) override {
+#ifdef _WIN64
         voice::InstalledModel installed;
         if (!voice::find_installed(&installed)) return 0.0;
         if (test_mode() && gpu_index >= 0) return 0.0;
         std::string error;
         return voice::time_recognition(installed.model, installed.tokens, gpu_index, &error);
+#else
+        return 0.0;  // No 32-bit ONNX Runtime.
+#endif
     }
 
     std::string voice_model_id() override { return model_install::voice_model_id(); }

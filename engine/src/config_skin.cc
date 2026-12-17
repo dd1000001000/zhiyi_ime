@@ -39,8 +39,6 @@ Config::SchemeColors skin_scheme(const Config::SchemeColors& base, const SkinCol
     put(colors.comment, background, &scheme.comment_text_color);
     put(colors.preedit_text, background, &scheme.hilited_text_color);
     put(colors.preedit_caret, background, &scheme.preedit_cursor_color);
-    put(colors.preedit_active_background, background, &scheme.preedit_active_back_color);
-    put(colors.preedit_active_border, background, &scheme.preedit_active_border_color);
     put(colors.highlight_background, background, &scheme.hilited_candidate_back_color);
     put(colors.highlight_text, from_scheme(scheme.hilited_candidate_back_color),
         &scheme.hilited_candidate_text_color);
@@ -51,8 +49,7 @@ Config::SchemeColors skin_scheme(const Config::SchemeColors& base, const SkinCol
 
 Config::SchemeColors frozen_scheme(const char* name, int back, int border, int text, int comment,
                                    int label, int preedit_text, int highlight_text,
-                                   int highlight_back, int cursor, int active_back,
-                                   int active_border, int page) {
+                                   int highlight_back, int cursor, int page) {
     Config::SchemeColors c;
     c.name = name;
     c.back_color = back;
@@ -66,8 +63,6 @@ Config::SchemeColors frozen_scheme(const char* name, int back, int border, int t
     c.hilited_candidate_text_color = highlight_text;
     c.hilited_candidate_back_color = highlight_back;
     c.preedit_cursor_color = cursor;
-    c.preedit_active_back_color = active_back;
-    c.preedit_active_border_color = active_border;
     c.prevpage_color = page;
     c.nextpage_color = page;
     return c;
@@ -81,10 +76,10 @@ const Config::SchemeColors* skin_base_scheme(const std::string& base) {
     // compares.
     static const Config::SchemeColors light = frozen_scheme(
         "\xe6\xb5\x85\xe8\x89\xb2", 16777215, 13418937, 2562065, 7562587, 2562065, 3615007,
-        16777215, 2562065, 722693, 15066082, 12499640, 2562065);
+        16777215, 2562065, 722693, 2562065);
     static const Config::SchemeColors dark = frozen_scheme(
         "\xe6\xb7\xb1\xe8\x89\xb2", 2038295, 6115398, 16184563, 12695472, 14143691, 15460325,
-        16777215, 9139300, 10061175, 3484710, 4865590, 14143691);
+        16777215, 9139300, 10061175, 14143691);
     if (base == "moon_light") return &light;
     if (base == "moon_dark") return &dark;
     return nullptr;

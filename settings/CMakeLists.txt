@@ -134,6 +134,13 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     target_link_libraries(cxxime-settings PRIVATE dwmapi.lib shcore.lib version.lib)
 else()
     target_compile_definitions(cxxime-settings PRIVATE ZHIYI_SETTINGS_NO_WEBVIEW2)
+    # The 32-bit engine omits the server's model backends. The standalone Win32
+    # settings window still needs model discovery and the translation client.
+    target_sources(cxxime-settings PRIVATE
+        ../engine/src/voice_files.cc
+        ../engine/src/machine_translation.cc
+        ../engine/src/laya/text_util.cpp)
+    target_link_libraries(cxxime-settings PRIVATE winhttp ws2_32 bcrypt)
 endif()
 # A development build also finds the page in the source folder (web_host.cc web_folder()), so an
 # edited page shows without building; installed builds use <exe folder>\settings-web only.

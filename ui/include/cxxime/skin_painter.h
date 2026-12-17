@@ -26,7 +26,6 @@ struct SkinStyle {
     // Fills as the skin gives them, with alpha: for a per-pixel-alpha box (an opaque one uses
     // the theme, where they are already flattened).
     std::optional<Color> background, border, highlight_background;
-    std::optional<Color> preedit_active_background, preedit_active_border;
     // Colors the theme does not have. Text colors are opaque (already mixed with what is under
     // them), the others keep their alpha.
     std::optional<Color> preedit_separator, highlight_label, highlight_comment, placeholder_text;

@@ -238,12 +238,10 @@ public:
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> toggle_shape(uint32_t id);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> toggle_punct(uint32_t id);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> switch_input_mode(uint32_t id, cxxime::InputMode mode);
-    // Pinyin style (english_style false: initials or full pinyin) or English style (true: word
-    // completion), shared by all sessions and saved like the style shortcut.
-    std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_input_style(uint32_t id,
-                                                                   bool english_style,
-                                                                   bool value);
-    // Pinyin style (full pinyin, initials or shuangpin), shared and saved as above.
+    // English style (true: word completion), shared by all sessions and saved like the style
+    // shortcut.
+    std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_english_style(uint32_t id, bool value);
+    // Pinyin style (full pinyin or shuangpin), shared and saved as above.
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_pinyin_style(uint32_t id,
                                                                     cxxime::PinyinStyle style);
     cxxime::IPCStatus sync_ascii_mode(uint32_t id, bool ascii_mode);
@@ -408,7 +406,7 @@ private:
     // engine.input_mode and engine.pinyin_initials are removed).
     void persist_input_style();
     void persist_english_word_mode(bool enabled);
-    // The style key in Chinese mode: full pinyin -> initials -> Wubi -> shuangpin -> full pinyin,
+    // The style key in Chinese mode: full pinyin -> Wubi -> shuangpin -> full pinyin,
     // skipping Wubi without its dictionary and shuangpin without its spelling table.
     static void cycle_input_style(const cxxime::EngineRuntimeState* runtime,
                                   GlobalVisibleState& state);

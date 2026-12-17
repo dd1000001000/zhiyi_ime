@@ -24,6 +24,7 @@
 #include <cxxime/user_dict.h>
 
 #include "editor_app_internal.h"
+#include "fuzzy_regions.h"
 #include "hotkey_check.h"
 #include "key_capture.h"
 #include "models_util.h"
@@ -38,7 +39,6 @@ namespace {
 
 enum ControlId {
     kFullPinyinId = 1001,
-    kInitialsId,
     kWubiId,
     kShuangpinId,
     kShuangpinSchemeId,
@@ -80,6 +80,7 @@ enum ControlId {
     kOpenLogsId,
     kDeleteLogsId,
     kFuzzyEnabledId = 1301,
+    kFuzzyRegionId = 1302,
     kFuzzyGroupFirstId = 1311,  // .. 1320, FuzzyGroup bit order
 };
 
@@ -186,10 +187,9 @@ void EditorApp::create_general_panel(HWND panel) {
     // The input style at start; the style key cycles them in this order.
     const int x = radio_row(panel, x0, labels, y, "general.chinese_input",
                             {{kFullPinyinId, "general.full_pinyin"},
-                             {kInitialsId, "general.initials"},
                              {kWubiId, "general.wubi"},
                              {kShuangpinId, "general.shuangpin"}},
-                            {&hFullPinyin_, &hInitials_, &hWubi_, &hShuangpin_});
+                            {&hFullPinyin_, &hWubi_, &hShuangpin_});
     y += kRowH;
     make_hint(tr("general.input_style_hint"), x, y - S(6), S(480), panel, 1);
     y += S(20);
@@ -300,11 +300,27 @@ int EditorApp::create_box_card(HWND panel, int top) {
     return card_end(panel, y);
 }
 
+// Open the list before navigating with Page Up/Down, Home/End or arrows. Commit only an accepted
+// selection.
+static LRESULT CALLBACK region_combo_proc(HWND combo, UINT message, WPARAM key, LPARAM param,
+                                          UINT_PTR, DWORD_PTR) {
+    if (message == WM_KEYDOWN && key >= VK_PRIOR && key <= VK_DOWN &&
+        !SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0)) {
+        SendMessageW(combo, CB_SHOWDROPDOWN, TRUE, 0);
+    }
+    return DefSubclassProc(combo, message, key, param);
+}
+
 void EditorApp::create_fuzzy_panel(HWND panel) {
     const int x0 = kPanelPadLeft;
     int y = card_begin(panel, kPanelPadTop, tr("nav.fuzzy"));
     hFuzzyEnabled_ = make_check(kFuzzyEnabledId, tr("fuzzy.enable"), x0, y, S(400), panel);
     y += kRowH + S(4);
+
+    make_label(tr("fuzzy.region"), x0, y, panel);
+    hFuzzyRegion_ = make_combo(kFuzzyRegionId, x0 + S(130), y, S(265), panel);
+    SetWindowSubclass(hFuzzyRegion_, region_combo_proc, 2, 0);  // filled by populate_controls
+    y += kRowH;
 
     const int column_width = S(170);
     const int indent = x0 + S(22);
@@ -485,7 +501,6 @@ void EditorApp::populate_controls() {
     // engine.input_style (settings_view_model.h, as the WebView2 page has it).
     const std::string style = input_style_of(config_);
     set_check(hFullPinyin_, style == "full");
-    set_check(hInitials_, style == "initials");
     set_check(hWubi_, style == "wubi");
     set_check(hShuangpin_, style == "shuangpin");
     fill_scheme_combos(config_.shuangpin_scheme, config_.advanced.aux_code_scheme);  // by id (F8)
@@ -534,6 +549,14 @@ void EditorApp::populate_controls() {
     set_check(hExperience_, config_.experience_program);
     set_check(hCollectInput_, config_.experience_program && config_.collect_input);
     set_check(hUpdateNotify_, config_.update_notify);
+    // The regions, then the presets saved on the WebView2 page (no save button here).
+    SendMessageW(hFuzzyRegion_, CB_RESETCONTENT, 0, 0);
+    for (const auto& region : kFuzzyRegions) combo_add(hFuzzyRegion_, tr(region.label));
+    for (const auto& preset : config_.fuzzy_presets) {
+        combo_add(hFuzzyRegion_, utf8_to_wstr(preset.name).c_str());
+    }
+    fuzzy_region_.refresh(config_.fuzzy_groups, config_.fuzzy_presets);
+    combo_set_index(hFuzzyRegion_, fuzzy_region_.region);
     set_check(hFuzzyEnabled_, config_.fuzzy_pinyin);
     for (int i = 0; i < kFuzzyGroupCount; ++i) {
         set_check(hFuzzyGroups_[i], (config_.fuzzy_groups & (1 << i)) != 0);
@@ -554,7 +577,6 @@ bool EditorApp::read_controls(bool report_errors) {
     auto& c = config_;
     models_read_controls(c);
     set_input_style(c, get_check(hWubi_)         ? "wubi"
-                       : get_check(hInitials_)  ? "initials"
                        : get_check(hShuangpin_) ? "shuangpin"
                                                 : "full");
     // By id: a scheme not found keeps its row and is written back as it was (F8 §5.1).
@@ -680,6 +702,7 @@ void EditorApp::restore_default_keys() {
 void EditorApp::update_enabled_controls() {
     // The pairs keep their check marks but are grayed out while fuzzy pinyin is off.
     const bool fuzzy = get_check(hFuzzyEnabled_);
+    EnableWindow(hFuzzyRegion_, fuzzy);
     for (HWND group : hFuzzyGroups_) {
         EnableWindow(group, fuzzy);
     }
@@ -694,6 +717,16 @@ void EditorApp::update_enabled_controls() {
 }
 
 bool EditorApp::handle_command(int control_id, int notification) {
+    if (control_id >= kFuzzyGroupFirstId && control_id < kFuzzyGroupFirstId + kFuzzyGroupCount &&
+        notification == BN_CLICKED) {
+        int mask = 0;
+        for (int i = 0; i < kFuzzyGroupCount; ++i) {
+            if (get_check(hFuzzyGroups_[i])) mask |= 1 << i;
+        }
+        fuzzy_region_.manual(mask);
+        combo_set_index(hFuzzyRegion_, 0);
+        return true;
+    }
     if (handle_models_command(static_cast<WORD>(control_id), static_cast<WORD>(notification))) {
         update_enabled_controls();  // the choices of the Custom models page decide two switches here
         return true;
@@ -710,6 +743,18 @@ bool EditorApp::handle_command(int control_id, int notification) {
     case kSettingsDarkId:
         if (notification == BN_CLICKED) {  // shown at once; saved with the others
             apply_ui_theme(settings_theme_is_dark(chosen_settings_theme(), system_prefers_dark()));
+        }
+        return true;
+    case kFuzzyRegionId:
+        if (notification == CBN_SELENDOK) {
+            const int index = combo_index(hFuzzyRegion_);
+            if (index >= 0) {
+                fuzzy_region_.region = index;
+                const int mask = fuzzy_region_.groups(config_.fuzzy_presets);
+                for (int i = 0; i < kFuzzyGroupCount; ++i) {
+                    set_check(hFuzzyGroups_[i], (mask & (1 << i)) != 0);
+                }
+            }
         }
         return true;
     case kFuzzyEnabledId:

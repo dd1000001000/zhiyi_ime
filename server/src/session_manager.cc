@@ -645,7 +645,6 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         preferred_syllables,
         pinyin_resources && pinyin_resources->kind() == cxxime::PinyinSchemeKind::kShuangpin,
         !entry.resources.runtime || entry.resources.runtime->pinyin_query_policy().enable_fuzzy,
-        entry.engine->pinyin_initials() && entry.engine->mode() == cxxime::InputMode::PINYIN,
         entry.resources.runtime ? entry.resources.runtime->pinyin_query_policy().fuzzy_groups
                                 : cxxime::kAllFuzzyGroups,
         word_boundaries,
@@ -696,7 +695,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     add_scheme_notice(entry, result.presentation);
 }
 
-// ImeStatus::shuangpin_scheme() of the scheme the runtime loaded: 0-4 built in, 7 imported
+// ImeStatus::shuangpin_scheme() of the scheme the runtime loaded: 0-5 built in, 7 imported
 // (kCustomShuangpinSchemeIndex; its name comes with GET_SCHEME_NAME); the configured one when
 // none is loaded.
 uint32_t loaded_shuangpin_index(const cxxime::EngineRuntimeState* runtime) {
@@ -1999,11 +1998,7 @@ SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode) {
 }
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
-SessionManager::set_input_style(uint32_t id, bool english_style, bool value) {
-    if (!english_style) {
-        return set_pinyin_style(id, value ? cxxime::PinyinStyle::kInitials
-                                          : cxxime::PinyinStyle::kFull);
-    }
+SessionManager::set_english_style(uint32_t id, bool value) {
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
@@ -2022,6 +2017,8 @@ SessionManager::set_input_style(uint32_t id, bool english_style, bool value) {
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
 SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style) {
+    // Older clients can still send the retired initials flag.
+    if (style == cxxime::PinyinStyle::kInitials) style = cxxime::PinyinStyle::kFull;
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
@@ -2040,9 +2037,8 @@ SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style) {
 
 void SessionManager::cycle_input_style(const cxxime::EngineRuntimeState* runtime,
                                        GlobalVisibleState& state) {
-    enum Step { kFull, kInitials, kWubi, kShuangpin, kSteps };
+    enum Step { kFull, kWubi, kShuangpin, kSteps };
     int step = state.input_mode == cxxime::InputMode::WUBI         ? kWubi
-               : state.pinyin_style == cxxime::PinyinStyle::kInitials  ? kInitials
                : state.pinyin_style == cxxime::PinyinStyle::kShuangpin ? kShuangpin
                                                                       : kFull;
     for (int tries = 0; tries < kSteps; ++tries) {
@@ -2056,8 +2052,7 @@ void SessionManager::cycle_input_style(const cxxime::EngineRuntimeState* runtime
         return;
     }
     state.input_mode = cxxime::InputMode::PINYIN;
-    state.pinyin_style = step == kInitials    ? cxxime::PinyinStyle::kInitials
-                         : step == kShuangpin ? cxxime::PinyinStyle::kShuangpin
+    state.pinyin_style = step == kShuangpin ? cxxime::PinyinStyle::kShuangpin
                                               : cxxime::PinyinStyle::kFull;
 }
 

@@ -19,6 +19,7 @@
         "input_style": "full",
         "fuzzy_pinyin": true,
         "fuzzy_groups": [],
+        "fuzzy_presets": [],
         "typo_composer_weight": 18
     },
     "style": {
@@ -47,12 +48,8 @@
         "round_corner_ex": 4,
         "label_font_point": 0,
         "border_width": 1,
-        "preedit_highlight_padding_x": 4,
-        "preedit_highlight_padding_y": 2,
         "preedit_confirmed_gap": 6,
-        "preedit_boundary_gap": 1,
-        "preedit_highlight_corner": 3,
-        "preedit_highlight_border_width": 1
+        "preedit_boundary_gap": 1
     },
     "ascii_composer": {
         "switch_key": {

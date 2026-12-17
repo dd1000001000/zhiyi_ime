@@ -16,8 +16,6 @@ namespace settings {
 std::string input_style_of(const Config& config) {
     if (config.input_mode == 1) return "wubi";
     switch (config.pinyin_style) {
-    case PinyinStyle::kInitials:
-        return "initials";
     case PinyinStyle::kShuangpin:
         return "shuangpin";
     default:
@@ -30,10 +28,9 @@ bool set_input_style(Config& config, const std::string& style) {
         config.input_mode = 1;
         return true;
     }
-    if (style != "full" && style != "initials" && style != "shuangpin") return false;
+    if (style != "full" && style != "shuangpin") return false;
     config.input_mode = 0;
-    config.pinyin_style = style == "initials"    ? PinyinStyle::kInitials
-                          : style == "shuangpin" ? PinyinStyle::kShuangpin
+    config.pinyin_style = style == "shuangpin" ? PinyinStyle::kShuangpin
                                                  : PinyinStyle::kFull;
     return true;
 }
@@ -83,6 +80,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(laya.next_words);
     KEEP_PAGE_EDIT(fuzzy_pinyin);
     KEEP_PAGE_EDIT(fuzzy_groups);
+    KEEP_PAGE_EDIT(fuzzy_presets);
     KEEP_PAGE_EDIT(page_up_key);
     KEEP_PAGE_EDIT(page_down_key);
     KEEP_PAGE_EDIT(voice_enable);
@@ -166,7 +164,7 @@ struct Field {
 
 const std::vector<Field>& fields() {
     static const std::vector<Field> table = {
-        {"engine.input_style", Kind::kEnum, {"full", "initials", "wubi", "shuangpin"}},
+        {"engine.input_style", Kind::kEnum, {"full", "wubi", "shuangpin"}},
         {"engine.shuangpin_scheme", Kind::kScheme, {}},
         {"advanced.aux_code", Kind::kBool, {}},
         {"advanced.aux_code_scheme", Kind::kScheme, {}},

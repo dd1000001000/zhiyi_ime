@@ -45,6 +45,27 @@ auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.f
     return nullptr;
 }
 
+// The whole list [{name, groups}]: every entry must be valid (config.h add_fuzzy_preset).
+general::SetError set_fuzzy_presets(Config& config, const nlohmann::json& value) {
+    if (!value.is_array()) return general::SetError::kWrongType;
+    std::vector<FuzzyPreset> presets;
+    for (const auto& item : value) {
+        if (!item.is_object() || !item.contains("name") || !item["name"].is_string() ||
+            !item.contains("groups") || !item["groups"].is_number_integer()) {
+            return general::SetError::kWrongType;
+        }
+        const auto mask = item["groups"].get<long long>();
+        // An empty preset (no pair chosen) is no preset.
+        if (mask <= 0 || mask > kFuzzyMask) return general::SetError::kBadValue;
+        const auto groups = static_cast<std::uint16_t>(mask);
+        if (!add_fuzzy_preset(presets, item["name"].get<std::string>(), groups)) {
+            return general::SetError::kBadValue;
+        }
+    }
+    config.fuzzy_presets = std::move(presets);
+    return general::SetError::kNone;
+}
+
 }  // namespace
 
 const std::vector<std::string>& paths() {
@@ -53,7 +74,7 @@ const std::vector<std::string>& paths() {
         "shortcuts.page_up",       "shortcuts.page_down",        "advanced.u_mode",
         "advanced.v_mode",         "advanced.aux_code_key",      "advanced.aux_code_match",
         "advanced.aux_code_show",  "privacy.experience_program", "privacy.collect_input",
-        "update.notify",           "punctuation.auto_pair",
+        "update.notify",           "punctuation.auto_pair",      "engine.fuzzy_presets",
     };
     return list;
 }
@@ -61,6 +82,13 @@ const std::vector<std::string>& paths() {
 nlohmann::json value(const Config& config, const std::string& path) {
     if (const bool* member = bool_member(config, path)) return *member;
     if (path == "engine.fuzzy_groups") return static_cast<int>(config.fuzzy_groups & kFuzzyMask);
+    if (path == "engine.fuzzy_presets") {
+        nlohmann::json list = nlohmann::json::array();
+        for (const FuzzyPreset& preset : config.fuzzy_presets) {
+            list.push_back({{"name", preset.name}, {"groups", preset.groups & kFuzzyMask}});
+        }
+        return list;
+    }
     if (path == "voice.key_mode") return config.voice_key_mode == "hold" ? "hold" : "tap";
     if (path == "shortcuts.page_up") return page_key_value(config.page_up_key, kPageUpValues);
     if (path == "shortcuts.page_down") return page_key_value(config.page_down_key, kPageDownValues);
@@ -78,7 +106,7 @@ nlohmann::json value(const Config& config, const std::string& path) {
 }
 
 bool enabled(const Config& config, const std::string& path) {
-    if (path == "engine.fuzzy_groups") return config.fuzzy_pinyin;
+    if (path == "engine.fuzzy_groups" || path == "engine.fuzzy_presets") return config.fuzzy_pinyin;
     if (path == "advanced.aux_code_show") return config.advanced.aux_code;  // F8 §5.1
     return std::find(paths().begin(), paths().end(), path) != paths().end();
 }
@@ -101,10 +129,12 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
     if (path == "engine.fuzzy_groups") {
         if (!value.is_number_integer()) return general::SetError::kWrongType;
         const auto mask = value.get<long long>();
-        if (mask < 0 || mask > kFuzzyMask) return general::SetError::kBadValue;
+        // An empty preset (no pair chosen) is no preset.
+        if (mask <= 0 || mask > kFuzzyMask) return general::SetError::kBadValue;
         config.fuzzy_groups = static_cast<std::uint16_t>(mask);
         return general::SetError::kNone;
     }
+    if (path == "engine.fuzzy_presets") return set_fuzzy_presets(config, value);
     if (!value.is_string()) return general::SetError::kWrongType;
     const std::string text = value.get<std::string>();
     if (path == "voice.key_mode") {

@@ -85,13 +85,10 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
         break;
     }
     case cxxime::ImeMenuCommand::kPinyin:
-    case cxxime::ImeMenuCommand::kPinyinInitials:
     case cxxime::ImeMenuCommand::kShuangpin:
         if (switch_mode(cxxime::InputMode::PINYIN)) {
             set_pinyin_style(command == cxxime::ImeMenuCommand::kPinyin
                                  ? cxxime::PinyinStyle::kFull
-                             : command == cxxime::ImeMenuCommand::kPinyinInitials
-                                 ? cxxime::PinyinStyle::kInitials
                                  : cxxime::PinyinStyle::kShuangpin);
         }
         break;

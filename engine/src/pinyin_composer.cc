@@ -744,7 +744,7 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
     }
     // The order: the best sentence, then the best of each other path close to it (one per
     // reading, close_to_best), then the rest by score (the leading path's other homophones). The word choice judges only the first sentences
-    // (laya_rerank.cc kMaxSentenceOptions) and the page shows five (engine.cc
+    // (laya_rerank.cc kMaxSentenceOptions) and the page leads with at most five (engine.cc
     // move_extra_sentences_back): a reading behind eight homophones of the first would never be
     // seen. The translator orders the sentences by frequency, so each one's is kept below the one
     // before it (composed_score, the composer's own score, stays as it was).

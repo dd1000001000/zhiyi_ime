@@ -156,7 +156,6 @@ void PinyinTranslator::set_shuangpin_bridge(std::shared_ptr<const PinyinResource
     }
     bridge_ = std::make_unique<PinyinTranslator>();
     bridge_->set_dict(dict_);
-    policy.initials_only = false;
     bridge_->bind_pinyin(std::move(full), policy);
     bridge_->set_short_cache(short_cache_);
     bridge_->set_sentence_composition_enabled(sentence_composition_enabled_);
@@ -459,7 +458,7 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
         result.page_offset = request.page_offset;
         const int available = static_cast<int>(merged.size());
         const int begin = (std::min)(request.page_offset, available);
-        const int end = (std::min)(begin + request.page_size, available);
+        const int end = pinyin_page_end(request, merged);
         result.extent = make_candidate_extent((std::max)(available, more ? end + 1 : 0), end,
                                               result.status != TranslationStatus::kSuccess || !sp.extent.complete);
         result.entries.assign(std::make_move_iterator(merged.begin() + begin),

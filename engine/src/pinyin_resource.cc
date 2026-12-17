@@ -63,7 +63,6 @@ SyllableGraph PinyinResourceSet::syllable_graph(const std::string& input,
     SyllabifierOptions options;
     options.enable_fuzzy = policy.enable_fuzzy;
     options.fuzzy_groups = policy.enable_fuzzy ? policy.fuzzy_groups : 0;
-    options.initials_only = policy.initials_only;
     options.enable_terminal_completion = true;
     return syllabifier_.build_graph(input, options);
 }

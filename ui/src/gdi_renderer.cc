@@ -110,34 +110,10 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
     }
 
     HFONT old_font = static_cast<HFONT>(SelectObject(dc, font));
-    if (ctx.preedit_active_rect.right > ctx.preedit_active_rect.left) {
-        const COLORREF active_back = clr(ctx.theme->preedit_active_back);
-        const COLORREF active_border = clr(ctx.theme->preedit_active_border);
-        // (The glass look's theme already has these mixed onto the opaque box.)
-        HBRUSH brush = CreateSolidBrush(active_back);
-        HPEN pen = ctx.preedit_border_width > 0
-                       ? CreatePen(PS_SOLID, ctx.preedit_border_width, active_border)
-                       : static_cast<HPEN>(GetStockObject(NULL_PEN));
-        HBRUSH old_brush = static_cast<HBRUSH>(SelectObject(dc, brush));
-        HPEN old_pen = static_cast<HPEN>(SelectObject(dc, pen));
-        const int corner_diameter = ctx.preedit_corner_radius * 2;
-        RoundRect(dc, ctx.preedit_active_rect.left, ctx.preedit_active_rect.top,
-                  ctx.preedit_active_rect.right, ctx.preedit_active_rect.bottom,
-                  corner_diameter, corner_diameter);
-        SelectObject(dc, old_pen);
-        SelectObject(dc, old_brush);
-        if (ctx.preedit_border_width > 0) {
-            DeleteObject(pen);
-        }
-        DeleteObject(brush);
-    }
-
     SetBkMode(dc, TRANSPARENT);
     for (const auto& run : ctx.preedit_runs) {
         COLORREF color = ctx.high_contrast ? clr(ctx.theme->preedit_text) : text_color;
-        if (ctx.high_contrast && run.focused) {
-            color = clr(ctx.theme->hilited_text);
-        } else if (!ctx.high_contrast && run.kind == PreeditRunKind::Converted) {
+        if (!ctx.high_contrast && run.kind == PreeditRunKind::Converted) {
             color = clr(ctx.theme->text);
         } else if (!ctx.high_contrast && run.kind == PreeditRunKind::Separator) {
             color = skin_color(ctx, &SkinStyle::preedit_separator,
@@ -150,8 +126,7 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
             // Issue #64: the text at half alpha over what is under it (GDI has no alpha).
             const Color half{GetRValue(text_color), GetGValue(text_color),
                              GetBValue(text_color), 128};
-            color = clr(over(half, run.focused ? ctx.theme->preedit_active_back
-                                               : ctx.theme->background));
+            color = clr(over(half, ctx.theme->background));
         }
         SetTextColor(dc, color);
         // Issue #64: struck through as well (the only mark left in high contrast).
@@ -174,10 +149,10 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
     }
 
     if (ctx.preedit_cursor_rect.right > ctx.preedit_cursor_rect.left) {
-        if (ctx.preedit_cursor_in_focus) {
-            if (ctx.high_contrast) {
-                cursor_color = clr(ctx.theme->hilited_text);
-            } else if (ctx.preedit_cursor_emphasized) {
+        if (ctx.high_contrast) {
+            cursor_color = clr(ctx.theme->preedit_cursor);
+        } else if (ctx.preedit_cursor_in_focus) {
+            if (ctx.preedit_cursor_emphasized) {
                 cursor_color = clr(ctx.theme->preedit_cursor);
             } else {
                 cursor_color = clr(ctx.preedit_cursor_idle);

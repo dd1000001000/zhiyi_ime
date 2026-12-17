@@ -128,8 +128,8 @@ UTF-8，不超过 64 KB。机器可读的格式定义：
   - 框：`background`、`border`
   - 候选：`text`、`label`（序号）、`comment`（注释和翻译）
   - 选中项：`highlight_background`、`highlight_text`、`highlight_label`、`highlight_comment`
-  - 编码行：`preedit_text`、`preedit_separator`、`preedit_caret`、`preedit_active_background`、
-    `preedit_active_border`
+  - 编码行：`preedit_text`、`preedit_separator`、`preedit_caret`。旧字段 `preedit_active_background` 和
+    `preedit_active_border` 仍可读取，编码行不再画活动段底色和边框。
   - 其他：`hover_background`（鼠标悬停）、`divider`、`page_arrow`、`placeholder_text`、
     `recommend_start`、`recommend_end`（推荐项的星星、底色和渐变；请用皮肤的主色，别留默认的蓝紫）
 - `geometry`（不给的项按你的布局设置）：`corner_radius` 0–32、`border_width` 0–4、

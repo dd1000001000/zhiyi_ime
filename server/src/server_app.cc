@@ -674,15 +674,14 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::SET_INPUT_STYLE: {
-        // Bit 0: English style (bit 1 word completion); else the pinyin style, bit 1 initials,
-        // bit 2 shuangpin.
+        // Bit 0: English style (bit 1 word completion); else the pinyin style, bit 1 legacy
+        // initials (now full), bit 2 shuangpin.
         const uint32_t bits = request.candidate_index;
         auto [status, ime_status] =
             (bits & 1u) != 0
-                ? session_mgr_.set_input_style(request.session_id, true, (bits & 2u) != 0)
+                ? session_mgr_.set_english_style(request.session_id, (bits & 2u) != 0)
                 : session_mgr_.set_pinyin_style(request.session_id,
                                                 (bits & 4u) != 0 ? cxxime::PinyinStyle::kShuangpin
-                                                : (bits & 2u) != 0 ? cxxime::PinyinStyle::kInitials
                                                                    : cxxime::PinyinStyle::kFull);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;

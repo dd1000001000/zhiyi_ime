@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dd1000001000/zhiyi_ime/main/data/schemes/spec/scheme.v1.json-schema.json",
+  "schema_version": 1,
+  "kind": "shuangpin",
+  "id": "shoudao_shuangpin",
+  "name": "首道双拼",
+  "name_en": "Shoudao Shuangpin",
+  "short_name": "首道",
+  "short_name_en": "Shoudao",
+  "author": "知意输入法（首道双拼键位设计：王治阳）",
+  "license": "GPL-3.0-only",
+  "shuangpin": {
+    "alphabet": "abcdefghijklmnopqrstuvwxyz",
+    "initials": {"zh": "v", "ch": "i", "sh": "e"},
+    "finals": {
+      "a": "a", "ai": "l", "an": "j", "ang": "y", "ao": "d", "e": "e", "ei": "m", "en": "k",
+      "eng": "f", "i": "i", "ia": "k", "ian": "n", "iang": "x", "iao": "p", "ie": "r", "in": "c",
+      "ing": "g", "iong": "h", "iu": "q", "o": "o", "ong": "h", "ou": "s", "u": "u", "ua": "w",
+      "uai": "g", "uan": "t", "uang": "x", "ue": "l", "ui": "v", "un": "z", "uo": "o", "v": "v",
+      "van": "t", "ve": "b", "vn": "z"
+    },
+    "final_aliases_by_initial": {
+      "l": {"ue": "ve"},
+      "n": {"ue": "ve"},
+      "j": {"u": ["u", "v"], "uan": "van", "ue": ["ue", "ve"], "un": "vn"},
+      "q": {"u": ["u", "v"], "uan": "van", "ue": ["ue", "ve"], "un": "vn"},
+      "x": {"u": ["u", "v"], "uan": "van", "ue": ["ue", "ve"], "un": "vn"},
+      "y": {"u": ["u", "v"], "uan": "van", "ue": ["ue", "ve"], "un": "vn"}
+    },
+    "zero_initials": {
+      "a": "aa", "ai": "ai", "an": "an", "ang": "ay", "ao": "ao", "e": "ue",
+      "ei": "ui", "en": "en", "eng": "uf", "er": "er", "o": "oo", "ou": "ou"
+    },
+    "expected_collisions": {"dk": ["den", "dia"], "nk": ["nen", "nia"], "lb": ["lue", "lve"], "nb": ["nue", "nve"]},
+    "example": {"text": "你好", "keys": "nihd"}
+  }
+}

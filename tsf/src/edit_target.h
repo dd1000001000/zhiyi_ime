@@ -116,6 +116,14 @@ CaretChoice choose_caret_source(const CaretSourceResults& results);
 CaretChoice choose_first_real_caret(const CaretChoice* choices, std::size_t count,
                                     std::size_t* index = nullptr);
 
+// The rect the candidate window is placed against while composing: x from the composition
+// start, y from the caret. When the caret's top and bottom are each within 2 px of the start's,
+// y comes from the start too. Issue #81: Firefox answers some keys with TS_E_NOLAYOUT, and the
+// foreground thread's caret it falls back to is a pixel shorter than its TSF rect, so the window
+// moved up and down by a pixel at every key. A composition wrapped onto the next line, or a caret
+// of another height (a bigger font), still follows the caret.
+RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start);
+
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped);
 bool text_rect_is_placeholder(const RECT& view_rect, const RECT& text_rect);

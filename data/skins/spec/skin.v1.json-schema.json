@@ -317,7 +317,8 @@
               "type": "null"
             }
           ],
-          "description": "Background of the part being edited in the preedit line."
+          "deprecated": true,
+          "description": "Accepted for compatibility. The preedit line no longer draws a box."
         },
         "preedit_active_border": {
           "anyOf": [
@@ -328,7 +329,8 @@
               "type": "null"
             }
           ],
-          "description": "Border of that part."
+          "deprecated": true,
+          "description": "Accepted for compatibility. The preedit line no longer draws a box."
         },
         "highlight_background": {
           "anyOf": [

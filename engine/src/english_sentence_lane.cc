@@ -131,7 +131,6 @@ public:
         const std::size_t n = input_.size();
         policy_.enable_fuzzy = false;
         policy_.fuzzy_groups = 0;
-        policy_.initials_only = false;
         graph_ = resources_.syllable_graph(input_, policy_);
 
         // pure[i]: the best reading of input[0, i) without English; mixed[i]: the best ones with.

@@ -99,10 +99,6 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi, bool per_pixel_alpha)
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray), &preedit_brush_);
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray),
                                           &preedit_separator_brush_);
-    render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White),
-                                          &preedit_active_back_brush_);
-    render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray),
-                                          &preedit_active_border_brush_);
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::DodgerBlue),
                                           &preedit_cursor_brush_);
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Gray), &label_brush_);
@@ -115,8 +111,7 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi, bool per_pixel_alpha)
     if (!highlight_label_brush_ || !highlight_comment_brush_ ||
         !text_brush_ || !comment_brush_ || !bg_brush_ || !highlight_brush_ ||
         !highlight_text_brush_ || !hover_brush_ || !preedit_brush_ ||
-        !preedit_separator_brush_ || !preedit_active_back_brush_ ||
-        !preedit_active_border_brush_ || !preedit_cursor_brush_ || !label_brush_ ||
+        !preedit_separator_brush_ || !preedit_cursor_brush_ || !label_brush_ ||
         !nav_brush_ || !border_brush_) {
         finalize();
         return false;
@@ -180,7 +175,6 @@ void D2DRenderer::finalize() {
     if (dwrite_factory_) { dwrite_factory_->Release(); dwrite_factory_ = nullptr; }
     for (auto* p : {&highlight_comment_brush_, &highlight_label_brush_,
                     &border_brush_, &nav_brush_, &label_brush_, &preedit_cursor_brush_,
-                    &preedit_active_border_brush_, &preedit_active_back_brush_,
                     &preedit_separator_brush_, &preedit_brush_, &hover_brush_,
                     &highlight_text_brush_, &highlight_brush_, &bg_brush_, &comment_brush_,
                     &text_brush_})
@@ -196,28 +190,6 @@ void D2DRenderer::draw_preedit(const RenderContext& ctx) {
     }
 
     const bool glass = ctx.theme->glass_style;
-    if (glass) {  // the accent at 9% / 30% (13% / 36% dark) over whatever is under it
-        preedit_active_back_brush_->SetColor(c2d(ctx.theme->glass.preedit_active_back));
-        preedit_active_border_brush_->SetColor(c2d(ctx.theme->glass.preedit_active_border));
-    }
-    if (ctx.preedit_active_rect.right > ctx.preedit_active_rect.left &&
-        preedit_active_back_brush_ && preedit_active_border_brush_) {
-        const D2D1_ROUNDED_RECT active = {
-            D2D1::RectF(static_cast<float>(ctx.preedit_active_rect.left),
-                        static_cast<float>(ctx.preedit_active_rect.top),
-                        static_cast<float>(ctx.preedit_active_rect.right),
-                        static_cast<float>(ctx.preedit_active_rect.bottom)),
-            static_cast<float>(ctx.preedit_corner_radius),
-            static_cast<float>(ctx.preedit_corner_radius),
-        };
-        render_target_->FillRoundedRectangle(active, preedit_active_back_brush_);
-        if (ctx.preedit_border_width > 0) {
-            render_target_->DrawRoundedRectangle(
-                active, preedit_active_border_brush_,
-                static_cast<float>(ctx.preedit_border_width));
-        }
-    }
-
     D2D1_COLOR_F faded = preedit_brush_->GetColor();  // issue #64: the text at half alpha
     faded.a *= 0.5f;
     for (const auto& run : ctx.preedit_runs) {
@@ -240,9 +212,7 @@ void D2DRenderer::draw_preedit(const RenderContext& ctx) {
                    run_brush) {
             brush = run_brush;
         }
-        if (ctx.high_contrast && run.focused) {
-            brush = highlight_text_brush_;
-        }
+        if (ctx.high_contrast) brush = preedit_brush_;
         const D2D1_RECT_F rect = {
             static_cast<float>(run.rect.left), static_cast<float>(run.rect.top),
             static_cast<float>(run.rect.right), static_cast<float>(run.rect.bottom),
@@ -299,15 +269,9 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         highlight_text_brush_->SetColor(c2d(ctx.theme->hilited_text));
         preedit_brush_->SetColor(c2d(ctx.theme->preedit_text));
         preedit_separator_brush_->SetColor(c2d(ctx.theme->preedit_separator));
-        preedit_active_back_brush_->SetColor(c2d(ctx.theme->preedit_active_back));
-        preedit_active_border_brush_->SetColor(c2d(ctx.theme->preedit_active_border));
         Color cursor_color = ctx.theme->preedit_cursor;
-        if (ctx.preedit_cursor_in_focus) {
-            if (ctx.high_contrast) {
-                cursor_color = ctx.theme->hilited_text;
-            } else if (!ctx.preedit_cursor_emphasized) {
-                cursor_color = ctx.preedit_cursor_idle;
-            }
+        if (!ctx.high_contrast && ctx.preedit_cursor_in_focus && !ctx.preedit_cursor_emphasized) {
+            cursor_color = ctx.preedit_cursor_idle;
         }
         preedit_cursor_brush_->SetColor(c2d(cursor_color));
         label_brush_->SetColor(c2d(ctx.theme->label_text));
@@ -332,8 +296,6 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
             set(bg_brush_, skin->background);
             set(border_brush_, skin->border);
             set(highlight_brush_, skin->highlight_background);
-            set(preedit_active_back_brush_, skin->preedit_active_background);
-            set(preedit_active_border_brush_, skin->preedit_active_border);
         }
     }
 

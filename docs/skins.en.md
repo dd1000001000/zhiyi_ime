@@ -143,8 +143,8 @@ skins; the dark one has `"base": "moon_dark"` and gives every color it uses.
   - Box: `background`, `border`
   - Candidates: `text`, `label` (numbers), `comment` (comments and translations)
   - Selected: `highlight_background`, `highlight_text`, `highlight_label`, `highlight_comment`
-  - Preedit line: `preedit_text`, `preedit_separator`, `preedit_caret`,
-    `preedit_active_background`, `preedit_active_border`
+  - Preedit line: `preedit_text`, `preedit_separator`, `preedit_caret`. The legacy fields
+    `preedit_active_background` and `preedit_active_border` are accepted but no longer drawn.
   - Other: `hover_background`, `divider`, `page_arrow`, `placeholder_text`, `recommend_start`,
     `recommend_end` (the sparkle, wash and gradient of the recommended candidate; take them from
     the skin's accent color, not the default blue and purple)

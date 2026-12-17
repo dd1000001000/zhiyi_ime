@@ -14,8 +14,6 @@
             "hilited_candidate_text_color": 16777215,
             "hilited_candidate_back_color": 14181139,
             "preedit_cursor_color": 14181139,
-            "preedit_active_back_color": 16247778,
-            "preedit_active_border_color": 15780786,
             "prevpage_color": 4734006,
             "nextpage_color": 4734006
         },
@@ -33,8 +31,6 @@
             "hilited_candidate_text_color": 3349003,
             "hilited_candidate_back_color": 16237729,
             "preedit_cursor_color": 16237729,
-            "preedit_active_back_color": 4799541,
-            "preedit_active_border_color": 7823442,
             "prevpage_color": 14471884,
             "nextpage_color": 14471884
         }

@@ -136,15 +136,12 @@ public:
         return index < candidate_rects_.size() ? candidate_rects_[index].highlight_rect
                                                : RECT{};
     }
-    RECT preedit_active_rect_for_test() const { return render_ctx_.preedit_active_rect; }
     RECT preedit_cursor_rect_for_test() const { return render_ctx_.preedit_cursor_rect; }
     bool preedit_cursor_in_focus_for_test() const { return render_ctx_.preedit_cursor_in_focus; }
     bool preedit_cursor_emphasized_for_test() const {
         return render_ctx_.preedit_cursor_emphasized;
     }
     Color preedit_cursor_idle_for_test() const { return render_ctx_.preedit_cursor_idle; }
-    int preedit_corner_radius_for_test() const { return render_ctx_.preedit_corner_radius; }
-    int preedit_border_width_for_test() const { return render_ctx_.preedit_border_width; }
     const std::vector<PreeditTextRun>& preedit_runs_for_test() const {
         return render_ctx_.preedit_runs;
     }

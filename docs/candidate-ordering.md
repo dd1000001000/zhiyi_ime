@@ -599,7 +599,7 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 |---|---|---|
 | 快捷短语（[快捷短语](custom-phrases.md)） | 文件里写的位置（1–9） | 最高 |
 | 内置日期时间（拼音读作日期 / 时间 / 星期；全拼、双拼，五笔没有） | 第 2 位起 | 次之 |
-| 中文输入里的英文单词（`english.position_in_pinyin`，默认第 2 位；输入不是完整拼音时第 1 位；带字母的候选只有打全时才算完整拼音，1.7 节） | 第 2 位 | 再次 |
+| 中文输入里的英文单词（打全的词典词，或英文模式学会的词，如 `wokao`；`english.position_in_pinyin`，默认第 2 位；输入不是完整拼音时第 1 位；带字母的候选只有打全时才算完整拼音，1.7 节） | 第 2 位 | 再次 |
 | 中英混输的英文句子（`english.mixed_in_sentence`，默认关；`engine/src/english_sentence_lane.h`） | 第 1 位、第 2 位或下一页（见下） | 再次 |
 | 读得通的打错拼音（issue #64 第 2 步，1.6 节） | 第 2 位，永远在原样第一个候选之后（`yields_to_ranked`） | 最低 |
 

@@ -805,9 +805,10 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
 
     // Issue #69: the session's expanded panel goes to the window with every answer (the
     // controller skips a revision it has); the client's snapshot never carries it.
-    if (request.session_id != 0 && request.command != cxxime::IPCCommand::END_SESSION) {
-        cxxime::ExpandedCandidateView view;
-        if (session_mgr_.expanded_candidate_view(request.session_id, &view)) {
+    if (request.session_id != 0) {
+        cxxime::ExpandedCandidateView view;  // an ended session's: none
+        if (request.command == cxxime::IPCCommand::END_SESSION ||
+            session_mgr_.expanded_candidate_view(request.session_id, &view)) {
             ui_presentation_controller_.set_expanded_view(request.session_id, view);
         }
     }

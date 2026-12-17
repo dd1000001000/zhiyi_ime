@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 #include <windows.h>
@@ -196,8 +197,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         pending_snapshot_.reset();
         rendered_presentation_.reset();
-        pending_expanded_session_ = 0;
-        pending_expanded_ = {};
+        pending_expanded_.clear();
         pending_candidate_placement_cycle_ = 0;
         applied_candidate_placement_cycle_ = 0;
         clear_visible_candidate_count();
@@ -284,21 +284,26 @@ public:
     void set_expanded_view(std::uint32_t session_id, const cxxime::ExpandedCandidateView& view) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!running_) return;
-        const cxxime::ExpandedCandidateView& before = pending_expanded_;
-        const bool same = pending_expanded_session_ == session_id &&
-                          before.revision == view.revision &&
+        // One view per session: every program's session answers its own requests, and one with
+        // its panel off must not take the place of the session the window shows.
+        const auto found = pending_expanded_.find(session_id);
+        const cxxime::ExpandedCandidateView before =
+            found != pending_expanded_.end() ? found->second : cxxime::ExpandedCandidateView{};
+        const bool same = before.revision == view.revision &&
                           before.expandable == view.expandable && before.allowed == view.allowed;
-        // The panel off before and after (style.expand_on_down off, the vertical layout, a
-        // program's own list): nothing to draw differently.
-        const bool idle = !view.open && !view.allowed && !before.open && !before.allowed;
-        if (same || idle) {
-            // No redraw; the next snapshot's draw takes this one (its candidate revision).
-            pending_expanded_session_ = session_id;
-            pending_expanded_ = view;
+        if (!view.open && !view.allowed) {
+            // The panel off (style.expand_on_down off, the vertical layout, a program's own
+            // list, a session ended): no view kept, as for a session never seen.
+            if (found == pending_expanded_.end()) return;
+            pending_expanded_.erase(found);
+        } else {
+            pending_expanded_[session_id] = view;
+        }
+        // No redraw for the same view (the next snapshot's draw takes it, with its candidate
+        // revision) or for a session the window does not show.
+        if (same || !pending_snapshot_ || pending_snapshot_->snapshot.session_id != session_id) {
             return;
         }
-        pending_expanded_session_ = session_id;
-        pending_expanded_ = view;
         ++presentation_revision_;
         SetEvent(update_event_);
     }
@@ -601,8 +606,12 @@ private:
             config_revision = config_revision_;
             presentation_revision = presentation_revision_;
             candidate_placement_cycle = pending_candidate_placement_cycle_;
-            applied_expanded_session_ = pending_expanded_session_;
-            applied_expanded_ = pending_expanded_;
+            // The view of the session the snapshot shows (none: the panel off for it).
+            applied_expanded_session_ = snapshot ? snapshot->snapshot.session_id : 0;
+            const auto found = pending_expanded_.find(
+                static_cast<std::uint32_t>(applied_expanded_session_));
+            applied_expanded_ = found != pending_expanded_.end() ? found->second
+                                                                 : cxxime::ExpandedCandidateView{};
         }
         const bool config_changed = config_revision != applied_config_revision_;
         // Window geometry callbacks must not reconcile against the previous target
@@ -697,10 +706,9 @@ private:
     std::shared_ptr<const cxxime::Config> current_config_;
     std::optional<RoutedPresentation> pending_snapshot_;
     std::optional<RoutedPresentation> rendered_presentation_;
-    // Issue #69: the latest expanded panel (set_expanded_view; under mutex_) and the one applied
-    // (UI thread).
-    std::uint64_t pending_expanded_session_ = 0;
-    cxxime::ExpandedCandidateView pending_expanded_;
+    // Issue #69: each session's latest expanded panel (set_expanded_view; under mutex_; only
+    // sessions with the panel on) and the one applied (UI thread).
+    std::unordered_map<std::uint32_t, cxxime::ExpandedCandidateView> pending_expanded_;
     std::uint64_t applied_expanded_session_ = 0;
     cxxime::ExpandedCandidateView applied_expanded_;
     // The one the window draws now (expanded_view_for_snapshot; UI thread).

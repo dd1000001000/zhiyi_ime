@@ -255,6 +255,12 @@ bool EnglishLearning::is_user_word(const std::string& typed) const {
     return found != user_words_.end() && found->second.count >= kActiveCount;
 }
 
+std::string EnglishLearning::user_word(const std::string& typed) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = user_words_.find(lowercase(typed));
+    return found != user_words_.end() && found->second.count >= kActiveCount ? found->second.text : "";
+}
+
 bool EnglishLearning::is_user_word_prefix(const std::string& typed) const {
     const std::string key = lowercase(typed);
     std::lock_guard<std::mutex> lock(mutex_);

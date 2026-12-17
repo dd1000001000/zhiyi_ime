@@ -2670,13 +2670,22 @@ bool Engine::english_candidate(const std::string& input, const TranslationResult
     const auto& ec = runtime_->config().english;
     if (!ec.mixed_in_chinese || static_cast<int>(input.size()) < ec.min_input) return false;
     if (!std::all_of(input.begin(), input.end(), [](char c) { return c >= 'a' && c <= 'z'; })) return false;
-    auto lexicon = EnglishLexicon::shared();
-    if (!lexicon) return false;
-
     // Only a word typed in full (exact match, rare words included); the best-scored spelling
-    // when several differ in case ("us" / "US").
-    const std::vector<EnglishWord> words = lexicon->lookup(input, 1, 0, true);
-    if (words.empty() || !words[0].exact) return false;
+    // when several differ in case ("us" / "US"). Else a word the user taught English mode
+    // (issue #85, e.g. wokao), when learning is on as English mode needs it.
+    std::string text;
+    int score = 0;
+    if (auto lexicon = EnglishLexicon::shared()) {
+        const std::vector<EnglishWord> words = lexicon->lookup(input, 1, 0, true);
+        if (!words.empty() && words[0].exact) {
+            text = words[0].text;
+            score = words[0].score;
+        }
+    }
+    if (text.empty() && runtime_->config().candidate_learning) {
+        if (auto learning = EnglishLearning::shared()) text = learning->user_word(input);
+    }
+    if (text.empty()) return false;
 
     // Valid pinyin (a candidate consumes the whole input): the word goes after the leading
     // (Laya-ranked) Chinese candidate, whichever that is. Otherwise (e.g. "hello", where the
@@ -2694,12 +2703,12 @@ bool Engine::english_candidate(const std::string& input, const TranslationResult
         return false;
     }
     Candidate c;
-    c.text = words[0].text;
+    c.text = std::move(text);
     c.source = CandidateSource::kEnglish;
     c.code = input;
     c.input_code = input;
-    c.frequency = words[0].score;
-    c.source_frequency = words[0].score;
+    c.frequency = score;
+    c.source_frequency = score;
     *slot = valid_pinyin ? (std::max)(0, ec.position_in_pinyin) + 1 : 1;
     *entry = make_text_candidate_entry(std::move(c), input.size(), input);
     return true;

@@ -182,6 +182,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
   英文也会记住选过的纠正和常打的新词。
   中文模式全拼里按回车原样上屏的字母也算打了一个英文词（`wokao` + 回车；双拼、五笔不算），
   同样上屏两次后英文模式打 `wok` 就会补全出 `wokao`；选了汉字候选时不记。
+  学会的英文词在中文模式里和词典里的英文单词一样：把它打全时排在第 2 位（`wokao`），只打开头时不出。
   密码框和程序标为私密的输入框里打的字（中文、英文）一律不学习。
 - **清除学习记录**：删除全部学习记录（会先确认，无法撤销）。
 
@@ -488,7 +489,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 | `ascii_composer.switch_key` | Shift 切换 | 单独轻按 Shift / Ctrl 的行为（`code`、`clear`、`set_ascii_mode`、`noop` 等，见 [组合输入](ascii-composer.md)）；`..._L` / `..._R` 两侧同值表示不区分左右，只写一侧表示只认该侧 |
 | `english.word_mode` | true | 英文模式默认单词联想 |
 | `english.correction` | true | 英文拼写纠错 |
-| `english.mixed_in_chinese` | true | 中文模式下提供完整的英文单词 |
+| `english.mixed_in_chinese` | true | 中文模式下提供完整的英文单词：词典里的词和学会的英文词（英文模式里会补全的那些），只在打全时出现 |
 | `english.mixed_in_sentence` | false | 中英混输（整句）：拼音或双拼句子里的英文单词照常小写输入（`nijuedewodeenglishhaoma` → 你觉得我的English好吗）。英文词表里的词都能认（没有最短长度），加上自定义词表 / 我的词表里的英文词；英文单词和旁边的汉字、英文单词之间按 `engine.auto_space` 加空格（`我用 python 写代码`，词里本来的空格保留，如 `New York`），关掉时都不加空格、词里的空格也去掉；带数字的词不支持。英文句子只插进第 1 页的一个位置：比拼音读法好时在第 1 位，接近时在第 2 位，差很多时放到下一页，所以不开它时的第 1 个候选总在第 1 或第 2 位。全拼里用 `'` 分开的地方不会读成英文。“常规”页的“中英混输（整句）” |
 | `english.sentence_weight` / `sentence_progress_margin` / `sentence_ambiguous_position` / `sentence_max_paths` / `sentence_deadline_ms` | 0.01 / 6.9 / 2 / 4 / 8 | 中英混输的隐藏参数：英文词相对词典的权重、正在打一个音节时英文领先需要的差距（ln 1000）、接近时英文句子的位置、保留几个英文句子、每次按键最多用几毫秒；设置页不显示，只在配置文件里写了才用 |
 | `laya.enable` / `laya.english` | true / true | 上文推荐（总开关，即“常规”页的“按上文推荐候选和组长句”，也管长拼音组句 / 其中的英文部分）；只管内置模型，选了插件的场景不看这两项（选词插件也会被问英文补全，没有上文时也会问） |

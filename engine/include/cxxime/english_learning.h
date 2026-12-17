@@ -68,6 +68,8 @@ public:
     // An active user word equal to / starting with `typed` (case-insensitive).
     bool is_user_word(const std::string& typed) const;
     bool is_user_word_prefix(const std::string& typed) const;
+    // The active user word equal to `typed` (case-insensitive) as committed, or "".
+    std::string user_word(const std::string& typed) const;
     // Active user words starting with `typed`, most used first.
     std::vector<UserWord> user_words_with_prefix(const std::string& typed, int limit) const;
 

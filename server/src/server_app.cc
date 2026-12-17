@@ -545,8 +545,11 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         // would then lack the button's room the second key's has (#81).
         const bool expand_supported =
             request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER;
+        // Next words: the arrow keys and Space are the page's only while the client shows it.
+        const bool page_shown =
+            request.candidate_ui.presenter != cxxime::CandidateUiContext::Presenter::NONE;
         auto r = session_mgr_.process_key(request.session_id, event, visible_candidate_count,
-                                          cxxime::caret_text(request), expand_supported);
+                                          cxxime::caret_text(request), expand_supported, page_shown);
 
         fill_process_response(r, &response);
         response.key_handled =

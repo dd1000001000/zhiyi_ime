@@ -141,6 +141,9 @@ struct SessionEntry {
     std::vector<std::string> next_words;
     std::string next_lang;
     uint64_t next_generation = 0;
+    // The word the arrow keys moved the highlight to (Space types it); -1: no arrow key since the
+    // page came in (no highlight).
+    int next_highlight = -1;
     // Model plugins (docs/model-plugins.md): the client has reported its input box (SET_CONTEXT)
     // and it is not a private one; a new session gets nothing before that.
     bool context_reported = false;
@@ -252,11 +255,14 @@ public:
 
     // caret: the text around the caret the client read with the key (issue #63, pairing symbols).
     // expand_supported (issue #69): the server's window draws this session's candidates, so Down
-    // may open the expanded panel (Engine::set_expand_supported).
+    // may open the expanded panel (Engine::set_expand_supported). page_shown: the client shows
+    // candidates (its presenter is not NONE); only then do the arrow keys and Space work on the next
+    // words (a page the client does not show leaves them to the program).
     ProcessKeyResult process_key(uint32_t id, const cxxime::KeyEvent& event,
                                  uint32_t visible_candidate_count = 0,
                                  const cxxime::CaretText& caret = {},
-                                 bool expand_supported = false);
+                                 bool expand_supported = false,
+                                 bool page_shown = false);
     cxxime::CandidatePage search_candidates(const std::string& input);
     bool record_search_result(const std::string& input, const std::string& result);
     // global (issue #69, SELECT_GLOBAL_CANDIDATE): `index` is a global index of the expanded

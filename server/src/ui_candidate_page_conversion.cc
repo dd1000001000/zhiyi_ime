@@ -21,7 +21,9 @@ void copy_common_fields(const UiPresentationSnapshot& snapshot, CandidatePage* p
     page->extent.known_count = static_cast<int>(snapshot.candidate_known_count);
     page->extent.state = snapshot.candidate_extent_state;
     page->extent.complete = snapshot.candidate_extent_complete != 0;
-    page->highlighted = source.count > 0 ? static_cast<int>(source.highlighted) : -1;
+    const bool no_highlight =
+        (snapshot.preedit_presentation_flags & preedit_presentation_flag(PreeditPresentationFlag::NoHighlight)) != 0;
+    page->highlighted = source.count > 0 && !no_highlight ? static_cast<int>(source.highlighted) : -1;
 }
 
 } // namespace

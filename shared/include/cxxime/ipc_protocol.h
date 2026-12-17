@@ -293,6 +293,10 @@ constexpr uint64_t kClientCapabilityLongContext = 1ULL << 7;
 // kSelectGlobalCandidate / kExpandedPanel as SELECT_GLOBAL_CANDIDATE / EXPANDED_PANEL). Only its
 // sessions get the panel: an older DLL still loaded in a running program would drop the clicks.
 constexpr uint64_t kClientCapabilityExpandedPanel = 1ULL << 8;
+// Next words (docs/next-words.md): the arrow keys move a highlight over the page and Space types the
+// highlighted word; the client understands PreeditPresentationFlag::NoHighlight (the page before an
+// arrow key). An older DLL still loaded in a running program keeps the page as before (arrow keys close it).
+constexpr uint64_t kClientCapabilityNextWordKeys = 1ULL << 9;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,
@@ -303,6 +307,9 @@ enum class PreeditPresentationFlag : uint32_t {
     // The aux codes match no candidate: nothing is highlighted, Space and digits do not commit,
     // Enter commits the typed text (only with AuxSuffix).
     AuxError = 1u << 3,
+    // The page has no highlight: the next words before an arrow key (sent only to a client with
+    // kClientCapabilityNextWordKeys; IPCResponse and UiPresentationSnapshot alike).
+    NoHighlight = 1u << 4,
 };
 
 constexpr uint32_t preedit_presentation_flag(PreeditPresentationFlag flag) noexcept {

@@ -14,12 +14,15 @@
 | --- | --- |
 | 主键盘 1–9、0 | 打出第 1–10 个联想词（英文后面自动加空格，与 `engine.auto_space` 相同），然后接着联想 |
 | Ctrl+1–9、0 | 学习模式下打出这个联想词的译文（勾了“数字键直接打出翻译”时与上一行互换） |
+| ↑ ↓ ← → | 在联想词上移动高亮，和候选框的高亮一样画：↑ 和 ← 往前，↓ 和 → 往后，横排、竖排都一样。联想刚出来时没有高亮，第一次按（四个键哪个都行）高亮第 1 个；联想只有一页，到头 / 到尾就停住。联想显示时方向键归联想用，不移动文档里的光标，横排的 ↓ 也不展开候选面板 |
+| 空格 | 没按过方向键：照常打一个空格，联想关闭。按过方向键：打出高亮的联想词，和按它的数字键一样（英文自动加空格），然后接着联想 |
+| 回车 | 关闭联想，照常换行（按没按过方向键都一样，回车不打出联想词） |
 | 小键盘数字 | 照常打数字，联想关闭（“第1名”这类汉字后面紧跟数字的输入用小键盘打） |
 | Esc | 关闭联想 |
-| 其他键 | 关闭联想，再照常处理这个键（打字母就开始新的拼音） |
+| 其他键 | 关闭联想，再照常处理这个键（打字母就开始新的拼音；Shift / Ctrl + 方向键照常交给程序） |
 | 鼠标点联想词 | 打出这个词 |
 
-单按 Ctrl、Shift 不会关闭联想；切换中英文会关闭。
+单按 Ctrl、Shift 不会关闭联想；切换中英文会关闭。新的一页联想（选了一个词以后接着出的）又从没有高亮开始。
 
 ## 联想词从哪里来
 
@@ -57,3 +60,4 @@
 - 模型与搜索：`engine/src/laya/reranker.h`（一图的 `next_context` / `next_step`）、`engine/src/laya/next_words.h`（束搜索、n-gram 混排、阈值），`engine/src/laya/ngram.h`（`Ngram::next_words`）。
 - 服务端：`server/src/session_manager.cc`（提交后请求联想、数字选词、Esc 和其他键关闭），`server/src/next_words_worker.h`（后台线程）。算好后像长拼音组句一样通知客户端重新取候选（`UiCommandType::kRefreshCandidates`）。
 - 客户端：声明 `kClientCapabilityNextWords` 的 TSF 才会收到联想；回包的 `predicting` 为 1 时，候选窗在光标处显示、没有组字（`TextService::_show_next_words`）。更新后还在用旧版 DLL 的程序不会收到联想，按键照旧。
+- 方向键和空格（2026-12-17）：声明 `kClientCapabilityNextWordKeys` 的 TSF 才有。高亮在服务端（`SessionEntry::next_highlight`，-1 是没有高亮，新的一页时归 -1）；没有高亮时回包带 `PreeditPresentationFlag::NoHighlight`，TSF 再把它放进给候选窗的快照，候选窗就不画高亮。方向键按下和抬起都由服务端标成用掉（`key_handled`），TSF 才吞掉这个键；没声明的旧 DLL 照旧画第 1 个高亮、方向键关闭联想。方向键和空格只在 TSF 真的把这一页显示出来时才归联想（按键带的 `CandidateUiContext::presenter` 不是 NONE）：刚算好、TSF 还没显示的一页，以及 TSF 显示不了的（程序要求只给 UI 元素、找不到光标），方向键照常移动光标并关闭联想，空格照常是空格。

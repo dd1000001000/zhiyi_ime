@@ -290,7 +290,8 @@ bool is_valid_ui_snapshot(const UiPresentationSnapshot& snapshot) {
         preedit_presentation_flag(PreeditPresentationFlag::AuxSuffix);
     constexpr std::uint32_t kKnownPreeditPresentationFlags =
         kSyllableBoundaries | preedit_presentation_flag(PreeditPresentationFlag::LetterLabels) |
-        kAuxSuffix | preedit_presentation_flag(PreeditPresentationFlag::AuxError);
+        kAuxSuffix | preedit_presentation_flag(PreeditPresentationFlag::AuxError) |
+        preedit_presentation_flag(PreeditPresentationFlag::NoHighlight);
     if (snapshot.session_id == 0 || snapshot.session_generation == 0 ||
         snapshot.presentation_generation == 0 ||
         (snapshot.flags & ~kKnownSnapshotFlags) != 0 || !valid_ownership(snapshot.ownership) ||

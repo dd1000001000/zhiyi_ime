@@ -279,6 +279,11 @@ void TextService::_publish_ui_presentation() {
         snapshot.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
     }
+    // Next words before an arrow key: the page has no highlight (candidate_page.highlighted stays 0).
+    if (snapshot.candidate_page.count != 0 && page.highlighted < 0) {
+        snapshot.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
+    }
     // Issue #64: the faded keys of the popup preedit.
     snapshot.corrected_preedit_start_bytes =
         static_cast<std::uint32_t>(_candidatePresentation.corrected_start());

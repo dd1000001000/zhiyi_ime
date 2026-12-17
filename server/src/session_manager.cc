@@ -293,6 +293,12 @@ bool expanded_panel_client(const SessionEntry& entry) {
     return (entry.client_capabilities & cxxime::kClientCapabilityExpandedPanel) != 0;
 }
 
+// Next words: the client lets the arrow keys and Space work on the page and draws it with no
+// highlight (an older TSF DLL would close the page on an arrow key and always draw one).
+bool next_word_keys_client(const SessionEntry& entry) {
+    return (entry.client_capabilities & cxxime::kClientCapabilityNextWordKeys) != 0;
+}
+
 bool same_candidate_state(const CandidateStateToken& left, const CandidateStateToken& right) {
     return left.composition_revision == right.composition_revision &&
            same_candidate_page(left.presentation, right.presentation) &&
@@ -472,12 +478,21 @@ void fill_next_words_presentation(const SessionEntry& entry, ProcessKeyResult& r
     result.candidate_revision = entry.candidate_revision;
     result.ime_status = entry.ime_status;
     result.presentation = {};
+    result.preedit_presentation_flags = 0;
     if (!result.predicting) return;
     const cxxime::Config* config = entry.resources.runtime ? &entry.resources.runtime->config() : nullptr;
     cxxime::CandidatePresentationPage& page = result.presentation;
     const int n = static_cast<int>(entry.next_words.size());
     page.page_size = config ? (std::max)(1, config->page_size) : 9;
     page.highlighted = 0;
+    if (next_word_keys_client(entry)) {
+        // No highlight until an arrow key moved one onto a word.
+        page.highlighted = entry.next_highlight;
+        if (page.highlighted < 0) {
+            result.preedit_presentation_flags |=
+                cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
+        }
+    }
     page.extent = cxxime::make_candidate_extent(n, n, false);
     for (const std::string& word : entry.next_words) {
         cxxime::CandidatePresentationItem item;
@@ -511,6 +526,19 @@ bool modifier_key(uint32_t vk) {
     return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LSHIFT || vk == VK_RSHIFT ||
            vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN ||
            vk == VK_RWIN || vk == VK_CAPITAL;
+}
+
+bool arrow_key(uint32_t vk) {
+    return vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT;
+}
+
+// Next words: where an arrow key moves the highlight on a page of `count` words (user 2026-12-17). The
+// first one highlights the first word; then Up / Left go back and Down / Right go on, in either layout. The
+// page is the only one, so the highlight stays at its ends (the candidate bar turns the page there).
+int next_highlight_after(uint32_t vk, int highlight, int count) {
+    if (highlight < 0) return 0;
+    const int step = vk == VK_UP || vk == VK_LEFT ? -1 : 1;
+    return (std::max)(0, (std::min)(count - 1, highlight + step));
 }
 
 // A main-row digit's place on the page (1 -> 0 ... 9 -> 8, 0 -> 9); -1 for any other key (the
@@ -1155,7 +1183,8 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityNextWords |
                                cxxime::kClientCapabilityAuxCode |
                                cxxime::kClientCapabilityLongContext |
-                               cxxime::kClientCapabilityExpandedPanel);
+                               cxxime::kClientCapabilityExpandedPanel |
+                               cxxime::kClientCapabilityNextWordKeys);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
     const bool segmented_selection =
@@ -2227,7 +2256,8 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
 ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent& event,
                                              uint32_t visible_candidate_count,
                                              const cxxime::CaretText& caret,
-                                             bool expand_supported) {
+                                             bool expand_supported,
+                                             bool page_shown) {
     // Two-phase lock: lookup session and copy shared_ptr, then lock session
     std::shared_ptr<SessionEntry> entry;
     {
@@ -2283,11 +2313,41 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     engine.set_trace_session_id(id);
 
     // Next words: a digit picks a word of the page shown (in learning mode Ctrl+digit types its
-    // translation; learning.digits_type_translation swaps the two), Esc closes the page, any other
-    // key closes it and goes on as usual. A modifier alone keeps it. Any of these keys also drops
-    // a prediction still being computed.
+    // translation; learning.digits_type_translation swaps the two), the arrow keys move a highlight
+    // and Space then types the highlighted word (before an arrow key Space is a space), Esc closes the
+    // page, any other key (Enter too) closes it and goes on as usual. A modifier alone keeps it. Any
+    // of these keys also drops a prediction still being computed.
+    const bool shows_next_words = !s.next_words.empty() && !engine.context().is_composing();
+    if (event.is_key_up && shows_next_words && s.next_highlight >= 0 && arrow_key(event.keycode)) {
+        // The key-up of an arrow key that moved the highlight: used up like its key-down.
+        ProcessKeyResult kept;
+        kept.status = cxxime::IPCStatus::OK;
+        kept.result = cxxime::ProcessResult::ACCEPTED;
+        kept.key_handled = true;
+        fill_next_words_presentation(s, kept);
+        return kept;
+    }
     if (!event.is_key_up && !modifier_key(event.keycode)) {
-        if (!s.next_words.empty() && !engine.context().is_composing()) {
+        if (shows_next_words) {
+            // Only on a page the client shows: one that came in just before the key, or that the
+            // client could not show (UI-less mode, no caret), leaves the arrow keys to the caret.
+            const bool plain = !event.is_ctrl() && !event.is_alt() && !event.is_shift() && page_shown;
+            if (plain && next_word_keys_client(s) && arrow_key(event.keycode)) {
+                // The arrow keys belong to the page (not the caret, not the expanded panel).
+                s.next_highlight = next_highlight_after(event.keycode, s.next_highlight,
+                                                        static_cast<int>(s.next_words.size()));
+                ++s.candidate_revision;
+                ProcessKeyResult moved;
+                moved.status = cxxime::IPCStatus::OK;
+                moved.result = cxxime::ProcessResult::ACCEPTED;
+                moved.key_handled = true;
+                fill_next_words_presentation(s, moved);
+                return moved;
+            }
+            if (plain && event.keycode == VK_SPACE && s.next_highlight >= 0 &&
+                static_cast<size_t>(s.next_highlight) < s.next_words.size()) {
+                return commit_next_word(id, s, static_cast<size_t>(s.next_highlight), false, opts);
+            }
             const cxxime::Config* config = resources.runtime ? &resources.runtime->config() : nullptr;
             const bool learning = config && learning_mode_shown(*config);
             const bool swapped = learning && config->digits_type_translation;
@@ -2928,6 +2988,7 @@ void SessionManager::next_words_done(uint32_t id, uint64_t generation, std::vect
             return;
         }
         entry->next_words = std::move(words);
+        entry->next_highlight = -1;  // a new page: no highlight until an arrow key
         ++entry->candidate_revision;
     }
     notify();

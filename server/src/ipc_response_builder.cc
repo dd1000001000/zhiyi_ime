@@ -106,7 +106,8 @@ void fill_process_response_fields(const ProcessKeyResult& result,
         cxxime::preedit_presentation_flag(
             cxxime::PreeditPresentationFlag::SyllableBoundaries) |
         cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels) |
-        kAuxSuffix | kAuxError;
+        kAuxSuffix | kAuxError |
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
     // The aux suffix (flag and length together, AuxError only with it) lies in the active text.
     const bool aux_suffix = (result.preedit_presentation_flags & kAuxSuffix) != 0;
     const bool aux_valid =

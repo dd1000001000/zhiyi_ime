@@ -79,8 +79,10 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
         cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxSuffix);
     constexpr std::uint32_t kAuxErrorFlag =
         cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError);
+    constexpr std::uint32_t kNoHighlightFlag =
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
     if ((response.preedit_presentation_flags &
-         ~(kSyllableBoundaryFlag | kLetterLabelsFlag | kAuxSuffixFlag | kAuxErrorFlag)) != 0) {
+         ~(kSyllableBoundaryFlag | kLetterLabelsFlag | kAuxSuffixFlag | kAuxErrorFlag | kNoHighlightFlag)) != 0) {
         return false;
     }
     // The aux suffix: flag and length together (AuxError only with them), after the converted
@@ -191,7 +193,10 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
     page.extent.known_count = (std::max)(
         page.extent.known_count,
         page.page_offset + static_cast<int>(response.candidate_count));
-    page.highlighted = response.candidate_count > 0 ? static_cast<int>(response.highlighted) : -1;
+    // Next words before an arrow key: no highlight (NoHighlight).
+    page.highlighted = response.candidate_count > 0 && (response.preedit_presentation_flags & kNoHighlightFlag) == 0
+                           ? static_cast<int>(response.highlighted)
+                           : -1;
     page.items.reserve(response.candidate_count);
     for (std::uint32_t index = 0; index < response.candidate_count; ++index) {
         cxxime::CandidatePresentationItem item;

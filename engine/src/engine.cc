@@ -19,6 +19,7 @@
 #include <cxxime/commit_learning.h>
 #include <cxxime/context_budget.h>
 #include <cxxime/custom_phrases.h>
+#include <cxxime/expanded_cells.h>
 #include <cxxime/input_limits.h>
 #include <cxxime/english_candidates.h>
 #include <cxxime/uv_mode.h>
@@ -1763,6 +1764,68 @@ std::size_t Engine::typed_aux_input_bytes() const {
     return state.active().input.size() - typed_begin;
 }
 
+std::vector<std::string> Engine::shown_hints(const std::vector<CandidateEntry>& entries) const {
+    std::vector<std::string> hints;
+    hints.reserve(entries.size());
+    for (const CandidateEntry& entry : entries) hints.push_back(entry.hint);
+    if (!runtime_) return hints;
+    const Config& config = runtime_->config();
+    // Both ways of typing it (typed_aux_code): the aux state of the lead key, and uppercase
+    // letters right after the code (the bug of 2026-12-09: shiR filtered the candidates but
+    // showed no codes).
+    const std::string typed = typed_aux_code();
+    const bool aux = !typed.empty();
+    // advanced.aux_code is the master switch (F8 §5.1): off, "show the code" does nothing either.
+    const bool show = config.advanced.aux_code && config.advanced.aux_code_show &&
+                      context_.composition_scheme() == CompositionScheme::kPinyin;
+    if (!aux && !show) return hints;
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    AuxScheme scheme = AuxScheme::kComponents;
+    AuxMatchMode mode = AuxMatchMode::kLast;
+    if (!table || !parse_aux_scheme(config.advanced.aux_code_scheme, &scheme) ||
+        !table->ready_for(config.advanced.aux_code_scheme)) {
+        return hints;
+    }
+    parse_aux_match_mode(config.advanced.aux_code_match, &mode);
+    std::string lower = typed;
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const Candidate& candidate = entries[i].candidate;
+        std::string& hint = hints[i];
+        // The literal sentence (是R, 是VQ; also in the error state) is the letters themselves.
+        if (candidate.literal_letters) continue;
+        if (aux) {
+            const AuxMatch match = table->match(candidate.text, lower, scheme, mode);
+            if (match.matched && match.character != 0) {
+                hint = aux_code_hint_with(hint, typed);
+                continue;
+            }
+        }
+        if (!show) continue;
+        // One character: its usual code.
+        char32_t character = 0;
+        int count = 0;
+        for_each_code_point(candidate.text, [&](std::uint32_t cp) {
+            character = static_cast<char32_t>(cp);
+            ++count;
+        });
+        if (count != 1 || character < 0x80) continue;
+        const std::vector<std::string_view> codes = table->codes(character, scheme);
+        if (codes.empty()) continue;
+        std::string code(codes.front());
+        if (hint.empty()) {
+            hint = std::move(code);
+        } else {
+            // "gc · zhāng"; past the comment's room the code is left out.
+            std::string merged = code + " · " + hint;
+            if (merged.size() < kCandidateCommentCapacity) hint = std::move(merged);
+        }
+    }
+    return hints;
+}
+
 bool Engine::select_candidate(int index) {
     if (index < 0 || index >= context_.candidate_count()) {
         return false;
@@ -3499,21 +3562,41 @@ std::vector<CandidateEntry> Engine::read_candidates(int offset, int count, bool*
 
 void Engine::fill_expanded_cells(int row) {
     ExpandedPanelState& panel = context_.expanded_panel();
-    const int start = expanded_index_at(panel, row, 0);
+    if (row < 0 || row >= static_cast<int>(panel.row_first.size())) return;
+    const int start = panel.row_first[static_cast<std::size_t>(row)];
     const int capacity = static_cast<int>(kExpandedCandidateCapacity);
+    const int known_end = expanded_known_end(panel);
     const bool held = start == panel.cells_offset && !panel.cells.empty() &&
-                      (static_cast<int>(panel.cells.size()) == capacity || !panel.has_more);
+                      (static_cast<int>(panel.cells.size()) == capacity ||
+                       (!panel.has_more && start + static_cast<int>(panel.cells.size()) == known_end));
     if (held) return;
+    // One more than the cells: it tells whether the last row on screen ends there.
     bool ended = false;
     std::vector<CandidateEntry> cells = read_candidates(start, capacity + 1, &ended);
-    panel.has_more = static_cast<int>(cells.size()) > capacity || !ended;
+    // The comments as the bar shows them (aux code letters too), counted in their spans; the
+    // view gives the window the same ones.
+    std::vector<std::string> hints = shown_hints(cells);
+    for (std::size_t i = 0; i < cells.size(); ++i) cells[i].hint = std::move(hints[i]);
+    const int read_end = start + static_cast<int>(cells.size());
+    if (read_end >= known_end) {
+        // New candidates: their spans, and the rows again (the earlier ones do not move).
+        for (int i = known_end - start; i < static_cast<int>(cells.size()); ++i) {
+            const CandidateEntry& entry = cells[static_cast<std::size_t>(i)];
+            const int units = expanded_candidate_units(entry.candidate.text, entry.hint,
+                                                       entry.candidate.recommended);
+            panel.spans.push_back(expanded_span(units, panel.columns));
+        }
+        // Read to the end of the known ones: whether more come is known again (none new and
+        // ended: the list ends there).
+        panel.has_more = !ended;
+        panel.row_first = pack_expanded_rows(panel.spans, panel.columns);
+        for (int& first : panel.row_first) first += panel.row0_offset;
+    }
     if (static_cast<int>(cells.size()) > capacity) {
         cells.erase(cells.begin() + capacity, cells.end());
     }
     panel.cells_offset = start;
     panel.cells = std::move(cells);
-    panel.known_count = (std::max)(panel.known_count, start - panel.grid_offset +
-                                                          static_cast<int>(panel.cells.size()));
 }
 
 bool Engine::open_expanded_panel() {
@@ -3527,25 +3610,30 @@ bool Engine::open_expanded_panel() {
     panel.row0_count = context_.selectable_candidate_count();
     panel.grid_offset = panel.row0_offset + panel.row0_count;
     panel.scroll_row = 0;
+    panel.goal_column = 0;
+    panel.row_first = {panel.row0_offset};
     panel.composition_revision = context_.preedit_revision();
     panel.caret = context_.preedit_cursor();
     panel.lead = paging_lead_key(context_, panel.row0_count);
-    fill_expanded_cells(1);
-    if (panel.cells.empty()) {
-        // Nothing after the page, or its pool cut by the deadline: Down does what it did.
+    fill_expanded_cells(0);
+    if (panel.row_first.size() < 2) {
+        // Everything fits in row 0, nothing after the page, or its pool cut by the deadline:
+        // Down does what it did.
         panel = {};
         panel.revision = revision;
         return false;
     }
-    panel.highlighted = panel.grid_offset;
+    // Row 1's first candidate (a page candidate when row 0 could not take the whole page).
+    panel.highlighted = panel.row_first[1];
+    if (panel.highlighted < panel.grid_offset) {
+        context_.set_highlighted(panel.highlighted - panel.row0_offset);
+    }
     panel.revision = revision + 1;
     return true;
 }
 
-bool Engine::move_expanded_highlight(int row, int column, bool exact) {
+void Engine::show_expanded_row(int row) {
     ExpandedPanelState& panel = context_.expanded_panel();
-    if (!panel.open || row < 0 || column < 0) return false;
-    const ExpandedPanelState before = panel;
     // The whole panel scrolls, row 0 too (user 12-16): kExpandedVisibleRows rows from scroll_row,
     // one row at a time when the highlight goes past the top or the bottom one.
     if (row < panel.scroll_row) {
@@ -3553,33 +3641,54 @@ bool Engine::move_expanded_highlight(int row, int column, bool exact) {
     } else if (row >= panel.scroll_row + kExpandedVisibleRows) {
         panel.scroll_row = row - kExpandedVisibleRows + 1;
     }
-    fill_expanded_cells((std::max)(1, panel.scroll_row));
-    int length = panel.row0_count;
-    if (row > 0) {
-        const int first = expanded_index_at(panel, row, 0) - panel.cells_offset;
-        length = (std::clamp)(static_cast<int>(panel.cells.size()) - first, 0, panel.columns);
-    }
-    if (length <= 0 || (exact && column >= length)) {
-        panel = before;  // no such row or cell
+    fill_expanded_cells(panel.scroll_row);
+}
+
+bool Engine::highlight_expanded(int index, const ExpandedPanelState& before) {
+    ExpandedPanelState& panel = context_.expanded_panel();
+    if (!panel.open || index < panel.row0_offset || index >= expanded_known_end(panel)) {
+        panel = before;  // no such candidate
         return false;
     }
-    column = (std::min)(column, length - 1);
-    panel.highlighted = expanded_index_at(panel, row, column);
+    show_expanded_row(expanded_row_of(panel, index));
+    panel.highlighted = index;
     if (panel.highlighted == before.highlighted && panel.scroll_row == before.scroll_row) {
         return false;
     }
-    // Row 0 is the page: the highlight stays there when the panel closes.
-    if (row == 0) context_.set_highlighted(column);
+    // A page candidate: the page's highlight follows, so it stays there when the panel closes.
+    if (index < panel.grid_offset) context_.set_highlighted(index - panel.row0_offset);
     ++panel.revision;
     return true;
 }
 
+bool Engine::move_expanded_row(int row) {
+    ExpandedPanelState& panel = context_.expanded_panel();
+    if (!panel.open || row < 0) return false;
+    const ExpandedPanelState before = panel;
+    // A row not read yet (a read the deadline cut): read on from the last row first.
+    if (row >= static_cast<int>(panel.row_first.size()) && panel.has_more) {
+        fill_expanded_cells(static_cast<int>(panel.row_first.size()) - 1);
+    }
+    if (row >= static_cast<int>(panel.row_first.size())) {
+        panel = before;
+        return false;
+    }
+    show_expanded_row(row);  // the row read whole before its cell under the goal column is picked
+    return highlight_expanded(expanded_index_covering(panel, row, panel.goal_column), before);
+}
+
 bool Engine::step_expanded_highlight(int step) {
-    const ExpandedPanelState& panel = context_.expanded_panel();
+    ExpandedPanelState& panel = context_.expanded_panel();
+    if (!panel.open) return false;
+    const ExpandedPanelState before = panel;
     const int target = panel.highlighted + step;
-    if (!panel.open || target < panel.row0_offset) return false;
-    return move_expanded_highlight(expanded_row_of(panel, target),
-                                   expanded_column_of(panel, target), true);
+    // A candidate not read yet (a read the deadline cut): read on from the last row first.
+    if (target >= expanded_known_end(panel) && panel.has_more) {
+        fill_expanded_cells(static_cast<int>(panel.row_first.size()) - 1);
+    }
+    if (!highlight_expanded(target, before)) return false;
+    panel.goal_column = expanded_column_of(panel, panel.highlighted);
+    return true;
 }
 
 bool Engine::select_grid_candidate(int index) {
@@ -3675,17 +3784,23 @@ ExpandedCandidateView Engine::expanded_candidate_view() const {
     view.row0_count = panel.row0_count;
     view.grid_offset = panel.grid_offset;
     view.highlighted = panel.highlighted;
-    view.first_row =
-        panel.cells.empty() ? (std::max)(1, panel.scroll_row)
-                            : expanded_row_of(panel, panel.cells_offset);
+    view.first_index = panel.cells_offset;
     view.scroll_row = panel.scroll_row;
-    view.known_rows = (panel.known_count + panel.columns - 1) / panel.columns;
+    view.known_rows = static_cast<int>(panel.row_first.size());
     view.has_more = panel.has_more;
     view.cells.reserve(panel.cells.size());
-    for (const CandidateEntry& entry : panel.cells) {
+    view.places.reserve(panel.cells.size());
+    for (std::size_t i = 0; i < panel.cells.size(); ++i) {
+        const CandidateEntry& entry = panel.cells[i];
         Candidate candidate = entry.candidate;
         candidate.comment = entry.hint;
         view.cells.push_back(std::move(candidate));
+        const int index = panel.cells_offset + static_cast<int>(i);
+        ExpandedCellPlace place;
+        place.row = expanded_row_of(panel, index);
+        place.column = expanded_column_of(panel, index);
+        place.span = expanded_span_of(panel, index);
+        view.places.push_back(place);
     }
     return view;
 }
@@ -3702,44 +3817,48 @@ bool Engine::handle_expanded_key(const KeyEvent& event, ProcessResult* result) {
         return true;
     }
     const int row = expanded_row_of(panel, panel.highlighted);
-    const int column = expanded_column_of(panel, panel.highlighted);
     const PageKey page = event.is_ctrl() || event.is_alt() ? PageKey::kNone
                                                            : page_key(event, context_);
     // Digits as the processors take them: Shift may be held, not Ctrl or Alt.
     const bool digit = !event.is_ctrl() && !event.is_alt() && event.keycode >= '0' &&
                        event.keycode <= '9';
+    // A page candidate as its click (select_candidate), a later one as the page it is on.
     const auto commit = [&](int index) {
-        if (!select_grid_candidate(index)) return;
-        if (context_.is_composing()) return;  // a part taken: the rest goes on
-        apply_commit_learning_plan();
-        *result = ProcessResult::COMMITTED;
+        if (!select_global(index)) return;
+        if (!context_.is_composing()) *result = ProcessResult::COMMITTED;  // else a part taken
     };
     *result = ProcessResult::ACCEPTED;
-    // Down and the page keys: a row on (one page a row); Up and PageUp: a row back, Up from row 0
-    // closes the panel. Left / Right, Tab and the wheel: a candidate on or back, across rows.
+    // Down and the page keys: a row on, the cell under the goal column; Up and PageUp: a row
+    // back, Up from row 0 closes the panel. Left / Right, Tab and the wheel: a candidate on or
+    // back, across rows.
     if ((plain && event.keycode == VK_DOWN) || page == PageKey::kNext) {
-        move_expanded_highlight(row + 1, column, false);
+        move_expanded_row(row + 1);
     } else if (plain && event.keycode == VK_UP) {
         if (row == 0) {
             context_.close_expanded_panel();
         } else {
-            move_expanded_highlight(row - 1, column, false);
+            move_expanded_row(row - 1);
         }
     } else if (page == PageKey::kPrevious) {
-        if (row > 0) move_expanded_highlight(row - 1, column, false);
+        if (row > 0) move_expanded_row(row - 1);
     } else if (plain && (event.keycode == VK_LEFT || event.keycode == VK_RIGHT)) {
         step_expanded_highlight(event.keycode == VK_LEFT ? -1 : 1);
     } else if (is_cycle_key(event)) {
         step_expanded_highlight(event.is_shift() ? -1 : 1);
     } else if (plain && event.keycode == VK_ESCAPE) {
         context_.close_expanded_panel();  // the second Esc clears the input
-    } else if (row == 0 && (digit || (plain && event.keycode == VK_SPACE))) {
-        return false;  // row 0 is the page: the processors pick from it (the commit closes it)
     } else if (digit) {
-        // The current row's candidates only; 0 the tenth of ten columns. Past the row: eaten.
+        // The highlighted row's candidates by their place in it; 0 the tenth. Past the row:
+        // eaten. Row 0's page candidates are the bar's numbers: the processors pick them.
         const int at = event.keycode == '0' ? 9 : static_cast<int>(event.keycode - '1');
-        if (at < panel.columns) commit(expanded_index_at(panel, row, at));
+        if (at < expanded_row_size(panel, row)) {
+            const int index = panel.row_first[static_cast<std::size_t>(row)] + at;
+            if (row == 0 && index < panel.grid_offset) return false;
+            commit(index);
+        }
     } else if (plain && event.keycode == VK_SPACE) {
+        // A page candidate on row 0: the processors commit the page's highlight (the same one).
+        if (row == 0 && panel.highlighted < panel.grid_offset) return false;
         commit(panel.highlighted);
     } else {
         // Any other key closes it first, then does what it did.

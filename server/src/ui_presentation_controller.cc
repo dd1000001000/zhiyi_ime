@@ -255,6 +255,13 @@ public:
                 break;
             }
         }
+        // Issue #69: the shown session's expanded panel, its highlighted row's cells (the only
+        // ones with translations).
+        const auto found = pending_expanded_.find(snapshot.session_id);
+        if (found != pending_expanded_.end() &&
+            fill_expanded_glosses(found->second, glosses)) {
+            changed = true;
+        }
         if (changed) {
             ++presentation_revision_;
             SetEvent(update_event_);
@@ -765,6 +772,25 @@ bool UiPresentationController::make_command(std::uint32_t session_id, cxxime::Ui
 void UiPresentationController::add_glosses(
     const std::vector<std::pair<std::string, std::string>>& glosses) {
     impl_->add_glosses(glosses);
+}
+
+bool fill_expanded_glosses(cxxime::ExpandedCandidateView& view,
+                           const std::vector<std::pair<std::string, std::string>>& glosses) {
+    const int row = cxxime::expanded_view_highlight_row(view);
+    if (row < 0) return false;
+    bool filled = false;
+    const std::size_t count = (std::min)(view.cells.size(), view.places.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        cxxime::Candidate& cell = view.cells[i];
+        if (view.places[i].row != row || !cell.gloss.empty()) continue;
+        for (const auto& [source, translation] : glosses) {
+            if (source != cell.text || translation.empty()) continue;
+            cell.gloss = translation;
+            filled = true;
+            break;
+        }
+    }
+    return filled;
 }
 
 cxxime::ExpandedCandidateView expanded_view_for_snapshot(

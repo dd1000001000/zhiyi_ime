@@ -1110,6 +1110,7 @@ void CandidateWindow::hide() {
     set_owner(nullptr);
     visible_candidate_count_ = 0;
     kept_gloss_lines_ = 0;
+    kept_expanded_gloss_lines_ = 0;
 }
 
 // Another program can minimize the window (screen capture tools hide windows
@@ -1680,6 +1681,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         expanded_grid_rows_ = 0;
         expanded_first_row_ = -1;
         wheel_remainder_ = 0;
+        kept_expanded_gloss_lines_ = 0;
     }
     expanded_row0_offset_ = expanded_open_ ? expanded_view_.row0_offset : -1;
     // The closed bar keeps the button's room while the panel is on for the session, drawn or
@@ -1700,7 +1702,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             request.dpi = window_dpi;
             request.letter_labels = letter_labels_;
             request.glass = glass_layout;
-            request.min_gloss_lines = min_gloss_lines;
+            request.min_gloss_lines = (std::max)(min_gloss_lines, kept_expanded_gloss_lines_);
             request.page_total = page_total_;
             request.panel_width = expanded_panel_width_;
             request.grid_rows =
@@ -1729,7 +1731,13 @@ void CandidateWindow::update_content(const CandidatePage& page) {
             letter_labels_, glass_layout);
     };
     LayoutResult lr = calculate_layout();
-    kept_gloss_lines_ = (std::max)(kept_gloss_lines_, lr.gloss_lines);
+    // The panel's band lines stay with the panel; the bar keeps its own (closing the panel shows
+    // the bar as tall as before).
+    if (expanded_open_) {
+        kept_expanded_gloss_lines_ = (std::max)(kept_expanded_gloss_lines_, lr.gloss_lines);
+    } else {
+        kept_gloss_lines_ = (std::max)(kept_gloss_lines_, lr.gloss_lines);
+    }
     if (page.extent.known_count > 0 ||
         page.extent.state != CandidateExtentState::kExhausted) {
         int visible_count =
@@ -2307,6 +2315,9 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                              suggested->bottom - suggested->top,
                              SWP_NOZORDER | SWP_NOACTIVATE);
                 self->recreate_renderers_for_dpi();
+                // Issue #69: the open panel's width (its cells, expanded_unit_width) is measured
+                // again at the new DPI.
+                self->expanded_panel_width_ = 0;
                 self->update_content(self->page_);
                 if (self->has_last_caret_rect_) {
                     RECT window_rect = {};

@@ -320,6 +320,9 @@ private:
     int visible_candidate_count_ = 0;
     // Horizontal learning mode: the most gloss lines a page had since the window was last hidden.
     int kept_gloss_lines_ = 0;
+    // Issue #69: the expanded panel's gloss band lines, kept apart (its narrow cells wrap to more
+    // lines than the bar, which must not grow from them): the most since the panel opened.
+    int kept_expanded_gloss_lines_ = 0;
     // Laya recommendation mark: restarts its twinkle when the recommended word changes.
     std::string sparkle_text_;
     unsigned long long sparkle_start_ms_ = 0;

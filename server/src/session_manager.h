@@ -150,6 +150,9 @@ struct SessionEntry {
     // shown in the current composition, and the one whose composition has ended (not again).
     mutable std::string scheme_notice_shown;
     mutable std::string scheme_notice_done;
+    // Issue #69, learning mode: the expanded panel's revision whose highlighted row was last
+    // given to the translator (asked once a highlight, not again with every request).
+    std::uint64_t expanded_gloss_revision = 0;
 };
 
 void apply_resource_snapshot(SessionEntry& entry, const SharedResourceSnapshot& resources);
@@ -265,6 +268,9 @@ public:
                                            uint32_t visible_candidate_count,
                                            bool expand_supported);
     // Issue #69: the session's expanded panel as its window draws it; false: no such session.
+    // Learning mode: the cells of the highlighted row carry their translations (the offline
+    // model or plugin asked for the missing ones; they arrive later, UiPresentationController::
+    // add_glosses), the other rows none.
     bool expanded_candidate_view(uint32_t id, cxxime::ExpandedCandidateView* view);
     ProcessKeyResult commit_composition(uint32_t id);
     ProcessKeyResult clear_composition(uint32_t id);

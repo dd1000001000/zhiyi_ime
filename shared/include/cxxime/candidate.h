@@ -137,11 +137,20 @@ struct CandidatePage {
     std::vector<Candidate> candidates;
 };
 
+// Issue #69: where a cell of the expanded panel goes: its row (0: the page's row on top), its
+// start column and the columns it takes (expanded_cells.h).
+struct ExpandedCellPlace {
+    int row = 0;
+    int column = 0;
+    int span = 1;
+};
+
 // Issue #69 (dev/design/issue69/contract.md): the expanded candidate panel of the horizontal
 // layout as the window draws it. Candidates are numbered by their global index, the page offset:
-// row 0 is the page shown (CandidatePage, page_offset + i), grid row r >= 1 holds `columns`
-// candidates from grid_offset + (r - 1) * columns. The engine makes it, the server passes it to
-// the window next to the page; it never goes to the client.
+// the page shown is row0_offset .. grid_offset - 1 (CandidatePage, page_offset + i), the
+// candidates after it follow. The rows flow (user 12-17): from row0_offset on, each row takes the
+// candidates that fit in `columns` cells, a long one taking several. The engine makes it, the
+// server passes it to the window next to the page; it never goes to the client.
 struct ExpandedCandidateView {
     std::uint64_t revision = 0;  // the engine's panel revision: equal revisions, equal views
     // The session's candidate revision when the view was made (the server sets it): the window
@@ -153,21 +162,36 @@ struct ExpandedCandidateView {
     bool allowed = false;
     bool expandable = false;     // closed: Down (or the button) would open it; shows the button
     bool open = false;
-    int columns = 0;             // cells per grid row (the page size, 1 - kCandidateCapacity)
+    int columns = 0;             // cells per row (the page size, 1 - kCandidateCapacity)
     int row0_offset = 0;         // global index of row 0's first candidate (the page's offset)
-    int row0_count = 0;          // candidates row 0 shows (the window's visible count)
-    int grid_offset = 0;         // global index of grid row 1's first cell
-    int highlighted = -1;        // global index of the highlight (row 0 or a grid cell)
-    int first_row = 1;           // grid row of cells[0] (cells start at a row)
-    // The first row the engine wants on screen, row 0 counted (0: the bar shows on top); the
-    // whole panel scrolls, kExpandedVisibleRows rows from it.
+    int row0_count = 0;          // the window's visible count (the page's candidates)
+    int grid_offset = 0;         // global index of the first candidate after the page
+    int highlighted = -1;        // global index of the highlight
+    int first_index = 0;         // global index of cells[0] (a row's first candidate)
+    // The first row the engine wants on screen (0: row 0 on top); the whole panel scrolls,
+    // kExpandedVisibleRows rows from it.
     int scroll_row = 0;
-    int known_rows = 0;          // grid rows known so far (the scroll bar's length)
+    int known_rows = 0;          // rows known so far (the scroll bar's length)
     bool has_more = false;       // the pool may hold rows after known_rows
-    // At most kExpandedCandidateCapacity, from grid row first_row on: text, comment, recommended
-    // and learned are filled.
+    // At most kExpandedCandidateCapacity, from first_index on: text, comment (as the bar shows
+    // it, aux code letters too: Engine::shown_hints), recommended and learned are filled; in
+    // learning mode the server adds the gloss of the highlighted row's cells (the others none).
+    // places[i] is where cells[i] goes.
     std::vector<Candidate> cells;
+    std::vector<ExpandedCellPlace> places;
 };
+
+// The row of the view's highlight; -1 when the panel is closed or the highlight is not among
+// its cells. Learning mode shows the translations of this row's cells only (user 12-17).
+inline int expanded_view_highlight_row(const ExpandedCandidateView& view) {
+    if (!view.open) return -1;
+    const int at = view.highlighted - view.first_index;
+    if (at < 0 || at >= static_cast<int>(view.cells.size()) ||
+        at >= static_cast<int>(view.places.size())) {
+        return -1;
+    }
+    return view.places[static_cast<std::size_t>(at)].row;
+}
 
 // Candidate page cache with user dictionary version for invalidation.
 struct CachedCandidatePage {

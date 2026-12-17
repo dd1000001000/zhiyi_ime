@@ -84,6 +84,11 @@ public:
     // matches; derive_composition_presentation's aux_letter_bytes). 0 otherwise, also in the lead
     // key's aux state (its letters are not in the input: CompositionState::aux_suffix).
     std::size_t typed_aux_input_bytes() const;
+    // The comments the candidate window shows after `entries` (one per entry): each entry's hint
+    // (a fuzzy pinyin reading, ...) with the F1 aux code letters typed (是(R), 是(shi · R)), or the
+    // usual code of a single character with advanced.aux_code_show ("gc · zhāng"). The bar's page
+    // (the server) and the expanded panel's cells (its spans too) both take them from here.
+    std::vector<std::string> shown_hints(const std::vector<CandidateEntry>& entries) const;
     bool select_candidate(int index);
     // Issue #69 (dev/design/issue69/contract.md), the expanded candidate panel:
     // Whether the window this session's keys answer draws the panel (the server's window with a
@@ -108,6 +113,8 @@ public:
     // The panel as the window draws it: the cells from the first grid row on screen, at most
     // kExpandedCandidateCapacity; `expandable` = can_expand() while closed.
     ExpandedCandidateView expanded_candidate_view() const;
+    // The panel is open for the composition and page shown (a stale one reads as closed).
+    bool expanded_panel_open() const { return expanded_panel_current(); }
     // The trailing text the Laya model gets as context (at most `max_chars` characters). F4: the engine
     // keeps the last 1024 characters (code points; cut back once past 1280), so any role's number fits.
     std::string laya_context(std::size_t max_chars) const;
@@ -394,18 +401,27 @@ private:
     // Up to `count` candidates from global index `offset` on (the page shown, then the paging
     // seq); *ended: no more come after them (false when the deadline cut the pool).
     std::vector<CandidateEntry> read_candidates(int offset, int count, bool* ended);
-    // Opens the panel with the highlight on grid row 1's first cell. False when the grid would be
-    // empty (nothing after the page, or the pool not built in time: the next try builds it).
+    // Opens the panel with the highlight on row 1's first candidate. False when there would be
+    // no row 1 (everything fits in row 0, nothing after the page, or the pool not built in time:
+    // the next try builds it).
     bool open_expanded_panel();
-    // Reads the panel's cells from grid row `row` on (kExpandedCandidateCapacity of them) unless
-    // it holds them already; known_count and has_more follow.
+    // Reads the panel's cells from row `row`'s first candidate on (kExpandedCandidateCapacity of
+    // them) unless it holds them already; the new candidates' spans, the rows and has_more
+    // follow.
     void fill_expanded_cells(int row);
-    // Moves the highlight to `row`, `column` (the row's last cell when it is shorter, unless
-    // `exact`), scrolling the grid to show it. False when nothing moved.
-    bool move_expanded_highlight(int row, int column, bool exact);
-    // The highlight one candidate on (`step` 1) or back (-1), across rows.
+    // Scrolls the panel as little as shows row `row`, then reads the cells from the first row on
+    // screen.
+    void show_expanded_row(int row);
+    // Moves the highlight to global index `index` (a known candidate), scrolling to show it;
+    // `before`: the panel as it was (kept when nothing moved). False when nothing moved.
+    bool highlight_expanded(int index, const ExpandedPanelState& before);
+    // The highlight to row `row`: its candidate under the goal column (the row's last when it
+    // ends before).
+    bool move_expanded_row(int row);
+    // The highlight one candidate on (`step` 1) or back (-1), across rows; the goal column
+    // follows.
     bool step_expanded_highlight(int step);
-    // Commits the candidate at global index `index` behind row 0 (a grid cell).
+    // Commits the candidate at global index `index` after the page (as the page it is on).
     bool select_grid_candidate(int index);
     bool replace_active_input(const ReplaceActiveInputAction& action,
                               const QueryDeadline& deadline);

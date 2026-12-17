@@ -406,10 +406,52 @@ void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& p
             missing.push_back({target, candidate.text, cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
         }
     }
-    if (!missing.empty() && may_ask_translator(config, entry.context_reported, entry.private_input)) {
+    // Issue #69: the open panel shows the highlighted row's translations only, and asks for
+    // those (add_expanded_glosses): one page for the translator, the one shown.
+    if (!missing.empty() && !entry.engine->expanded_panel_open() &&
+        may_ask_translator(config, entry.context_reported, entry.private_input)) {
         MachineTranslator::instance().request(std::move(missing), context, translator_provider(config),
                                               pos_labels(config));
     }
+}
+
+// Issue #69, learning mode: the translations of the expanded panel's highlighted row, whichever
+// row (row 0 too); the other rows have none. The missing ones go to the translator once for
+// each highlight (the panel's revision): they arrive later (UiPresentationController::
+// add_glosses fills the same row) and never hold up the key.
+void add_expanded_glosses(SessionEntry& entry, cxxime::ExpandedCandidateView& view) {
+    if (!view.open || !entry.resources.runtime) return;
+    const cxxime::Config& config = entry.resources.runtime->config();
+    if (!learning_mode_shown(config)) return;
+    const int row = cxxime::expanded_view_highlight_row(view);
+    if (row < 0) return;
+    const std::string context =
+        translator_enabled(config)
+            ? entry.engine->laya_context(translation_context_chars(config))
+            : std::string();
+    std::vector<cxxime::mt::Item> missing;
+    const std::size_t count = (std::min)(view.cells.size(), view.places.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        if (view.places[i].row != row) continue;
+        cxxime::Candidate& candidate = view.cells[i];
+        bool asked = false;
+        candidate.gloss = shown_gloss(config, candidate, context, &asked);
+        const std::string& target = gloss_target(config, candidate);
+        if (candidate.gloss.empty() && !asked &&
+            candidate.source != cxxime::CandidateSource::kSymbol &&
+            candidate.source != cxxime::CandidateSource::kPhrase && translator_enabled(config) &&
+            !target.empty() && cxxime::mt::translatable(candidate.text)) {
+            missing.push_back({target, candidate.text,
+                               cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
+        }
+    }
+    if (missing.empty() || entry.expanded_gloss_revision == view.revision ||
+        !may_ask_translator(config, entry.context_reported, entry.private_input)) {
+        return;
+    }
+    entry.expanded_gloss_revision = view.revision;
+    MachineTranslator::instance().request(std::move(missing), context, translator_provider(config),
+                                          pos_labels(config));
 }
 
 // Next words: a word of the page as a candidate (its translation: learning mode's Chinese or
@@ -495,30 +537,6 @@ bool commit_brings_next_words(const std::string& text, cxxime::CommitSource sour
     return false;
 }
 
-// The character a text of one non-ASCII UTF-8 character is; 0 for anything else.
-char32_t single_character(const std::string& text) {
-    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(text[i]); };
-    std::size_t length = 0;
-    char32_t value = 0;
-    if (text.empty()) return 0;
-    if ((byte(0) & 0xe0) == 0xc0) {
-        length = 2;
-        value = byte(0) & 0x1f;
-    } else if ((byte(0) & 0xf0) == 0xe0) {
-        length = 3;
-        value = byte(0) & 0x0f;
-    } else if ((byte(0) & 0xf8) == 0xf0) {
-        length = 4;
-        value = byte(0) & 0x07;
-    }
-    if (length == 0 || text.size() != length) return 0;
-    for (std::size_t i = 1; i < length; ++i) {
-        if ((byte(i) & 0xc0) != 0x80) return 0;
-        value = (value << 6) | (byte(i) & 0x3f);
-    }
-    return value;
-}
-
 // F1 aux codes (docs/aux-code.md §6.2): in an aux state a candidate of the matching block shows
 // the aux letters as the user typed them; the tail, the literal sentence (是R) and the error state
 // none; with advanced.aux_code_show a single character outside the block shows its usual code.
@@ -527,58 +545,11 @@ char32_t single_character(const std::string& text) {
 // "间:" before it (时间(MR)); a fuzzy pinyin the candidate has comes first in the same parentheses
 // (是(shi · R), cxxime::aux_code_hint_with). Nothing without the table or its scheme.
 void add_aux_code_hints(const SessionEntry& entry, cxxime::CandidatePresentationPage& page) {
-    if (!entry.resources.runtime) return;
-    const cxxime::Config& config = entry.resources.runtime->config();
-    const cxxime::Context& context = entry.engine->context();
-    // Both ways of typing it (Engine::typed_aux_code): the aux state of the lead key, and uppercase
-    // letters right after the code, which leave the composition outside the aux state (the bug of
-    // 2026-12-09: shiR filtered the candidates but showed no codes, the hints looked only at
-    // Context::aux_input()).
-    const std::string typed = entry.engine->typed_aux_code();
-    const bool aux = !typed.empty();
-    // advanced.aux_code is the master switch (F8 §5.1): off, "show the code" does nothing either.
-    const bool show = config.advanced.aux_code && config.advanced.aux_code_show &&
-                      context.composition_scheme() == cxxime::CompositionScheme::kPinyin;
-    if (!aux && !show) return;
-    const std::shared_ptr<const cxxime::AuxCodeTable> table = cxxime::AuxCodeTable::shared();
-    cxxime::AuxScheme scheme = cxxime::AuxScheme::kComponents;
-    cxxime::AuxMatchMode mode = cxxime::AuxMatchMode::kLast;
-    if (!table || !cxxime::parse_aux_scheme(config.advanced.aux_code_scheme, &scheme) ||
-        !table->ready_for(config.advanced.aux_code_scheme)) {
-        return;
-    }
-    cxxime::parse_aux_match_mode(config.advanced.aux_code_match, &mode);
-    std::string lower = typed;
-    for (char& c : lower) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    const std::vector<cxxime::CandidateEntry>& entries = context.translation().entries;
-    const bool aligned = entries.size() == page.items.size();
-    for (std::size_t i = 0; i < page.items.size(); ++i) {
-        cxxime::CandidatePresentationItem& item = page.items[i];
-        // The literal sentence (是R, 是VQ; also in the error state) is the letters themselves.
-        if (aligned && entries[i].candidate.literal_letters) continue;
-        if (aux) {
-            const cxxime::AuxMatch match = table->match(item.text, lower, scheme, mode);
-            if (match.matched && match.character != 0) {
-                item.hint = cxxime::aux_code_hint_with(item.hint, typed);
-                continue;
-            }
-        }
-        if (!show) continue;
-        const char32_t character = single_character(item.text);
-        if (character == 0) continue;
-        const std::vector<std::string_view> codes = table->codes(character, scheme);
-        if (codes.empty()) continue;
-        std::string code(codes.front());
-        if (item.hint.empty()) {
-            item.hint = std::move(code);
-        } else {
-            // "gc · zhāng"; past the comment's room the code is left out.
-            std::string merged = code + " · " + item.hint;
-            if (merged.size() < cxxime::kCandidateCommentCapacity) item.hint = std::move(merged);
-        }
-    }
+    // Engine::shown_hints (the expanded panel's cells take theirs from there too, issue #69).
+    const std::vector<cxxime::CandidateEntry>& entries = entry.engine->context().translation().entries;
+    if (entries.size() != page.items.size()) return;
+    std::vector<std::string> hints = entry.engine->shown_hints(entries);
+    for (std::size_t i = 0; i < page.items.size(); ++i) page.items[i].hint = std::move(hints[i]);
 }
 
 // F8 §4.4: the shuangpin scheme or the aux-code scheme the configuration names could not be read
@@ -3046,6 +3017,7 @@ bool SessionManager::expanded_candidate_view(uint32_t id, cxxime::ExpandedCandid
     if (entry->closing) return false;
     *view = entry->engine->expanded_candidate_view();
     view->candidate_revision = entry->candidate_revision;
+    add_expanded_glosses(*entry, *view);
     return true;
 }
 

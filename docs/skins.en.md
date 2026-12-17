@@ -154,7 +154,8 @@ skins; the dark one has `"base": "moon_dark"` and gives every color it uses.
   0–4000 (0: automatic). `row_gap` is the gap between rows in the vertical layout and between the
   rows of the panel that Down opens in the horizontal layout.
 - `expanded`: the panel of more candidates that Down opens in the horizontal layout (#69). Its one
-  key is `cell_min_width` (0–400 DIP, the narrowest cell; left out or 0: by the font size). The
+  key is `cell_min_width` (0–400 DIP, the narrowest cell; a cell always holds its number and three Chinese characters,
+  the width when left out or 0). The
   vertical layout has no such panel, so write it under `layouts.horizontal`, for example
   `"layouts": {"horizontal": {"expanded": {"cell_min_width": 72}}}`. The panel takes its colors,
   corners and so on from the horizontal candidate box.

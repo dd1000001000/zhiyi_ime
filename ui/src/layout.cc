@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <cxxime/config.h>
+#include <cxxime/expanded_cells.h>
 #include <cxxime/expanded_layout.h>
 #include <cxxime/input_limits.h>
 
@@ -614,10 +615,35 @@ LayoutResult calculate_vertical_layout(HDC hdc,
 
 // ===== Expanded panel of the horizontal layout (issue #69) =====
 
-// The grid row of global index `index`: 0 for row 0 (ExpandedCandidateView's numbering).
-static int expanded_view_row(const ExpandedCandidateView& view, int columns, int index) {
-    if (index < view.grid_offset) return 0;
-    return 1 + (index - view.grid_offset) / columns;
+// One display unit of the expanded panel in pixels (expanded_cells.h), so that a cell of
+// kExpandedCellUnits holds what the engine counted: half the text font's "中", wider when the
+// comment font draws a character wider than the engine's count allows it
+// (expanded_hint_advance at kExpandedHintPercent): a skin that draws comments as large as the
+// text (no glass), or a font wider than Microsoft YaHei UI. The comment's width is the sum of
+// its characters' advances, so each character's bound bounds the whole comment.
+int expanded_unit_width(HDC hdc, HFONT text_font, HFONT comment_font) {
+    int unit = (static_cast<int>(measure_wstr(hdc, text_font, L"中").cx) + 1) / 2;
+    const auto bound = [&](std::uint32_t cp, const wchar_t* glyph) {
+        const long long advance = measure_wstr(hdc, comment_font, glyph).cx;
+        // advance <= units * unit, units = hint_advance * percent / 50000.
+        const long long room = static_cast<long long>(expanded_hint_advance(cp)) *
+                               kExpandedHintPercent;
+        if (advance <= 0 || room <= 0) return;
+        unit = (std::max)(unit, static_cast<int>((advance * 50000 + room - 1) / room));
+    };
+    for (wchar_t c = 0x20; c <= 0x7E; ++c) {
+        const wchar_t glyph[2] = {c, 0};
+        bound(c, glyph);
+    }
+    static constexpr wchar_t kOthers[] = L"\u00B7\u0101\u00E1\u01CE\u00E0\u0113\u00E9\u011B\u00E8"
+                                         L"\u012B\u00ED\u01D0\u00EC\u014D\u00F3\u01D2\u00F2"
+                                         L"\u016B\u00FA\u01D4\u00F9\u00FC\u01D6\u01D8\u01DA\u01DC"
+                                         L"\u4E2D";
+    for (const wchar_t* c = kOthers; *c; ++c) {
+        const wchar_t glyph[2] = {*c, 0};
+        bound(static_cast<std::uint32_t>(*c), glyph);
+    }
+    return unit;
 }
 
 ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& request) {
@@ -632,11 +658,10 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     const bool glass = request.glass.enabled;
     const int columns = (std::clamp)(view.columns, 1, static_cast<int>(kCandidateCapacity));
 
-    // Row 0: the candidates the closed bar showed, one a column like the grid rows (user 12-17).
+    // The page: the candidates the closed bar showed (the window's visible count).
     std::vector<Candidate> row0 = *request.row0;
     int row0_count = static_cast<int>(row0.size());
     if (view.row0_count > 0) row0_count = (std::min)(row0_count, view.row0_count);
-    row0_count = (std::min)(row0_count, columns);
     row0.resize(row0_count);
     // The closed bar of the same candidates: the row height, its learning mode lines and its
     // width (the panel is at least as wide).
@@ -646,7 +671,6 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
         expanded_button_width(dpi, glass));
     result.row0_count = row0_count;
     result.row_height = bar.row_height;
-    result.gloss_lines = bar.gloss_lines;
     const int rh = bar.row_height;
     const int text_slack = text_render_slack(rh);
 
@@ -658,19 +682,19 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     const HFONT af = glass ? annotation_font.get() : hf;
 
     // Equal cells: every column's label as wide as the widest, so a row's text does not move
-    // when it gets or loses its labels. The narrowest cell: the skin's, else a label and three
-    // characters.
+    // when it gets or loses its labels. A cell holds a label and kExpandedCellUnits display
+    // units (three Chinese characters, expanded_cells.h), at least the skin's narrowest cell.
     int label_w = 0;
     for (int c = 0; c < columns; ++c) {
         label_w = (std::max)(label_w, static_cast<int>(measure_wstr(
                                           hdc, lf, candidate_label(c, request.letter_labels)).cx));
     }
     const int inner_gap = (std::max)(0, cfg.candidate_spacing - cfg.hilite_padding_x * 2);
-    int min_cell = cfg.expanded_cell_min_width;
-    if (min_cell <= 0) {
-        min_cell = label_w + cfg.hilite_spacing + measure_wstr(hdc, hf, L"\u4E2D\u4E2D\u4E2D").cx +
-                   text_slack + cfg.hilite_padding_x * 2 + inner_gap;
-    }
+    // Measured on the first frame only: the panel's width (so its cells) stays while it is open.
+    const int unit_px = request.panel_width > 0 ? 0 : expanded_unit_width(hdc, hf, af);
+    const int min_cell = (std::max)(cfg.expanded_cell_min_width,
+                                    label_w + cfg.hilite_spacing + kExpandedCellUnits * unit_px +
+                                        text_slack + cfg.hilite_padding_x * 2 + inner_gap);
     // Outside the cells: what the closed bar has left of its first highlight; then a column at
     // the right for the close button (top) and the thin scroll bar (under it), whose room is
     // always kept: the cells do not change width when the bar shows, and the button stays clear
@@ -682,9 +706,11 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     const int column_gap = px(4);
     int panel = request.panel_width;
     if (panel <= 0) {
-        const int max_w = cfg.max_width > 0 ? cfg.max_width : 600;
+        // Every cell its full size (user 12-17: three characters are never cut), so max_width
+        // does not narrow the panel; a long candidate never widens it (it spans cells, cut in
+        // the middle only when wider than a row).
         panel = side * 2 + columns * min_cell - inner_gap + column_gap + column_w;
-        panel = (std::max)(bar.width, (std::min)(panel, max_w));
+        panel = (std::max)(bar.width, panel);
     }
     result.panel_width = panel;
     result.width = panel;
@@ -692,51 +718,68 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     const int grid_right = panel - side - column_gap - column_w;
     const int cell_w = (std::max)(1, (grid_right - grid_left + inner_gap) / columns);
 
-    // Learning mode: row 0's translations wrapped to their cells; the rows below start after the
-    // most lines, at least the closed bar's (the closed bar keeps its own count).
+    // The cells' rows, and the highlight's.
+    const int cell_count = (std::min)(static_cast<int>(view.cells.size()),
+                                      static_cast<int>(view.places.size()));
+    int highlight_row = -1;
+    int last_row = (std::max)(0, view.known_rows - 1);
+    for (int i = 0; i < cell_count; ++i) {
+        last_row = (std::max)(last_row, view.places[i].row);
+        if (view.first_index + i == view.highlighted) highlight_row = view.places[i].row;
+    }
+
+    // Learning mode (user 12-17): the translations of the highlighted row's cells only, wrapped
+    // to the cells they span, in a band of gloss_lines lines right under that row; the rows
+    // after it move down by the band. The band is as tall wherever the highlight is (at least
+    // min_gloss_lines, which the window keeps at the most lines it has shown), so the panel's
+    // height does not change as the highlight goes from row to row.
     LayoutFont gloss_font(request.font_name, gloss_font_point(request.font_size), dpi);
     const HFONT gf = gloss_font.get();
     const int gloss_line_h = get_font_height(hdc, gf);
-    const int gloss_wrap_w =
-        (std::max)(1, (cell_w - inner_gap - cfg.hilite_padding_x * 2 - text_slack) * 20 / 21);
-    std::vector<std::vector<std::wstring>> glosses(row0_count);
-    int gloss_lines = bar.gloss_lines;
-    for (int c = 0; c < row0_count; ++c) {
-        if (row0[c].gloss.empty()) continue;
-        glosses[c] = wrap_gloss_lines(hdc, gf, all_senses(row0[c]), gloss_wrap_w);
-        gloss_lines = (std::max)(gloss_lines, static_cast<int>(glosses[c].size()));
+    std::vector<std::vector<std::wstring>> glosses(static_cast<std::size_t>(cell_count));
+    int gloss_lines = (std::max)(0, request.min_gloss_lines);
+    for (int i = 0; i < cell_count; ++i) {
+        if (highlight_row < 0 || view.places[i].row != highlight_row || view.cells[i].gloss.empty()) {
+            continue;
+        }
+        const int span = (std::clamp)(view.places[i].span, 1, columns);
+        const int width = span * cell_w - inner_gap - cfg.hilite_padding_x * 2 - text_slack;
+        glosses[i] = wrap_gloss_lines(hdc, gf, all_senses(view.cells[i]),
+                                      (std::max)(1, width * 20 / 21));
+        gloss_lines = (std::max)(gloss_lines, static_cast<int>(glosses[i].size()));
     }
     const int gloss_h = gloss_lines * gloss_line_h;
 
-    // Rows on screen: row 0 and `grid_rows` grid rows, fewer when the list has fewer. The whole
-    // panel scrolls (user 12-16): from `first` on, row 0 only when first is 0.
+    // Rows on screen: row 0 and `grid_rows` rows under it, fewer when the list has fewer. The
+    // whole panel scrolls (user 12-16): from `first` on, row 0 only when first is 0.
     int grid_rows = (std::clamp)(request.grid_rows, 1, kExpandedVisibleGridRows);
-    if (!view.has_more) grid_rows = (std::min)(grid_rows, (std::max)(1, view.known_rows));
+    if (!view.has_more) grid_rows = (std::min)(grid_rows, (std::max)(1, last_row));
     const int shown_rows = grid_rows + 1;
-    const int cell_rows = (static_cast<int>(view.cells.size()) + columns - 1) / columns;
-    const int last_row = (std::max)(view.known_rows, view.first_row + cell_rows - 1);
-    const int highlight_row = expanded_view_row(view, columns, view.highlighted);
     int first = (std::max)(0, request.first_row);
     if (!view.has_more && first + shown_rows - 1 > last_row) {
         first = (std::max)(0, last_row - shown_rows + 1);
     }
-    // Not before the cells (row 0 needs none; the grid rows from first_row on are there).
-    if (first > 0 || view.first_row > 1) first = (std::max)(first, view.first_row);
-    if (highlight_row < first) first = highlight_row;
+    // Not before the cells.
+    if (cell_count > 0) first = (std::max)(first, view.places[0].row);
+    if (highlight_row >= 0 && highlight_row < first) first = highlight_row;
     if (highlight_row >= first + shown_rows) first = highlight_row - shown_rows + 1;
     result.first_row = first;
     result.grid_rows = grid_rows;
     result.row0_shown = first == 0;
 
-    // One cell: label, text and comment in the column's box, labels on the highlight's row only
-    // (the other rows keep their room). A long candidate is cut in the middle; the text goes
-    // before its comment: the comment shows only when the whole text fits with it.
-    const auto make_cell = [&](const Candidate& candidate, int row, int column, int top) {
+    // One cell: label, text and comment in the box of the columns it spans, labels on the
+    // highlight's row only (the other rows keep their room). The text goes before its comment:
+    // the comment shows only when the whole text fits with it. A candidate wider than its cells
+    // (a whole row) is cut in the middle.
+    const auto make_cell = [&](const Candidate& candidate, int row, const ExpandedCellPlace& place,
+                               int place_in_row, int top) {
+        const int span = (std::clamp)(place.span, 1, columns);
+        const int column = (std::clamp)(place.column, 0, columns - span);
         const int left = grid_left + column * cell_w;
-        const int right = left + cell_w - inner_gap;
+        const int right = left + span * cell_w - inner_gap;
         CandidateRect cr;
         cr.index = static_cast<int>(result.rects.size());
-        cr.label = candidate_label(column, request.letter_labels);
+        cr.label = candidate_label(place_in_row, request.letter_labels);
         cr.label_hidden = row != highlight_row;
         cr.recommended = candidate.recommended;
         const int content_left = left + cfg.hilite_padding_x;
@@ -767,59 +810,47 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
         return cr;
     };
 
-    // Row 0 (on top when shown): the page's candidates by their place on it, each translation
-    // under its candidate, every box down over the gloss lines (as the closed bar has them).
-    // Fewer candidates than columns leave the last cells empty.
-    if (result.row0_shown) {
-        for (int c = 0; c < row0_count; ++c) {
-            CandidateRect cr = make_cell(row0[c], 0, c, cfg.margin_y);
-            if (!glosses[c].empty()) {
-                for (const std::wstring& line : glosses[c]) {
-                    if (!cr.gloss.empty()) cr.gloss += '\n';
-                    cr.gloss += to_utf8(line);
-                }
-                cr.gloss_line_height = gloss_line_h;
-                const int top = cfg.margin_y + rh;
-                cr.gloss_rect = {cr.label_rect.left, top,
-                                 cr.highlight_rect.right - cfg.hilite_padding_x,
-                                 top + static_cast<int>(glosses[c].size()) * gloss_line_h};
-            }
-            cr.highlight_rect.bottom += gloss_h;
-            result.rects.push_back(std::move(cr));
-        }
-    }
-
-    // One pitch a grid row. Under row 0 the grid starts after its gloss lines; scrolled, the rows
-    // start at row 0's place and the panel keeps its height (the gloss lines' room at the end).
+    // The rows one pitch apart from the top, the gloss band under the highlighted row (its
+    // boxes reach down over it). Scrolled, the rows start at the top and the panel keeps its
+    // height. Row 0's page candidates go by their place on the page (global_index -1, as the
+    // closed bar's); every other cell by its global index.
     const int pitch = rh + cfg.hilite_padding_y * 2 + cfg.row_spacing;
     result.grid_row_pitch = pitch;
-    const int cells_offset = view.grid_offset + (view.first_row - 1) * columns;
-    for (int k = result.row0_shown ? 1 : 0; k < shown_rows; ++k) {
-        const int row = first + k;
-        const int top = cfg.margin_y + (result.row0_shown ? gloss_h : 0) + k * pitch;
-        for (int c = 0; c < columns; ++c) {
-            const int global = view.grid_offset + (row - 1) * columns + c;
-            const int cell = global - cells_offset;
-            if (cell < 0 || cell >= static_cast<int>(view.cells.size())) continue;
-            CandidateRect cr = make_cell(view.cells[cell], row, c, top);
+    const int band_after = highlight_row >= first ? highlight_row - first : shown_rows;
+    int row_start = view.first_index;  // the global index of the row's first candidate
+    for (int i = 0; i < cell_count; ++i) {
+        const int global = view.first_index + i;
+        const ExpandedCellPlace& place = view.places[i];
+        if (i == 0 || place.row != view.places[i - 1].row) row_start = global;
+        const int k = place.row - first;
+        if (k < 0 || k >= shown_rows) continue;
+        const int top = cfg.margin_y + k * pitch + (k > band_after ? gloss_h : 0);
+        CandidateRect cr = make_cell(view.cells[i], place.row, place, global - row_start, top);
+        const int page_place = global - view.row0_offset;
+        if (place.row == 0 && global < view.grid_offset && page_place >= 0) {
+            cr.index = page_place;
+        } else {
             cr.global_index = global;
-            result.rects.push_back(std::move(cr));
         }
+        if (!glosses[static_cast<std::size_t>(i)].empty()) {
+            for (const std::wstring& line : glosses[static_cast<std::size_t>(i)]) {
+                if (!cr.gloss.empty()) cr.gloss += '\n';
+                cr.gloss += to_utf8(line);
+            }
+            cr.gloss_line_height = gloss_line_h;
+            const int gloss_top = top + rh;
+            cr.gloss_rect = {cr.label_rect.left, gloss_top,
+                             cr.highlight_rect.right - cfg.hilite_padding_x,
+                             gloss_top + static_cast<int>(glosses[static_cast<std::size_t>(i)].size()) *
+                                             gloss_line_h};
+        }
+        if (place.row == highlight_row) cr.highlight_rect.bottom += gloss_h;
+        if (global == view.highlighted) result.highlighted = static_cast<int>(result.rects.size());
+        result.rects.push_back(std::move(cr));
     }
-    // The same height however far it scrolls (no jitter, #81).
+    result.gloss_lines = gloss_lines;
+    // The same height however far it scrolls and wherever the highlight is (no jitter, #81).
     result.height = cfg.margin_y * 2 + gloss_h + grid_rows * pitch + rh;
-
-    // The highlight: a row 0 candidate by its place on the page, a cell by its global index.
-    if (highlight_row == 0) {
-        const int place = view.highlighted - view.row0_offset;
-        if (result.row0_shown && place >= 0 && place < result.row0_count) {
-            result.highlighted = place;
-        }
-    } else {
-        for (const CandidateRect& cr : result.rects) {
-            if (cr.global_index == view.highlighted) result.highlighted = cr.index;
-        }
-    }
 
     // The close button at the top of the right column, centred on the top row's text, whichever
     // row that is.
@@ -828,8 +859,8 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     result.expand_button = {panel - side - nav.button_width, button_top, panel - side,
                             button_top + button_h};
 
-    // The scroll bar under the button: only when the list has more rows than show (row 0
-    // counted). One more row counts for a list that may go on.
+    // The scroll bar under the button: only when the list has more rows than show. One more row
+    // counts for a list that may go on.
     const int total_rows =
         (std::max)(last_row, first + shown_rows - 1) + 1 + (view.has_more ? 1 : 0);
     if (total_rows > shown_rows) {

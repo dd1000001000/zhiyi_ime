@@ -24,6 +24,12 @@ cxxime::ExpandedCandidateView expanded_view_for_snapshot(
     std::uint64_t shown_session, const cxxime::ExpandedCandidateView& shown,
     std::uint64_t snapshot_session, std::uint64_t snapshot_revision, int page_offset);
 
+// Issue #69, learning mode: translations that arrived (source text, encoded gloss) for the
+// cells of `view`'s highlighted row that have none yet (the other rows show none). True when one
+// was filled (the window draws it again).
+bool fill_expanded_glosses(cxxime::ExpandedCandidateView& view,
+                           const std::vector<std::pair<std::string, std::string>>& glosses);
+
 class UiPresentationController {
 public:
     using CommandHandler = std::function<void(cxxime::UiEndpointId, const cxxime::UiCommand&)>;

@@ -844,10 +844,14 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
         return ProcessResult::INPUT_MODE_SHORTCUT_HANDLED;
     }
     const uint64_t input_revision_before = context_.preedit_revision();
-    context_.visible_candidate_count = (std::max)(0, visible_candidate_count);
+    // A key-up carries nothing about the window (the client sends no candidate context with it):
+    // the count and the expanded panel's permission stay as the key-down left them (issue #69).
+    if (!event.is_key_up) {
+        context_.visible_candidate_count = (std::max)(0, visible_candidate_count);
+        context_.expand_allowed = expand_allowed();
+    }
     context_.page_up_key = runtime_ ? runtime_->config().page_up_key : 0;
     context_.page_down_key = runtime_ ? runtime_->config().page_down_key : 0;
-    context_.expand_allowed = expand_allowed();
 
     // Initialize the trace for this query when tracing is enabled.
     // Preserve session_id/revision set by caller (server) before this call.

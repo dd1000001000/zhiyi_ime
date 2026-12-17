@@ -2348,7 +2348,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // 4. call Engine
     const bool was_composing = engine.context().is_composing();
     const auto key_start = std::chrono::steady_clock::now();
-    engine.set_expand_supported(expand_supported && expanded_panel_client(s));
+    // A key-up comes without the window's context (expand_supported reads false): it keeps what
+    // the key-down set, or the panel would close right after every key (issue #69).
+    if (!event.is_key_up) engine.set_expand_supported(expand_supported && expanded_panel_client(s));
     auto result = engine.process_key(event, opts, static_cast<int>(visible_candidate_count));
     if (result == cxxime::ProcessResult::COMMIT_TRANSLATION) {
         // Ctrl+1..9 in learning mode: the first sense of the translation the window shows.

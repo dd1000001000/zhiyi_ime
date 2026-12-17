@@ -566,7 +566,8 @@ bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
     auto process_key_up = [&]() {
         ++engine_calls;
         return _client.process_key(
-            _sessionId, static_cast<uint32_t>(wParam), modifiers, response, true);
+            _sessionId, static_cast<uint32_t>(wParam), modifiers, response, true,
+            _candidate_ui_context());
     };
     bool ok = _ensure_ipc_session() && process_key_up();
     if (ok && response.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {

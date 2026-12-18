@@ -195,7 +195,8 @@ bool AsciiComposer::process_key(uint32_t key_code, bool is_key_up, Context& ctx,
 
 InlineAsciiResult AsciiComposer::process_inline_ascii_composition(const KeyEvent& event,
                                                                   Context& ctx,
-                                                                  bool chinese_mode) {
+                                                                  bool chinese_mode,
+                                                                  bool english_words) {
     if (event.is_key_up || event.is_ctrl() || event.is_alt()) {
         return InlineAsciiResult::kNotHandled;
     }
@@ -248,6 +249,12 @@ InlineAsciiResult AsciiComposer::process_inline_ascii_composition(const KeyEvent
     }
 
     const std::optional<char> normalized = normalize_ascii_key(event);
+    if (normalized && !english_words) {
+        // Letters only: the composition would offer nothing, and its Space would add a space.
+        ctx.committed_text = std::string(1, *normalized);
+        ctx.set_commit_source(CommitSource::kRawCodePreserveCase);
+        return InlineAsciiResult::kCommitted;
+    }
     if (!normalized ||
         !ctx.start_composition(CompositionScheme::kInlineAscii, std::string(1, *normalized), 1)) {
         return InlineAsciiResult::kNotHandled;

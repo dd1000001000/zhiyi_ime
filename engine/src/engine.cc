@@ -1174,8 +1174,9 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
         return ProcessResult::ACCEPTED;
     }
 
-    const InlineAsciiResult inline_result =
-        ascii_composer_.process_inline_ascii_composition(event, context_, opts.chinese_mode);
+    const InlineAsciiResult inline_result = ascii_composer_.process_inline_ascii_composition(
+        event, context_, opts.chinese_mode,
+        english_word_mode_ && runtime_ && runtime_->config().english.completion_in_ascii);
     if (inline_result == InlineAsciiResult::kCommitted) {
         apply_commit_learning_plan();
         record_total_us(trace_, total_start, trace_enabled_);

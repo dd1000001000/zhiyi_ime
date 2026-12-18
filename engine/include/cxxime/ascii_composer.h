@@ -34,7 +34,7 @@ enum class InlineAsciiResult {
     kNotHandled,
     kAccepted,
     kResumeOrigin,
-    kCommitted,  // Space: the text as typed and a space (Context::committed_text)
+    kCommitted,  // Space: the text as typed and a space; or the letter itself (Context::committed_text)
 };
 
 class AsciiComposer {
@@ -45,8 +45,10 @@ public:
     // Returns true when a configured modifier binding is applied on key-up.
     // caps_lock is accepted for existing call sites; mode switching is based on key events.
     bool process_key(uint32_t key_code, bool is_key_up, Context& ctx, bool caps_lock = false);
+    // english_words: English mode completes words (english.word_mode). Off, a Shift+letter from
+    // idle Chinese mode is committed as it is instead of starting an inline ASCII composition.
     InlineAsciiResult process_inline_ascii_composition(const KeyEvent& event, Context& ctx,
-                                                       bool chinese_mode);
+                                                       bool chinese_mode, bool english_words = true);
 
     bool is_ascii_mode() const { return ascii_mode_; }
     void set_ascii_mode(bool mode) {

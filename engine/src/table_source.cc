@@ -1381,6 +1381,7 @@ TableLimits table_limits(const Config& config) {
     limits.max_entries = static_cast<std::size_t>((std::max)(config.tables_import_max_entries, 1));
     limits.max_bad_ratio = config.tables_import_max_bad_ratio;
     limits.utf8_bad_ratio = config.tables_import_utf8_bad_ratio;
+    limits.full_code_share = config.tables_import_full_code_share;
     return limits;
 }
 
@@ -1549,7 +1550,31 @@ TableSourceResult read_table_source(const std::string& path, const std::string& 
             return fail(TableSourceError::kTooManyEntries, std::to_string(unique.size()));
         }
     }
+    source->full_code_length = table_full_code_length(source->entries, limits.full_code_share);
     return {};
+}
+
+// Counted over single characters: word codes may be longer (郑码 gives many words 5 keys while
+// every character fits in 4). A table without single characters counts all its rows.
+int table_full_code_length(const std::vector<TableSourceEntry>& entries, double share) {
+    std::size_t with_length[kTableMaxCodeLength + 1] = {};
+    std::size_t counted = 0;
+    for (const bool characters_only : {true, false}) {
+        for (const auto& entry : entries) {
+            std::uint32_t point = 0;
+            if (characters_only && !single_code_point(entry.text, &point)) continue;
+            ++with_length[(std::min)(entry.code.size(), kTableMaxCodeLength)];
+            ++counted;
+        }
+        if (counted > 0) break;
+    }
+    const double wanted = share * static_cast<double>(counted);
+    std::size_t fit = 0;
+    for (std::size_t length = 1; length <= kTableMaxCodeLength; ++length) {
+        fit += with_length[length];
+        if (static_cast<double>(fit) >= wanted) return static_cast<int>(length);
+    }
+    return static_cast<int>(kTableMaxCodeLength);
 }
 
 TableScriptGuess guess_table_script(const std::vector<TableSourceEntry>& entries) {

@@ -562,6 +562,7 @@ licenses 文件夹。同样点一下打开、右键复制。
 | `engine.wubi_pinyin_lookup` | true | 五笔 86 的临时拼音（没在打字时按 `` ` `` 再打拼音）。包里的 `default.json` 和新装时复制给用户的那份都写着 true；1.9 以前的用户配置（整份文件，带 `engine.wubi_auto_commit`）没有这一项，读作 false（`` ` `` 照旧打出“·”）。文件里有 `methods` 时以 `methods.zh_hans.wubi.pinyin_lookup` 为准 |
 | `tables.import_max_entries` / `tables.import_max_bad_ratio` | 1000000 / 0.05 | 导入码表的上限：条数超过、或读不出的行占比超过时整张拒收；设置程序里没有这两项 |
 | `tables.import_utf8_bad_ratio` | 0.01 | 导入码表认文字编码：UTF-8 文件里不合 UTF-8 的行占比低于它时仍按 UTF-8 读（这些行算坏行），否则改试 GB18030 / Big5；设置程序里没有这一项 |
+| `tables.import_full_code_share` | 0.95 | 导入码表的“满码”按多数行算：至少这么多比例的编码不超过几码，自动上屏几项的默认值就按几码的表定（郑码最长 5 码，但 95% 以上的编码在 4 码以内，按 4 码表）；“最长码长”本身不变；设置程序里没有这一项 |
 | `tables.pinyin_lookup_candidates` | 100 | 码表临时拼音最多列多少个候选（1–1000，各页合计）；设置程序里没有这一项 |
 | `tables.auto_word_min_chars` / `tables.auto_word_max_chars` | 2 / 4 | 码表自动造词：连着用单字打出几个字（最少 / 最多，2–16）才记成一个新词；设置程序里没有这两项 |
 | `engine.typo_composer_weight` | 18 | 打错拼音的第 2 步（读得通的输入改一处读起来好得多时，纠错候选放第 2 位）：改后比原样读起来好多少（组句器分数，ln）才纠。越大纠得越少，0–100，100 基本不纠；设置程序里没有这一项（[候选排序](candidate-ordering.md) 1.6 节） |

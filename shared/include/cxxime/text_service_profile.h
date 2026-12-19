@@ -5,6 +5,11 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <vector>
+
 namespace cxxime {
 
 inline constexpr CLSID kTextServiceClsid = {
@@ -50,6 +55,48 @@ inline constexpr bool is_traditional_chinese_language(LANGID langid) {
            (SUBLANGID(langid) == SUBLANG_CHINESE_TRADITIONAL ||
             SUBLANGID(langid) == SUBLANG_CHINESE_HONGKONG ||
             SUBLANGID(langid) == SUBLANG_CHINESE_MACAU);
+}
+
+// The Chinese language of Windows a BCP-47 tag from the user's language list names, as one of
+// kTextServiceLanguageIds; 0 for anything else. Takes both tag styles ("zh-Hant-TW", "zh-TW").
+// The region decides; without one the script does (Hant -> zh-TW, otherwise zh-CN).
+inline LANGID text_service_langid_for_tag(std::wstring_view tag) {
+    auto lower = [](std::wstring_view part) {
+        std::wstring text(part);
+        for (wchar_t& c : text) {
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        }
+        return text;
+    };
+    std::vector<std::wstring> parts;
+    for (size_t start = 0; start <= tag.size();) {
+        size_t end = tag.find_first_of(L"-_", start);
+        if (end == std::wstring_view::npos) end = tag.size();
+        parts.push_back(lower(tag.substr(start, end - start)));
+        start = end + 1;
+    }
+    if (parts.empty() || parts[0] != L"zh") return 0;
+
+    bool traditional = false;
+    for (size_t i = 1; i < parts.size(); ++i) {
+        const std::wstring& part = parts[i];
+        if (part == L"hant") traditional = true;
+        if (part == L"cn") return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+        if (part == L"sg") return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SINGAPORE);
+        if (part == L"tw") return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL);
+        if (part == L"hk") return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_HONGKONG);
+        if (part == L"mo") return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_MACAU);
+    }
+    return traditional ? MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL)
+                       : MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+}
+
+// Which profiles are switched on at install: the main one (zh-CN) always, the other Chinese
+// languages only when a user of the machine has that language. The rest stay registered (they
+// can be added in Windows Settings) but do not show up in the switcher.
+inline bool text_service_language_enabled(LANGID langid, const std::vector<LANGID>& user_langids) {
+    return langid == kTextServiceLanguageId ||
+           std::find(user_langids.begin(), user_langids.end(), langid) != user_langids.end();
 }
 
 } // namespace cxxime

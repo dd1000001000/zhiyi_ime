@@ -45,12 +45,13 @@ enum class TableFormat { kRime, kCin, kPlain, kFcitx, kIbus, kYong, kJidian };
 const char* table_format_name(TableFormat format);
 
 // The import limits; from the config (tables.import_max_entries, tables.import_max_bad_ratio,
-// tables.import_utf8_bad_ratio). A source file may have at most max_entries * kTableMaxBytesPerEntry
+// tables.import_utf8_bad_ratio, tables.import_full_code_share). A source file may have at most max_entries * kTableMaxBytesPerEntry
 // bytes (64 MB for 1 000 000).
 struct TableLimits {
     std::size_t max_entries = 1000000;
     double max_bad_ratio = 0.05;
     double utf8_bad_ratio = 0.01;
+    double full_code_share = 0.95;  // TableSource::full_code_length
 };
 constexpr std::uint64_t kTableMaxBytesPerEntry = 64;
 TableLimits table_limits(const Config& config);
@@ -123,6 +124,9 @@ struct TableSource {
     // after their first key is not kept here (code keys win).
     std::map<char, int> extra_select_keys;
     int max_code_length = 0;  // the longest code read
+    // The fewest keys that TableLimits::full_code_share of the codes fit in: the length the table
+    // is typed at (郑码: 5 at most, 4 for nearly all); 0 = not worked out (max_code_length then).
+    int full_code_length = 0;
     int schema_max_code_length = 0;          // Rime speller/max_code_length, fcitx Length, ...; 0 none
     std::optional<bool> auto_select;         // Rime speller/auto_select, ibus AUTO_COMMIT
     bool sort_original = false;              // Rime sort: original (keep the file order)
@@ -143,6 +147,9 @@ struct TableSourceResult {
     std::string detail;  // see TableSourceError
     bool ok() const { return error == TableSourceError::kNone; }
 };
+
+// The fewest keys that at least `share` of the entries' codes fit in (TableSource::full_code_length).
+int table_full_code_length(const std::vector<TableSourceEntry>& entries, double share);
 
 // Reads a table file (UTF-8 path). The format comes from the name: *.dict.yaml (Rime; a
 // *.schema.yaml given here reads its translator/dictionary), *.cin, anything else plain text.

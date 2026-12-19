@@ -12,4 +12,8 @@ HRESULT unregister_profiles();
 HRESULT register_categories();
 HRESULT unregister_categories();
 
+// Writes "Layout Text" and the localized "Layout Display Name" (from resource_dll) of a legacy
+// IMM layout key under HKLM\SYSTEM\...\Keyboard Layouts. Exposed for tests.
+LONG write_legacy_layout_names(HKEY layout_key, LANGID langid, const wchar_t* resource_dll);
+
 #endif // CXXIME_TSF_REGISTER_H_

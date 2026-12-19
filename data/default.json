@@ -114,6 +114,7 @@
         "import_max_entries": 1000000,
         "import_max_bad_ratio": 0.05,
         "import_utf8_bad_ratio": 0.01,
+        "import_full_code_share": 0.95,
         "pinyin_lookup_candidates": 100,
         "auto_word_min_chars": 2,
         "auto_word_max_chars": 4

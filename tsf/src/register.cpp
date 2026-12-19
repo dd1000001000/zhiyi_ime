@@ -10,6 +10,7 @@
 #include <shlwapi.h>
 #include <cwchar>
 #include <string>
+#include <vector>
 
 #pragma comment(lib, "shlwapi.lib")
 
@@ -157,6 +158,36 @@ HRESULT install_legacy_ime_hkl(LANGID langid, HKL* hkl) {
 #endif
 }
 
+LONG set_layout_string(HKEY layout_key, const wchar_t* name, const wchar_t* value) {
+    return RegSetValueExW(layout_key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value),
+                          static_cast<DWORD>((wcslen(value) + 1) * sizeof(WCHAR)));
+}
+
+LONG write_layout_names(HKEY layout_key, LANGID langid) {
+    wchar_t resource_dll[MAX_PATH] = {};
+    if (!cxxime_tsf::get_resource_dll_path(resource_dll, ARRAYSIZE(resource_dll))) {
+        return ERROR_FILE_NOT_FOUND;
+    }
+    return write_legacy_layout_names(layout_key, langid, resource_dll);
+}
+
+// A layout key from an earlier install still names that version's folder; point it at the
+// current resource DLL (ImmInstallIME and earlier versions leave it as it was).
+void refresh_layout_names(HKL hkl, LANGID langid) {
+    WCHAR key_name[9] = {};
+    const DWORD layout_id = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(hkl));
+    if (!format_layout_key(layout_id, key_name, ARRAYSIZE(key_name))) {
+        return;
+    }
+    const std::wstring path = std::wstring(kKeyboardLayoutsKey) + L"\\" + key_name;
+    HKEY layout_key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_SET_VALUE, &layout_key) ==
+        ERROR_SUCCESS) {
+        write_layout_names(layout_key, langid);
+        RegCloseKey(layout_key);
+    }
+}
+
 HRESULT create_legacy_ime_hkl_manually(LANGID langid, HKL* hkl) {
     if (!hkl) {
         return E_POINTER;
@@ -194,28 +225,12 @@ HRESULT create_legacy_ime_hkl_manually(LANGID langid, HKL* hkl) {
             return HRESULT_FROM_WIN32(lr);
         }
 
-        auto set_string = [&](const wchar_t* name, const wchar_t* value) -> LONG {
-            return RegSetValueExW(layout_key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value),
-                                  static_cast<DWORD>((wcslen(value) + 1) * sizeof(WCHAR)));
-        };
-
-        LONG set_result = set_string(L"Ime File", kLegacyImeFile);
+        LONG set_result = set_layout_string(layout_key, L"Ime File", kLegacyImeFile);
         if (set_result == ERROR_SUCCESS) {
-            set_result = set_string(L"Layout File", kLegacyLayoutFile);
+            set_result = set_layout_string(layout_key, L"Layout File", kLegacyLayoutFile);
         }
         if (set_result == ERROR_SUCCESS) {
-            set_result = set_string(L"Layout Text", TEXTSERVICE_DESC);
-        }
-        // Localized name for the keyboard layout list: "@<resource dll>,-<string id>".
-        wchar_t resource_dll[MAX_PATH] = {};
-        if (set_result == ERROR_SUCCESS &&
-            cxxime_tsf::get_resource_dll_path(resource_dll, ARRAYSIZE(resource_dll))) {
-            const UINT name_id = cxxime::is_traditional_chinese_language(langid)
-                                     ? IDS_DISPLAY_NAME_HANT
-                                     : IDS_DISPLAY_NAME;
-            const std::wstring display_name =
-                std::wstring(L"@") + resource_dll + L",-" + std::to_wstring(name_id);
-            set_result = set_string(L"Layout Display Name", display_name.c_str());
+            set_result = write_layout_names(layout_key, langid);
         }
 
         RegCloseKey(layout_key);
@@ -240,17 +255,17 @@ HRESULT ensure_legacy_ime_hkl(LANGID langid, HKL* hkl) {
     }
 
     *hkl = find_legacy_ime_hkl(langid);
-    if (*hkl) {
-        return S_OK;
-    }
-
-    // ImmInstallIME takes the language from zhiyi.ime itself (zh-CN), so the other
-    // Chinese languages (issue #62) get their layout keys written directly.
-    if (langid == TEXTSERVICE_LANGID_HANS) {
+    if (!*hkl && langid == TEXTSERVICE_LANGID_HANS) {
+        // ImmInstallIME takes the language from zhiyi.ime itself (zh-CN), so the other
+        // Chinese languages (issue #62) get their layout keys written directly.
         HRESULT hr = install_legacy_ime_hkl(langid, hkl);
-        if (SUCCEEDED(hr) && *hkl) {
-            return S_OK;
+        if (FAILED(hr)) {
+            *hkl = nullptr;
         }
+    }
+    if (*hkl) {
+        refresh_layout_names(*hkl, langid);
+        return S_OK;
     }
     return create_legacy_ime_hkl_manually(langid, hkl);
 }
@@ -333,6 +348,19 @@ void unregister_legacy_ime_hkl(LANGID langid) {
 
 } // namespace
 
+LONG write_legacy_layout_names(HKEY layout_key, LANGID langid, const wchar_t* resource_dll) {
+    LONG result = set_layout_string(layout_key, L"Layout Text", TEXTSERVICE_DESC);
+    if (result != ERROR_SUCCESS) {
+        return result;
+    }
+    // Localized name for the keyboard layout list: "@<resource dll>,-<string id>".
+    const UINT name_id = cxxime::is_traditional_chinese_language(langid) ? IDS_DISPLAY_NAME_HANT
+                                                                          : IDS_DISPLAY_NAME;
+    const std::wstring display_name =
+        std::wstring(L"@") + resource_dll + L",-" + std::to_wstring(name_id);
+    return set_layout_string(layout_key, L"Layout Display Name", display_name.c_str());
+}
+
 HRESULT register_server() {
     WCHAR dll_path[MAX_PATH] = {};
     const DWORD module_length = GetModuleFileNameW(g_hInst, dll_path, MAX_PATH);
@@ -395,24 +423,73 @@ HRESULT unregister_server() {
 
 namespace {
 
-// One language profile, bound to the IMM layout of the same language. The name in the
-// Windows input list comes from the resource DLL, so it follows the display language
-// (TEXTSERVICE_DESC is the fallback); Traditional Chinese profiles use the Traditional name.
-HRESULT register_language_profile(ITfInputProcessorProfileMgr* profile_mgr, LANGID langid,
-                                  const WCHAR* icon_file, ULONG cch_icon_file) {
-    HKL legacy_hkl = nullptr;
-    HRESULT hr = ensure_legacy_ime_hkl(langid, &legacy_hkl);
-    if (FAILED(hr)) {
-        // The main profile needs its IMM layout (as before issue #62); the other languages
-        // still register, just without the IMM binding.
-        if (langid == TEXTSERVICE_LANGID_HANS) {
-            return hr;
+// The Chinese languages (as kTextServiceLanguageIds) in the language lists of the users whose
+// registry is loaded: the installer runs elevated, possibly as another (admin) account, so the
+// signed-in user's list is read from HKEY_USERS rather than only from HKEY_CURRENT_USER. Without
+// any list (no "Languages" value anywhere) the default user and system languages stand in.
+std::vector<LANGID> installed_chinese_languages() {
+    std::vector<LANGID> langids;
+    bool found_list = false;
+    for (DWORD index = 0;; ++index) {
+        WCHAR sid[256] = {};
+        DWORD cch_sid = ARRAYSIZE(sid);
+        if (RegEnumKeyExW(HKEY_USERS, index, sid, &cch_sid, nullptr, nullptr, nullptr, nullptr) !=
+            ERROR_SUCCESS) {
+            break;
         }
-        legacy_hkl = nullptr;
+        const std::wstring path =
+            std::wstring(sid) + L"\\Control Panel\\International\\User Profile";
+        DWORD cb = 0;
+        if (RegGetValueW(HKEY_USERS, path.c_str(), L"Languages", RRF_RT_REG_MULTI_SZ, nullptr,
+                         nullptr, &cb) != ERROR_SUCCESS ||
+            cb == 0) {
+            continue;
+        }
+        std::vector<wchar_t> tags(cb / sizeof(wchar_t) + 2, L'\0');
+        if (RegGetValueW(HKEY_USERS, path.c_str(), L"Languages", RRF_RT_REG_MULTI_SZ, nullptr,
+                         tags.data(), &cb) != ERROR_SUCCESS) {
+            continue;
+        }
+        found_list = true;
+        for (const wchar_t* tag = tags.data(); *tag; tag += wcslen(tag) + 1) {
+            const LANGID langid = cxxime::text_service_langid_for_tag(tag);
+            if (langid != 0) {
+                langids.push_back(langid);
+            }
+        }
+    }
+    if (!found_list) {
+        langids.push_back(GetUserDefaultLangID());
+        langids.push_back(GetSystemDefaultLangID());
+    }
+    return langids;
+}
+
+// One language profile. An enabled one is bound to the IMM layout of the same language. The name
+// in the Windows input list comes from the resource DLL, so it follows the display language
+// (TEXTSERVICE_DESC is the fallback); Traditional Chinese profiles use the Traditional name.
+// A profile that is not enabled stays registered, so it can be added in Windows Settings, but is
+// switched off for new and existing users alike, also over an earlier install that had it on;
+// its IMM layout is not created, and one an earlier install made is removed.
+HRESULT register_language_profile(ITfInputProcessorProfileMgr* profile_mgr, LANGID langid,
+                                  bool enabled, const WCHAR* icon_file, ULONG cch_icon_file) {
+    HKL legacy_hkl = nullptr;
+    if (enabled) {
+        HRESULT hr = ensure_legacy_ime_hkl(langid, &legacy_hkl);
+        if (FAILED(hr)) {
+            // The main profile needs its IMM layout (as before issue #62); the other languages
+            // still register, just without the IMM binding.
+            if (langid == TEXTSERVICE_LANGID_HANS) {
+                return hr;
+            }
+            legacy_hkl = nullptr;
+        }
+    } else {
+        unregister_legacy_ime_hkl(langid);
     }
 
     // Bind TSF and IMM as one input identity; remove with legacy installation for TSF-only.
-    hr = profile_mgr->RegisterProfile(
+    HRESULT hr = profile_mgr->RegisterProfile(
         c_clsidTextService,
         langid,
         c_guidProfile,
@@ -422,8 +499,8 @@ HRESULT register_language_profile(ITfInputProcessorProfileMgr* profile_mgr, LANG
         cch_icon_file,
         TEXTSERVICE_ICON_INDEX,
         legacy_hkl,
-        0,        // flags
-        TRUE,     // enable
+        0,  // flags
+        enabled ? TRUE : FALSE,
         0);
     if (FAILED(hr)) {
         return hr;
@@ -438,6 +515,13 @@ HRESULT register_language_profile(ITfInputProcessorProfileMgr* profile_mgr, LANG
                                   : IDS_DISPLAY_NAME;
         pProfiles->SetLanguageProfileDisplayName(c_clsidTextService, langid, c_guidProfile,
                                                  icon_file, cch_icon_file, name_id);
+        if (!enabled) {
+            // RegisterProfile over an existing profile may keep its old state: set it outright,
+            // for the machine default and for the user running the registration.
+            pProfiles->EnableLanguageProfileByDefault(c_clsidTextService, langid, c_guidProfile,
+                                                      FALSE);
+            pProfiles->EnableLanguageProfile(c_clsidTextService, langid, c_guidProfile, FALSE);
+        }
         pProfiles->Release();
     }
     return hr;
@@ -458,13 +542,16 @@ HRESULT register_profiles() {
     if (FAILED(hr))
         return hr;
 
-    // Issue #62: every Chinese language of Windows. Registering again over an older install
-    // (zh-CN only) adds the missing ones. Only the main profile is required (as before); another
-    // language that fails is left out instead of failing the whole install, the same rule as
+    // Issue #62: registered under every Chinese language of Windows, but switched on only
+    // under zh-CN and the Chinese languages the machine's users have, so nobody finds it five
+    // times in the switcher. Only the main profile is required (as before); another language
+    // that fails is left out instead of failing the whole install, the same rule as
     // unregister_profiles.
+    const std::vector<LANGID> user_langids = installed_chinese_languages();
     for (LANGID langid : cxxime::kTextServiceLanguageIds) {
+        const bool enabled = cxxime::text_service_language_enabled(langid, user_langids);
         const HRESULT profile_hr =
-            register_language_profile(pProfileMgr, langid, achIconFile, cchIconFile);
+            register_language_profile(pProfileMgr, langid, enabled, achIconFile, cchIconFile);
         if (langid == TEXTSERVICE_LANGID_HANS && FAILED(profile_hr)) {
             hr = profile_hr;
             break;

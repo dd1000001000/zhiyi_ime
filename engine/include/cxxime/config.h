@@ -128,6 +128,9 @@ struct Config {
     // tables.import_utf8_bad_ratio: a UTF-8 table file with a smaller share of broken lines is still
     // read as UTF-8 (those lines are bad lines), not as GB18030 / Big5.
     double tables_import_utf8_bad_ratio = 0.01;
+    // tables.import_full_code_share: an imported table counts as an N-key table for its
+    // auto-commit defaults when at least this share of its codes have N keys or fewer.
+    double tables_import_full_code_share = 0.95;
     // tables.pinyin_lookup_candidates: how many candidates temporary pinyin lists for its pages
     // (whole-input words of the pinyin dictionary, each with its code in the table).
     int tables_pinyin_lookup_candidates = 100;

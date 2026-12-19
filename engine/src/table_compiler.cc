@@ -274,13 +274,20 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
     }
     // 满码唯一上屏 and 空码前顶屏 as the file says (Rime's auto_select does both). When it says
     // nothing, a table of four keys or fewer has them and 满码后顶屏 (五笔、虎码 habits); one of five
-    // or six keys (倉頡、行列、郑码) commits with Space, as those methods do, so all are off.
-    const int full_length = source.schema_max_code_length > 0 ? source.schema_max_code_length : source.max_code_length;
+    // or six keys (倉頡、行列) commits with Space, as those methods do, so all are off. The length
+    // is the one nearly all codes fit in (郑码 has some 5-key codes but is a 4-key table). A table
+    // of two keys (速成、簡易) has many codes with several candidates: a third key does not push
+    // out the first one (no 满码后顶屏, no 空码前顶屏) unless the file asks for auto_select.
+    int full_length = source.schema_max_code_length > 0 ? source.schema_max_code_length : source.max_code_length;
+    if (source.full_code_length > 0) full_length = (std::min)(full_length, source.full_code_length);
     if (source.auto_select) {
         from_file["auto_commit_unique"] = *source.auto_select;
         from_file["commit_before_empty_code"] = *source.auto_select;
+        if (!*source.auto_select && full_length <= 2) from_file["commit_on_overflow"] = false;
     } else if (full_length >= 5) {
         from_file["auto_commit_unique"] = false;
+        from_file["commit_on_overflow"] = false;
+    } else if (full_length <= 2) {
         from_file["commit_on_overflow"] = false;
     } else {
         from_file["commit_before_empty_code"] = true;

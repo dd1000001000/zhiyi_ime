@@ -90,6 +90,10 @@ struct TableOptions {
     int max_code_len = 4;  // 2-6: the code is full at this length
     bool auto_commit_unique = true;  // a full code with one candidate goes in by itself
     bool commit_on_overflow = true;  // one more key after a full code commits the first candidate
+    // 空码前顶屏: a key that would leave a code with candidates without any commits the first
+    // candidate and starts a new code (虎码 yysr + a: 运算, then a). Off for Wubi 86 and the
+    // built-in tables; an imported table's file decides (table_compiler.cc table_meta).
+    bool commit_before_empty_code = false;
     // A code without candidates: "clear" (it goes), "hint" (shown; the next key starts a new code)
     // or "keep" (shown; the next key adds to it).
     std::string empty_code = "hint";
@@ -115,6 +119,8 @@ struct TableTraits {
     int max_code_length = 4;
     std::map<char, std::string> key_names;  // shown for a code key (.cin %keyname); none: the key
     std::string select_keys;  // the file's own select keys (.cin %selkey); "" none
+    // Rime key_binder's: a mark key -> the candidate (1-10) it picks while candidates show (虎码 ; 2, ' 3)
+    std::map<char, int> extra_select_keys;
 };
 
 // An imported table ("shape_tables"). lang: kHans or kHant (one table is one language's); file and

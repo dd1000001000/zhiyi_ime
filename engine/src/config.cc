@@ -923,6 +923,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.tables_import_max_entries = std::clamp(config.tables_import_max_entries, 1, 10000000);
         load_double(t, "import_max_bad_ratio", config.tables_import_max_bad_ratio);
         config.tables_import_max_bad_ratio = std::clamp(config.tables_import_max_bad_ratio, 0.0, 1.0);
+        load_double(t, "import_utf8_bad_ratio", config.tables_import_utf8_bad_ratio);
+        config.tables_import_utf8_bad_ratio = std::clamp(config.tables_import_utf8_bad_ratio, 0.0, 1.0);
         load_int(t, "pinyin_lookup_candidates", config.tables_pinyin_lookup_candidates);
         config.tables_pinyin_lookup_candidates = std::clamp(config.tables_pinyin_lookup_candidates, 1, 1000);
         load_int(t, "auto_word_min_chars", config.tables_auto_word_min_chars);

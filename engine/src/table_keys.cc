@@ -36,7 +36,13 @@ bool TableKeys::is_code(char key) const {
 int TableKeys::select_index(char key) const {
     if (key == 0) return -1;
     const std::size_t at = select_keys.find(key);
-    return at == std::string::npos ? -1 : static_cast<int>(at);
+    if (at != std::string::npos) return static_cast<int>(at);
+    const auto extra = extra_select.find(key);
+    return extra == extra_select.end() ? -1 : extra->second;
+}
+
+bool TableKeys::types_code(char key, bool candidates_shown) const {
+    return is_code(key) && !(candidates_shown && extra_select.count(key) > 0);
 }
 
 std::size_t full_code_length(const Config& config) {
@@ -62,6 +68,11 @@ TableKeys table_keys(const Config& config) {
         select = custom;
     }
     keys.select_keys = without_code_keys(select, keys.alphabet);  // code keys first
+    for (const auto& [key, candidate] : config.table_traits.extra_select_keys) {
+        if (candidate >= 1 && candidate <= 10 && keys.select_keys.find(key) == std::string::npos) {
+            keys.extra_select[key] = candidate - 1;
+        }
+    }
     if (options.pinyin_lookup) {
         auto free = [&](char key) { return key != 0 && !keys.is_code(key) && keys.select_index(key) < 0; };
         const char configured = options.pinyin_lookup_key.size() == 1 ? options.pinyin_lookup_key[0] : 0;

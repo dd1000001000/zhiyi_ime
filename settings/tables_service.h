@@ -71,7 +71,8 @@ struct Inspection {
     TableSource source;
 };
 Inspection inspect(const std::string& path, const TableLimits& limits);
-// The drawer's preview: {format, encoding, alphabet, maxCodeLen, entries, selkey, name,
+// The drawer's preview: {format, encoding, alphabet, maxCodeLen, entries, selkey, extraSelect
+// [[key, candidate]...] (Rime key_binder's), name,
 // headLines[<=6] "code<Tab>text", scriptGuess {lang, percent}, badLines {count, first: [{file,
 // line, reason}]}, unreadableLines, warnings: [...]}; or {error: {code, detail}} when it cannot be
 // imported (code: table_source_error_name).
@@ -86,7 +87,7 @@ struct Imported {
     std::string error;   // "read" / a table_source_error_name / "copy" / "compile"
     std::string detail;
     ShapeTable table;
-    TableOptions options;  // the 12 options as the file gives them
+    TableOptions options;  // the 13 options as the file gives them
 };
 
 // Off the window thread: a new id (from the file name, none of `taken` nor a folder already under

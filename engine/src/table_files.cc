@@ -105,6 +105,12 @@ void read_meta_traits(const nlohmann::json& meta, TableTraits* traits) {
     }
     const auto select = meta.find("selkey");
     if (select != meta.end() && select->is_string()) traits->select_keys = select->get<std::string>();
+    const auto extra = meta.find("extra_select_keys");
+    if (extra != meta.end() && extra->is_object()) {
+        for (const auto& [key, candidate] : extra->items()) {
+            if (key.size() == 1 && candidate.is_number_integer()) traits->extra_select_keys[key[0]] = candidate.get<int>();
+        }
+    }
 }
 
 // Deletes <prefix>.dict.bin.old-* / .dict.idx.old-* (MappedFile::rename_away's copies) that are no

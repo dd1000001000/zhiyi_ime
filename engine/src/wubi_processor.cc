@@ -6,8 +6,8 @@
 
 namespace cxxime {
 
-bool WubiProcessor::accepts_code_key(const KeyEvent& event, const Context&) const {
-    return keys_.is_code(plain_key_char(event));
+bool WubiProcessor::accepts_code_key(const KeyEvent& event, const Context& context) const {
+    return keys_.types_code(plain_key_char(event), context.is_composing() && context.candidate_count() > 0);
 }
 
 ProcessResult WubiProcessor::process_key(const KeyEvent& event, Context& context) {
@@ -66,10 +66,11 @@ ProcessResult WubiProcessor::process_key(const KeyEvent& event, Context& context
         return ProcessResult::REJECTED;
     }
 
-    // A code key that is not a letter (; , . / of some tables): before select and page keys.
+    // A code key that is not a letter (; , . / of some tables): before select and page keys (but a
+    // key_binder select key picks while candidates show, TableKeys::types_code).
     const char key = plain_key_char(event);
     const bool letter = event.keycode >= 'A' && event.keycode <= 'Z';
-    if (!letter && keys_.is_code(key)) {
+    if (!letter && accepts_code_key(event, context)) {
         context.insert_preedit(key);
         return ProcessResult::ACCEPTED;
     }

@@ -34,6 +34,9 @@ struct TableKeys {
     // Key i picks candidate i of the page. A space (space_digits' first) is Space's, which picks
     // the highlighted candidate as in every table. No code key is a select key.
     std::string select_keys = "1234567890";
+    // A Rime table's key_binder keys (虎码: ; the second, ' the third): key -> page index. They pick
+    // while candidates show, even when they are code keys too (a key that only starts codes, ;q).
+    std::map<char, int> extra_select;
     std::map<char, std::string> key_names;  // shown for a code key; none: the key itself
     // Temporary pinyin's lead key (config.table.pinyin_lookup_key, typed with nothing composed);
     // 0 when pinyin_lookup is off. When the table takes that key as a code or select key, the
@@ -42,6 +45,8 @@ struct TableKeys {
 
     bool is_code(char key) const;
     int select_index(char key) const;  // -1: not a select key
+    // The key types a code now: a code key, unless it picks (extra_select) while candidates show.
+    bool types_code(char key, bool candidates_shown) const;
 };
 
 // The keys of the table method configured in `config` (config.table, config.table_traits).

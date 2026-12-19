@@ -68,13 +68,14 @@ const std::vector<Field>& fields_of(MethodKind kind) {
         fields.insert(fields.end(), pinyin_fields().begin(), pinyin_fields().end());
         return fields;
     }();
-    // A shape-code table's 12 options (issue #76, docs/settings-guide.md "码表"; mix_pinyin comes
+    // A shape-code table's 13 options (issue #76, docs/settings-guide.md "码表"; mix_pinyin comes
     // with its package).
     static const std::vector<Field> table = {
         {"name", FieldKind::kName, {}},
         {"max_code_len", FieldKind::kCodeLength, {}},
         {"auto_commit_unique", FieldKind::kBool, {}},
         {"commit_on_overflow", FieldKind::kBool, {}},
+        {"commit_before_empty_code", FieldKind::kBool, {}},
         {"empty_code", FieldKind::kEnum, {"hint", "keep", "clear"}},
         {"select_keys", FieldKind::kEnum, {"digits", "space_digits", "custom"}},
         {"select_keys_custom", FieldKind::kKeys, {}},
@@ -216,6 +217,7 @@ nlohmann::json method_values(const InputMethodsConfig& m, Language language, con
                 {"max_code_len", t.max_code_len},
                 {"auto_commit_unique", t.auto_commit_unique},
                 {"commit_on_overflow", t.commit_on_overflow},
+                {"commit_before_empty_code", t.commit_before_empty_code},
                 {"empty_code", t.empty_code},
                 {"select_keys", t.select_keys},
                 {"select_keys_custom", t.select_keys_custom},
@@ -310,6 +312,7 @@ void set_method_field(InputMethodsConfig& m, Language language, const std::strin
             const bool on = value.get<bool>();
             if (field == "auto_commit_unique") t.auto_commit_unique = on;
             if (field == "commit_on_overflow") t.commit_on_overflow = on;
+            if (field == "commit_before_empty_code") t.commit_before_empty_code = on;
             if (field == "short_code_first") t.short_code_first = on;
             if (field == "code_hint") t.code_hint = on;
             if (field == "pinyin_lookup") t.pinyin_lookup = on;

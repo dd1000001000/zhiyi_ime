@@ -57,6 +57,10 @@ void WubiTranslator::set_single_characters_only(bool on) {
     reset_query_snapshot();
 }
 
+bool WubiTranslator::has_code(const std::string& code) {
+    return dict_ != nullptr && !dict_->lookup(code, 1).empty();
+}
+
 std::vector<Candidate> WubiTranslator::lookup_candidates(const std::string& code, int limit,
                                                         QueryTrace* trace,
                                                         const QueryBudget* budget,

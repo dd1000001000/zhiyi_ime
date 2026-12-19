@@ -70,6 +70,7 @@
         ctl: U.sel(p + ".max_code_len") }) +
       row({ anchor: "wubi-auto-commit", title: esc(t("tables.auto_commit")), desc: esc(t("tables.auto_commit_hint")), ctl: U.sw(p + ".auto_commit_unique") }) +
       row({ anchor: "wubi-overflow", title: esc(t("tables.overflow")), desc: esc(t("tables.overflow_hint")), ctl: U.sw(p + ".commit_on_overflow") }) +
+      row({ anchor: "table-before-empty", title: esc(t("tables.before_empty")), desc: esc(t("tables.before_empty_hint")), ctl: U.sw(p + ".commit_before_empty_code") }) +
       row({ anchor: "wubi-empty", title: esc(t("tables.empty_code")), desc: esc(t("tables.empty_code_hint")), descCls: "in-long",
         ctl: U.seg(p + ".empty_code", [["clear", "tables.empty_clear"], ["hint", "tables.empty_hint"], ["keep", "tables.empty_keep"]]) });
 
@@ -297,6 +298,8 @@
       line(t("tables.pv_max_len"), String(preview.maxCodeLen)) +
       line(t("tables.pv_entries"), String(preview.entries)) +
       (preview.selkey ? line(t("tables.pv_selkey"), preview.selkey) : "") +
+      (preview.extraSelect && preview.extraSelect.length ? line(t("tables.pv_extra_select"),
+        preview.extraSelect.map(function (k) { return k[0] + " \u2192 " + k[1]; }).join("  ")) : "") +
       line(t("tables.pv_rule"), t(preview.hasRule ? "tables.pv_rule_yes" : "tables.pv_rule_no"));
     if (preview.headLines && preview.headLines.length) {
       h += '<div class="in-thead" aria-label="' + esc(t("tables.pv_head")) + '">' + preview.headLines.map(function (l) {

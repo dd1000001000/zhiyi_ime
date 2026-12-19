@@ -74,6 +74,8 @@ class CustomPhraseTable {
 public:
     explicit CustomPhraseTable(std::vector<CustomPhrase> phrases = {});
     const std::vector<CustomPhrase>* lookup(const std::string& code) const;
+    // Some phrase's code is `prefix` or starts with it.
+    bool has_code_starting_with(const std::string& prefix) const;
     std::size_t size() const { return count_; }
 
     static std::shared_ptr<const CustomPhraseTable> shared();

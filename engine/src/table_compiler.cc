@@ -259,8 +259,10 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
     for (const auto& path : source.files) files.push_back(file_name(path));
     nlohmann::json keynames = nlohmann::json::object();
     for (const auto& [key, name] : source.key_names) keynames[std::string(1, key)] = name;
+    nlohmann::json extra_select = nlohmann::json::object();
+    for (const auto& [key, candidate] : source.extra_select_keys) extra_select[std::string(1, key)] = candidate;
 
-    // What the file sets of the 12 options (impl_shape.md §2.1); the rest are the defaults.
+    // What the file sets of the 13 options (impl_shape.md §2.1); the rest are the defaults.
     nlohmann::json from_file = nlohmann::json::object();
     if (!source.select_keys.empty()) {
         from_file["select_keys"] = "custom";
@@ -270,13 +272,27 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
         from_file["max_code_len"] =
             (std::min)(source.schema_max_code_length, static_cast<int>(kTableMaxCodeLength));
     }
-    if (source.auto_select) from_file["auto_commit_unique"] = *source.auto_select;
+    // 满码唯一上屏 and 空码前顶屏 as the file says (Rime's auto_select does both). When it says
+    // nothing, a table of four keys or fewer has them and 满码后顶屏 (五笔、虎码 habits); one of five
+    // or six keys (倉頡、行列、郑码) commits with Space, as those methods do, so all are off.
+    const int full_length = source.schema_max_code_length > 0 ? source.schema_max_code_length : source.max_code_length;
+    if (source.auto_select) {
+        from_file["auto_commit_unique"] = *source.auto_select;
+        from_file["commit_before_empty_code"] = *source.auto_select;
+    } else if (full_length >= 5) {
+        from_file["auto_commit_unique"] = false;
+        from_file["commit_on_overflow"] = false;
+    } else {
+        from_file["commit_before_empty_code"] = true;
+    }
 
     const TableScriptGuess guess = guess_table_script(source.entries);
     nlohmann::json warnings = nlohmann::json::array();
     if (source.use_preset_vocabulary) warnings.push_back("use_preset_vocabulary");
     if (source.encoder) warnings.push_back("encoder");  // words only from the table and 造词
     if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
+    if (source.algebra_skipped) warnings.push_back("algebra");
+    if (source.outside_rows > 0) warnings.push_back("outside_rows");
     return {
         {"id", options.id},
         {"name", options.name.empty() ? source.name : options.name},
@@ -287,6 +303,7 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
         {"source_sha256", table_sources_sha256(source.files)},
         {"keynames", std::move(keynames)},
         {"selkey", source.select_keys},
+        {"extra_select_keys", std::move(extra_select)},
         {"options_from_file", std::move(from_file)},
         {"encoder", source.encoder ? encoder_json(*source.encoder) : nlohmann::json(nullptr)},
         {"script_guess",
@@ -297,7 +314,8 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
         {"skipped",
          {{"bad_lines", source.bad_line_count},
           {"unreadable_lines", source.unreadable_lines},
-          {"uncoded_rows", source.uncoded_rows}}},
+          {"uncoded_rows", source.uncoded_rows},
+          {"outside_rows", source.outside_rows}}},
         {"warnings", std::move(warnings)},
     };
 }

@@ -23,14 +23,22 @@ enum class WubiFifthKeyAction {
 // the full code length (full_code_length: Wubi 86's 4).
 class WubiInputPolicy {
 public:
-    // One more code key after a full code. `code_key`: the table's code key typed (a plain key,
-    // table_keys.h), 0 for any other key.
+    // One more code key after a full code, or one that leaves the code without candidates.
+    // `code_key`: the table's code key typed (a plain key, table_keys.h), 0 for any other key.
+    // `code_continues`: the code with the key still has candidates (true when not looked up).
     static WubiFifthKeyAction fifth_key_action(CompositionScheme scheme,
                                                const std::string& active_input,
                                                std::size_t cursor,
                                                const TranslationResult& result,
                                                const Config& config,
-                                               char code_key);
+                                               char code_key,
+                                               bool code_continues = true);
+
+    // Whether fifth_key_action needs `code_continues`: the table's commit_before_empty_code (空码前顶屏),
+    // a code shorter than full with candidates and the caret at its end. It goes before empty_code,
+    // which then applies only to a code that had no candidates before the key.
+    static bool looks_ahead(CompositionScheme scheme, const std::string& active_input, std::size_t cursor,
+                            const TranslationResult& result, const Config& config);
 
     static bool should_auto_commit(CompositionScheme scheme,
                                    const std::string& active_input,

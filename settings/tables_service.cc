@@ -76,13 +76,18 @@ bool clear_compiled(const Places& places, const std::string& id) {
     return MappedFile::rename_away(prefix + ".dict.bin") && MappedFile::rename_away(prefix + ".dict.idx");
 }
 
-// Copies the read files into `folder` (made); the copies' paths, or false.
+// Copies the read files into `folder` (made); the copies' paths, or false. A file in a sub-folder of
+// the first file's folder keeps that sub-folder (a Rime import_tables "flypy/flypy.primary"), so the
+// copy reads as the original does.
 bool copy_sources(const std::vector<std::string>& files, const std::string& folder, std::vector<std::string>* copied) {
-    std::error_code error;
-    fs::create_directories(utf8_fs_path(folder), error);
-    if (error) return false;
+    const std::size_t slash = files.empty() ? std::string::npos : files.front().find_last_of("\\/");
+    const std::string base = slash == std::string::npos ? std::string() : lower(files.front().substr(0, slash + 1));
     for (const std::string& file : files) {
-        const std::string target = folder + file_name(file);
+        const bool inside = !base.empty() && lower(file).compare(0, base.size(), base) == 0;
+        const std::string target = folder + (inside ? file.substr(base.size()) : file_name(file));
+        std::error_code error;
+        fs::create_directories(utf8_fs_path(target).parent_path(), error);
+        if (error) return false;
         if (!CopyFileW(utf8_to_wide_path(file).c_str(), utf8_to_wide_path(target).c_str(), TRUE)) return false;
         copied->push_back(target);
     }
@@ -191,17 +196,22 @@ nlohmann::json preview_json(const Inspection& inspection) {
     for (const TableBadLine& line : source.bad_lines) {
         bad.push_back({{"file", line.file}, {"line", line.line}, {"reason", line.reason}});
     }
+    nlohmann::json extra_select = nlohmann::json::array();  // [[";", 2], ["'", 3]]
+    for (const auto& [key, candidate] : source.extra_select_keys) extra_select.push_back({std::string(1, key), candidate});
     const TableScriptGuess guess = guess_table_script(source.entries);
     nlohmann::json warnings = nlohmann::json::array();
     if (source.use_preset_vocabulary) warnings.push_back("use_preset_vocabulary");
     if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
     if (source.uncoded_rows > 0) warnings.push_back("uncoded_rows");
+    if (source.outside_rows > 0) warnings.push_back("outside_rows");
+    if (source.algebra_skipped) warnings.push_back("algebra");
     return {{"format", table_format_name(source.format)},
             {"encoding", text_encoding_name(source.encoding)},
             {"alphabet", source.alphabet},
             {"maxCodeLen", source.max_code_length},
             {"entries", source.entries.size()},
             {"selkey", source.select_keys},
+            {"extraSelect", extra_select},
             {"name", blocked_name(source.name) ? std::string() : source.name},
             {"hasRule", source.encoder.has_value()},
             {"headLines", head},
@@ -245,6 +255,11 @@ Imported import_table(const Places& places, const Inspection& inspection, Langua
     }
     std::string chosen = name;
     if (chosen.empty() && !blocked_name(inspection.source.name)) chosen = inspection.source.name;
+    if (chosen.empty()) {  // the file's name without its extension (fcitx5_字词.txt: fcitx5_字词)
+        const std::string file = file_name(inspection.path);
+        chosen = file.substr(0, file.find('.'));
+        if (blocked_name(chosen)) chosen.clear();
+    }
     if (chosen.empty()) chosen = fill(default_name, std::to_string(number));
     chosen.resize((std::min)(chosen.size(), input::kMaxTableNameBytes));
 

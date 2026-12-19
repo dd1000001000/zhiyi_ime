@@ -60,9 +60,10 @@ ARRAY_KEYNAMES = {
     **{key: f"{n}‐" for key, n in zip("asdfghjkl;", "1234567890")},
     **{key: f"{n}↓" for key, n in zip("zxcvbnm,./", "1234567890")},
 }
-# What the source files set of the 12 options (#76 §2.1; the rest are the defaults): none of the
+# What the source files set of the 13 options (#76 §2.1; the rest are the defaults): none of the
 # four commits a unique code by itself (ibus AUTO_COMMIT = FALSE; rime: no auto_select) or on one
-# key too many (rime-cangjie leaves max_code_length commented out); the digits select.
+# key too many (rime-cangjie leaves max_code_length commented out); the digits select. 空码前顶屏
+# (commit_before_empty_code) is off by default, as these tables need.
 OPTIONS_FROM_FILE = {"auto_commit_unique": False, "commit_on_overflow": False, "select_keys": "digits"}
 
 TABLES = {

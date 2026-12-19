@@ -19,8 +19,9 @@
 // colloquial_first and shift_letter (ZHUYIN_JYUTPING_DESIGN §7, §11). Both: "restore defaults" only.
 //
 // Issue #76: a shape-code table method ("wubi", or an imported "table:<id>" of "shape_tables") has
-// 12 settings: name (an imported table's "shape_tables" name; built-in tables keep theirs: shown
-// disabled, ""), max_code_len (2-6), auto_commit_unique, commit_on_overflow, empty_code
+// 13 settings: name (an imported table's "shape_tables" name; built-in tables keep theirs: shown
+// disabled, ""), max_code_len (2-6), auto_commit_unique, commit_on_overflow,
+// commit_before_empty_code (空码前顶屏), empty_code
 // (hint / keep / clear), select_keys (digits / space_digits / custom; custom needs
 // select_keys_custom first), select_keys_custom (1-10 different printable keys), short_code_first,
 // words (words / chars), code_hint, pinyin_lookup, pinyin_lookup_key (one ASCII mark, enabled with

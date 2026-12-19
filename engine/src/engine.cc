@@ -228,7 +228,8 @@ bool Engine::table_code_key(const KeyEvent& event, const OutputOptions& opts) co
                processor_->accepts_code_key(event, context_);
     }
     return mode_ == InputMode::WUBI && opts.chinese_mode && !ascii_composer_.is_ascii_mode() &&
-           table_keys_.is_code(plain_key_char(event));
+           table_keys_.types_code(plain_key_char(event),
+                                  context_.is_composing() && context_.candidate_count() > 0);
 }
 
 // Self-contained: owns all resources (tests/tools).
@@ -1409,11 +1410,24 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     // A table's code key after a full code (a letter, or ; , . / of some tables; not with CapsLock).
     const char table_code = !event.is_caps_lock() && table_code_key(event, opts)
                                 ? plain_key_char(event) : 0;
+    // 空码前顶屏 (the table's commit_before_empty_code): does the code with this key still have
+    // candidates, in the table or as (the start of) a custom phrase's code?
+    bool code_continues = true;
+    if (table_code != 0 && WubiInputPolicy::looks_ahead(context_.composition_scheme(), context_.active_input(),
+                                                        context_.preedit_cursor(), context_.translation(),
+                                                        runtime_->config())) {
+        if (auto* table = dynamic_cast<WubiTranslator*>(translator_.get())) {
+            const std::string code = context_.active_input() + table_code;
+            const auto phrases = CustomPhraseTable::shared();
+            code_continues = table->has_code(code) ||
+                             (runtime_->config().phrases.enable && phrases && phrases->has_code_starting_with(code));
+        }
+    }
     const WubiFifthKeyAction fifth_key_action = table_code != 0
         ? WubiInputPolicy::fifth_key_action(context_.composition_scheme(),
                                             context_.active_input(), context_.preedit_cursor(),
                                             context_.translation(), runtime_->config(),
-                                            table_code)
+                                            table_code, code_continues)
         : WubiFifthKeyAction::kNone;
     if (!routed_result && fifth_key_action == WubiFifthKeyAction::kCommitFirstAndRestart) {
         const CandidateEntry* first = context_.candidate_entry(0);

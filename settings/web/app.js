@@ -610,7 +610,7 @@
     check("tables: import link under Simplified", has('[data-in-import="zh_hans"]') && !has('[data-in-import="en"]'));
     input.reveal("zh_hans/wubi");
     var p = "methods.zh_hans.wubi.";
-    ["max_code_len", "auto_commit_unique", "commit_on_overflow", "empty_code", "select_keys", "short_code_first", "words", "code_hint", "pinyin_lookup"].forEach(function (f) {
+    ["max_code_len", "auto_commit_unique", "commit_on_overflow", "commit_before_empty_code", "empty_code", "select_keys", "short_code_first", "words", "code_hint", "pinyin_lookup"].forEach(function (f) {
       check("tables: Wubi 86 row " + f, has('#in-panel-card [data-path="' + p + f + '"]'));
     });
     check("tables: Wubi 86 name, keys, lead key", has('#in-panel-card [data-paths="' + p + 'name"]') &&

@@ -25,16 +25,19 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
                                                      std::size_t cursor,
                                                      const TranslationResult& result,
                                                      const Config& config,
-                                                     char code_key) {
+                                                     char code_key,
+                                                     bool code_continues) {
+    const bool wubi_mode = scheme == CompositionScheme::kWubi;
+    if (code_key != 0 && !code_continues && wubi_mode && cursor == active_input.size() &&
+        first_candidate_is_wubi(result)) {
+        return WubiFifthKeyAction::kCommitFirstAndRestart;
+    }
     if (code_key == 0 || active_input.size() != full_code_length(config) ||
         cursor != active_input.size()) {
         return WubiFifthKeyAction::kNone;
     }
-    const bool wubi_mode = scheme == CompositionScheme::kWubi;
-    const bool multiple_candidates = result.extent.known_count > 1 ||
-                                     result.extent.state != CandidateExtentState::kExhausted;
-    if (config.table.commit_on_overflow && wubi_mode &&
-        multiple_candidates && first_candidate_is_wubi(result)) {
+    // A unique full code that did not commit itself (auto_commit_unique off) commits here too.
+    if (config.table.commit_on_overflow && wubi_mode && first_candidate_is_wubi(result)) {
         return WubiFifthKeyAction::kCommitFirstAndRestart;
     }
     // empty_code "hint" (and "clear", whose code is gone before): the key starts a new code;
@@ -43,6 +46,12 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
         return WubiFifthKeyAction::kRestartAfterMiss;
     }
     return WubiFifthKeyAction::kNone;
+}
+
+bool WubiInputPolicy::looks_ahead(CompositionScheme scheme, const std::string& active_input, std::size_t cursor,
+                                  const TranslationResult& result, const Config& config) {
+    return config.table.commit_before_empty_code && scheme == CompositionScheme::kWubi && !active_input.empty() && cursor == active_input.size() &&
+           active_input.size() < full_code_length(config) && first_candidate_is_wubi(result);
 }
 
 // A unique full code (four keys in Wubi 86) commits itself: only the code's one Wubi candidate on

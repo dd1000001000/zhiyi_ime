@@ -1,12 +1,17 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Reading a shape (code) table file for import (issue #76, dev/design/issue62/phase1/impl_shape.md
-// §2.3 and R2): Rime .dict.yaml (with its import_tables and .schema.yaml), .cin, or plain text
-// "code<Tab>text[<Tab>weight]"; UTF-8 / UTF-16 / GBK / Big5. table_compiler.h writes what is read.
+// §2.3 and R2): Rime .dict.yaml (with its import_tables and .schema.yaml), .cin, fcitx / 小小输入法 /
+// 极点 text tables (a header, then [Data] / [数据] / [Text]), ibus-table (BEGIN_TABLE), or plain text
+// "code<Tab>text[<Tab>weight]" / "code text text ..."; UTF-8 / UTF-16 / GB18030 / Big5.
+// table_compiler.h writes what is read.
 //
 // Lines that cannot be used (a missing column, a code with other characters, a code longer than 6,
-// an empty or too long text, an unreadable line) are skipped and counted; too many of them, no
-// entries, too many entries, a pinyin dictionary or a case-sensitive table reject the whole file.
+// an empty or too long text, an unreadable line, a code that differs from another only by case) are
+// skipped and counted; too many of them, no entries, too many entries, a pinyin dictionary or a Rime
+// file whose columns read wrong (numbers as codes) reject the whole file. Rows whose code uses a key
+// outside the declared code keys, and rows that differ from another only by case, are skipped as in
+// Rime and do not count against the bad-line ratio; only when they are most rows is the file refused.
 
 #ifndef CXXIME_TABLE_SOURCE_H_
 #define CXXIME_TABLE_SOURCE_H_
@@ -31,17 +36,21 @@ const char* text_encoding_name(TextEncoding encoding);  // "utf-8", "utf-16le", 
 // GBK / Big5 are decoded line by line; a line that is not valid in the chosen code page becomes
 // one U+FFFD (the reader counts it as a bad line) and is counted in *unreadable_lines.
 // Not the word lists' decode_text (word_list_read.cc), so their import stays as it was.
+// utf8_bad_ratio: UTF-8 with a smaller share of broken lines stays UTF-8 (TableLimits).
 std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding,
-                            std::size_t* unreadable_lines = nullptr);
+                            std::size_t* unreadable_lines = nullptr, double utf8_bad_ratio = 0.01);
 
-enum class TableFormat { kRime, kCin, kPlain };
-const char* table_format_name(TableFormat format);  // "rime", "cin", "plain"
+enum class TableFormat { kRime, kCin, kPlain, kFcitx, kIbus, kYong, kJidian };
+// "rime", "cin", "plain", "fcitx", "ibus", "yong" (小小输入法), "jidian" (极点)
+const char* table_format_name(TableFormat format);
 
-// The import limits; from the config (tables.import_max_entries, tables.import_max_bad_ratio).
-// A source file may have at most max_entries * kTableMaxBytesPerEntry bytes (64 MB for 1 000 000).
+// The import limits; from the config (tables.import_max_entries, tables.import_max_bad_ratio,
+// tables.import_utf8_bad_ratio). A source file may have at most max_entries * kTableMaxBytesPerEntry
+// bytes (64 MB for 1 000 000).
 struct TableLimits {
     std::size_t max_entries = 1000000;
     double max_bad_ratio = 0.05;
+    double utf8_bad_ratio = 0.01;
 };
 constexpr std::uint64_t kTableMaxBytesPerEntry = 64;
 TableLimits table_limits(const Config& config);
@@ -60,7 +69,9 @@ struct TableSourceEntry {
 struct TableBadLine {
     std::string file;  // the file name (not the path)
     std::size_t line = 0;  // 1-based
-    std::string reason;    // "columns", "code_chars", "code_length", "code_keys", "text", "unreadable"
+    // "columns", "code_chars", "code_length", "text", "unreadable", "case" (differs from another
+    // code only by case), "selkey" (uses a select key; only when there are over 31 code keys)
+    std::string reason;
 };
 
 // Rime's encoder (造词: a word's code from its characters' codes), as data/tools/build_builtin_tables.py
@@ -85,13 +96,14 @@ enum class TableSourceError {
     kTooLarge,        // over the size limit (detail: the limit in bytes)
     kNotATable,       // no data lines at all / unknown layout
     kPinyin,          // a pinyin dictionary: codes with spaces, or Rime columns without code
-    kCaseSensitive,   // codes differ only by case
+    kCaseSensitive,   // most rows are codes that differ from others only by case
     kTooManyKeys,     // more than 31 different code keys (detail: the count)
     kCodeTooLong,     // most bad lines are codes over 6 keys (detail: the longest)
-    kTooManyBadLines, // over max_bad_ratio (detail: the first bad line number)
+    kTooManyBadLines, // over max_bad_ratio, or most rows outside the code keys (detail: file:line)
     kUnreadable,      // over max_bad_ratio, mostly lines the code page cannot read (detail: their count)
     kTooManyEntries,  // over max_entries (detail: the count)
     kEmpty,           // no usable entry
+    kColumns,         // a Rime file whose code column is mostly numbers: its columns are read wrong (detail: the file)
 };
 const char* table_source_error_name(TableSourceError error);
 
@@ -101,21 +113,29 @@ struct TableSource {
     std::string name;                // Rime name / .cin %cname (else %ename); "" none
     std::vector<std::string> files;  // full paths: the file, its imported tables, the schema
     std::vector<TableSourceEntry> entries;  // file order; the same code + text may repeat
-    std::string alphabet;  // the code keys: .cin %keyname / Rime speller/alphabet, else as they appear
-    std::map<char, std::string> key_names;  // .cin %keyname
-    std::string select_keys;  // .cin %selkey / Rime menu/alternative_select_keys, without code keys
+    // The code keys: .cin %keyname / Rime speller/alphabet / fcitx KeyCode / ..., else as they appear;
+    // a key that is not a letter and no code uses is left out.
+    std::string alphabet;
+    std::map<char, std::string> key_names;  // .cin %keyname, fcitx Prompt, ibus CHAR_PROMPTS
+    std::string select_keys;  // .cin %selkey / Rime menu/alternative_select_keys / ibus SELECT_KEYS, without code keys
+    // Rime key_binder's "{accept: semicolon, send: 2, when: has_menu}": a mark key -> the candidate it
+    // picks (1-10) while candidates show. A key no code uses is not a code key; a key that codes use
+    // after their first key is not kept here (code keys win).
+    std::map<char, int> extra_select_keys;
     int max_code_length = 0;  // the longest code read
-    int schema_max_code_length = 0;          // Rime speller/max_code_length; 0 none
-    std::optional<bool> auto_select;         // Rime speller/auto_select
+    int schema_max_code_length = 0;          // Rime speller/max_code_length, fcitx Length, ...; 0 none
+    std::optional<bool> auto_select;         // Rime speller/auto_select, ibus AUTO_COMMIT
     bool sort_original = false;              // Rime sort: original (keep the file order)
     bool use_preset_vocabulary = false;      // Rime: the table wants Rime's word list
-    std::optional<TableEncoder> encoder;     // Rime encoder rules
+    std::optional<TableEncoder> encoder;     // Rime encoder rules (fcitx / 小小 / ibus rules as Rime's)
+    bool algebra_skipped = false;            // Rime speller/algebra had a rule that could not be applied
     std::size_t data_lines = 0;              // lines that were meant as entries
     std::size_t bad_line_count = 0;
     std::vector<TableBadLine> bad_lines;     // the first kTableBadLinesKept
     std::size_t unreadable_lines = 0;        // GBK / Big5 lines that did not decode
     std::size_t lowered_codes = 0;           // codes with capitals, read in lower case
     std::size_t uncoded_rows = 0;            // Rime rows without a code (left to the encoder), skipped
+    std::size_t outside_rows = 0;            // rows whose code uses a key outside the declared code keys, skipped
 };
 
 struct TableSourceResult {
@@ -126,17 +146,20 @@ struct TableSourceResult {
 
 // Reads a table file (UTF-8 path). The format comes from the name: *.dict.yaml (Rime; a
 // *.schema.yaml given here reads its translator/dictionary), *.cin, anything else plain text.
-// schema_path: Rime's .schema.yaml; "" looks for <name>.schema.yaml next to a .dict.yaml.
+// schema_path: Rime's .schema.yaml; "" looks next to a .dict.yaml for <name>.schema.yaml, else for the
+// schema of the name's first part (tiger.extended.dict.yaml: tiger.schema.yaml; array30_main.dict.yaml:
+// array30.schema.yaml).
 TableSourceResult read_table_source(const std::string& path, const std::string& schema_path,
                                     const TableLimits& limits, TableSource* source);
 
-// Simplified or Traditional (impl_shape.md §2.3): up to 2000 single characters of the table,
-// counted against the two common character lists; only a hint for the import preview.
+// Simplified or Traditional (impl_shape.md §2.3): every character of the table's texts, counted
+// against the two common character lists; only a hint for the import preview. No verdict ("") unless
+// one side has at least twice the other's count and 5% of the characters.
 struct TableScriptGuess {
-    std::string lang;  // "zh_hans" or "zh_hant"
+    std::string lang;  // "zh_hans", "zh_hant" or "" (cannot tell)
     int hans_percent = 0;  // of the sampled characters, Simplified-only / Traditional-only forms
     int hant_percent = 0;
-    int sampled = 0;
+    int sampled = 0;  // characters counted (common in either list)
 };
 TableScriptGuess guess_table_script(const std::vector<TableSourceEntry>& entries);
 

@@ -347,6 +347,11 @@ const std::vector<CustomPhrase>* CustomPhraseTable::lookup(const std::string& co
     return found == by_code_.end() ? nullptr : &found->second;
 }
 
+bool CustomPhraseTable::has_code_starting_with(const std::string& prefix) const {
+    const auto next = by_code_.lower_bound(prefix);
+    return next != by_code_.end() && next->first.compare(0, prefix.size(), prefix) == 0;
+}
+
 namespace {
 std::mutex g_shared_mutex;
 std::shared_ptr<const CustomPhraseTable> g_shared;

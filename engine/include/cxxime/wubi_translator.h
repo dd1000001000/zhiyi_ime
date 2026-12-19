@@ -25,6 +25,8 @@ public:
     void set_candidate_learning_enabled(bool enabled) override;
     // Issue #76, a table's "words": "chars": single characters only (no words).
     void set_single_characters_only(bool on);
+    // Whether a code (or a longer code it begins) is in the table.
+    bool has_code(const std::string& code);
 
 private:
     void reset_query_snapshot();

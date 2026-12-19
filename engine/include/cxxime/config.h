@@ -125,6 +125,9 @@ struct Config {
     // or a larger share of lines that cannot be read, is refused (SHAPE_DESIGN §2).
     int tables_import_max_entries = 1000000;
     double tables_import_max_bad_ratio = 0.05;
+    // tables.import_utf8_bad_ratio: a UTF-8 table file with a smaller share of broken lines is still
+    // read as UTF-8 (those lines are bad lines), not as GB18030 / Big5.
+    double tables_import_utf8_bad_ratio = 0.01;
     // tables.pinyin_lookup_candidates: how many candidates temporary pinyin lists for its pages
     // (whole-input words of the pinyin dictionary, each with its code in the table).
     int tables_pinyin_lookup_candidates = 100;

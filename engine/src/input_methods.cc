@@ -155,6 +155,7 @@ void read_table(const nlohmann::json& j, TableOptions& t) {
     read_int(j, "max_code_len", t.max_code_len);
     read_bool(j, "auto_commit_unique", t.auto_commit_unique);
     read_bool(j, "commit_on_overflow", t.commit_on_overflow);
+    read_bool(j, "commit_before_empty_code", t.commit_before_empty_code);
     read_string(j, "empty_code", t.empty_code);
     read_string(j, "select_keys", t.select_keys);
     read_string(j, "select_keys_custom", t.select_keys_custom);
@@ -172,6 +173,7 @@ nlohmann::json table_json(const TableOptions& t) {
         {"max_code_len", t.max_code_len},
         {"auto_commit_unique", t.auto_commit_unique},
         {"commit_on_overflow", t.commit_on_overflow},
+        {"commit_before_empty_code", t.commit_before_empty_code},
         {"empty_code", t.empty_code},
         {"select_keys", t.select_keys},
         {"select_keys_custom", t.select_keys_custom},

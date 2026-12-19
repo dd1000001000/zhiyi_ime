@@ -25,6 +25,9 @@ struct OutputOptions {
     bool full_shape = false;
     bool chinese_punct = true;  // Effective Chinese punctuation (not raw preference)
     const PunctMapping* punct_mapping = nullptr;  // Punctuation mapping table (read-only)
+    // Issue #62: English is the language typed, and punct_mapping is English's table (every key
+    // itself unless the user changed it). Not Chinese punctuation: Ctrl+. does not turn it off.
+    bool english_punct = false;
     // Issue #63 (auto_pair.h): punctuation.auto_pair, and the characters around the caret the
     // client read with this key. Pairing needs both.
     bool auto_pair = false;

@@ -1,0 +1,75 @@
+{
+    "scheme_id": "jyutping",
+    "speller": {
+        "type": "full_pinyin",
+        "algebra": [
+            "abbrev/^([a-z]).+$/$1/",
+            "abbrev/^(ng|gw|kw).+$/$1/"
+        ],
+        "fuzzy_groups": [
+            {
+                "name": "n_l",
+                "bit": 1,
+                "part": "initial",
+                "rules": [
+                    "fuzz/^n([aeiou])/l$1/",
+                    "fuzz/^l([aeiou])/n$1/"
+                ]
+            },
+            {
+                "name": "ng_zero",
+                "bit": 2,
+                "part": "initial",
+                "rules": [
+                    "fuzz/^ng([aeiou])/$1/",
+                    "fuzz/^([aeiou])/ng$1/"
+                ]
+            },
+            {
+                "name": "gw_g",
+                "bit": 4,
+                "part": "initial",
+                "rules": [
+                    "fuzz/^gwo/go/",
+                    "fuzz/^go/gwo/"
+                ]
+            },
+            {
+                "name": "kw_k",
+                "bit": 8,
+                "part": "initial",
+                "rules": [
+                    "fuzz/^kwo/ko/",
+                    "fuzz/^ko/kwo/"
+                ]
+            },
+            {
+                "name": "ng_n",
+                "bit": 16,
+                "part": "final",
+                "rules": [
+                    "fuzz/([aeiou])ng$/$1n/",
+                    "fuzz/([aeiou])n$/$1ng/"
+                ]
+            },
+            {
+                "name": "k_t",
+                "bit": 32,
+                "part": "final",
+                "rules": [
+                    "fuzz/([aeiou])k$/$1t/",
+                    "fuzz/([aeiou])t$/$1k/"
+                ]
+            },
+            {
+                "name": "ng_m",
+                "bit": 64,
+                "part": "syllable",
+                "rules": [
+                    "fuzz/^ng$/m/",
+                    "fuzz/^m$/ng/"
+                ]
+            }
+        ]
+    }
+}

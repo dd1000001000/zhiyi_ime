@@ -15,8 +15,14 @@
 #define IDI_ICON_ZH_ACCENT 108
 #define IDI_ICON_EN_ACCENT 109
 #define IDI_ICON_C_ACCENT 110
+// Issue #62: 繁 (Traditional Chinese) on a light, dark and accent taskbar.
+#define IDI_ICON_HANT 111
+#define IDI_ICON_HANT_DARK 112
+#define IDI_ICON_HANT_ACCENT 113
 
-// Input method name shown in the Windows input list (zh-CN, en-US; English otherwise).
+// Input method name shown in the Windows input list (Chinese, en-US; English otherwise).
+// The profiles under Traditional Chinese languages (zh-TW, zh-HK, zh-MO) use the _HANT name.
 #define IDS_DISPLAY_NAME 200
+#define IDS_DISPLAY_NAME_HANT 201
 
 #endif  // CXXIME_RESOURCE_CXXIME_RESOURCE_IDS_H_

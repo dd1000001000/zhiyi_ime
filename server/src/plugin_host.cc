@@ -25,6 +25,7 @@
 #include <cxxime/data_path.h>
 #include <cxxime/logging.h>
 #include <cxxime/plugin_package_digest.h>
+#include <cxxime/profile_stats.h>
 #include <cxxime/version.h>
 
 #include "plugin_process.h"
@@ -756,6 +757,29 @@ double percentile(const std::deque<double>& values, double share) {
     return std::round(value * 10.0) / 10.0;
 }
 
+// Issue #78: the Profile page's scene of a capability.
+cxxime::ProfileStats::Scene profile_scene(std::size_t c) {
+    using Scene = cxxime::ProfileStats::Scene;
+    switch (static_cast<Capability>(c)) {
+        case Capability::kNext: return Scene::kNext;
+        case Capability::kCompose: return Scene::kSentence;
+        case Capability::kTranslate: return Scene::kTranslate;
+        case Capability::kVoice: return Scene::kVoice;
+        case Capability::kRank: break;
+    }
+    return Scene::kWord;
+}
+
+void count_profile_time(const std::string& id, std::size_t c, Clock::duration took) {
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(took).count();
+    cxxime::ProfileStats::instance().count_latency(cxxime::ProfileStats::provider_key(true, id), profile_scene(c),
+                                                   static_cast<std::uint32_t>((std::max)(ms, decltype(ms){0})));
+}
+
+void count_profile_timeout(const std::string& id, std::size_t c) {
+    cxxime::ProfileStats::instance().count_timeout(cxxime::ProfileStats::provider_key(true, id), profile_scene(c));
+}
+
 }  // namespace
 
 class Host::Impl {
@@ -816,6 +840,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         const std::string id = chosen_id(desired_, index_of(capability));
         return id.empty() ? id : id + '#' + std::to_string(desired_.generation);
+    }
+
+    std::string plugin_name(Capability capability) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return names_[index_of(capability)];
     }
 
     bool ready(Capability capability) const {
@@ -1925,6 +1954,7 @@ private:
         }
         finish(flight.job, status);
         if (!timed_out) return;
+        count_profile_timeout(flight.plugin, c);
         const char* method = capability_name(static_cast<Capability>(c));
         plugin.error = std::string(method) + ": no answer within " +
                        seconds_text(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2146,6 +2176,7 @@ private:
             return;
         }
         plugin.consecutive_timeouts[c] = 0;
+        count_profile_time(flight.plugin, c, now - flight.sent);
         const auto result = message.find("result");
         if (flight.job.check && (result == message.end() || !flight.job.check(*result))) {
             // F3 (5.2 rule 4): a translate answer of the wrong shape fails the page.
@@ -2276,7 +2307,9 @@ private:
                 bool busy = false;
                 bool wanted = false;
                 for (std::size_t c = 0; c < kCapabilityCount; ++c) {
-                    busy = busy || (flight_[c] && flight_[c]->plugin == id && !flight_[c]->has_deadline());
+                    const bool owed = flight_[c] && flight_[c]->plugin == id && !flight_[c]->has_deadline();
+                    if (owed) count_profile_timeout(id, c);
+                    busy = busy || owed;
                     wanted = wanted || (queued_[c] && id_for(c) == id);
                 }
                 if (busy) {
@@ -2431,6 +2464,7 @@ private:
         const std::string id = s.plugin;
         end_stream(outcome);
         if (!timed_out) return;
+        count_profile_timeout(id, c);
         plugin.error = std::string(was_end ? "voice.end" : "voice.begin") + ": no answer in time";
         // 8.7 rule 2: several in a row restart a ready process (a worker deadlocked).
         if (++plugin.consecutive_timeouts[c] >= (std::max)(options_.max_consecutive_timeouts, 1) &&
@@ -2490,6 +2524,7 @@ private:
             return pump_stream();
         }
         ++plugin.calls;
+        count_profile_time(s.plugin, c, now - s.end_sent);
         plugin.latencies.push_back(std::chrono::duration<double, std::milli>(now - s.end_sent).count());
         if (plugin.latencies.size() > kMaxLatencies) plugin.latencies.pop_front();
         if (result != message.end() && !voice_result_shape(*result)) {
@@ -2624,12 +2659,14 @@ private:
         bool usable[kCapabilityCount] = {};
         bool ready[kCapabilityCount] = {};
         bool generates = false;
+        std::string names[kCapabilityCount];
         Json status = Json::object();
         std::string key;  // what is written at once; the counters alone only now and then
         for (std::size_t c = 0; c < kCapabilityCount; ++c) {
             const std::string id = id_for(c);
             if (id.empty()) continue;
             Plugin& plugin = plugins_[id];
+            names[c] = plugin.name;
             usable[c] = plugin.state != State::kDisabled && plugin.state != State::kNeedsConsent &&
                         plugin.state != State::kInvalid && plugin.offers[c] && !plugin.not_offered[c];
             ready[c] = plugin.state == State::kReady && plugin.granted[c] && !plugin.not_offered[c];
@@ -2664,6 +2701,7 @@ private:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             status_ = text;
+            for (std::size_t c = 0; c < kCapabilityCount; ++c) names_[c] = names[c];
             // New settings not applied yet have their own flags (configure).
             if (!config_pending_ && !stopping_) {
                 for (std::size_t c = 0; c < kCapabilityCount; ++c) {
@@ -2754,6 +2792,7 @@ private:
     bool usable_[kCapabilityCount] = {};
     bool ready_[kCapabilityCount] = {};
     bool generates_ = false;  // the chosen compose plugin's manifest says "generate": true
+    std::string names_[kCapabilityCount];  // the chosen plugins' names (plugin_name)
     std::string status_ = "{}";
     std::uint64_t epoch_ = 0;
     // F3 voice (9.2): the snapshot a hold hands out; holds taken and released, not seen by the host's thread
@@ -2840,6 +2879,7 @@ bool Host::configure(const Config::PluginsConfig& settings) { return impl_->conf
 void Host::set_context_caps(const Config::ContextConfig& caps) { impl_->set_context_caps(caps); }
 bool Host::selected(Capability capability) const { return impl_->selected(capability); }
 std::string Host::identity(Capability capability) const { return impl_->identity(capability); }
+std::string Host::plugin_name(Capability capability) const { return impl_->plugin_name(capability); }
 bool Host::usable(Capability capability) const { return impl_->usable(capability); }
 bool Host::ready(Capability capability) const { return impl_->ready(capability); }
 void Host::start(Capability capability) { impl_->start(capability); }

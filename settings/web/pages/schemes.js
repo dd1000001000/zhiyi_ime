@@ -3,9 +3,12 @@
 // (editor_scheme_manager.cc, editor_schemes.cc) are an in-page sheet here (user 2026-12-09): the two
 // tabs, the list (name, source, version, author, license, state), the details, Export… / Delete /
 // Re-check / View keys or table / Open folder. Deleting the scheme in use falls back to Xiaohe or
-// the components and saves that at once; an import is chosen on the General page (Apply saves it).
+// the components and saves that at once; an import is chosen in the method it came from (Apply saves it).
 // The work is in C++ (web_api_lists.cc schemes.*); the General page hears of changes through
-// config.changed. Not a page of its own: window.ZhiyiSchemes.manage(kind) / .import(kind).
+// config.changed. Not a page of its own: window.ZhiyiSchemes.manage(kind) / .import(path), path: the
+// method's scheme setting the import came from (methods.<l>.<m>.shuangpin_scheme / .aux_code_scheme),
+// where the new scheme is chosen. .import(path, sameId): a re-import from a scheme's own block
+// (scheme_block.js): a pack with that id replaces it without asking; another id asks as usual.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -24,9 +27,12 @@
   }
 
   // Import: the zip, the question when its id is taken, then what the check found.
-  function importScheme() {
+  function importScheme(path, sameId) {
     var finish = function (r) {
       if (!r || r.cancelled) return;
+      if (r.ask === "exists" && sameId && r.id === sameId) {
+        return B.call("schemes.importResolve", { token: r.token, choice: "replace" }).then(finish, failed);
+      }
       if (r.ask === "exists") {
         U.sheet(t("scheme.import"), r.text, [
           { id: "replace", text: t("web.replace") },
@@ -40,7 +46,7 @@
       var s = split(r.text || "");
       U.sheet(s[0], s[1], [{ id: "ok", text: t("button.ok"), primary: true }]);
     };
-    return B.call("schemes.import").then(finish, failed);
+    return B.call("schemes.import", path ? { path: path } : {}).then(finish, failed);
   }
 
   function manage(kind) {

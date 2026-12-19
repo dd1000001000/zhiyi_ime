@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <cxxime/logging.h>
+#include <cxxime/profile_stats.h>
 
 #include "plugin_host.h"
 #include "plugin_translation.h"
@@ -172,10 +173,16 @@ void MachineTranslator::run() {
             CXXIME_LOG(L"MachineTranslator: model loaded on %S in %lld ms", device.c_str(),
                        now_ms() - started);
         }
+        const auto asked_at = now_ms();
         const std::vector<cxxime::mt::Translation> translations = server.translate(page.items, page.context);
         if (!server.running()) {  // it died: nothing is remembered, started again on the next page
             server.stop();
             continue;
+        }
+        if (page.provider.profile) {  // issue #78: the model's time for this page (not its loading)
+            cxxime::ProfileStats::instance().count_latency(cxxime::ProfileStats::provider_key(false, "translator"),
+                                                           cxxime::ProfileStats::Scene::kTranslate,
+                                                           static_cast<std::uint32_t>(now_ms() - asked_at));
         }
         std::vector<std::pair<std::string, std::string>> done;
         Callback callback;

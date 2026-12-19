@@ -34,8 +34,9 @@ Open the Skin page of Settings:
 - The Light / Dark choice on the General page only affects the settings window itself, not the
   candidate window.
 - Where a skin gives spacing and sizes, they win over yours; the font size stays your setting.
-- Backups do not include the skins folder: copy it yourself when moving to another computer. When
-  the chosen skin is missing, the built-in theme is used.
+- The export on the Dictionary page takes the skins you installed (the skin folders in `skins`);
+  importing keeps a skin this computer already has under the same id. When the chosen skin is
+  missing, the built-in theme is used.
 - Pictures in a skin may be under copyright; check where they come from before sharing or using them.
 
 ## Making a skin

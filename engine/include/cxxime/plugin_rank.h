@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Word choice and sentence composition by a user's model plugin (docs/model-plugins.md,
-// experimental), as the engine sees it. A plugin chosen for a scenario REPLACES the built-in model
+// off by default), as the engine sees it. A plugin chosen for a scenario REPLACES the built-in model
 // for it: the model is not asked about that scenario at all, the page the plugin gets is the
 // translator's own (dictionary / frequency order, the composer's sentences without the model), and
 // when the plugin has no answer that page stays as it is. The engine asks for the plugin's answer
@@ -21,6 +21,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+#include <cxxime/candidate.h>
 
 namespace cxxime {
 
@@ -129,14 +131,16 @@ std::vector<std::size_t> plugin_order_by_texts(const TranslationResult& result,
 // Puts the entries of `compared` (indices into result.entries, ascending) in `order` (positions in
 // `compared`, a permutation, best first) without changing the slots they occupy: entry k of the
 // new order goes to slot compared[k]. The entry in the first slot becomes the only recommended
-// one, marked as the plugin's. Nothing happens when `order` is not a permutation.
+// one, marked as the plugin's (`by`: kPluginRank or kPluginCompose; promoted when it was not first).
+// Nothing happens when `order` is not a permutation.
 void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>& compared,
-                      const std::vector<std::size_t>& order);
+                      const std::vector<std::size_t>& order, RecommendedBy by);
 
 // Moves entry `from` (one of `compared`) to the first compared slot, makes it the only
-// recommended one and marks the recommendation as the plugin's; the others keep their order.
+// recommended one and marks the recommendation as the plugin's (`by`; promoted when `from` was not
+// the first slot); the others keep their order.
 void put_plugin_pick_first(TranslationResult& result, const std::vector<std::size_t>& compared,
-                           std::size_t from);
+                           std::size_t from, RecommendedBy by);
 
 }  // namespace cxxime
 

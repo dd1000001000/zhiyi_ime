@@ -130,4 +130,8 @@ if(CXXIME_BUILD_TOOLS)
     endforeach()
 endif()
 
-add_subdirectory(settings)
+# The settings program is 64-bit only (its WebView2 loader is x64, settings/CMakeLists.txt); the
+# installer needs 64-bit Windows, and a 32-bit build makes the TSF / IMM modules for 32-bit programs.
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_subdirectory(settings)
+endif()

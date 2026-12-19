@@ -13,9 +13,12 @@
 #include <string_view>
 #include <vector>
 
+#include <cxxime/input_methods.h>
 #include <cxxime/punct_types.h>
 
 namespace cxxime {
+
+struct Config;
 
 // The keys Settings can change: every printable ASCII symbol but /, which opens the symbol menu.
 inline constexpr std::string_view kCustomPunctuationKeys = "`~!@#$%^&*()-_=+[]{}\\|;:'\",.<>?";
@@ -35,6 +38,24 @@ bool is_ascii_text(std::string_view text);
 std::optional<PunctMapping> parse_punctuation_json(const std::string& json_text);
 std::shared_ptr<PunctMapping> load_punctuation_file(const std::string& path);
 
+// Issue #62 (owner 2026-12-18): one table per language, each its default table with the user's
+// keys over it. The defaults from data/punctuation.json (`file_table`): Simplified the file's
+// table; Traditional the same with the file's "zh_hant" keys (「」『』, half and full width); English every
+// key itself (half width; full width its full-width form, as before 1.9). English punctuation
+// (Ctrl+.) uses none of them.
+PunctMapping default_punctuation(const PunctMapping& file_table, Language language);
+const std::vector<PunctuationKeyConfig>& punctuation_keys(const Config& config, Language language);
+std::vector<PunctuationKeyConfig>& punctuation_keys_for_edit(Config& config, Language language);
+// default_punctuation with the language's keys from `config` applied.
+PunctMapping language_punctuation(const PunctMapping& file_table, const Config& config, Language language);
+// The keys a preset of Traditional's language panel sets: " ' [ ] { } (both columns).
+inline constexpr std::string_view kHantPresetKeys = "\"'[]{}";
+// Traditional's two presets (one click in its language panel): "corner" (「」『』, the default) takes
+// the user's values off those keys; "curly" sets them to Simplified's (half width “” ‘’ 【】 { }, full
+// width Simplified's full-width column). Other keys stay. False for an unknown preset.
+bool apply_hant_punctuation_preset(const PunctMapping& file_table, std::string_view preset,
+                                   std::vector<PunctuationKeyConfig>& hant_keys);
+
 // The table with Settings' keys applied.
 PunctMapping apply_punctuation_config(PunctMapping table,
                                       const std::vector<PunctuationKeyConfig>& keys);
@@ -46,6 +67,10 @@ std::string punctuation_entry_text(const PunctEntry& entry);
 // mark the model writes becomes what its key types in the half- or full-width table, an English
 // sentence mark followed by a space as with English punctuation (none doubled, none at the end).
 std::string voice_punctuation(const std::string& text, const PunctMapping& table, bool full_shape);
+// The table voice input uses in English (issue #62): the sentence marks ASCII (、 a comma), the
+// others (quotes, brackets, …… ——) left as the model writes them, as before 1.9; then the keys
+// the user changed in English's table.
+PunctMapping voice_english_punctuation(const Config& config);
 
 }  // namespace cxxime
 

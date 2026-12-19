@@ -26,6 +26,7 @@ class ReadingUIElement;
 #include <cxxime/ipc_client.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/key_gesture.h>
+#include <cxxime/text_service_profile.h>
 #include <cxxime/thread_key_hook.h>
 #include <cxxime/host_trace.h>
 #include <cxxime/ui_channel.h>
@@ -53,6 +54,7 @@ class TextService : public ITfTextInputProcessorEx,
                     public ITfCompositionSink,
                     public ITfThreadFocusSink,
                     public ITfThreadMgrEventSink,
+                    public ITfInputProcessorProfileActivationSink,
                     public ITfCompartmentEventSink,
                     public ITfTextEditSink,
                     public ITfTextLayoutSink,
@@ -94,6 +96,15 @@ public:
     STDMETHODIMP OnSetFocus(ITfDocumentMgr* pDocMgrFocus, ITfDocumentMgr* pDocMgrPrevFocus) override;
     STDMETHODIMP OnPushContext(ITfContext* pic) override;
     STDMETHODIMP OnPopContext(ITfContext* pic) override;
+
+    // ITfInputProcessorProfileActivationSink
+    STDMETHODIMP OnActivated(DWORD dwProfileType,
+                             LANGID langid,
+                             REFCLSID clsid,
+                             REFGUID catid,
+                             REFGUID guidProfile,
+                             HKL hkl,
+                             DWORD dwFlags) override;
 
     // ITfCompartmentEventSink
     STDMETHODIMP OnChange(REFGUID rguid) override;
@@ -175,6 +186,9 @@ public:
                                               bool focused_converted,
                                               size_t text_length = 0,
                                               const cxxime_tsf::CompositionMarks& marks = {});
+    // Issue #62: the language of the profile this service runs under (zh-CN, zh-TW, ...),
+    // written into the document with the text.
+    LANGID profile_langid() const { return _profileLangId; }
     ITfComposition* get_composition() const { return _composition; }
     void set_composition(ITfComposition* comp) {
         if (comp != _composition) {
@@ -368,6 +382,9 @@ private:
     void _report_box_for_voice();
     HRESULT _register_thread_mgr_event_sink();
     HRESULT _register_thread_focus_sink();
+    HRESULT _register_profile_activation_sink();
+    void _unregister_profile_activation_sink();
+    void _read_active_profile_langid();
     void _unregister_thread_sinks();
     void _register_conversion_compartment_sink();
     void _unregister_conversion_compartment_sink();
@@ -552,6 +569,8 @@ private:
     DWORD _activateFlags = 0;
     DWORD _dwThreadFocusCookie = TF_INVALID_COOKIE;
     DWORD _dwThreadMgrEventCookie = TF_INVALID_COOKIE;
+    DWORD _dwProfileActivationCookie = TF_INVALID_COOKIE;
+    LANGID _profileLangId = cxxime::kTextServiceLanguageId;
     DWORD _dwConversionCompartmentCookie = TF_INVALID_COOKIE;
     DWORD _dwTextEditSinkCookie = TF_INVALID_COOKIE;
     DWORD _dwTextLayoutSinkCookie = TF_INVALID_COOKIE;

@@ -53,10 +53,14 @@ public:
         (void)prefix;
         return {};
     }
-    virtual bool export_backup(const std::wstring& path) {
+    // Everything that moves to another computer; the model plugins only `with_plugins`.
+    virtual bool export_backup(const std::wstring& path, bool with_plugins) {
         (void)path;
+        (void)with_plugins;
         return false;
     }
+    // The bytes of the model plugins the user installed (asked about before a large export).
+    virtual std::uint64_t plugins_size() { return 0; }
     struct BackupSummary {
         bool ok = false;
         std::string app_version;
@@ -71,6 +75,8 @@ public:
         bool sent = false;
         bool succeeded = false;
         std::uint32_t error_code = 0;
+        std::uint64_t skipped = 0;  // items this computer already had (kept), lines not taken
+        bool plugins = false;       // the backup brought model plugins (to be allowed here again)
     };
     virtual ImportResult import_backup(const std::wstring& path) {
         (void)path;
@@ -185,7 +191,7 @@ public:
         (void)path;
         return update::Status::kInvalid;
     }
-    // The chosen translation plugin's targets for `source` (models_choice.h models_translate_targets).
+    // The chosen translation plugin's targets for `source` (data_services.cc plugin_translate_targets).
     virtual bool translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) {
         (void)config;
         (void)source;

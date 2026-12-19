@@ -28,6 +28,7 @@ C:\Program Files\ZhiyiIME\             安装基目录（首次安装时选择�
 │       ├── dictionary_manifest.json 词典清单
 │       ├── pinyin.dict.bin / pinyin.dict.idx / pinyin.spellings.bin
 │       ├── english.words.tsv       英文词表
+│       ├── opencc\                 OpenCC 简繁转换表和台灣 / 香港字形表
 │       ├── ui.zh-CN.json / ui.en-US.json  设置程序的界面文字
 │       ├── pinyin.topn.bin         拼音 Top-N 短码索引（CXTOPN v4）
 │       ├── wubi86.dict.bin / wubi86.dict.idx
@@ -64,12 +65,24 @@ C:\Users\<username>\zhiyi\
 ├── disabled_pinyin.tsv       系统词隐藏列表（拼音）
 ├── disabled_wubi.tsv         系统词隐藏列表（五笔）
 ├── learning_english.json     英文学习（选过的纠正、常打的新词）
+├── user_pinyin_hant.tsv 等   繁體拼音的四份用户文件（同上四种，名字带 _pinyin_hant）；模糊音和纠错的学习
+│                             （learning_fuzzy.txt、learning_typo.txt）简繁共用一份
+├── user_wubi_hant.tsv 等     繁體五笔 86 的四份用户文件（同上四种，名字带 _wubi_hant）
+├── user_jyutping.tsv 等      粵拼的四份用户文件（同上四种，名字带 _jyutping）；注音用繁體拼音那四份
+├── tables\                   导入的码表原文件 <id>\source\（shape_tables 的 file / schema），每张码表（五笔 86 以外）
+│                             的四份用户文件 <id>.user.tsv / .learning.tsv / .order.tsv / .disabled.tsv，
+│                             和造的词 <id>.words.tsv（设置程序里手动加的、打字时自动造的）；整个随备份导出
+├── words_wubi.tsv 等         五笔 86 造的词（同上两种；繁體是 words_wubi_hant.tsv）
 ├── logs\                     诊断日志与用户体验改进计划记录（见 docs/privacy.md）
 ├── updates\                  下载的更新安装包
 └── update-state.json         跳过的版本与正在安装的版本
 ```
 
 以上文件都在用到时才创建。
+
+导入的码表编好的缓存在本机数据文件夹（`local_data_dir()`，默认 `%LOCALAPPDATA%\zhiyi\`）的 `tables\<id>.dict.bin / .dict.idx / .json`，
+不进备份：缺了、或 `.json` 里的编译器版本、`short_code_first`、来源文件的 SHA-256 和现在的对不上时，服务端第一次用到这张表时重编
+（`cxxime/table_files.h`）。正在用的旧缓存文件被映射着，重编时先改名挪开（和词典重载一样），旧副本下次重编时删掉。
 
 用户目录跨版本共享，由 `user_data_dir()` 首次调用时自动创建；多版本并存时用户数据不随版本切换而改变。
 

@@ -183,6 +183,7 @@ VoiceService::Dropped VoiceService::drop_locked() {
     phase_ = Phase::kIdle;
     owner_ = 0;
     text_.clear();
+    model_ms_.reset();
     commit_ = false;
     hold_ = 0;
     backend_ = nullptr;
@@ -346,7 +347,7 @@ uint32_t VoiceService::state(uint32_t id) {
     }
 }
 
-uint32_t VoiceService::take_status(uint32_t id, std::string* text) {
+uint32_t VoiceService::take_status(uint32_t id, std::string* text, Recognizer* recognizer) {
     text->clear();
     Dropped done;
     bool commit = false;
@@ -360,6 +361,12 @@ uint32_t VoiceService::take_status(uint32_t id, std::string* text) {
         }
         *text = std::move(text_);
         commit = commit_;
+        if (recognizer) {
+            recognizer->plugin = !manifest_.plugin_id.empty();
+            recognizer->id = recognizer->plugin ? manifest_.plugin_id : config_ ? config_->voice_model : std::string();
+            recognizer->name = recognizer->plugin ? manifest_.name : std::string();
+            recognizer->model_ms = model_ms_;
+        }
         done = drop_locked();
     }
     if (done.owner && sessions_.set_capture) sessions_.set_capture(done.owner, false);
@@ -591,6 +598,7 @@ void VoiceService::complete(uint64_t generation, VoiceOutcome outcome) {
         // N1: only the text and the phase; commit_ was decided when recording ended.
         phase_ = Phase::kDone;
         text_ = std::move(text);
+        model_ms_ = outcome.model_ms;
         done_at_ = Clock::now();
         // The plugin is not needed any more.
         hold = hold_;
@@ -693,10 +701,11 @@ void VoiceService::show_plugin_partial(uint64_t generation) {
 std::string VoiceService::tidy(std::string text, uint32_t owner) {
     const Sessions::Punctuation punctuation =
         sessions_.punctuation ? sessions_.punctuation(owner) : Sessions::Punctuation{};
-    if (punctuation.chinese && punctuation.table) {
-        // Each mark as its key types it, Settings' custom punctuation included (issue #43).
+    if ((punctuation.chinese || punctuation.english) && punctuation.table) {
+        // Each mark as its key types it, Settings' custom punctuation included (issue #43); in
+        // English by English's table (issue #62).
         text = cxxime::voice_punctuation(text, *punctuation.table, punctuation.full_shape);
-    } else if (!punctuation.chinese) {
+    } else if (!punctuation.chinese || punctuation.english) {
         for (const auto& [full, ascii] : kAsciiPunctuation) {
             for (std::size_t at = text.find(full); at != std::string::npos; at = text.find(full, at)) {
                 text.replace(at, std::char_traits<char>::length(full), ascii);

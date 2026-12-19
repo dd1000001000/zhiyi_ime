@@ -12,8 +12,8 @@
 #include <json.hpp>
 
 #include <cxxime/data_path.h>
-
-#include "editor_app_internal.h"
+#include <cxxime/ui_language.h>
+#include <cxxime/utf8_path.h>
 
 namespace cxxime {
 namespace settings {
@@ -30,7 +30,7 @@ std::string ui_file_path(const std::string& code) {
 
 bool read_table(const std::string& code, StringTable* table) {
     table->clear();
-    std::ifstream file(utf8_to_wstr(ui_file_path(code)), std::ios::binary);
+    std::ifstream file(utf8_to_wide_path(ui_file_path(code)), std::ios::binary);
     if (!file) {
         return false;
     }
@@ -42,20 +42,10 @@ bool read_table(const std::string& code, StringTable* table) {
     }
     for (const auto& [key, value] : json.items()) {
         if (value.is_string()) {
-            (*table)[key] = utf8_to_wstr(value.get<std::string>());
+            (*table)[key] = utf8_to_wide_path(value.get<std::string>());
         }
     }
     return true;
-}
-
-// "zh-CN" from LCID 2052, "en-US" from 1033 ...
-std::string windows_ui_language() {
-    wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
-    if (LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), name,
-                         LOCALE_NAME_MAX_LENGTH, 0) > 0) {
-        return wstr_to_utf8(name);
-    }
-    return kFallbackUiLanguage;
 }
 
 std::string primary_subtag(const std::string& code) {
@@ -66,12 +56,12 @@ std::string primary_subtag(const std::string& code) {
 
 std::vector<UiLanguage> available_ui_languages() {
     std::vector<UiLanguage> languages;
-    const std::wstring pattern = utf8_to_wstr(cxxime::data_path("ui.*.json"));
+    const std::wstring pattern = utf8_to_wide_path(cxxime::data_path("ui.*.json"));
     WIN32_FIND_DATAW entry = {};
     HANDLE search = FindFirstFileW(pattern.c_str(), &entry);
     if (search != INVALID_HANDLE_VALUE) {
         do {
-            const std::string file = wstr_to_utf8(entry.cFileName);  // ui.<code>.json
+            const std::string file = wide_to_utf8_path(entry.cFileName);  // ui.<code>.json
             if (file.size() <= 8) {
                 continue;
             }
@@ -80,7 +70,7 @@ std::vector<UiLanguage> available_ui_languages() {
             if (read_table(code, &table)) {
                 const auto name = table.find("_language_name");
                 languages.push_back(
-                    {code, name != table.end() ? name->second : utf8_to_wstr(code)});
+                    {code, name != table.end() ? name->second : utf8_to_wide_path(code)});
             }
         } while (FindNextFileW(search, &entry));
         FindClose(search);
@@ -103,11 +93,15 @@ std::string resolve_ui_language(const std::string& setting) {
     if (setting != kAutoUiLanguage && available(setting)) {
         return setting;
     }
-    const std::string system = windows_ui_language();
+    const std::string system = cxxime::windows_ui_locale();
     if (available(system)) {
         return system;
     }
-    // Same language, other region (zh-TW -> zh-CN, en-GB -> en-US).
+    // Chinese by script: zh-HK and zh-MO read zh-TW, zh-SG reads zh-CN (ui_language.h).
+    if (available(cxxime::ui_table_for_locale(system))) {
+        return cxxime::ui_table_for_locale(system);
+    }
+    // Same language, other region (en-GB -> en-US).
     for (const UiLanguage& language : languages) {
         if (primary_subtag(language.code) == primary_subtag(system)) {
             return language.code;
@@ -136,7 +130,7 @@ const wchar_t* tr(const char* key) {
     static std::unordered_map<std::string, std::wstring> missing;
     auto& text = missing[key];
     if (text.empty()) {
-        text = utf8_to_wstr(key);
+        text = utf8_to_wide_path(key);
     }
     return text.c_str();
 }

@@ -24,6 +24,12 @@ enum class PinyinSpellingRequirement {
 struct PinyinQueryPolicy {
     bool enable_fuzzy = true;
     uint16_t fuzzy_groups = kAllFuzzyGroups;  // enabled FuzzyGroup bits
+    // Syllables typed as their initials (SyllabifierOptions::abbreviations): off only for jyutping's
+    // 只打聲母 off (issue #62 J2).
+    bool abbreviations = true;
+    // >= 0: every fuzzy group costs this many penalty units (fuzzy_pinyin.h) and no pick is learned:
+    // jyutping's lazy pairs (懶音), jyutping.lazy_penalty. < 0: the learned picks (FuzzyPicks).
+    double fixed_fuzzy_units = -1.0;
 };
 
 class PinyinResourceSet final {
@@ -50,6 +56,8 @@ public:
     // The key that types a final 儿 after a syllable (F8 §6.5): the scheme's r key, 'r' for full
     // pinyin and a table read from a file; 0: the scheme has no erhua.
     char erhua_key() const { return syllabifier_.erhua_key_; }
+    // Letter units (U盘's u, letter_units.h): Mandarin pinyin's; jyutping's m (唔) is a syllable.
+    bool letter_units() const { return kind_ != PinyinSchemeKind::kJyutping; }
 
     SegmentResult segment(const std::string& input, const QueryDeadline* deadline = nullptr,
                           const SyllabifierOptions& options = {}) const;

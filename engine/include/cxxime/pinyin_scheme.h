@@ -13,6 +13,9 @@ namespace cxxime {
 enum class PinyinSchemeKind {
     kFullPinyin,
     kShuangpin,
+    // Issue #62 J2: Cantonese jyutping (粵拼), typed as full pinyin is (whole syllables or initials) with
+    // its own syllables, initials (ng gw kw) and spelling table; Traditional only (method_config).
+    kJyutping,
 };
 
 struct PinyinSchemeDescriptor {
@@ -24,6 +27,7 @@ struct PinyinSchemeDescriptor {
     const char* input_example;
 };
 
+// Full pinyin, the shuangpin schemes, then jyutping (the last: shuangpin_scheme_index counts on the order).
 const std::vector<PinyinSchemeDescriptor>& built_in_pinyin_schemes();
 const PinyinSchemeDescriptor* find_pinyin_scheme(std::string_view id);
 const PinyinSchemeDescriptor& default_pinyin_scheme();

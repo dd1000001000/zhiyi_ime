@@ -29,9 +29,10 @@ public:
     // stops. Thread-safe; cheap enough to ask between the model calls.
     using Stale = std::function<bool()>;
     // Computes `work` (the model calls); false when it could not (no model yet) or stopped because `stale` said
-    // so (its partial results are its own business: nothing is reported).
+    // so (its partial results are its own business: nothing is reported). `profile`: as submit's.
     using Compute = std::function<bool(const cxxime::ContinuationWork& work,
-                                       const cxxime::EngineRuntimeState& runtime, const Stale& stale)>;
+                                       const cxxime::EngineRuntimeState& runtime, const Stale& stale,
+                                       bool profile)>;
     // The work for `key` of session `session_id` is done.
     using Done = std::function<void(std::uint32_t session_id, const std::string& key)>;
 
@@ -40,10 +41,11 @@ public:
 
     // Replaces what is waiting for the session (an earlier composition is not computed, and one
     // being computed becomes stale); it starts `delay` after this call, unless replaced in the meantime.
+    // `profile` (issue #78): its time may count for the Profile page (not a private box's work).
     void submit(std::uint32_t session_id, std::string key,
                 std::shared_ptr<const cxxime::ContinuationWork> work,
                 std::shared_ptr<const cxxime::EngineRuntimeState> runtime,
-                std::chrono::milliseconds delay = std::chrono::milliseconds(0));
+                std::chrono::milliseconds delay = std::chrono::milliseconds(0), bool profile = false);
     // Waits for the computation running, if any (it is stale from now on); nothing else is computed or reported.
     void stop();
 
@@ -53,6 +55,7 @@ private:
         std::string key;
         std::shared_ptr<const cxxime::ContinuationWork> work;
         std::shared_ptr<const cxxime::EngineRuntimeState> runtime;
+        bool profile = false;
     };
 
     void run();

@@ -124,6 +124,7 @@ public:
         // Qwen after text while speaking: what those steps computed is reused.
         const bool loaded = ensure_recognizer(*session.config, &error);
         const bool streamed = loaded && qwen_ && streamed_generation_ == session.generation;
+        const auto recognizing = Clock::now();  // issue #78: the model's time, not its loading
         VoiceOutcome outcome;
         if (!loaded ||
             !(qwen_ ? (streamed ? qwen_->finish(samples.data(), samples.size(), &text, &error)
@@ -138,6 +139,8 @@ public:
         CXXIME_LOG(L"voice: %.1f s recognized in %lld ms", samples.size() / 16000.0,
                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(last_used_ - start).count()));
         outcome.text = std::move(text);
+        outcome.model_ms = static_cast<std::uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(last_used_ - recognizing).count());
         done(std::move(outcome));
     }
 

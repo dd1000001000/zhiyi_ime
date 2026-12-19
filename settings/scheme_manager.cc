@@ -351,6 +351,23 @@ std::vector<Entry> list_entries(SchemeKind kind, const Places& places, bool chin
     return entries;
 }
 
+bool read_manifest(const Entry& entry, SchemeManifest* out) {
+    if (!entry.pack_files || entry.folder.empty()) return false;
+    std::string text;
+    if (entry.builtin && entry.kind == SchemeKind::kAuxCode) {
+        const fs::path path = path_of(entry.folder) / fs::u8path(flat_scheme_file_name(entry.id, "scheme.json"));
+        if (!read_file(path, kSchemeJsonMaxBytes, &text)) return false;
+    } else {
+        std::string why;
+        if (!read_scheme_json(entry.folder, &text, &why)) return false;
+    }
+    SchemeParseOptions options;
+    options.origin = entry.builtin ? SchemeOrigin::kBuiltin : SchemeOrigin::kImported;
+    options.folder_id = entry.id;
+    SchemeReport report;
+    return parse_scheme_manifest(text, options, out, &report) && out->kind == entry.kind;
+}
+
 Entry find_entry(SchemeKind kind, const std::string& ref, const Places& places, bool chinese) {
     for (Entry& entry : list_entries(kind, places, chinese)) {
         if (entry.ref == ref) return std::move(entry);

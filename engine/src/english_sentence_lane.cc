@@ -663,7 +663,7 @@ std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input
     options.max_sentences = static_cast<std::size_t>((std::max)(1, ec.sentence_max_paths));
     options.deadline_ms = static_cast<unsigned>((std::max)(1, ec.sentence_deadline_ms));
     options.shuangpin = shuangpin;
-    options.spaced = config.english_spaced();
+    options.spaced = config.mixed_spaced();
     const EnglishLaneResult lane = run_english_lane(input, *resources, dict, *lexicon, options);
     if (lane.sentences.empty()) return std::nullopt;
     const bool whole_input_word = std::any_of(requests.begin(), requests.end(), [](const SlotRequest& r) {

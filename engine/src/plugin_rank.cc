@@ -39,14 +39,20 @@ std::size_t utf16_units(const std::string& text) {
     return units;
 }
 
-// The entry at `slot` becomes the only recommended one, marked as the plugin's.
-void mark_plugin_pick(TranslationResult& result, std::size_t slot) {
+// The entry at `slot` becomes the only recommended one, marked as the plugin's (`by`); `promoted`: it
+// was not in that slot before.
+void mark_plugin_pick(TranslationResult& result, std::size_t slot, RecommendedBy by, bool promoted) {
     for (CandidateEntry& entry : result.entries) {
         entry.candidate.recommended = false;
         entry.candidate.plugin_ranked = false;
+        entry.candidate.recommended_by = RecommendedBy::kNone;
+        entry.candidate.promoted = false;
     }
-    result.entries[slot].candidate.recommended = true;
-    result.entries[slot].candidate.plugin_ranked = true;
+    Candidate& pick = result.entries[slot].candidate;
+    pick.recommended = true;
+    pick.plugin_ranked = true;
+    pick.recommended_by = by;
+    pick.promoted = promoted;
 }
 
 }  // namespace
@@ -163,7 +169,7 @@ std::vector<std::size_t> plugin_order_by_texts(const TranslationResult& result,
 }
 
 void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>& compared,
-                      const std::vector<std::size_t>& order) {
+                      const std::vector<std::size_t>& order, RecommendedBy by) {
     const std::size_t size = compared.size();
     if (size == 0 || order.size() != size) return;
     std::vector<bool> used(size, false);
@@ -178,11 +184,11 @@ void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>&
     moved.reserve(size);
     for (std::size_t k = 0; k < size; ++k) moved.push_back(std::move(result.entries[compared[order[k]]]));
     for (std::size_t k = 0; k < size; ++k) result.entries[compared[k]] = std::move(moved[k]);
-    mark_plugin_pick(result, compared.front());
+    mark_plugin_pick(result, compared.front(), by, order.front() != 0);
 }
 
 void put_plugin_pick_first(TranslationResult& result, const std::vector<std::size_t>& compared,
-                           std::size_t from) {
+                           std::size_t from, RecommendedBy by) {
     if (compared.empty() || from >= result.entries.size() || from < compared.front()) return;
     const std::size_t slot = compared.front();
     if (from != slot) {
@@ -191,7 +197,7 @@ void put_plugin_pick_first(TranslationResult& result, const std::vector<std::siz
         result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(slot),
                               std::move(pick));
     }
-    mark_plugin_pick(result, slot);
+    mark_plugin_pick(result, slot, by, from != slot);
 }
 
 }  // namespace cxxime

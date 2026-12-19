@@ -170,6 +170,9 @@ extern const char* const kNextStepFile;  // "laya.next.step.w4.onnx"
 extern const char* const kOneGraphFiles[kOneGraphFileCount];
 constexpr size_t kContextCacheEntries = 4;  // contexts kept (the choice's and the composition's blocks differ)
 
+// The typed text's tokens a Traditional word choice reads at most (Reranker::build_hant; the model card).
+constexpr size_t kHantTypedTokens = 24;
+
 constexpr int kGpuSequenceLength = 256;
 constexpr int kGpuMarkers = 32;
 constexpr int kGpuSlots = 24;
@@ -200,6 +203,17 @@ class Reranker {
                            const std::vector<Unit>& units) const;
   std::vector<float> score(const Sequence& seq) const;
 
+  // Issue #62: Traditional word choice (zhen-feather-1206 and later; the model card's "word choice, Traditional"):
+  // [CLS] <zh-Hant> context tail [SEP] typed text (its first kHantTypedTokens tokens) [SEP] c ... [SEP], the tag and
+  // the context each encoded on their own, the typed letters as text (no slots). A sequence without markers for a
+  // model that does not read that format (has_hant_choice false).
+  Sequence build_hant(const std::string& context, const std::string& typed,
+                      const std::vector<std::string>& candidates) const;
+  std::vector<float> score_hant(const std::string& context, const std::string& typed,
+                                const std::vector<std::string>& candidates) const;
+  // The compact context-first format with the composition decoder: the models trained with the <zh-Hant> tag.
+  bool has_hant_choice() const { return vocab_ && vocab_->context_first() && vocab_->choice_compact() && compose_decoder_; }
+
   // The continuation head (unified model only): for each slot, ln P over the vocabulary's
   // characters (-1e4 for the characters the slot's unit cannot spell), the sequence being
   // [CLS] 已输入的上文: context [SEP] [MASK] x slots [SEP] (p2c_common.encode). Empty when the
@@ -226,6 +240,8 @@ class Reranker {
   const UnifiedVocab* vocab() const { return vocab_.get(); }
   const BpeTokenizer& tokenizer() const { return *tok_; }
   const std::string& load_note() const { return load_note_; }  // how the model was loaded (log)
+  // The graph's name in the ONNX file (zhiyi_feather_1212); empty when it has none.
+  const std::string& graph_name() const { return graph_name_; }
   bool on_gpu() const { return gpu_; }
   bool context_cached() const { return one_; }  // the one graph with the context's cache
   // The model has the next-word decoder: in the one graph (laya.one.next.*: inputs is_step,
@@ -283,6 +299,7 @@ class Reranker {
   std::unique_ptr<Ort::Session> decoder_memory_;  // ... and its KV cache graphs, when there
   std::unique_ptr<Ort::Session> decoder_step_;
   std::string load_note_;
+  std::string graph_name_;
   std::unique_ptr<Ort::MemoryInfo> mem_;
   std::vector<int64_t> head_ids_;  // "choice question: <instructions>" 只编码一次
   std::vector<int64_t> context_prefix_ids_;  // the continuation sequence's "已输入的上文: "

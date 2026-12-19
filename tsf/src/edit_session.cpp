@@ -559,7 +559,10 @@ void clear_display_attribute(ITfContext* context, TfEditCookie ec, ITfRange* ran
     }
 }
 
-void set_composition_language(ITfContext* context, TfEditCookie ec, ITfRange* range) {
+// Issue #62: the active profile's language (zh-CN, zh-TW, zh-HK, ...), so spell checkers and
+// fonts in the program follow it.
+void set_composition_language(ITfContext* context, TfEditCookie ec, ITfRange* range,
+                              LANGID langid) {
     if (!context || !range)
         return;
 
@@ -570,7 +573,7 @@ void set_composition_language(ITfContext* context, TfEditCookie ec, ITfRange* ra
     VARIANT value = {};
     VariantInit(&value);
     value.vt = VT_I4;
-    value.lVal = TEXTSERVICE_LANGID_HANS;
+    value.lVal = langid;
     property->SetValue(ec, range, &value);
     VariantClear(&value);
     property->Release();
@@ -767,7 +770,7 @@ HRESULT apply_composition_text(TextService* service, ITfContext* context, TfEdit
     service->set_empty_composition_placeholder_active(use_empty_placeholder);
     service->set_applied_inline_composition_text(text, host_termination_text);
 
-    set_composition_language(context, ec, range);
+    set_composition_language(context, ec, range, service->profile_langid());
     service->apply_composition_display_attributes(
         context, range, ec, converted_prefix_utf16, focused_start_utf16,
         focused_end_utf16, focused_converted, text.size(), marks);
@@ -959,7 +962,7 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                 ec, 0, _text.c_str(), static_cast<LONG>(_text.length()));
             if (SUCCEEDED(_actionResult)) {
                 _service->set_applied_inline_composition_text(_text, _hostTerminationText);
-                set_composition_language(_context, ec, pRange);
+                set_composition_language(_context, ec, pRange, _service->profile_langid());
                 _service->apply_composition_display_attributes(
                     _context, pRange, ec, _convertedPrefixUtf16, _focusedStartUtf16,
                     _focusedEndUtf16, _focusedConverted, _text.size(), _marks);

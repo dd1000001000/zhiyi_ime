@@ -12,10 +12,13 @@
 //
 // Messages (the page asks the in-page questions first, DESIGN §5.3):
 //   lexicon.clear                     -> {} | fail server / failed
-//   backup.export {forImport}         folder dialog, export -> {path} | {cancelled} | fail
+//   backup.plugins                    -> {bytes, size}: the installed model plugins (asked about first)
+//   backup.export {forImport, withPlugins}  folder dialog, export -> {path} | {cancelled} | fail; the
+//                                     backup before an import never takes the plugins (an import keeps them)
 //   backup.reveal                     the last export in Explorer
 //   backup.pick                       file dialog, inspect -> {version, time, size} | {cancelled} | fail invalid
-//   backup.import                     the picked file -> {view, lang, strings, packsMissing: [{source, target}]}
+//   backup.import                     the picked file -> {view, lang, strings, packsMissing: [{source, target}],
+//                                     skipped (kept: this computer had them), plugins (brought some)}
 //   datadir.pick / datadir.reset      -> {state: cancelled | same | existing {text} | confirm {text}} | fail
 //   datadir.decide {useExisting}      after "existing" -> {state: confirm, text} | fail no_space
 //   datadir.move                      -> {job}; job.progress {done, total, status}; job.done {left} | failed
@@ -113,7 +116,7 @@ private:
 
     // Dictionary
     void clear_learning(const Reply& reply);
-    void export_backup(bool for_import, const Reply& reply);
+    void export_backup(bool for_import, bool with_plugins, const Reply& reply);
     void pick_backup(const Reply& reply);
     void import_backup(const Reply& reply);
     void choose_folder(bool to_default, const Reply& reply);
@@ -261,7 +264,7 @@ void DataPages::clear_learning(const Reply& reply) {
     });
 }
 
-void DataPages::export_backup(bool for_import, const Reply& reply) {
+void DataPages::export_backup(bool for_import, bool with_plugins, const Reply& reply) {
     if (backup_busy_) return reply.fail("busy");
     backup_busy_ = true;
     WebApiHost::FilePick pick;
@@ -270,20 +273,20 @@ void DataPages::export_backup(bool for_import, const Reply& reply) {
     pick.start_folder = s_->last_backup_folder();
     const std::wstring prefix = wide_of(text("backup.file_prefix"));
     Self self = shared_from_this();
-    host().pick_file(pick, [self, reply, prefix, for_import](bool ok, const std::wstring& folder) {
+    host().pick_file(pick, [self, reply, prefix, for_import, with_plugins](bool ok, const std::wstring& folder) {
         if (!ok || folder.empty()) {
             self->backup_busy_ = false;
             return reply.ok({{"cancelled", true}});
         }
         self->s_->remember_backup_folder(folder);
         self->push_view();
-        self->s_->run_async([self, reply, prefix, folder, for_import] {
+        self->s_->run_async([self, reply, prefix, folder, for_import, with_plugins] {
             const bool server = self->s_->ensure_server();
             std::wstring path;
             bool exported = false;
             if (server) {
                 path = self->s_->new_backup_path(folder, prefix);
-                exported = !path.empty() && self->s_->export_backup(path);
+                exported = !path.empty() && self->s_->export_backup(path, with_plugins && !for_import);
             }
             self->post([self, reply, server, exported, path, for_import] {
                 self->backup_busy_ = false;
@@ -370,7 +373,9 @@ void DataPages::import_backup(const Reply& reply) {
             reply.ok({{"view", self->api_.view()},
                       {"lang", host.language()},
                       {"strings", host.strings()},
-                      {"packsMissing", missing}});
+                      {"packsMissing", missing},
+                      {"skipped", result.skipped},
+                      {"plugins", result.plugins}});
         });
     });
 }
@@ -763,8 +768,16 @@ void DataPages::register_all() {
     };
 
     api_.on("lexicon.clear", guard([self](const nlohmann::json&, const Reply& reply) { self->clear_learning(reply); }));
+    api_.on("backup.plugins", guard([self](const nlohmann::json&, const Reply& reply) {
+        self->s_->run_async([self, reply] {
+            const std::uint64_t bytes = self->s_->plugins_size();
+            self->post([reply, bytes] { reply.ok({{"bytes", bytes}, {"size", dictionary::size_text(bytes)}}); });
+        });
+    }));
     api_.on("backup.export", guard([self](const nlohmann::json& args, const Reply& reply) {
-        self->export_backup(args.is_object() && args.value("forImport", false), reply);
+        const bool object = args.is_object();
+        self->export_backup(object && args.value("forImport", false), !object || args.value("withPlugins", true),
+                            reply);
     }));
     api_.on("backup.reveal", guard([self](const nlohmann::json&, const Reply& reply) {
         if (self->exported_.empty()) return reply.fail("bad_request");

@@ -10,6 +10,8 @@ import os
 # reads them (the program's data\auxcode; user decision 2026-12-08: in the installer, no download).
 AUX_CODE_SCHEME_IDS = ("components", "wubi", "strokes")
 AUX_CODE_PACK_SUFFIXES = ("scheme.json", "chars.tsv", "LICENSE.txt")
+# The big data folders a fast NSIS build (--fast) stores uncompressed (NSIS path separators).
+LARGE_DATA_DIRECTORIES = ("data", "data\\tables", "laya", "ngram")
 
 
 def aux_code_pack_files() -> list[str]:
@@ -56,10 +58,15 @@ def write_install_payload(
             root_files.append(name)
 
     payload_files = list(root_files)
-    # ngram: the word n-gram next to the model (laya.ngram), optional as the model is.
-    for directory in ("data", "data/glossary", "licenses", "laya", "ngram"):
+    # ngram: the word n-grams, zh.ngram next to the model (laya.ngram) and the Traditional data's
+    # zh-Hant.ngram (P19), optional as the model is.
+    # data/opencc: OpenCC's tables for Simplified <-> Traditional (script_convert.h, #62).
+    # data/tables: the built-in Traditional shape tables (#76 S10; dictionary_manifest.json lists
+    # them). Like the rest of the Traditional data in the installer since P19; a development package
+    # (--allow-missing) may lack it, the package checks require it otherwise.
+    for directory in ("data", "data/glossary", "data/opencc", "data/tables", "licenses", "laya", "ngram"):
         source_dir = os.path.join(dist_dir, *directory.split("/"))
-        if directory in ("laya", "ngram", "data/glossary") and not os.path.isdir(source_dir):
+        if directory in ("laya", "ngram", "data/glossary", "data/tables") and not os.path.isdir(source_dir):
             continue
         for entry in sorted(os.scandir(source_dir), key=lambda item: item.name):
             if entry.is_file():
@@ -103,13 +110,13 @@ def write_install_payload(
     for directory, names in grouped.items():
         directory = directory.replace("/", "\\")
         destination = "$StageDir" if not directory else f"$StageDir\\{directory}"
-        if directory in ("data", "laya", "ngram"):
+        if directory in LARGE_DATA_DIRECTORIES:
             macro_lines.extend(["    !ifdef FAST", "        SetCompress off", "    !endif"])
         macro_lines.append(f'    SetOutPath "{destination}"')
         for name in names:
             source = name if not directory else f"{directory}\\{name}"
             macro_lines.append(f'    File "{source}"')
-        if directory in ("data", "laya", "ngram"):
+        if directory in LARGE_DATA_DIRECTORIES:
             macro_lines.extend(["    !ifdef FAST", "        SetCompress auto", "    !endif"])
     macro_lines.extend([
         '    SetOutPath "$StageDir"',

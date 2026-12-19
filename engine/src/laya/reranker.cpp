@@ -402,6 +402,12 @@ Reranker::Reranker(const RerankerOptions& opt) {
     load_note_ += "weights packed on the heap";
   }
   mem_ = std::make_unique<Ort::MemoryInfo>(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+  try {
+    Ort::AllocatorWithDefaultOptions allocator;
+    graph_name_ = session_->GetModelMetadata().GetGraphNameAllocated(allocator).get();
+  } catch (const Ort::Exception&) {
+    graph_name_.clear();
+  }
 
   // A unified model reads the typed input as slots; its vocabulary (units, characters) comes
   // with it. A model without that input is the plain choice model.
@@ -568,6 +574,42 @@ std::vector<float> Reranker::score(const std::string& context, const std::vector
     seq = build(utf8_tail(context, chars), candidates, units);
   }
   return score(seq);
+}
+
+Sequence Reranker::build_hant(const std::string& context, const std::string& typed,
+                              const std::vector<std::string>& candidates) const {
+  Sequence seq;
+  if (!has_hant_choice()) return seq;
+  const auto& tok = *tok_;
+  const std::string& mask = tok.mask_token();
+  seq.ids.push_back(tok.cls_id());
+  const auto tag = tok.encode("<zh-Hant>");
+  seq.ids.insert(seq.ids.end(), tag.begin(), tag.end());
+  const auto ctx = tok.encode(replace_all(context, mask, " "));
+  const size_t keep = (std::min)(ctx.size(), static_cast<size_t>(vocab_->choice_context_tokens()));
+  seq.ids.insert(seq.ids.end(), ctx.end() - static_cast<std::ptrdiff_t>(keep), ctx.end());
+  seq.ids.push_back(tok.sep_id());
+  auto typed_ids = tok.encode(replace_all(typed, mask, " "));
+  if (typed_ids.size() > kHantTypedTokens) typed_ids.resize(kHantTypedTokens);
+  seq.ids.insert(seq.ids.end(), typed_ids.begin(), typed_ids.end());
+  seq.ids.push_back(tok.sep_id());
+  for (const auto& c : candidates) {  // as build's compact format
+    auto t = tok.encode_no_prepend(replace_all(c, mask, " "));
+    if (t.size() > static_cast<size_t>(vocab_->choice_candidate_tokens()))
+      t.resize(static_cast<size_t>(vocab_->choice_candidate_tokens()));
+    if (t.empty()) t.push_back(tok.unk_id());
+    seq.markers.push_back(static_cast<int64_t>(seq.ids.size()));
+    seq.ids.insert(seq.ids.end(), t.begin(), t.end());
+  }
+  seq.ids.push_back(tok.sep_id());
+  seq.units.assign(seq.ids.size(), 0);
+  return seq;
+}
+
+std::vector<float> Reranker::score_hant(const std::string& context, const std::string& typed,
+                                        const std::vector<std::string>& candidates) const {
+  if (candidates.empty()) return {};
+  return score(build_hant(context, typed, candidates));
 }
 
 bool Reranker::run(Sequence seq, std::vector<float>* logits, std::vector<float>* char_logits,

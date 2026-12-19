@@ -40,7 +40,7 @@ import zipfile
 from pathlib import Path
 
 import toolchain_info
-from dictionary_bundle_layout import PINYIN_SPELLING_FILES
+from dictionary_bundle_layout import HANT_NGRAM, HANT_NGRAM_SOURCE, PINYIN_SPELLING_FILES
 from install_payload import AUX_CODE_PACK_SUFFIXES, AUX_CODE_SCHEME_IDS, write_install_payload
 from source_date import iso_utc, source_date_epoch
 
@@ -503,6 +503,29 @@ def copy_laya_runtime(build_dir: str, config: str) -> None:
         missing("models/ngram/zh.ngram not found (run scripts/fetch_deps.py); packaging without the word n-gram")
 
 
+def copy_hant_ngram(dist_dir: str, source_dir: str = os.path.join(ROOT, "models", "ngram")) -> bool:
+    """The zh-Hant word n-gram (Traditional Chinese data, P19 plan A: in the installer) as
+    ngram/zh-Hant.ngram: models/ngram/zh-Hant-free.ngram from scripts/fetch_deps.py, only with the
+    lock's SHA-256 (the Apache-2.0 release ngram-ml-1024, not another local zh-Hant build)."""
+    import fetch_deps
+
+    source = os.path.join(source_dir, HANT_NGRAM_SOURCE)
+    expected = next(member["sha256"] for member in fetch_deps.item("ngram-hant")["extract"]
+                    if member["to"] == HANT_NGRAM_SOURCE)
+    if not os.path.isfile(source):
+        missing(f"models/ngram/{HANT_NGRAM_SOURCE} not found (run scripts/fetch_deps.py); "
+                "packaging without the zh-Hant word n-gram")
+        return False
+    if fetch_deps.sha256_file(Path(source)) != expected:
+        missing(f"models/ngram/{HANT_NGRAM_SOURCE} is not the file scripts/deps.lock.json pins "
+                "(run scripts/fetch_deps.py); packaging without the zh-Hant word n-gram")
+        return False
+    os.makedirs(os.path.join(dist_dir, "ngram"), exist_ok=True)
+    shutil.copy2(source, os.path.join(dist_dir, "ngram", HANT_NGRAM))
+    print(f"  ngram/{HANT_NGRAM} (from models/ngram/{HANT_NGRAM_SOURCE})")
+    return True
+
+
 def copy_binaries(
     build_dir: str,
     x86_build_dir: str,
@@ -533,6 +556,7 @@ def copy_binaries(
     copy_binary(build_dir, config, "resource", "zhiyi-resources.dll")
     copy_binary(build_dir, config, "server", "zhiyi-server.exe")
     copy_laya_runtime(build_dir, config)
+    copy_hant_ngram(DIST_DIR)
     copy_binary(build_dir, config, "settings", "zhiyi-settings.exe")
     # The WebView2 settings page (settings/web, user 2026-12-09), next to zhiyi-settings.exe as
     # settings-web\ (web_host.cc web_folder()); install_payload.py lists the folder.
@@ -587,6 +611,10 @@ def copy_config(host_diagnostics: bool) -> None:
     else:
         missing("punctuation.json not found")
 
+    # 注音's keyboard layouts (engine/src/zhuyin_layout.cc, #62 Z1): without it 注音 has no keys.
+    shutil.copy2(os.path.join(DATA, "zhuyin_layouts.json"), data_dir)
+    print("  zhuyin_layouts.json")
+
     # English word list: completions in English word mode and exact words in Chinese mode.
     shutil.copy2(os.path.join(DATA, "english.words.tsv"), data_dir)
     print("  english.words.tsv")
@@ -594,6 +622,13 @@ def copy_config(host_diagnostics: bool) -> None:
     # U mode characters: strokes, readings and parts (docs/uv-mode.md).
     shutil.copy2(os.path.join(DATA, "uv_chars.tsv"), data_dir)
     print("  uv_chars.tsv")
+
+    # OpenCC's tables (Apache-2.0): Simplified <-> Traditional by word and the Taiwan / Hong Kong
+    # forms (engine/include/cxxime/script_convert.h, #62).
+    opencc_dir = os.path.join(data_dir, "opencc")
+    shutil.rmtree(opencc_dir, ignore_errors=True)
+    shutil.copytree(os.path.join(DATA, "opencc"), opencc_dir)
+    print("  opencc/")
 
     # Settings UI languages (one file per language).
     for name in sorted(os.listdir(DATA)):
@@ -674,8 +709,23 @@ def copy_aux_code_data(build_dir: str, data_dir: str) -> None:
     print(f"  auxcode/ ({len(names)} files)")
 
 
-def prepare_dictionaries(workers: int) -> None:
-    """Prepare the Pinyin and Wubi runtime dictionary bundle."""
+def hant_sources_ready(data_dir: str = DATA) -> bool:
+    """Whether the Traditional Chinese data can be prepared (P19 plan A: in every release
+    installer). A missing source stops a strict package; --allow-missing packages without it."""
+    from prepare_dictionary_bundle import missing_hant_sources
+
+    absent = missing_hant_sources(data_dir)
+    if absent:
+        shown = ", ".join(absent[:4])
+        more = f" and {len(absent) - 4} more" if len(absent) > 4 else ""
+        missing(f"Traditional Chinese data sources not found: {shown}{more} (run scripts/fetch_deps.py); "
+                "packaging without the Traditional data")
+        return False
+    return True
+
+
+def prepare_dictionaries(workers: int, with_hant: bool = True) -> None:
+    """Prepare the Pinyin and Wubi runtime dictionary bundle, with the Traditional data."""
     from prepare_dictionary_bundle import prepare_dictionary_bundle
 
     data_dir = DATA
@@ -686,6 +736,7 @@ def prepare_dictionaries(workers: int) -> None:
         output_dir,
         workers=workers,
         defer_topn_conversion=True,
+        with_hant=with_hant,
     )
     if not generated:
         print("  ERROR: No dictionary files generated.", file=sys.stderr)
@@ -711,7 +762,8 @@ def compile_shuangpin_data(build_dir: str, config: str) -> None:
 
 
 def finalize_topn_data(build_dir: str, config: str) -> None:
-    """Produce the only runtime Top-N format and refresh its manifest entry."""
+    """Produce the only runtime Top-N format (the Traditional dictionary's too) and refresh the
+    manifest."""
     from prepare_dictionary_bundle import finalize_topn_index
 
     builder = built_binary_path(
@@ -720,7 +772,11 @@ def finalize_topn_data(build_dir: str, config: str) -> None:
         "tools/topn_index",
         "topn_builder.exe",
     )
-    finalize_topn_index(os.path.join(DIST_DIR, "data"), builder)
+    data_dir = os.path.join(DIST_DIR, "data")
+    finalize_topn_index(data_dir, builder)
+    for prefix in ("pinyin-hant", "jyutping"):  # the Traditional data's (P19, #62 J1)
+        if os.path.isfile(os.path.join(data_dir, f"{prefix}.topn.bin")):
+            finalize_topn_index(data_dir, builder, prefix=prefix)
     write_dictionary_manifest_for_existing_data()
 
 
@@ -728,7 +784,8 @@ def verify_dictionary_bundle() -> None:
     """Verify the generated runtime dictionary bundle."""
     script = os.path.join(SCRIPTS, "verify_dictionary_bundle.py")
     data_dir = os.path.join(DIST_DIR, "data")
-    run([sys.executable, script, "--data-dir", data_dir])
+    # A strict package carries the Traditional data (P19 plan A); --allow-missing checks what is there.
+    run([sys.executable, script, "--data-dir", data_dir] + (["--require-hant"] if STRICT else []))
 
 
 def check_debug_crt(config: str) -> None:
@@ -882,6 +939,8 @@ def verify_package_layout(include_x86_modules: bool, host_diagnostics: bool) -> 
         cmd.append("--allow-missing-x86")
     if host_diagnostics:
         cmd.append("--host-diag")
+    if not STRICT:
+        cmd.append("--allow-missing-hant")
     run(cmd)
 
 
@@ -946,7 +1005,11 @@ def copy_installer_scripts(config: str, host_diagnostics: bool) -> None:
     os.makedirs(data_license_dir, exist_ok=True)
     for data_license_name in ("Apache-2.0.txt", "rime-ice-GPL-3.0.txt", "miniz-MIT.txt", "DirectML.txt",
                               "LGPL-2.1.txt", "LGPL-3.0.txt", "chaizi-CC-BY-3.0.txt",
-                              "pinyin-data-MIT.txt"):
+                              "pinyin-data-MIT.txt",
+                              # 行列 30 (table:array30, #76): the inventor's license.
+                              "Array-Input-Method-Public-License.txt",
+                              # 粵拼's dictionary (rime-cantonese, #62 J1).
+                              "CC-BY-4.0.txt"):
         data_license_src = os.path.join(DATA, "licenses", data_license_name)
         shutil.copy2(data_license_src, os.path.join(data_license_dir, data_license_name))
         print(f"  licenses/{data_license_name}")
@@ -1108,6 +1171,7 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("    punctuation.json       Punctuation mapping")
     print("    english.words.tsv      English word list")
     print("    uv_chars.tsv           U mode characters")
+    print("    opencc/                OpenCC Simplified/Traditional tables")
     print("    ui.<language>.json     Settings UI strings")
     print("    skins/                 Skin format and templates")
     print("    schemes/shuangpin/     Built-in shuangpin scheme packs")
@@ -1123,6 +1187,12 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("    wubi86.dict.bin        Wubi binary dictionary")
     print("    wubi86.dict.idx        Wubi complete-prefix candidate index")
     print("    wubi86.reverse.idx     Wubi Settings reverse index")
+    print("    pinyin-hant.*          Traditional pinyin dictionary + regions.tsv")
+    print("    wubi86-hant.*          Traditional Wubi 86 table")
+    print("    zhuyin-tones.bin       Zhuyin tone table")
+    print("    jyutping.* yue_colloquial.txt  Jyutping dictionary + Cantonese colloquial list")
+    print("    tables/                Built-in Traditional shape tables")
+    print(f"  ngram/{HANT_NGRAM:<17} zh-Hant word n-gram")
     optional_scripts = [
         ("install.bat", "Installer helper"),
         ("uninstall.bat", "Uninstaller helper"),
@@ -1304,6 +1374,8 @@ def main():
     build_count = 0 if args.skip_build else (1 if args.skip_x86_tsf else 2)
     package_workers = build_count + (0 if args.skip_dict else 1)
     package_workers = max(1, package_workers)
+    # Checked before the builds start, so a missing source stops a strict package at once.
+    with_hant = args.skip_dict or hant_sources_ready()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=package_workers) as executor:
         if args.skip_build:
@@ -1355,7 +1427,7 @@ def main():
         else:
             step("[3/9] Starting dictionary preparation...")
             print(f"  Dictionary workers: {args.dict_workers}")
-            dict_future = executor.submit(timed_call, prepare_dictionaries, args.dict_workers)
+            dict_future = executor.submit(timed_call, prepare_dictionaries, args.dict_workers, with_hant)
 
         # 2. Wait for build output before copying binaries.
         step("[4/9] Waiting for build outputs...")

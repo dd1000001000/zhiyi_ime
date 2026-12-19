@@ -13,6 +13,7 @@
 #include <deque>
 
 #include <cxxime/render_context.h>
+#include <cxxime/ui_language.h>
 
 #include "voice_bar_text.h"
 
@@ -58,12 +59,6 @@ cxxime::Color mix(const cxxime::Color& a, const cxxime::Color& b, float amount) 
 
 // The bar's words come from data/ui.*.json (voice_bar_text.h; F3 11.4): voice.bar_* keys.
 
-bool english_ui(const std::string& language) {
-    if (language.rfind("en", 0) == 0) return true;
-    if (language.rfind("zh", 0) == 0) return false;
-    return PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
-}
-
 }  // namespace
 
 struct VoiceOverlay::Impl {
@@ -86,7 +81,7 @@ struct VoiceOverlay::Impl {
     int plugin_seconds = -1;   // F3: seconds waited for the plugin's text
     bool keep_text = false;    // F3 "stream": recognizing with `partial` still shown
     cxxime::Theme theme;
-    bool english = false;
+    std::string ui_table = "zh-CN";  // cxxime::ime_ui_table: "zh-CN", "zh-TW" or "en-US"
     bool shown_changed = false;  // the mode changed: placed again
 
     // The window's thread only.
@@ -144,7 +139,7 @@ void VoiceOverlay::update_config(const std::shared_ptr<const cxxime::Config>& co
     // A skin styles the candidate window only.
     impl_->theme = cxxime::build_theme_from_config(
         config->unskinned_config ? *config->unskinned_config : *config);
-    impl_->english = english_ui(config->ui_language);
+    impl_->ui_table = cxxime::ime_ui_table(config->ui_language);
 }
 
 void VoiceOverlay::show_listening(const std::wstring& plugin) {
@@ -428,7 +423,7 @@ void VoiceOverlay::Impl::render() {
     Mode now;
     Message shown_message;
     cxxime::Theme colors;
-    bool in_english;
+    std::string table;
     std::wstring partial_text;
     std::wstring plugin_name;
     int waited = -1;
@@ -443,7 +438,7 @@ void VoiceOverlay::Impl::render() {
         kept = keep_text && !partial.empty();
         shown_message = message;
         colors = theme;
-        in_english = english;
+        table = ui_table;
         for (std::size_t i = 0; i < levels.size() && i < wanted.size(); ++i) {
             wanted[wanted.size() - levels.size() + i] = levels[i];
         }
@@ -463,12 +458,16 @@ void VoiceOverlay::Impl::render() {
     if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y))) dpi_x = 96;
     scale = dpi_x / 96.0f;
 
-    const VoiceBarText& strings = voice_bar_text(in_english);
+    const VoiceBarText& strings = voice_bar_text(table);
+    // Traditional text in a Traditional font, so the glyphs are not the mainland shapes.
+    const bool traditional = table == "zh-TW";
+    const wchar_t* font = colors.font_name.empty()
+                              ? (traditional ? L"Microsoft JhengHei UI" : L"Microsoft YaHei UI")
+                              : colors.font_name.c_str();
+    const wchar_t* locale = table == "en-US" ? L"en-us" : traditional ? L"zh-tw" : L"zh-cn";
     IDWriteTextFormat* format = nullptr;
-    dwrite->CreateTextFormat(colors.font_name.empty() ? L"Microsoft YaHei UI" : colors.font_name.c_str(),
-                             nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                             DWRITE_FONT_STRETCH_NORMAL, kTextSize, in_english ? L"en-us" : L"zh-cn",
-                             &format);
+    dwrite->CreateTextFormat(font, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                             DWRITE_FONT_STRETCH_NORMAL, kTextSize, locale, &format);
     if (!format) return;
     format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

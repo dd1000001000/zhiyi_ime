@@ -11,6 +11,7 @@
 #include <cxxime/candidate_glass.h>
 #include <cxxime/context_wire.h>
 #include <cxxime/experience_log.h>
+#include <cxxime/profile_stats.h>
 #include <cxxime/data_path.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/ime_menu.h>
@@ -127,6 +128,10 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         MessageBoxW(nullptr, msg.c_str(), L"Zhiyi IME Server", MB_OK | MB_ICONERROR);
         return false;
     }
+    // Issue #78: the Profile page's counts, read once; only this process writes the file.
+    // Settings first: load() trims by keep_days and keeps latency buckets only for the same bounds.
+    cxxime::ProfileStats::instance().configure(*initial_config);
+    cxxime::ProfileStats::instance().load(cxxime::user_data_path("profile_stats.json"));
     if (!session_mgr_.initialize(resolved_dict, initial_config)) {
         CXXIME_LOG(L"%s", L"ServerApp: input engine initialization failed");
         std::wstring msg = L"输入引擎初始化失败。\n\n";
@@ -143,7 +148,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         MessageBoxW(nullptr, msg.c_str(), L"Zhiyi IME Server", MB_OK | MB_ICONERROR);
         return false;
     }
-    // User model plugins (experimental): nothing runs unless one is enabled and chosen.
+    // User model plugins: nothing runs unless one is enabled and chosen.
     plugin_host_ = std::make_unique<cxxime::plugin::Host>(cxxime::plugin::HostOptions::for_user());
     plugin_host_->set_context_caps(initial_config->context);  // F4: before the settings, for the first request
     plugin_host_->configure(initial_config->plugins);
@@ -182,8 +187,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 if (!config->skin_package) cxxime::release_skin_images();
                 ui_presentation_controller_.update_config(config);
                 voice_.update_config(config);
-                aux_codes_.update_config(config->advanced.aux_code, config->advanced.aux_code_show,
-                                         config->advanced.aux_code_scheme);
+                const AuxCodeWanted aux = aux_code_wanted(*config);
+                aux_codes_.update_config(aux.aux_code, aux.aux_code_show, aux.scheme);
                 // New plugin settings: a composition kept across the change asks the newly chosen
                 // plugin now (its candidates are refreshed), not at the next key. Unchanged plugin
                 // settings (most commits) refresh nothing.
@@ -255,6 +260,18 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
             CXXIME_LOG(L"%s", L"config_write event=enqueue_internal result=0");
         }
     });
+    // Issue #62: an open settings window follows a switched language or method. Once the method's
+    // patch is written, the language is saved too (not at the next timer; off the key path) and
+    // the window told.
+    session_mgr_.set_input_switch_handler([this]() {
+        if (!cxxime::settings_window_open()) return;
+        config_writer_.run_after_writes([this]() {
+            if (!session_mgr_.save_input_state()) {
+                CXXIME_LOG(L"%s", L"input_state save failed");
+            }
+            cxxime::notify_settings_input_state();
+        });
+    });
     session_mgr_.drop_legacy_initial_state();
 
     // Voice input (voice_service.h): recording and the model run on threads of their own.
@@ -272,7 +289,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
             punctuation.chinese = ime_status.chinese_punct();
             punctuation.full_shape = ime_status.full_shape();
         }
-        punctuation.table = session_mgr_.punctuation_table();
+        punctuation.english = session_mgr_.typing_english();  // English's own table (issue #62)
+        punctuation.table = session_mgr_.punctuation_table(id);
         return punctuation;
     };
     if (!voice_.start(std::move(voice_sessions), initial_config)) {
@@ -287,6 +305,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     });
     if (!ipc_server_.start(cxxime::IPC_PIPE_BASE_NAME)) {
         session_mgr_.set_config_patch_handler({});
+        session_mgr_.set_input_switch_handler({});
         config_writer_.stop();
         control_server_.stop();
         MessageBoxW(nullptr, L"Failed to start IPC server.", L"Zhiyi IME Server", MB_OK | MB_ICONERROR);
@@ -356,13 +375,16 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     }
 
     phrases_.start();  // custom phrases (phrases.ini), read again whenever it changes
-    aux_codes_.start(initial_config->advanced.aux_code, initial_config->advanced.aux_code_show,
-                     initial_config->advanced.aux_code_scheme);
+    const AuxCodeWanted aux = aux_code_wanted(*initial_config);
+    aux_codes_.start(aux.aux_code, aux.aux_code_show, aux.scheme);
     diagnostic_log_maintenance_.start();
     if (!candidate_preference_saver_.start(
             [this](bool force) {
                 if (!session_mgr_.save_input_state()) {
                     CXXIME_LOG(L"%s", L"input_state save failed");
+                }
+                if (!cxxime::ProfileStats::instance().flush(force)) {
+                    CXXIME_LOG(L"%s", L"profile_stats save failed");
                 }
                 return session_mgr_.save_candidate_preferences(force);
             })) {
@@ -397,6 +419,9 @@ void ServerApp::prepare_user_data_shutdown() {
     if (!session_mgr_.save_input_state()) {
         CXXIME_LOG(L"%s", L"input_state shutdown save failed");
     }
+    if (!cxxime::ProfileStats::instance().flush(true)) {
+        CXXIME_LOG(L"%s", L"profile_stats shutdown save failed");
+    }
     user_data_shutdown_prepared_ = true;
 }
 
@@ -422,6 +447,7 @@ void ServerApp::finalize() {
     control_server_.stop();
     prepare_user_data_shutdown();
     session_mgr_.set_config_patch_handler({});
+    session_mgr_.set_input_switch_handler({});
     config_writer_.stop();
     input_method_hotkey_.shutdown();
 
@@ -675,6 +701,13 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         break;
     }
 
+    case cxxime::IPCCommand::SET_LANGUAGE: {
+        const auto result = session_mgr_.set_language(
+            request.session_id, static_cast<cxxime::LanguageCommand>(request.candidate_index));
+        fill_process_response(result, &response);
+        break;
+    }
+
     case cxxime::IPCCommand::TOGGLE_SHAPE: {
         auto [status, ime_status] = session_mgr_.toggle_shape(request.session_id);
         if (status != cxxime::IPCStatus::OK) {
@@ -707,15 +740,24 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::SET_INPUT_STYLE: {
-        // Bit 0: English style (bit 1 word completion); else the pinyin style, bit 1 legacy
-        // initials (now full), bit 2 shuangpin.
+        // Bit 0: English style (bit 1 word completion); bits 3 / 4: Traditional's zhuyin / 粵拼;
+        // bit 5: Traditional's table method kStatusTableMethods[bits >> 8] (issue #76 S11);
+        // else the pinyin style, bit 1 legacy initials (now full), bit 2 shuangpin.
         const uint32_t bits = request.candidate_index;
+        const uint32_t table = bits >> 8;
+        if ((bits & 32u) != 0 && table >= cxxime::kStatusTableCount) {
+            response.status = cxxime::IPCStatus::ERR_UNKNOWN_COMMAND;  // a table this server does not know
+            break;
+        }
         auto [status, ime_status] =
-            (bits & 1u) != 0
-                ? session_mgr_.set_english_style(request.session_id, (bits & 2u) != 0)
-                : session_mgr_.set_pinyin_style(request.session_id,
-                                                (bits & 4u) != 0 ? cxxime::PinyinStyle::kShuangpin
-                                                                   : cxxime::PinyinStyle::kFull);
+            (bits & 1u) != 0  ? session_mgr_.set_english_style(request.session_id, (bits & 2u) != 0)
+            : (bits & 32u) != 0 ? session_mgr_.set_traditional_method(request.session_id,
+                                                                      cxxime::kStatusTableMethods[table])
+            : (bits & 8u) != 0  ? session_mgr_.set_traditional_method(request.session_id, "zhuyin")
+            : (bits & 16u) != 0 ? session_mgr_.set_traditional_method(request.session_id, "jyutping")
+                                : session_mgr_.set_pinyin_style(request.session_id,
+                                                                (bits & 4u) != 0 ? cxxime::PinyinStyle::kShuangpin
+                                                                                 : cxxime::PinyinStyle::kFull);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
@@ -732,11 +774,20 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
 
     case cxxime::IPCCommand::VOICE_STATUS: {
         std::string text;
-        response.voice_state = voice_.take_status(request.session_id, &text);
+        VoiceService::Recognizer recognizer;
+        response.voice_state = voice_.take_status(request.session_id, &text, &recognizer);
         if ((response.voice_state == cxxime::kVoiceDone ||
              response.voice_state == cxxime::kVoiceDoneCommit) &&
             !response_copy_field(response.voice_text, sizeof(response.voice_text), text)) {
             response.voice_state = cxxime::kVoiceIdle;
+        }
+        if (response.voice_state == cxxime::kVoiceDone || response.voice_state == cxxime::kVoiceDoneCommit) {
+            // issue #78
+            session_mgr_.count_voice_commit(
+                request.session_id, text,
+                recognizer.id.empty() ? std::string()
+                                      : cxxime::ProfileStats::provider_key(recognizer.plugin, recognizer.id),
+                recognizer.name, recognizer.model_ms);
         }
         break;
     }

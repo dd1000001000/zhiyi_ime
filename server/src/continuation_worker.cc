@@ -15,13 +15,13 @@ ContinuationWorker::~ContinuationWorker() { stop(); }
 void ContinuationWorker::submit(std::uint32_t session_id, std::string key,
                                 std::shared_ptr<const cxxime::ContinuationWork> work,
                                 std::shared_ptr<const cxxime::EngineRuntimeState> runtime,
-                                std::chrono::milliseconds delay) {
+                                std::chrono::milliseconds delay, bool profile) {
     if (!work || !runtime) return;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_) return;
         jobs_[session_id] = Job{std::chrono::steady_clock::now() + (std::max)(delay, std::chrono::milliseconds(0)),
-                                std::move(key), std::move(work), std::move(runtime)};
+                                std::move(key), std::move(work), std::move(runtime), profile};
     }
     wake_.notify_one();
 }
@@ -64,7 +64,7 @@ void ContinuationWorker::run() {
             std::lock_guard<std::mutex> lock(mutex_);
             return stopping_ || jobs_.count(session_id) != 0;
         };
-        if (!compute_(*job.work, *job.runtime, stale)) continue;
+        if (!compute_(*job.work, *job.runtime, stale, job.profile)) continue;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stopping_) return;

@@ -80,6 +80,10 @@ def check_installer_flow(
             'Rename "$StageDir" "$INSTDIR"',
             "Call RegisterNewTsf",
             "Call WriteInstallationRegistry",
+            "Call CopyDefaultUserConfig",
+            "Call ApplyInstallerLanguage",
+            "Call ApplyExperienceProgram",
+            "Call ApplyLanguages",
             "Call StartNewServer",
             "Call PrepareSystemImeUpdate",
             "Call WriteInstallMarker",
@@ -138,6 +142,91 @@ def check_installer_flow(
         "LEGACY_",
     ):
         forbid_text(errors, text, obsolete, label)
+
+    # The helper only edits a full user config: the default is copied first (a config with only
+    # the helper's keys makes the server take a new user for an earlier one). The config is the
+    # one the server reads: in the data folder chosen in Settings (DataDirectory), when there is one.
+    forbid_text(errors, text, "$PROFILE\\zhiyi\\default.json", "User config path")
+    if "default.json" in install_text:
+        errors.append("Install section: the user config is copied only by CopyDefaultUserConfig")
+    init_start = text.find("Function .onInit")
+    init_end = text.find("FunctionEnd", init_start)
+    if init_start < 0 or init_end < 0:
+        errors.append("Installer init: missing .onInit")
+    else:
+        require_order(
+            errors,
+            text[init_start:init_end],
+            [
+                "Call LoadUserConfigPath",
+                "Call ChooseInstallerLanguage",
+                "Call LoadExperienceProgram",
+                "Call LoadLanguageDefaults",
+            ],
+            "Installer init",
+        )
+
+    # Languages and input methods (issue #62): two pages after the folder (the languages, then
+    # the quick setup), on a first install only; the choice (or, silent, the preselection) is
+    # written on a first install only, never by an update.
+    require_order(
+        errors,
+        text,
+        ["!insertmacro MUI_PAGE_DIRECTORY", "Page custom LanguagePage LanguagePageLeave",
+         "Page custom LanguageSetupPage LanguageSetupPageLeave",
+         "Page custom ExperiencePage ExperiencePageLeave"],
+        "Installer pages",
+    )
+    for name in ("LanguagePage", "LanguageSetupPage", "ApplyLanguages"):
+        start = text.find(f"Function {name}\n")
+        end = text.find("FunctionEnd", start)
+        if start < 0 or end < 0:
+            errors.append(f"Languages page: missing {name}")
+            continue
+        require_order(
+            errors,
+            text[start:end],
+            ["${If} $UpdateMode == 1", "${OrIf} $FirstInstall != 1"],
+            f"Languages page: {name}",
+        )
+    require_text(
+        errors,
+        text,
+        'set-languages "$UserConfigPath" $0 $2 $3 $4$5',
+        "Languages page",
+    )
+    config_start = text.find("Function LoadUserConfigPath")
+    config_end = text.find("FunctionEnd", config_start)
+    if config_start < 0 or config_end < 0:
+        errors.append("User config path: missing LoadUserConfigPath")
+    else:
+        require_order(
+            errors,
+            text[config_start:config_end],
+            [
+                'StrCpy $UserDataDir "$PROFILE\\zhiyi"',
+                'ReadRegStr $0 HKCU "Software\\ZhiyiIME" "DataDirectory"',
+                'StrCpy $UserDataDir "$0\\zhiyi"',
+                'StrCpy $UserConfigPath "$UserDataDir\\default.json"',
+                "StrCpy $FirstInstall 1",
+            ],
+            "User config path",
+        )
+    copy_start = text.find("Function CopyDefaultUserConfig")
+    copy_end = text.find("FunctionEnd", copy_start)
+    if copy_start < 0 or copy_end < 0:
+        errors.append("User config copy: missing CopyDefaultUserConfig")
+    else:
+        require_order(
+            errors,
+            text[copy_start:copy_end],
+            [
+                'CreateDirectory "$UserDataDir"',
+                '${IfNot} ${FileExists} "$UserConfigPath"',
+                'CopyFiles /SILENT /FILESONLY "$INSTDIR\\data\\default.json" "$UserDataDir"',
+            ],
+            "User config copy",
+        )
 
     # The directory page judges the picked base folder as the install section does: a folder
     # holding only versions an uninstall left for the next restart is accepted, as with /D=.

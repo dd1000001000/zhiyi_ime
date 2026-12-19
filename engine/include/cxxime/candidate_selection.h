@@ -24,6 +24,9 @@ enum class CompositionScheme {
     kSymbol,
     kInlineAscii,
     kUvMode,  // U mode and V mode (uv_mode.h): the input starts with the u or v
+    // Issue #76: a table method's temporary pinyin (Engine::table_pinyin_trigger): the input starts
+    // with the lead key (TableKeys::pinyin_lead), then pinyin; each candidate shows its code.
+    kTablePinyin,
 };
 
 enum class LearningTarget {

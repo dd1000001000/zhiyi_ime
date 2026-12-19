@@ -23,7 +23,7 @@ bool LayaRerank::promote_model_sentence(const Config&, const std::string&, Trans
     return false;
 }
 
-std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config&, const std::string&, char) {
+std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config&, const std::string&, char, const LayaTyped&) {
     return nullptr;
 }
 
@@ -33,7 +33,7 @@ bool LayaRerank::prepare_sentences(const Config&, const std::string&, const std:
 }
 
 bool LayaRerank::apply_english(const Config&, const std::string&, const std::string&,
-                               std::vector<EnglishWord>&) {
+                               std::vector<EnglishWord>&, bool) {
     return false;
 }
 

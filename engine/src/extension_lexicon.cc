@@ -219,7 +219,8 @@ std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_pinyin(
         p.word.frequency = w.frequency;
         p.word.id_count = static_cast<std::uint32_t>(p.ids.size());
         const std::string& t = p.word.text;
-        p.word.erhua = p.ids.size() >= 2 && t.size() >= 3 && t.compare(t.size() - 3, 3, "儿") == 0 &&
+        p.word.erhua = p.ids.size() >= 2 && t.size() >= 3 &&
+                       (t.compare(t.size() - 3, 3, "儿") == 0 || t.compare(t.size() - 3, 3, "兒") == 0) &&
                        p.word.code.size() >= 3 &&
                        p.word.code.compare(p.word.code.size() - 3, 3, ":er") == 0;
         pending.push_back(std::move(p));

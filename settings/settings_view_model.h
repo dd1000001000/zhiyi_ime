@@ -3,9 +3,8 @@
 // The settings' state without a window (dev/settings_web/DESIGN.md §2, §11 step 0): the draft the
 // pages edit and the copy last read from or written to the files, picking up changes made
 // elsewhere (refresh_config), and the General page's settings as a table of JSON paths with their
-// checks and the rules that gray rows out. The Win32 pages (editor_general_panel.cc) and the
-// WebView2 pages (web_api.cc) both use it, so the rules are written once and tested
-// (test/settings/settings_view_model_test.cc).
+// checks and the rules that gray rows out. The pages (web_api.cc) use it, so the rules are tested
+// without a window (test/settings/settings_view_model_test.cc).
 
 #ifndef CXXIME_SETTINGS_SETTINGS_VIEW_MODEL_H_
 #define CXXIME_SETTINGS_SETTINGS_VIEW_MODEL_H_
@@ -30,9 +29,18 @@ bool set_input_style(Config& config, const std::string& style);
 // What a file read leaves to Settings to settle: the window's theme (settings_theme.h).
 void normalize_loaded(Config& config);
 
+// Issue #62: two input_methods (Config::input_methods) the same, as the user file would hold them
+// (whether they are written there apart).
+bool same_input_methods(const InputMethodsConfig& left, const InputMethodsConfig& right);
+// Config's flat fields from input_methods, as a file read leaves them (input_methods.h
+// load_input_methods): Simplified full pinyin's settings, Simplified shuangpin's scheme, Wubi's
+// four options, English words' correction and spaces.
+void flat_from_input_methods(Config& config);
+
 // The files as read again (`disk`), keeping every setting the pages changed since the last load
 // (`page` differs from `before`); the five switch keys move together so a merge never repeats a
-// key. This was EditorApp::refresh_config's KEEP_PAGE_EDIT list.
+// key; the languages and methods (input_methods) move as one. This was EditorApp::refresh_config's
+// KEEP_PAGE_EDIT list.
 Config merge_page_edits(const Config& disk, const Config& page, const Config& before);
 
 class SettingsDraft {
@@ -59,10 +67,10 @@ private:
 // The General page (INVENTORY §3.1): its settings by the paths of default.json.
 namespace general {
 
-// engine.input_style, engine.shuangpin_scheme, advanced.aux_code, advanced.aux_code_scheme,
-// english.word_mode, english.correction, engine.auto_space, english.mixed_in_sentence,
 // engine.emoji_candidates, engine.slash_symbols, laya.enable, laya.exact_pinyin_first,
-// laya.next_words, ui.settings_theme, ui.language, startup.autostart.
+// laya.next_words, ui.settings_theme, ui.language, startup.autostart. (The input methods and their
+// settings -- shuangpin and aux-code schemes, English correction and spaces, mixed input -- are
+// input:: paths since #62, input_view_model.h.)
 const std::vector<std::string>& paths();
 
 // The value of `path` (null for a path not on the page).
@@ -78,8 +86,6 @@ nlohmann::json enabled_map(const Config& config);
 struct SetContext {
     // A ui.language value other than "auto": a data/ui.<code>.json exists.
     std::function<bool(const std::string&)> language_ok;
-    // A scheme id the dropdown lists (built-in, imported, or the configured one kept as "not found").
-    std::function<bool(SchemeKind, const std::string&)> scheme_ok;
 };
 
 enum class SetError { kNone, kUnknownPath, kWrongType, kBadValue, kDisabled };

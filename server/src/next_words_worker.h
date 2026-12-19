@@ -32,6 +32,9 @@ public:
         std::shared_ptr<const cxxime::EngineRuntimeState> runtime;
         bool plugin = false;  // a next-words model plugin may be asked
         bool builtin = true;  // else, or when it has no answer, the built-in model
+        // Issue #78: the built-in model's key (ProfileStats::provider_key) when its time is counted for the
+        // Profile page (it alone is asked, not in a private box); empty = not counted.
+        std::string profile_provider;
     };
     // The words for `request` (blocks for the model).
     using Compute = std::function<std::vector<std::string>(const Request& request)>;

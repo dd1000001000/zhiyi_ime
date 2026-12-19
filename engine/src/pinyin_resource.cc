@@ -11,7 +11,11 @@ namespace cxxime {
 PinyinResourceSet::PinyinResourceSet(std::string scheme_id, PinyinSchemeKind kind)
     : scheme_id_(std::move(scheme_id))
     , kind_(kind)
-    , syllabifier_(spellings_) {}
+    , syllabifier_(spellings_) {
+    syllabifier_.scheme_ = kind;
+    // Jyutping (issue #62 J2): no erhua r after a syllable.
+    if (kind == PinyinSchemeKind::kJyutping) syllabifier_.erhua_key_ = 0;
+}
 
 std::shared_ptr<const PinyinResourceSet>
 PinyinResourceSet::create(std::string scheme_id, PinyinSchemeKind kind,
@@ -64,6 +68,7 @@ SyllableGraph PinyinResourceSet::syllable_graph(const std::string& input,
     options.enable_fuzzy = policy.enable_fuzzy;
     options.fuzzy_groups = policy.enable_fuzzy ? policy.fuzzy_groups : 0;
     options.enable_terminal_completion = true;
+    options.abbreviations = policy.abbreviations;
     return syllabifier_.build_graph(input, options);
 }
 

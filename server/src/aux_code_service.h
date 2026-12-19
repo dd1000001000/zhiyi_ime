@@ -26,6 +26,21 @@
 
 #include <cxxime/aux_code.h>
 
+namespace cxxime {
+struct Config;
+}
+
+// Issue #62: what the pinyin methods' own aux code settings ask of the one table: read when any
+// method uses aux codes or shows them, with the scheme of the first such method (Simplified full
+// pinyin, shuangpin, then Traditional's; none on: full pinyin's). A method set to another scheme
+// finds no data for it, and its lead key keeps its old meaning.
+struct AuxCodeWanted {
+    bool aux_code = false;
+    bool aux_code_show = false;
+    std::string scheme;
+};
+AuxCodeWanted aux_code_wanted(const cxxime::Config& config);
+
 class AuxCodeService {
 public:
     struct Options {

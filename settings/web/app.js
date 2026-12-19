@@ -17,10 +17,10 @@
   var content = $("#content");
 
   var view = { values: {}, enabled: {}, dirty: [], dirtyAny: false, options: {} };
-  var page = "general";
+  var page = U.PAGES[0].id;
   var mounted = null;  // the page module whose mount() ran
   var lang = root.lang || "zh-CN";
-  var busy = false;  // a save or a native dialog is running
+  var busy = false;  // a save is running
   var systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
   var cspViolations = [];
   document.addEventListener("securitypolicyviolation", function (e) {
@@ -28,10 +28,10 @@
   });
 
   function pageOf(id) { return U.PAGES.find(function (p) { return p.id === id; }) || U.PAGES[0]; }
-  // The page's module; one without render() is not ported yet: the "open in the old window" card.
+  // The page has a module that draws it (every page of U.PAGES; the self-test checks).
   function ported(id) { var d = window.ZhiyiPages.get(id); return !!(d && d.render); }
   function module() {
-    var d = ported(page) ? window.ZhiyiPages.get(page) : window.ZhiyiPlaceholder;
+    var d = window.ZhiyiPages.get(page);
     return {
       def: d,
       render: d.render,
@@ -215,48 +215,31 @@
     if (busy) return;
     B.call("config.cancel").catch(function () {});
   }
-  function schemeDialog(act, kind) {
+  // The scheme sheet (pages/schemes.js); the host tells this page of changes (config.changed).
+  // path: the method's scheme setting the button is next to (an import chooses the scheme there).
+  function schemeDialog(act, kind, path) {
     if (busy) return;
-    // The in-page sheet (pages/schemes.js); the host tells this page of changes (config.changed).
-    if (window.ZhiyiSchemes) {
-      if (act === "scheme-import") window.ZhiyiSchemes.import(kind); else window.ZhiyiSchemes.manage(kind);
-      return;
-    }
-    setBusy(true);
-    B.call(act === "scheme-import" ? "scheme.import" : "scheme.manage", { kind: kind }).then(function (r) {
-      setBusy(false);
-      setView(r.view);
-    }).catch(function () { setBusy(false); });
-  }
-  // The old window on a page not here yet; this one closes (unapplied changes: ask first).
-  function openLegacy(id) {
-    if (busy) return;
-    var go = function () {
-      B.call("app.openLegacy", { page: id }).catch(function (e) { footerError((e && e.text) || t("web.legacy_failed")); });
-    };
-    if (!view.dirtyAny) { go(); return; }
-    U.sheet(t("web.dirty"), t("web.legacy_dirty"), [
-      { id: "apply", text: t("web.apply_and_open"), primary: true },
-      { id: "discard", text: t("web.discard_and_open") },
-      { id: "cancel", text: t("button.cancel") },
-    ]).then(function (choice) {
-      if (choice === "apply") apply().then(function (done) { if (done) go(); });
-      else if (choice === "discard") go();
-    });
+    if (act === "scheme-import") window.ZhiyiSchemes.import(path); else window.ZhiyiSchemes.manage(kind);
   }
 
   function navigate(id, animate) {
-    if (!U.PAGES.some(function (p) { return p.id === id; })) id = "general";
+    id = window.ZhiyiSearch.resolve(id).page;  // an old page id (fuzzy: Languages & input, #62)
+    if (!U.PAGES.some(function (p) { return p.id === id; })) id = U.PAGES[0].id;
     closeOverlay(false);
     if (id === page) return;
     page = id;
     renderPage(animate);
   }
 
-  // A search result: the page, then its row in view, flashed (search.js).
+  // A search result: the page, then its row in view, flashed (search.js). A page of panels shows the
+  // panel the row is in first (its reveal hook, ui.js). An old place goes to where the row is now.
   function goTo(id, anchor) {
+    var to = window.ZhiyiSearch.resolve(id, anchor);
+    id = to.page;
+    anchor = to.anchor;
     navigate(id, true);
     if (!anchor) { content.scrollTop = 0; return; }
+    if (module().def.reveal) module().def.reveal(anchor);
     requestAnimationFrame(function () {
       var el = $('#page [data-anchor="' + CSS.escape(anchor) + '"]');
       if (!el) return;  // not ported yet: the page alone
@@ -329,7 +312,13 @@
   // ---------------------------------------------------------------- events
   document.addEventListener("click", function (e) {
     var nav = e.target.closest("[data-nav]");
-    if (nav) { navigate(nav.dataset.nav, true); return; }
+    if (nav) {
+      // The page already open: back to its start (Languages & input: from a sub-page to the list).
+      var again = nav.dataset.nav === page;
+      navigate(nav.dataset.nav, true);
+      if (again && module().def.home) module().def.home();
+      return;
+    }
     var ctl = e.target.closest("[data-path]");
     if (ctl && ctl.getAttribute("aria-disabled") !== "true") {
       var path = ctl.dataset.path;
@@ -348,14 +337,16 @@
     var a = e.target.closest("[data-act]");
     if (a) {
       e.preventDefault();
-      if (a.dataset.act === "legacy") openLegacy(a.dataset.page);
-      else if (a.dataset.act === "scheme-import" || a.dataset.act === "scheme-manage") schemeDialog(a.dataset.act, a.dataset.scheme);
+      if (a.dataset.act === "scheme-import" || a.dataset.act === "scheme-manage") schemeDialog(a.dataset.act, a.dataset.scheme, a.dataset.path);
     }
   });
   document.addEventListener("keydown", function (e) {
+    if (U.sortableKey(e)) { e.preventDefault(); return; }  // Esc puts a dragged row back
     if (U.sheetKey(e) || U.menuKey(e) || U.drawerKey(e)) { e.preventDefault(); return; }
     if (U.sheetIsOpen() || U.drawerIsOpen()) return;
     if (e.key === "Escape" && closeOverlay(true)) { e.preventDefault(); return; }
+    // The page's own keys (Languages & input: Esc / Alt+← leave a sub-page), not from the sidebar.
+    if (mounted && mounted.key && !(e.target.closest && e.target.closest("#sidebar")) && mounted.key(e)) { e.preventDefault(); return; }
     if ((e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "f" || e.key === "F")) || e.key === "F3") { focusSearch(); e.preventDefault(); return; }
     var sel = e.target.closest && e.target.closest("[data-kind=select]");
     if (sel && e.key === "ArrowDown") { sel.click(); e.preventDefault(); return; }
@@ -421,7 +412,7 @@
   function start(init) {
     U.setStrings(init.strings);
     lang = init.lang || lang;
-    page = U.PAGES.some(function (p) { return p.id === init.page; }) ? init.page : "general";
+    page = U.PAGES.some(function (p) { return p.id === init.page; }) ? init.page : U.PAGES[0].id;
     // Opened by an update of this version: the Update page says so (web_api_basic.cc).
     if (init.view && init.view.startPage && U.PAGES.some(function (p) { return p.id === init.view.startPage; })) page = init.view.startPage;
     sbCollapsed = init.sidebar === "collapsed";
@@ -455,7 +446,8 @@
       return promise.then(function () { return "ok"; }, function (e) { return (e && e.code) || "?"; }).then(function (got) { return got === code; });
     };
     var flip = !view.values["engine.emoji_candidates"];
-    // Both languages' texts first (the search matches zh-CN and en-US whatever the language).
+    var inputMethods = view.values["languages.zh_hans.methods"], inputStyle = view.values["engine.input_style"];
+    // All languages' texts first (the search matches zh-CN, zh-TW and en-US whatever the language).
     window.ZhiyiSearch.loadStrings().then(function () {
       return B.call("config.set", { path: "engine.emoji_candidates", value: flip });
     }).then(function (r) {
@@ -472,7 +464,7 @@
       return expect(B.call("config.set", { path: "engine.input_style", value: "cangjie" }), "bad_value");
     }).then(function (pass) {
       check("bad value refused", pass);
-      return expect(B.call("config.set", { path: "engine.shuangpin_scheme", value: "no-such-scheme" }), "bad_value");
+      return expect(B.call("config.set", { path: "methods.zh_hans.shuangpin.shuangpin_scheme", value: "no-such-scheme" }), "bad_value");
     }).then(function (pass) {
       check("unknown scheme refused", pass);
       return expect(B.call("app.openUrl", { url: "https://not-allowed.invalid/" }), "not_allowed");
@@ -481,6 +473,26 @@
       return expect(B.call("no.such.type"), "unknown_type");
     }).then(function (pass) {
       check("unknown message refused", pass);
+      // The language list's rules (input_view_model.h): one language stays ticked, an order is the
+      // whole list, unticking the method in use moves "in use" to a ticked one.
+      return expect(B.call("config.set", { path: "languages.cycle", value: [] }), "bad_value");
+    }).then(function (pass) {
+      check("empty cycle refused", pass);
+      return expect(B.call("config.set", { path: "languages.order", value: ["zh_hans"] }), "bad_value");
+    }).then(function (pass) {
+      check("order missing a language refused", pass);
+      return B.call("config.set", { path: "languages.zh_hans.methods", value: ["full", "wubi"] });
+    }).then(function () {
+      return B.call("config.set", { path: "engine.input_style", value: "wubi" });
+    }).then(function () {
+      return B.call("config.set", { path: "languages.zh_hans.methods", value: ["full"] });
+    }).then(function (r) {
+      check("unticking the method in use moves it", r.view.values["engine.input_style"] === "full" &&
+        r.view.values["languages.zh_hans.methods"].join() === "full");
+      return B.call("config.set", { path: "languages.zh_hans.methods", value: inputMethods });
+    }).then(function () {
+      return B.call("config.set", { path: "engine.input_style", value: inputStyle });
+    }).then(function () {
       return B.call("config.view");
     }).then(function (v) {
       check("config.view answers", !!(v && v.values));
@@ -493,14 +505,20 @@
       U.PAGES.forEach(function (p) {
         try {
           page = p.id; renderPage(false); check("page " + p.id, $("#page").children.length > 0);
-          document.querySelectorAll("#page [data-path], #page [data-on], #page [data-ctx]").forEach(function (e) {
-            drawn[e.getAttribute("data-path") || e.getAttribute("data-on") || e.getAttribute("data-ctx")] = true;
-          });
-          document.querySelectorAll("#page [data-paths]").forEach(function (e) {
-            e.getAttribute("data-paths").split(" ").forEach(function (q) { drawn[q] = true; });
-          });
-          byPath.forEach(function (e) {
-            if (e.page === p.id && document.querySelector('#page [data-anchor="' + e.anchor + '"]')) drawn[e.path] = true;
+          // A page of panels (Languages & input): each panel in turn.
+          var def = window.ZhiyiPages.get(p.id);
+          var panels = def && def.panels ? def.panels() : [null];
+          panels.forEach(function (panel) {
+            if (panel) def.reveal(panel);
+            document.querySelectorAll("#page [data-path], #page [data-on], #page [data-ctx]").forEach(function (e) {
+              drawn[e.getAttribute("data-path") || e.getAttribute("data-on") || e.getAttribute("data-ctx")] = true;
+            });
+            document.querySelectorAll("#page [data-paths]").forEach(function (e) {
+              e.getAttribute("data-paths").split(" ").forEach(function (q) { drawn[q] = true; });
+            });
+            byPath.forEach(function (e) {
+              if (e.page === p.id && document.querySelector('#page [data-anchor="' + e.anchor + '"]')) drawn[e.path] = true;
+            });
           });
         } catch (err) { check("page " + p.id, false, String(err)); }
       });
@@ -513,8 +531,11 @@
         if (!ported(p.id)) return;
         page = p.id;
         renderPage(false);
+        var def = window.ZhiyiPages.get(p.id);
         entries.forEach(function (e) {
-          if (e.page === p.id && e.anchor) check("anchor " + p.id + "#" + e.anchor, !!document.querySelector('#page [data-anchor="' + e.anchor + '"]'));
+          if (e.page !== p.id || !e.anchor) return;
+          if (def.reveal) def.reveal(e.anchor);
+          check("anchor " + p.id + "#" + e.anchor, !!document.querySelector('#page [data-anchor="' + e.anchor + '"]'));
         });
       });
       page = "general";
@@ -522,18 +543,467 @@
       var found = function (q, id, anchor) {
         return window.ZhiyiSearch.query(q).some(function (r) { return r.entry.page === id && r.entry.anchor === anchor; });
       };
-      check("search finds 辅助码", found("辅助码", "general", "aux-code"));
-      check("search finds fzm", found("fzm", "general", "aux-code"));
-      check("search finds fuzhuma", found("fuzhuma", "general", "aux-code"));
-      check("search finds an unported page's row", found("模糊", "fuzzy", "fuzzy-enable"));
+      check("search finds 辅助码", found("辅助码", "input", "aux-code"));
+      check("search finds fzm", found("fzm", "input", "aux-code"));
+      check("search finds fuzhuma", found("fuzhuma", "input", "aux-code"));
+      check("search finds a panel's row", found("模糊", "input", "fuzzy-enable"));
+      check("search finds the paired symbols", found("成对", "general", "auto-pair"));
+      // Every old place (the Fuzzy page, the General and Advanced pages' input rows, #62) leads to a
+      // row that is drawn.
+      window.ZhiyiSearch.aliases().forEach(function (a) {
+        page = a.to.page;
+        renderPage(false);
+        var def = window.ZhiyiPages.get(a.to.page);
+        if (def && def.reveal) def.reveal(a.to.anchor);
+        check("old place " + a.from, a.to.page !== a.from.split("#")[0] &&
+          !!document.querySelector('#page [data-anchor="' + CSS.escape(a.to.anchor) + '"]'), a.to.page + "#" + a.to.anchor);
+      });
+      check("old page id fuzzy", window.ZhiyiSearch.resolve("fuzzy").page === "input");
+      page = "general";
+      renderPage(false);
+      // The shared blocks (fuzzy_box.js, sp_keyboard.js) follow the paths they are given.
+      var fz = window.ZhiyiFuzzy.create("methods.zh_hans.full", { enable: "a", region: "b", initials: "c", finals: "d" }).html();
+      check("fuzzy box on its prefix", fz.indexOf('data-path="methods.zh_hans.full.fuzzy_pinyin"') >= 0 &&
+        fz.indexOf('data-on="methods.zh_hans.full.fuzzy_groups"') >= 0 && fz.indexOf("engine.fuzzy_groups") < 0);
+      var kb = window.ZhiyiSpKeyboard.create("methods.zh_hans.shuangpin.shuangpin_scheme").html();
+      check("shuangpin keyboard on its path", kb.indexOf('data-sp-kbd="methods.zh_hans.shuangpin.shuangpin_scheme"') >= 0);
+      check("punctuation drawer loaded", typeof window.ZhiyiPunct.open === "function");
       var missing = U.missingKeys();
       check("all texts found", missing.length === 0, missing.join(" "));
       check("no CSP violations", cspViolations.length === 0, cspViolations.join(" | "));
+      return tableSelftest(check, expect);
+    }).then(function () {
+      return schemeSelftest(check);
+    }).then(function () {
+      return punctSelftest(check, expect);
+    }).then(function () {
+      return hantSelftest(check);
+    }).then(function () {
+      subpageSelftest(check);
+    }).then(function () {
+      var missing = U.missingKeys();
+      check("all texts found (tables)", missing.length === 0, missing.join(" "));
     }).catch(function (err) {
       check("self-test ran to the end", false, String((err && (err.code || err.message)) || err));
     }).then(function () {
       var failed = checks.filter(function (c) { return !c.ok; });
       B.call("app.selftest", { report: { ok: failed.length === 0, failed: failed, checks: checks.length, lang: lang } }).catch(function () {});
+    });
+  }
+
+  // The shape-code tables (#76, pages/input.js + input_tables.js): the "Import a table…" links
+  // follow view.input.tableImport (on since Traditional is; checked again with a copy that has it on),
+  // the import drawer draws, Wubi 86's panel has its 12 rows and 造词, a table not imported is refused.
+  function tableSelftest(check, expect) {
+    var T = window.ZhiyiInputTables;
+    var input = window.ZhiyiPages.get("input");
+    var real = view;
+    var has = function (sel) { return !!document.querySelector("#page " + sel); };
+    page = "input";
+    renderPage(false);
+    check("tables: import link hidden by the flag", !!(view.input && view.input.tableImport) === has('[data-in-import="zh_hans"]'));
+    var on = JSON.parse(JSON.stringify(real));
+    on.input = on.input || {};
+    on.input.tableImport = true;
+    setView(on);
+    renderPage(false);
+    check("tables: import link under Simplified", has('[data-in-import="zh_hans"]') && !has('[data-in-import="en"]'));
+    input.reveal("zh_hans/wubi");
+    var p = "methods.zh_hans.wubi.";
+    ["max_code_len", "auto_commit_unique", "commit_on_overflow", "empty_code", "select_keys", "short_code_first", "words", "code_hint", "pinyin_lookup"].forEach(function (f) {
+      check("tables: Wubi 86 row " + f, has('#in-panel-card [data-path="' + p + f + '"]'));
+    });
+    check("tables: Wubi 86 name, keys, lead key", has('#in-panel-card [data-paths="' + p + 'name"]') &&
+      has('#in-panel-card [data-paths="' + p + 'select_keys_custom"] [data-in-tkeys]') && has('#in-panel-card [data-on="' + p + 'pinyin_lookup_key"] [data-in-tlead]'));
+    check("tables: Wubi 86 is built in (no delete, no reimport)", !has('[data-act="in-tdelete"]') && !has('[data-act="in-treimport"]') && has('[data-act="in-texport"]'));
+    check("tables: 造词 group", has('[data-act="in-tadd"]') && has("[data-in-twords]") && has("[data-in-trule]"));
+    check("tables: max code length list", (T.options(p + "max_code_len") || []).length === 5);
+    check("tables: select keys default shown in full", ((T.options(p + "select_keys") || [])[0] || {}).text === "1234567890" &&
+      has('#in-panel-card [data-in-tkeys][placeholder="1234567890"]'));
+    // The drawer: drawn without a file (Import off), then a preview and a refused file.
+    T.openImport("zh_hans", { show: function () {}, langName: function () { return "zh_hans"; } });
+    var drawer = document.querySelector("#drawer-layer .drawer");
+    check("tables: import drawer", !!drawer && !!drawer.querySelector("#ti-name") && drawer.querySelector('[data-drawer="import"]').disabled === true &&
+      !!drawer.querySelector('[data-act="ti-pick"]') && !!drawer.querySelector(".in-trights"));
+    U.closeDrawer();
+    var preview = T.previewHtml({ format: "cin", encoding: "big5", alphabet: "abc", maxCodeLen: 5, entries: 3, selkey: "123", name: "x", hasRule: false,
+      headLines: ["a\t日"], scriptGuess: { lang: "zh_hant", percent: 90 }, badLines: { count: 1, first: [{ file: "x.cin", line: 7, reason: "columns" }] },
+      unreadableLines: 0, warnings: ["lowered_codes"] }, "zh_hans");
+    check("tables: preview", preview.indexOf("in-twarn") > 0 && preview.indexOf("7") > 0 && preview.indexOf("日") > 0);
+    check("tables: preview of a refused file", T.previewHtml({ error: { code: "pinyin", detail: "" } }, "zh_hans").indexOf(t("tables.err_pinyin")) >= 0);
+    setView(real);
+    page = "general";
+    renderPage(false);
+    return expect(B.call("config.set", { path: "methods.zh_hans.table:nosuch.max_code_len", value: 4 }), "unknown_path").then(function (pass) {
+      check("tables: a table not imported is refused", pass);
+      return expect(B.call("tables.info", { lang: "zh_hans", method: "table:nosuch" }), "bad_request");
+    }).then(function (pass) {
+      check("tables: info of a table not listed is refused", pass);
+      return B.call("tables.info", { lang: "zh_hans", method: "wubi" });
+    }).then(function (info) {
+      check("tables: Wubi 86 info", info && info.builtin === true && info.hasRule === true);
+      return B.call("tables.words", { lang: "zh_hans", method: "wubi" });
+    }).then(function (r) {
+      check("tables: Wubi 86 words", r && Array.isArray(r.words));
+    });
+  }
+
+  // Everything shown (#62 P20, impl_shape S11): the self-test sees Traditional whatever is installed
+  // (web_api_input.cc), with all its methods named, the import links, a built-in table's panel, a
+  // method whose files are not installed left out (view.input.hantMissing), and About's data sources.
+  function hantSelftest(check) {
+    var input = window.ZhiyiPages.get("input");
+    var real = view;
+    var has = function (sel) { return !!document.querySelector("#page " + sel); };
+    var all = ["full", "shuangpin", "zhuyin", "jyutping", "wubi", "table:cangjie5", "table:cangjie3", "table:quick3", "table:array30"];
+    check("hant: shown in the self-test", !!(view.input && view.input.hantReady) && (view.input.hantMissing || []).length === 0 &&
+      (view.values["languages.order"] || []).indexOf("zh_hant") >= 0);
+    check("hant: every built-in method listed", all.every(function (m) { return (view.values["languages.zh_hant.order"] || []).indexOf(m) >= 0; }));
+    page = "input";
+    renderPage(false);
+    check("hant: the import links", has('[data-in-import="zh_hans"]') && has('[data-in-import="zh_hant"]') && !has('[data-in-import="en"]'));
+    all.forEach(function (m) {
+      var pick = document.querySelector('#page [data-in-pick="zh_hant|' + CSS.escape(m) + '"]');
+      check("hant: row " + m, !!pick && pick.textContent.length > 0 && pick.textContent.indexOf("table:") < 0 && pick.textContent !== m.slice(6));
+    });
+    var name = function (m) { return (document.querySelector('#page [data-in-pick="zh_hant|' + m + '"]') || {}).textContent; };
+    check("hant: names", name("wubi") === t("input.m_wubi_hant") && name("table:cangjie5") === t("input.m_cangjie5") &&
+      name("zhuyin") === t("input.m_zhuyin") && name("jyutping") === t("input.m_jyutping"));
+    input.reveal("zh_hant/table:cangjie5");
+    check("hant: a built-in table's panel (no rename, delete or reimport)", has('#in-panel-card [data-path="methods.zh_hant.table:cangjie5.select_keys"]') &&
+      !has("#in-panel-card [data-in-tname]") && !has('[data-act="in-tdelete"]') && !has('[data-act="in-treimport"]') && has('[data-act="in-texport"]'));
+    input.reveal("zh_hant/zhuyin");
+    check("hant: Zhuyin's panel", has('#in-panel-card [data-path="methods.zh_hant.zhuyin.layout"]'));
+    input.reveal("zh_hant/jyutping");
+    check("hant: Jyutping's panel", has('#in-panel-card [data-path="methods.zh_hant.jyutping.lazy"]'));
+    // A method whose files are not installed has no row; a drag keeps it in the order.
+    var off = JSON.parse(JSON.stringify(real));
+    off.input.hantMissing = ["table:array30", "jyutping"];
+    setView(off);
+    renderPage(false);
+    check("hant: a method not installed has no row", !has('[data-in-pick="zh_hant|table:array30"]') && !has('[data-in-pick="zh_hant|jyutping"]') &&
+      has('[data-in-pick="zh_hant|table:quick3"]'));
+    check("hant: its panel is not offered", input.panels().indexOf("zh_hant/jyutping") < 0 && input.panels().indexOf("zh_hant/zhuyin") >= 0);
+    off.values["languages.zh_hant.methods"] = ["full", "jyutping"];
+    setView(off);
+    renderPage(false);
+    check("hant: the last shown ticked method stays ticked", (document.querySelector('#page [data-in-tick="zh_hant|full"]') || {}).getAttribute &&
+      document.querySelector('#page [data-in-tick="zh_hant|full"]').getAttribute("aria-disabled") === "true");
+    var found = function (q, anchor) { return window.ZhiyiSearch.query(q).some(function (r) { return r.entry.page === "input" && r.entry.anchor === anchor; }); };
+    check("hant: search leaves out a method not installed", !found("懒音", "jp-lazy") && !found("jyutping", "jp-initials") && found("bopomofo", "zy-layout"));
+    setView(real);
+    // The search finds Traditional's rows and opens the method's panel first.
+    check("hant: search finds them", found("懒音", "jp-lazy") && found("ㄅㄆㄇ", "zy-layout") && found("倚天", "zy-layout") &&
+      found("cangjie", "hant-tables") && found("字形", "hant-variant") && found("zhuyin tone", "zy-tone"));
+    [["zy-tone", "zh_hant/zhuyin"], ["jp-pairs", "zh_hant/jyutping"], ["hant-tables", "zh_hant/table:cangjie5"], ["hant-variant", "zh_hant/"]].forEach(function (c) {
+      input.reveal("zh_hans/full");
+      input.reveal(c[0]);
+      check("hant: search opens " + c[1] + " for " + c[0], has('#in-panel-card [data-anchor="' + c[0] + '"]'));
+    });
+    // Every entry of the page, from whichever panel is open, lands on a page that has its row.
+    ["zh_hans/full", "zh_hans/", "en/", "en/words", "zh_hant/", "zh_hant/full", "zh_hant/zhuyin", "zh_hant/jyutping", "zh_hant/table:cangjie5"].forEach(function (from) {
+      var lost = input.search.filter(function (e) {
+        input.reveal(from);
+        input.reveal(e.id);
+        return !has('[data-anchor="' + e.id + '"]');
+      }).map(function (e) { return e.id; });
+      check("hant: every input entry found from " + from, lost.length === 0, lost.join(" "));
+    });
+    // Without Traditional's data none of its entries is offered.
+    var none = JSON.parse(JSON.stringify(real));
+    none.input.hantReady = false;
+    setView(none);
+    check("hant: search leaves Traditional out when it is not installed", !found("bopomofo", "zy-layout") && !found("字形", "hant-variant") &&
+      !found("cangjie", "hant-tables") && !found("粤拼", "jp-data") && found("辅助码", "aux-code"));
+    setView(real);
+    // About: the three sources, each with its link, who made it and its licence's link, and the notices.
+    page = "about";
+    renderPage(false);
+    var links = Array.prototype.map.call(document.querySelectorAll("#page [data-about-link]"), function (b) { return b.getAttribute("data-about-link"); });
+    check("hant: About's data sources", ["libchewing_data", "rime_cantonese", "wordshk", "cc_by_4", "lgpl_2_1"].every(function (l) { return links.indexOf(l) >= 0; }) &&
+      has('[data-anchor="about-data"]'));
+    var text = document.getElementById("page").textContent;
+    check("hant: About's attribution", ["about.data_zhuyin_by", "about.data_jyutping_by", "about.data_wordshk_by", "about.data_notices"].every(function (k) {
+      return text.indexOf(t(k)) >= 0; }));
+    page = "general";
+    renderPage(false);
+    return B.call("about.copyLink", { link: "cc_by_4" }).then(function (r) {
+      check("hant: the licence's address", r && /^https:..creativecommons\.org.licenses.by.4\.0.$/.test(r.url || ""));
+    }, function () { check("hant: the licence's address", false); });
+  }
+
+  // Languages & input's sub-pages (owner 2026-12-18): each row's › opens its language's or method's
+  // own page (‹, breadcrumb, the panel) and the list hides; ‹, Esc and Alt+← come back to the list
+  // scrolled where it was; Enter on a handle opens the row; a search result opens the right sub-page;
+  // the switch keys only move the list's ● and leave an open sub-page open.
+  function subpageSelftest(check) {
+    var input = window.ZhiyiPages.get("input");
+    var real = view;
+    var shown = function (id) { var el = document.getElementById(id); return !!el && !el.hidden; };
+    var key = function (el, k, alt) { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true })); };
+    page = "input";
+    renderPage(false);
+    check("sub: the page opens on its list", shown("in-list") && !shown("in-sub") && input.isOpen() === "" &&
+      !has("#in-panel-card [data-path]") && !document.querySelector("#page .in-pfoot .in-grow"));
+    function has(sel) { return !!document.querySelector("#page " + sel); }
+    var ways = ["click", "escape", "alt-left"];
+    var panels = input.panels();
+    check("sub: every language and method has a sub-page", panels.length >= 16, String(panels.length));
+    panels.forEach(function (id, i) {
+      var a = id.split("/");
+      var open = document.querySelector('#page [data-in-key="open|' + CSS.escape(a[0] + "|" + a[1]) + '"]');
+      content.scrollTop = 120;
+      var top = content.scrollTop;
+      if (open) open.click();
+      var crumbs = (document.getElementById("in-crumbs") || {}).textContent || "";
+      var lname = t(a[0] === "en" ? "input.lang_en" : a[0] === "zh_hant" ? "input.lang_zh_hant" : "input.lang_zh_hans");
+      check("sub: › opens " + id, !!open && input.isOpen() === id && shown("in-sub") && !shown("in-list") &&
+        has("#in-panel-card > *") && crumbs.indexOf(t("nav.input")) === 0 && crumbs.indexOf(lname) > 0 &&
+        (a[1] ? crumbs.split("›").length === 3 : crumbs.split("›").length === 2), crumbs);
+      var way = ways[i % ways.length];
+      var backBtn = document.querySelector("#in-sub .in-back");
+      if (way === "click") backBtn.click();
+      else key(backBtn, way === "escape" ? "Escape" : "ArrowLeft", way === "alt-left");
+      check("sub: " + way + " back from " + id, input.isOpen() === "" && shown("in-list") && !shown("in-sub") &&
+        Math.abs(content.scrollTop - top) < 2, content.scrollTop + " vs " + top);
+    });
+    // Enter on a handle opens its row; Esc in a text box does not leave.
+    var grip = document.querySelector('#page [data-grip="M|zh_hans|full"]');
+    if (grip) key(grip, "Enter");
+    check("sub: Enter on a handle opens the row", input.isOpen() === "zh_hans/full");
+    var box = document.querySelector("#in-panel-card input");
+    if (box) key(box, "Escape");
+    check("sub: Esc in a text box stays", !box || input.isOpen() === "zh_hans/full");
+    // The switch keys (config.changed + input.now): the ● moves, the sub-page stays.
+    var switched = JSON.parse(JSON.stringify(real));
+    switched.input = switched.input || {};
+    switched.input.now = { language: "zh_hans", method: "wubi" };
+    switched.values["engine.input_style"] = "wubi";
+    if ((switched.values["languages.zh_hans.methods"] || []).indexOf("wubi") < 0) switched.values["languages.zh_hans.methods"].push("wubi");
+    setView(switched);
+    check("sub: a switch key leaves the sub-page open", input.isOpen() === "zh_hans/full" && shown("in-sub"));
+    check("sub: a switch key moves the list's ●", has('.in-dot.cur[data-in-now="zh_hans|wubi"]') && !has('.in-dot.cur[data-in-now="zh_hans|full"]'));
+    setView(real);
+    // The breadcrumb's language opens the language's page; the search opens the right sub-page.
+    var crumbLang = document.querySelector('#in-crumbs [data-in-pick="zh_hans|"]');
+    if (crumbLang) crumbLang.click();
+    check("sub: the breadcrumb's language opens its page", input.isOpen() === "zh_hans/");
+    var navInput = document.querySelector('#sidebar [data-nav="input"]');
+    if (navInput) navInput.click();
+    check("sub: the sidebar's own page goes back to the list", !!navInput && input.isOpen() === "" && shown("in-list"));
+    input.reveal("zh_hans/");
+    [["fuzzy-enable", /^zh_hans\/(full|shuangpin)$|^zh_hant\/(full|shuangpin)$/], ["zy-tone", /^zh_hant\/zhuyin$/], ["auto-space", /^en\/words$/],
+     ["punctuation-en", /^en\/$/], ["wubi-overflow", /\/(wubi|table:)/], ["switch-lang", /^$/], ["languages", /^$/]].forEach(function (c) {
+      goTo("input", c[0]);
+      var at = document.querySelector('#page [data-anchor="' + c[0] + '"]');
+      check("sub: search jumps to " + c[0], c[1].test(input.isOpen()) && !!at && !at.closest("[hidden]"), input.isOpen());
+    });
+    page = "general";
+    renderPage(false);
+  }
+
+  // A chosen scheme's own block (scheme_block.js, DESIGN §3.8): every scheme in a dropdown has one
+  // (schemes.info answers it); an imported one has its 5 manage buttons, a built-in one view + export.
+  function schemeSelftest(check) {
+    var S = window.ZhiyiSchemeBlock;
+    var buttons = function (html) { return (html.match(/data-scheme-op="/g) || []).length; };
+    var imported = S.rowsHtml({ kind: "shuangpin", ref: "custom:x", builtin: false, state: "ok", source: "x", zeroInitials: [["ai", ["ai", "ad"]]],
+      v: ["v"], ve: ["t"], aliases: "standard", example: { text: "你好", keys: "nihc" } }, "foot");
+    check("schemes: an imported scheme's 5 manage buttons", buttons(imported) === 5 &&
+      ["recheck", "reimport", "export", "folder", "delete"].every(function (op) { return imported.indexOf('data-scheme-op="' + op + '"') >= 0; }));
+    check("schemes: the block shows zero initials, ü and the example", imported.indexOf("ad") > 0 && imported.indexOf("nihc") > 0 && imported.indexOf("ü") >= 0);
+    var builtin = S.rowsHtml({ kind: "aux", ref: "components", builtin: true, canExport: true, maxCodeLen: 2, alphabet: "a-z" }, "foot");
+    check("schemes: a built-in scheme's view and export", buttons(builtin) === 2 && builtin.indexOf('data-scheme-op="view"') >= 0);
+    check("schemes: 我的码表 alone has no block", S.rowsHtml({ kind: "aux", ref: "user", builtin: true, user: true }, "foot") === "" &&
+      S.rowsHtml({ kind: "aux", ref: "user", builtin: true, user: true }, "head") === "");
+    var chain = Promise.resolve();
+    var lists = { shuangpin: "methods.zh_hans.shuangpin.shuangpin_scheme", aux: "methods.zh_hans.full.aux_code_scheme" };
+    Object.keys(lists).forEach(function (kind) {
+      ((view.options && view.options[lists[kind]]) || []).forEach(function (o) {
+        chain = chain.then(function () { return B.call("schemes.info", { kind: kind, ref: o.v }); }).then(function (info) {
+          var shown = S.rowsHtml(info, "head") + S.rowsHtml(info, "foot");
+          check("schemes: block of " + o.v, info.ref === o.v && (o.v === "user" ? info.user === true : shown.indexOf("data-scheme-op") > 0));
+        }, function (e) { check("schemes: block of " + o.v, false, String((e && e.code) || e)); });
+      });
+    });
+    return chain;
+  }
+
+  // The punctuation tables (#62, punct_drawer.js + web_api_basic.cc): one per language, each over
+  // its own defaults (English: every key itself; Traditional: 「」『』); the drawer opens the
+  // language's table, "Copy from…" fills it with another's and OK sets that language's path;
+  // Traditional's two presets. Leaves the draft as it found it.
+  function punctSelftest(check, expect) {
+    // The draft as the host has it now (the checks before call config.set without showing the answers).
+    return B.call("config.view").then(function (v) {
+      setView(v);
+      return punctChecks(check, expect);
+    });
+  }
+  function punctChecks(check, expect) {
+    var P = window.ZhiyiPunct;
+    var hant = !!(view.input && view.input.hantReady);
+    var saved = { zh_hans: view.values["punctuation.keys"], en: view.values["punctuation.en.keys"], zh_hant: view.values["punctuation.zh_hant.keys"] };
+    var wasDirty = !!view.dirtyAny;
+    var cellOf = function (r, key, col) {
+      var row = (r.table.rows || []).filter(function (x) { return x.key === key; })[0];
+      return row ? row[col] : undefined;
+    };
+    // Polls until `test` gives something truthy (the drawer's answers come back on their own).
+    var waitFor = function (test) {
+      return new Promise(function (resolve) {
+        var n = 0;
+        (function poll() {
+          var got = test();
+          if (got || ++n > 100) resolve(got);
+          else setTimeout(poll, 30);
+        })();
+      });
+    };
+    var langs = ["zh_hans", "en"].concat(hant ? ["zh_hant"] : []);
+    check("punct: a path per language", P.path("zh_hans") === "punctuation.keys" && P.path("en") === "punctuation.en.keys" &&
+      P.path("zh_hant") === "punctuation.zh_hant.keys");
+    check("punct: the view has each shown language's table", Array.isArray(saved.zh_hans) && Array.isArray(saved.en) &&
+      (hant ? Array.isArray(saved.zh_hant) && typeof view.values["punctuation.zh_hant.preset"] === "string"
+            : !("punctuation.zh_hant.keys" in view.values) && !("punctuation.zh_hant.preset" in view.values)));
+    // Each language's panel opens the drawer on its own table.
+    var input = window.ZhiyiPages.get("input");
+    page = "input";
+    renderPage(false);
+    langs.forEach(function (l) {
+      input.reveal(l + "/");
+      check("punct: " + l + " panel's Edit…", !!document.querySelector('#page [data-act="in-punct"][data-lang="' + l + '"]') &&
+        !!document.querySelector('#page [data-paths="' + P.path(l) + '"]'));
+    });
+    // Traditional's panel: drawn from the real view when its data is installed, else from a copy of
+    // the view that has it (as tableSelftest does for the import link).
+    var real = view;
+    if (!hant) {
+      var on = JSON.parse(JSON.stringify(real));
+      on.input = on.input || {};
+      on.input.hantReady = true;
+      on.values["languages.order"] = (on.values["languages.order"] || ["zh_hans", "en"]).concat(["zh_hant"]);
+      on.values["languages.zh_hant.order"] = ["full"];
+      on.values["languages.zh_hant.methods"] = ["full"];
+      on.values["languages.zh_hant.input_style"] = "full";
+      on.values["languages.zh_hant.variant"] = "generic";
+      on.values["punctuation.zh_hant.keys"] = [];
+      on.values["punctuation.zh_hant.preset"] = "curly";
+      setView(on);
+      renderPage(false);
+    }
+    input.reveal("zh_hant/");
+    check("punct: Traditional's panel: two presets and Edit…", document.querySelectorAll('#page [data-path="punctuation.zh_hant.preset"] [data-v]').length === 2 &&
+      !!document.querySelector('#page [data-act="in-punct"][data-lang="zh_hant"]') && !document.querySelector('#page [data-path="languages.zh_hant.punct"]'));
+    if (!hant) {
+      check("punct: the preset lit", (document.querySelector('#page [data-path="punctuation.zh_hant.preset"] [aria-checked="true"]') || {}).getAttribute &&
+        document.querySelector('#page [data-path="punctuation.zh_hant.preset"] [aria-checked="true"]').getAttribute("data-v") === JSON.stringify("curly"));
+      setView(real);
+    }
+    page = "general";
+    renderPage(false);
+    var hans = null;
+    return B.call("punct.table", { lang: "en", keys: [] }).then(function (r) {
+      check("punct: English's defaults are the keys themselves", r.table.rows.length > 20 && r.table.count === 0 &&
+        r.table.rows.every(function (x) { return x.half === x.key; }));
+      return B.call("punct.table", { lang: "zh_hans", keys: [] });
+    }).then(function (r) {
+      hans = r;
+      check("punct: Simplified's defaults are Chinese", cellOf(r, ",", "half") !== "," && cellOf(r, "[", "half") !== "[");
+      return hant ? B.call("punct.table", { lang: "zh_hant", keys: [] }) : expect(B.call("punct.table", { lang: "zh_hant" }), "bad_request");
+    }).then(function (r) {
+      if (hant) {
+        check("punct: Traditional's defaults 「」『』", cellOf(r, "[", "half") === "「" && cellOf(r, "{", "half") === "『" &&
+          cellOf(r, ",", "half") === cellOf(hans, ",", "half"));
+      } else {
+        check("punct: Traditional's table refused without its data", r);
+      }
+      return B.call("punct.edit", { lang: "en", keys: [], key: ",", column: "half", text: "，" });
+    }).then(function (r) {
+      check("punct: an English key changed", r.table.count === 1 && cellOf(r, ",", "half") === "，" && r.keys[0].key === ",");
+      return expect(B.call("punct.table", { lang: "xx" }), "bad_request");
+    }).then(function (pass) {
+      check("punct: an unknown language refused", pass);
+      return expect(B.call("punct.copy", { lang: "en", from: "en" }), "bad_request");
+    }).then(function (pass) {
+      check("punct: copy from itself refused", pass);
+      return expect(B.call("punct.copy", { lang: "en" }), "bad_request");
+    }).then(function (pass) {
+      check("punct: copy without a source refused", pass);
+      return B.call("config.set", { path: "punctuation.en.keys", value: [] });
+    }).then(function () {
+      return B.call("config.set", { path: "punctuation.keys", value: [] });
+    }).then(function () {
+      return B.call("punct.copy", { lang: "en", from: "zh_hans" });
+    }).then(function (r) {
+      check("punct: copy Simplified into English", r.table.count > 5 && cellOf(r, ",", "half") === cellOf(hans, ",", "half") &&
+        cellOf(r, "[", "full") === cellOf(hans, "[", "full"));
+      return B.call("config.set", { path: "punctuation.en.keys", value: r.keys });
+    }).then(function (r) {
+      check("punct: English's table set", r.view.values["punctuation.en.keys"].length > 5 && r.view.values["punctuation.keys"].length === 0);
+      return B.call("punct.copy", { lang: "zh_hans", from: "en" });
+    }).then(function (r) {
+      check("punct: copy back is no change", r.table.count === 0);
+      return B.call("config.set", { path: "punctuation.en.keys", value: saved.en });
+    }).then(function () {
+      return B.call("config.set", { path: "punctuation.keys", value: saved.zh_hans });
+    }).then(function () {
+      if (!hant) return null;
+      return B.call("config.set", { path: "punctuation.zh_hant.preset", value: "curly" }).then(function (r) {
+        var keys = r.view.values["punctuation.zh_hant.keys"];
+        check("punct: the curly preset", r.view.values["punctuation.zh_hant.preset"] === "curly" &&
+          keys.some(function (k) { return k.key === "["; }));
+        return B.call("config.set", { path: "punctuation.zh_hant.preset", value: "corner" });
+      }).then(function (r) {
+        check("punct: the corner preset", r.view.values["punctuation.zh_hant.preset"] === "corner" &&
+          !r.view.values["punctuation.zh_hant.keys"].some(function (k) { return k.key === "[" && k.half; }));
+        return expect(B.call("config.set", { path: "punctuation.zh_hant.preset", value: "custom" }), "bad_value");
+      }).then(function (pass) {
+        check("punct: no preset 'custom' to apply", pass);
+        return B.call("config.set", { path: "punctuation.zh_hant.keys", value: [{ key: "[", half: "〔" }] });
+      }).then(function (r) {
+        check("punct: neither preset when changed", r.view.values["punctuation.zh_hant.preset"] === "custom");
+        return B.call("config.set", { path: "punctuation.zh_hant.keys", value: saved.zh_hant });
+      });
+    }).then(function () {
+      return B.call("config.view");
+    }).then(function (v) {
+      setView(v);
+      return B.call("punct.table", { lang: "zh_hans" });  // the draft's Simplified table, as "Copy from…" takes it
+    }).then(function (r) {
+      hans = r;
+      // The drawer itself: English's table, "Copy from…" Simplified, OK sets English's path.
+      P.open("en");
+      return waitFor(function () { return document.querySelector('#drawer-layer .pt-wrap[data-pt-lang="en"] .pt-cell'); });
+    }).then(function (cell) {
+      var drawer = document.querySelector("#drawer-layer .drawer");
+      check("punct: the drawer opens English's table", !!cell && drawer.querySelector("#drawer-title").textContent.indexOf(t("input.lang_en")) >= 0 &&
+        drawer.querySelector("thead").textContent.indexOf(t("punct.col_half_plain")) >= 0 && !!drawer.querySelector('[data-drawer="copy"]'));
+      drawer.querySelector('[data-drawer="copy"]').click();
+      var items = Array.prototype.slice.call(document.querySelectorAll("#menu-layer .menu-item"));
+      check("punct: copy from the other languages", items.length === langs.length - 1 &&
+        items.every(function (x) { return x.textContent !== t("input.lang_en"); }));
+      var from = items.filter(function (x) { return x.textContent === t("input.lang_zh_hans"); })[0];
+      if (from) from.click();
+      var want = cellOf(hans, ",", "half");
+      return waitFor(function () {
+        var c = document.querySelector('#drawer-layer [data-pt-key=","][data-pt-col="half"]');
+        return c && c.textContent === want;
+      });
+    }).then(function (copied) {
+      check("punct: the drawer shows the copy", !!copied);
+      document.querySelector('#drawer-layer [data-drawer="ok"]').click();
+      return waitFor(function () {
+        var keys = view.values["punctuation.en.keys"] || [];
+        return !U.drawerIsOpen() && JSON.stringify(keys) !== JSON.stringify(saved.en) && !busy;
+      });
+    }).then(function (set) {
+      check("punct: OK sets English's table", !!set);
+      return B.call("config.set", { path: "punctuation.en.keys", value: saved.en });
+    }).then(function (r) {
+      setView(r.view);
+      check("punct: the draft is back", !!r.view.dirtyAny === wasDirty, wasDirty + " " + r.view.dirtyAny + " " + (r.view.dirty || []).join(" "));
+      U.closeDrawer();
     });
   }
 
@@ -557,6 +1027,8 @@
     view: function () { return view; },
     navigate: function (id) { navigate(id, false); return page; },
     goTo: goTo,
+    // Values -> controls again (a page that drew new rows of its own: pages/input.js).
+    sync: function () { sync(false); },
     // For the pages' own controls (pages/*.js): a value through config.set as the rows do, a view
     // from the host's answer, an error under the page.
     setValue: setValue,

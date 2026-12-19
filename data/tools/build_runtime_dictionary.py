@@ -59,6 +59,17 @@ def parse_args():
         "--wubi-ranking-overrides",
         help="Reviewed Wubi candidate order overrides used at build time",
     )
+    parser.add_argument(
+        "--code-alphabet",
+        default="abcdefghijklmnopqrstuvwxyz",
+        help="Code keys of the prefix index (default a-z: Wubi 86, index version 1)",
+    )
+    parser.add_argument(
+        "--max-code-length",
+        type=int,
+        default=4,
+        help="Longest code of the prefix index, 1-6 (default 4: Wubi 86)",
+    )
     args = parser.parse_args()
     if args.spellings_only and args.dict_only:
         parser.error("--spellings-only and --dict-only cannot be used together")
@@ -104,6 +115,8 @@ def main() -> int:
                     ranking_source_path,
                     args.wubi_ranking_baseline,
                     args.wubi_ranking_overrides,
+                    alphabet=args.code_alphabet,
+                    max_code_length=args.max_code_length,
                 )
             elif not args.skip_idx:
                 build_pinyin_syllable_index(database_path, args.output + ".dict.idx")

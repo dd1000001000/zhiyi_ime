@@ -25,13 +25,14 @@ static LRESULT CALLBACK AboutWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
 inline void show_about_dialog(HWND parent = nullptr) {
     HWND existing = FindWindowW(L"ZhiyiIMEAboutClass", nullptr);
     if (existing) {
+        if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
         SetForegroundWindow(existing);
         return;
     }
 
     int sx = GetSystemMetrics(SM_CXSCREEN);
     int sy = GetSystemMetrics(SM_CYSCREEN);
-    int w = 320, h = 220;
+    int w = 320, h = 244;
     int x = (sx - w) / 2, y = (sy - h) / 2;
 
     WNDCLASSEXW wc = {sizeof(wc)};
@@ -74,9 +75,10 @@ inline void show_about_dialog(HWND parent = nullptr) {
     label(zh ? L"轻量 · 开源 · 懂上文的中英文输入法"
              : L"Lightweight, open-source, context-aware Chinese and English input method",
           68, 20, hFont);
+    label(L"https://dd1000001000.github.io/zhiyi_ime/", 92, 20, hFont);  // the official website
     label(zh ? L"基于 CxxIME 修改（Apache License 2.0），原项目："
-             : L"Based on CxxIME (Apache License 2.0):", 96, 20, hFont);
-    label(L"https://github.com/deanxyuan/cxx-ime", 120, 20, hFont);
+             : L"Based on CxxIME (Apache License 2.0):", 120, 20, hFont);
+    label(L"https://github.com/deanxyuan/cxx-ime", 144, 20, hFont);
 
     HWND hBtn = CreateWindowExW(0, L"BUTTON", zh ? L"确定" : L"OK",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,

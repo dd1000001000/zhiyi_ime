@@ -74,15 +74,31 @@
     });
   }
 
-  // ---- backup (editor_backup.cc): apply first? -> folder -> export -> open its folder?
-  function exportBackup(forImport) {
-    return B.call("backup.export", { forImport: !!forImport }).then(function (r) {
+  // ---- backup (editor_backup.cc): apply first? -> plugins too? -> folder -> export -> open its folder?
+  // The backup before an import never takes the model plugins (the import keeps this computer's).
+  function exportBackup(forImport, withPlugins) {
+    return B.call("backup.export", { forImport: !!forImport, withPlugins: !!withPlugins }).then(function (r) {
       return r && r.path ? r.path : null;
+    }, function (e) { failed(e); return null; });
+  }
+  // Model plugins can be large: over 50 MB the export asks. -> true / false, null = cancelled
+  var ASK_PLUGINS_BYTES = 50 * 1024 * 1024;
+  function choosePlugins() {
+    return B.call("backup.plugins").then(function (r) {
+      if (!r || r.bytes <= ASK_PLUGINS_BYTES) return true;
+      return ask(named(t("backup.plugins_size"), { size: r.size }), [
+        { id: "with", text: t("backup.plugins_with"), primary: true },
+        { id: "without", text: t("backup.plugins_without") },
+        { id: "cancel", text: t("button.cancel") },
+      ]).then(function (id) { return id === "with" ? true : id === "without" ? false : null; });
     }, function (e) { failed(e); return null; });
   }
   function exportFlow() {
     var go = function () {
-      exportBackup(false).then(function (path) {
+      choosePlugins().then(function (withPlugins) {
+        if (withPlugins === null) return null;
+        return exportBackup(false, withPlugins);
+      }).then(function (path) {
         if (!path) return;
         ask(named(t("backup.exported"), { path: path }), [
           { id: "open", text: t("backup.open_folder"), primary: true },
@@ -126,7 +142,9 @@
   }
   function imported(r) {
     App().applyResult(r);
-    U.toast(t("backup.imported"));
+    // Items this computer had under the same name were kept; plugins wait to be allowed here.
+    var done = r && r.skipped ? named(t("backup.imported_skipped"), { count: r.skipped }) : t("backup.imported");
+    U.toast(r && r.plugins ? done + " " + t("backup.plugins_reconsent") : done);
     var missing = (r && r.packsMissing) || [];
     if (!missing.length) return;
     var name = function (code) { var s = t("lang." + code); return s === "lang." + code ? code : s; };

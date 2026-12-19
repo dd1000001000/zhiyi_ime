@@ -127,7 +127,7 @@ ITfThreadFocusSink          — 线程焦点通知
 - **渲染后端：** Direct2D + DirectWrite（默认），GDI 可选（`render_backend` 配置）
 - **布局：** 横排（默认）/ 竖排，跟随光标定位，不超出屏幕工作区（不盖任务栏），DPI 感知，圆角窗口
 - **主题：** 12 套配色预设（`themes.json`，兼容 Weasel 配色格式）
-- **状态显示：** 没有悬浮状态窗口；任务栏输入指示器显示中/英/大写，右键菜单切换各项状态。
+- **状态显示：** 没有悬浮状态窗口；任务栏输入指示器显示中/英/大写（繁體中文为“繁”），右键菜单只列勾选的语言和当前语言勾选的输入方式（`ime_menu_items`），并切换各项状态。
   图标按任务栏主题（`SystemUsesLightTheme`、`ColorPrevalence`、高对比度）从资源库里的三套中选一套
   （`tsf/src/indicator_theme.*`）；每个进程用 `RegNotifyChangeKeyValue` + 系统线程池监视主题键，变化时通知各
   TSF 线程刷新（`tsf/src/taskbar_theme_watcher.*`），焦点切换和心跳每 1.5 秒最多读一次作兜底
@@ -140,7 +140,7 @@ Named Pipe（每用户 `\\.\pipe\<username>\ZhiyiIME`），Server 端 IOCP 线�
 
 ### 3.6 配置系统
 
-JSON 配置（`default.json` + `themes.json`），设置编辑器（Win32 原生 GUI）修改后经控制通道（`ConfigWriteCoordinator`）写入，服务端发布新快照并在各 session 下次按键时热重载。配置项与界面说明详见 [设置指南](settings-guide.md)，中英文切换配置详见 [中英文切换机制](ascii-composer.md)。
+JSON 配置（`default.json` + `themes.json`），设置程序（WebView2 页面）修改后经控制通道（`ConfigWriteCoordinator`）写入，服务端发布新快照并在各 session 下次按键时热重载。配置项与界面说明详见 [设置指南](settings-guide.md)，中英文切换配置详见 [中英文切换机制](ascii-composer.md)。
 
 ---
 
@@ -186,7 +186,7 @@ cxx-ime/
 ├── server/          后台服务进程（共享资源 + 会话管理 + 配置/词典热重载）
 ├── tsf/             TSF 文本服务 DLL（由 Windows 加载）
 ├── ui/              候选窗口（D2D / GDI 双后端渲染）
-├── settings/        设置程序（Win32 原生控件，含“更新”页）
+├── settings/        设置程序（WebView2 窗口，页面在 settings/web，含“更新”页）
 ├── update/          更新检查、下载与签名校验
 ├── installer/       安装辅助程序（生命周期、锁检查、配置写入）
 ├── legacy_ime/      IMM 兼容模块
@@ -228,6 +228,7 @@ cxx-ime/
 | `wubi86.dict.idx` | ~2.4 MB | 五笔完整前缀索引 |
 | `wubi86.reverse.idx` | ~0.4 MB | 五笔词语反查索引 |
 | `english.words.tsv` | ~0.5 MB | 英文词表（词与词频） |
+| `opencc\*.txt` | ~1.2 MB | OpenCC 简繁转换表和台灣 / 香港字形表（按词简繁转换，`script_convert.h`） |
 
 ---
 

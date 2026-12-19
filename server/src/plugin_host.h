@@ -293,6 +293,9 @@ public:
     // Which plugin serves the capability as the host is configured now, with the settings' generation
     // ("<id>#<generation>"); empty when none. Changes with every reload and switch.
     std::string identity(Capability capability) const;
+    // The manifest's name of the plugin serving the capability, as last published; empty when none or
+    // not read yet (issue #78: the profile page keeps it).
+    std::string plugin_name(Capability capability) const;
     // selected, and nothing known stands in the way (consent, manifest, crashes, method).
     bool usable(Capability capability) const;
     // Its process has answered "initialize": a request goes straight to it.

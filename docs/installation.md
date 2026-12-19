@@ -7,14 +7,16 @@ ONNX Runtime、VC++ 运行时与运行时词典。
 
 ## 安装
 
-安装程序的页面：选择语言（默认取已有设置的界面语言或 Windows 语言）→ 欢迎 → 许可协议 → 安装目录 →
-用户体验改进计划（两档，默认不勾，见 [隐私说明](privacy.md)）→ 安装 → 完成。安装需要管理员权限，主要步骤：
+安装程序的页面：选择语言（简体中文、繁體中文、English；默认取已有设置的界面语言，没有设置或跟随系统时取 Windows
+显示语言：台湾、香港、澳门为繁體中文，其他中文为简体中文，其余为 English；选的语言同时成为输入法的界面语言）→ 欢迎 → 许可协议 → 安装目录 →
+选择语言和输入方式（只在第一次安装时出现，见下文）→ 用户体验改进计划（两档，默认不勾，见 [隐私说明](privacy.md)）→
+模型插件说明 → 安装 → 完成。安装需要管理员权限，主要步骤：
 
 1. 检查占用旧版本文件的应用（Restart Manager + 安装锁报告），停止后台服务
 2. 将程序和出厂数据解压到同卷暂存目录（`<基目录>\update\`），再用 `Rename` 原子切换为新的版本目录
    `<基目录>\<版本号>.<8位十六进制>\`（默认基目录 `C:\Program Files\ZhiyiIME`）
 3. 注册 TSF、写入安装信息与自启动项 `ZhiyiIMEServer`（`zhiyi-server.exe --autostart`：设置里关闭了“开机时自动启动”时
-   立即退出，由输入法在切换到它时启动），写入所选界面语言与隐私选项，启动后台服务
+   立即退出，由输入法在切换到它时启动），写入所选界面语言与隐私选项（第一次安装时还有语言和输入方式），启动后台服务
 4. 把 `zhiyi_ime_x64.ime` / `zhiyi_ime_x86.ime` 复制为系统模块 `%WINDIR%\Sysnative\zhiyi.ime` 与
    `%WINDIR%\SysWOW64\zhiyi.ime`（被占用时改为重启后替换）
 5. 提交生命周期状态（`InstallLocation` 指向新版本，旧版本进入待清理列表），创建开始菜单快捷方式
@@ -51,7 +53,58 @@ ONNX Runtime、VC++ 运行时与运行时词典。
 如果安装进程异常终止，下次运行安装器会先停止服务端、检查暂存目录和备份目录的文件占用，再恢复未提交的安装或清理已经提交的备份。恢复未完成时不会继续覆盖文件。
 
 覆盖安装会沿用注册表记录的活动版本目录。安装程序不会覆盖
-`%USERPROFILE%\zhiyi\default.json` 和用户数据（用户词库、选词偏好与手动候选顺序）。
+`%USERPROFILE%\zhiyi\default.json` 和用户数据（用户词库、选词偏好与手动候选顺序）；在“词库”页改过数据位置时，
+它看的是 `<所选文件夹>\zhiyi\default.json`（规则同 [路径解析](path-resolution.md) 的“数据位置”）。
+第一次安装时（还没有这个文件），安装程序先把完整的默认配置复制过去，再写入安装时选的界面语言、体验计划选择和
+语言与输入方式，然后才启动服务。
+
+### 选择语言和输入方式
+
+第一次安装时（安装程序启动时还没有上面那个 `default.json`）多一页：勾选要打的语言（简体中文、英文、繁體中文）和每种语言的
+输入方式（简体中文：全拼、双拼、五笔 86；英文：打单词、只打字母；繁體中文：拼音、双拼、注音、粵拼）。预选跟着安装程序最前面
+选的语言走：选了繁體中文 → 繁體中文（拼音）+ 英文，繁體排第一；选了简体中文或 English → 简体中文（三种方式）+ 英文，
+直接点“下一步”和以前的安装一样。没勾的语言也预先勾好它的方式（简体三种、繁體拼音），以后只勾语言就能用。轻按 Shift
+在勾选的语言之间切换，Ctrl+Space 在一种语言勾选的输入方式之间切换；只勾一种时对应的键不起作用。至少要勾一种语言，
+勾了的语言至少要勾一种方式，否则“下一步”变灰。选择写进 `default.json` 的 `languages`（同时把 `engine.input_style`
+设成简体勾选的第一种、`languages.zh_hant.input_style` 设成繁體勾选的第一种、只勾“只打字母”时 `english.word_mode` 为
+`false`），以后在设置的“语言与输入”页改。
+
+繁體的字形默认值（`languages.zh_hant.auto_variant`）按 Windows 的地区定：台湾 → 台灣，香港、澳门 → 香港；地区不是这三个时
+看 Windows 显示语言（中文（台湾）→ 台灣，中文（香港、澳门）→ 香港），否则通用。没勾繁體时也写这个默认值。
+
+### 简单设置
+
+选完语言后的下一页给每种勾选的语言几项简单设置，一组一种语言，顺序同上一页；只列勾了的方式的项，一项都没有就跳过这一页：
+
+| 语言 | 项 | 什么时候出现 | 默认 | 写到哪 |
+|---|---|---|---|---|
+| 简体 | 双拼方案（内置六种） | 勾了双拼 | 小鹤 | `methods.zh_hans.shuangpin.shuangpin_scheme` |
+| 简体 | 模糊音（不用、川渝、两湖、江浙沪、闽台、广东） | 勾了全拼或双拼 | 不用 | 勾了的全拼 / 双拼各自的 `fuzzy_pinyin` + `fuzzy_groups` |
+| 繁體 | 字形（通用、台灣、香港） | 勾了繁體 | 按上面的地区 | `languages.zh_hant.variant` |
+| 繁體 | 标点（直角引号「」『』、弯引号“” ‘’） | 勾了繁體 | 「」『』 | 弯引号：繁體标点表 `punctuation.zh_hant.keys` 的 `" ' [ ] { }`，同设置里繁體面板的预设 |
+| 繁體 | 双拼方案 | 勾了繁體双拼 | 小鹤 | `methods.zh_hant.shuangpin.shuangpin_scheme` |
+| 繁體 | 注音键盘（大千、倚天、倚天 26 键、许氏、IBM、汉语拼音） | 勾了注音 | 大千 | `methods.zh_hant.zhuyin.layout` |
+| 繁體 | 粤语口语优先 | 勾了粵拼 | 关 | `methods.zh_hant.jyutping.colloquial_first` |
+| 英文 | 拼错时给出改正、选词后自动加空格 | 勾了打单词 | 开 | `methods.en.words.correction` / `auto_space` |
+
+只写改过的项：全部默认时写出的文件和没有这一页时一样（没有 `methods`）。字形改成和默认值一样就不写（保持“没选过”，
+注音用台灣、粵拼用香港）。写了 `methods.zh_hant` 下的项以后，繁體的拼音设置不再从简体复制，所以这一页的模糊音只管简体。
+“上一步”回到上一页再回来，这一页选的值保留；勾掉的方式的项不再显示，也不写。
+
+升级、重装（`default.json` 已经在）和 `/UPDATE` 不显示这两页，也不改这些设置；静默安装（`/S`）第一次安装时按预选写入，
+简单设置全用默认值。繁体中文要用的数据（繁体拼音词库、五笔 86（繁體）、倉頡 / 速成 / 行列码表、简繁转换表、繁体词语
+n-gram，约 64 MB）都随安装包装好，不需要另外下载。
+
+安装程序用 `zhiyi-installer-helper.exe` 的两条命令：
+
+- `get-language-defaults <安装语言>`（`zh-CN` / `zh-TW` / `en-US`）打印预选，如 `hans generic`、`hant tw`（第一种语言 + 繁體字形默认值）。
+- `set-languages <default.json> <语言> <简体方式> <英文方式> [<繁體方式>] [键=值 ...]` 写入（逗号分隔，空写 `-`，例如
+  `set-languages "...\default.json" zh_hans,en full,wubi,shuangpin words,letters full hant.auto_variant=generic`）。
+  键：`order=`（三种语言的顺序，繁體排第一时 `zh_hant,en,zh_hans`）、`hant.auto_variant=`，和简单设置的 `hans.sp=`、
+  `hans.fuzzy=southwest|huguang|east|mintai|guangdong`、`hant.variant=generic|tw|hk`、`hant.punct=corner|curly`、
+  `hant.sp=`、`zhuyin.layout=dachen|eten|eten26|hsu|ibm|pinyin`、`jyutping.colloquial=on|off`、`en.correction=on|off`、
+  `en.auto_space=on|off`（双拼方案只收内置的六个 id）。未知的键或值、重复的键、给了没勾的语言或方式的键都返回 64，
+  什么都不写；文件里已经有 `languages` 时什么也不改。
 
 如果有应用正在使用知意输入法，安装器会列出 Restart Manager 检测到的进程，要求关闭后
 重试。仅切换到其他输入法不能保证 TSF DLL 已从宿主进程卸载；Windows 系统进程仍占用文件时，
@@ -143,7 +196,7 @@ zhiyi-server.exe --config "D:\config.json"          # 指定配置文件
    regsvr32 "C:\Program Files\ZhiyiIME\<版本号>.<8位十六进制>\zhiyi_tsf_x64.dll"
    regsvr32 "C:\Program Files\ZhiyiIME\<版本号>.<8位十六进制>\zhiyi_tsf_x86.dll"
    ```
-3. 在"设置 → 时间和语言 → 语言和区域 → 中文(简体)"中添加输入法
+3. 在"设置 → 时间和语言 → 语言和区域"里你用的那种中文（简体中国、简体新加坡、繁體台灣、繁體香港、繁體澳門都可以）的"语言选项"中添加输入法
 
 ### 服务端启动后立即退出
 

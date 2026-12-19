@@ -7,15 +7,6 @@
 
 #include "cxxime_resource_ids.h"
 
-#ifdef ZHIYI_SETTINGS_NO_WEBVIEW2
-// A 32-bit build has no WebView2 loader (settings/CMakeLists.txt): the Win32 window only.
-namespace cxxime {
-namespace settings {
-int run_web_settings(HINSTANCE, const WebRunOptions&) { return 1; }
-}  // namespace settings
-}  // namespace cxxime
-#else
-
 #include <algorithm>
 #include <cwchar>
 #include <fstream>
@@ -47,10 +38,8 @@ int run_web_settings(HINSTANCE, const WebRunOptions&) { return 1; }
 
 #include "aux_code_data.h"
 #include "dev_hooks.h"
-#include "editor_app_internal.h"
 #include "i18n.h"
 #include "scheme_choices.h"
-#include "scheme_dialogs.h"
 #include "scheme_manager.h"
 #include "settings_pages.h"
 #include "settings_service.h"
@@ -112,7 +101,6 @@ constexpr COLORREF kOpaqueDark = RGB(0x20, 0x20, 0x20);
 
 constexpr UINT kSaveDoneMessage = WM_APP + 1;     // lparam: SaveResult*
 constexpr UINT kCloseMessage = WM_APP + 2;        // close after the current WebView2 event
-constexpr UINT kSchemeDialogMessage = WM_APP + 3;  // run the scheme dialog asked for
 constexpr UINT kRunMessage = WM_APP + 4;           // lparam: std::function<void()>* (post_to_window)
 constexpr UINT_PTR kShowTimer = 1;
 constexpr UINT kShowTimeoutMs = 1500;  // shown even if the page has not drawn by then (DESIGN §3.1)
@@ -272,6 +260,12 @@ UINT navigate_message() {
     return message;
 }
 
+// Issue #62: zhiyi-server switched the language or a method (settings_route.h).
+UINT input_state_message() {
+    static const UINT message = RegisterWindowMessageW(kSettingsInputStateMessage);
+    return message;
+}
+
 class WebSettingsWindow final : public WebApiHost {
 public:
     WebSettingsWindow(HINSTANCE instance, const WebRunOptions& options)
@@ -297,7 +291,6 @@ public:
         return schemes::list_choices(kind, configured, user_data_path("schemes"), chinese());
     }
     nlohmann::json aux_status(const std::string& scheme) override;
-    void run_scheme_dialog(bool manage, SchemeKind kind, SettingsDraft& draft, std::function<void()> done) override;
     nlohmann::json init_info() override;
     void page_ready() override { show_now(); }
     void theme_changed(const std::string&) override { apply_look(); }
@@ -306,7 +299,6 @@ public:
     }
     void set_sidebar_collapsed(bool collapsed) override { state_.sidebar_collapsed = collapsed; }
     bool open_url(const std::string& url) override;
-    bool open_legacy(const std::string& page) override;
     void close_window() override {
         if (hwnd_) PostMessageW(hwnd_, kCloseMessage, 0, 0);
     }
@@ -364,7 +356,6 @@ private:
     int process_failures_ = 0;
     int exit_code_ = 0;
     std::function<void(const SaveResult&)> save_done_;
-    std::function<void()> scheme_dialog_;  // run from kSchemeDialogMessage
 };
 
 WebSettingsWindow* g_window = nullptr;
@@ -509,54 +500,6 @@ nlohmann::json WebSettingsWindow::aux_status(const std::string& scheme) {
     return {{"key", "scheme.data_line"}, {"args", {inner}}};
 }
 
-void WebSettingsWindow::run_scheme_dialog(bool manage, SchemeKind kind, SettingsDraft& draft,
-                                          std::function<void()> done) {
-    if (selftest_ || test_mode_) {  // no native dialog nobody can answer
-        done();
-        return;
-    }
-    scheme_dialog_ = [this, manage, kind, &draft, done = std::move(done)] {
-        // The native dialogs are drawn by editor_controls.cc / editor_theme.cc at this window's
-        // scale and in its light or dark look.
-        g_dpi = static_cast<float>(GetDpiForWindow(hwnd_)) / 96.0f;
-        release_shared_fonts();
-        init_layout();
-        set_ui_dark(dark_now());
-        SchemePageHost host;
-        host.owner = hwnd_;
-        host.chinese = chinese();
-        host.saved = [&draft](SchemeKind which) {
-            return which == SchemeKind::kShuangpin ? draft.loaded().shuangpin_scheme
-                                                   : draft.loaded().advanced.aux_code_scheme;
-        };
-        host.on_page = [&draft](SchemeKind which) {
-            return which == SchemeKind::kShuangpin ? draft.draft().shuangpin_scheme
-                                                   : draft.draft().advanced.aux_code_scheme;
-        };
-        host.choose = [&draft](SchemeKind which, const std::string& value, bool saved_too) {
-            (which == SchemeKind::kShuangpin ? draft.draft().shuangpin_scheme
-                                             : draft.draft().advanced.aux_code_scheme) = value;
-            if (saved_too) {
-                (which == SchemeKind::kShuangpin ? draft.loaded().shuangpin_scheme
-                                                 : draft.loaded().advanced.aux_code_scheme) = value;
-            }
-        };
-        host.lists_changed = [] {};  // the page asks for the view again when the dialog is closed
-        host.ensure_server = [this] {
-            if (start_server_and_wait()) return true;
-            MessageBoxW(hwnd_, tr("error.server_unavailable"), tr("window.title"), MB_OK | MB_ICONERROR);
-            return false;
-        };
-        if (manage) {
-            run_scheme_manager(host, kind);
-        } else {
-            run_scheme_import(host);
-        }
-        done();
-    };
-    PostMessageW(hwnd_, kSchemeDialogMessage, 0, 0);
-}
-
 nlohmann::json WebSettingsWindow::platform() {
     return {
         {"backdrop", backdrop_},
@@ -586,34 +529,6 @@ bool WebSettingsWindow::open_url(const std::string& url) {
     if (test_mode_) return true;  // no browser from a test (it would open on the user's screen)
     const HINSTANCE result = ShellExecuteW(hwnd_, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<INT_PTR>(result) > 32;
-}
-
-// The Win32 window on `page`: a new process that waits for this one's single-instance lock
-// (main.cc --legacy-from-web), and this window closes.
-bool WebSettingsWindow::open_legacy(const std::string& page) {
-    if (selftest_ || test_mode_ || page_index(page) < 0) return false;
-    wchar_t exe[MAX_PATH * 2] = {};
-    const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH * 2);
-    if (length == 0 || length >= MAX_PATH * 2) return false;
-    std::wstring command = L"\"" + std::wstring(exe) + L"\" --legacy-from-web --page " + wide(page);
-    if (!options_.data_argument.empty()) {
-        // A folder ending in "\" would escape the closing quote (CommandLineToArgvW): doubled.
-        std::wstring data = options_.data_argument;
-        std::size_t slashes = 0;
-        while (slashes < data.size() && data[data.size() - 1 - slashes] == L'\\') ++slashes;
-        data.append(slashes, L'\\');
-        command += L" --data \"" + data + L"\"";
-    }
-    STARTUPINFOW startup = {sizeof(startup)};
-    PROCESS_INFORMATION process = {};
-    if (!CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
-        return false;
-    }
-    AllowSetForegroundWindow(process.dwProcessId);
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    close_window();
-    return true;
 }
 
 bool WebSettingsWindow::dark_now() const {
@@ -690,13 +605,29 @@ void WebSettingsWindow::set_caption_active(bool active) {
     DwmSetWindowAttribute(hwnd_, kCaptionTextColorAttribute, &color, sizeof(color));
 }
 
+namespace {
+
+// Brings the window forward. Windows refuses when the right to come forward was lost (the user
+// clicked or typed elsewhere while settings started): flash the taskbar button then, rather than
+// stay behind without a sign. Not in test mode: the user works elsewhere while a test drives it.
+void come_forward(HWND hwnd, bool flash_if_refused) {
+    if (SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd) return;
+    if (!flash_if_refused) return;
+    FLASHWINFO flash = {sizeof(flash)};
+    flash.hwnd = hwnd;
+    flash.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;  // until the user brings it forward
+    FlashWindowEx(&flash);
+}
+
+}  // namespace
+
 void WebSettingsWindow::show_now() {
     if (shown_ || selftest_ || !hwnd_) return;
     shown_ = true;
     KillTimer(hwnd_, kShowTimer);
     ShowWindow(hwnd_, state_.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     // Started by the server for a menu click: the IME passed it the right to come forward.
-    SetForegroundWindow(hwnd_);
+    come_forward(hwnd_, !test_mode_);
     if (controller_) controller_->put_IsVisible(TRUE);
 }
 
@@ -729,7 +660,7 @@ bool WebSettingsWindow::create_window() {
     wc.lpfnWndProc = window_proc;
     wc.hInstance = instance_;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    // The Zhiyi icon in both sizes, as the Win32 window (editor_app.cc): resource 1 is not an icon
+    // The Zhiyi icon in both sizes: resource 1 is not an icon
     // here, so the title bar showed the generic program icon (user 2026-12-09).
     wc.hIcon = reinterpret_cast<HICON>(
         LoadImageW(instance_, MAKEINTRESOURCEW(IDI_CXXIME), IMAGE_ICON,
@@ -1122,7 +1053,11 @@ LRESULT WebSettingsWindow::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         api_.navigate(web_page_id(options_.initial_page));
         if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
         show_now();
-        SetForegroundWindow(hwnd_);
+        come_forward(hwnd_, !test_mode_);
+        return 0;
+    }
+    if (message == input_state_message() && message != 0) {  // the panel follows the switch key
+        if (webview_ && !selftest_) api_.input_state_changed();
         return 0;
     }
     switch (message) {
@@ -1233,13 +1168,6 @@ LRESULT WebSettingsWindow::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         if (task && *task) (*task)();
         return 0;
     }
-    case kSchemeDialogMessage:
-        if (scheme_dialog_) {
-            auto dialog = std::move(scheme_dialog_);
-            scheme_dialog_ = nullptr;
-            dialog();
-        }
-        return 0;
     case kCloseMessage:
         if (wparam == 1) MessageBoxW(hwnd_, tr("web.crashed"), tr("window.title"), MB_OK | MB_ICONERROR);
         DestroyWindow(hwnd_);
@@ -1286,5 +1214,3 @@ int run_web_settings(HINSTANCE instance, const WebRunOptions& options) {
 
 }  // namespace settings
 }  // namespace cxxime
-
-#endif  // ZHIYI_SETTINGS_NO_WEBVIEW2

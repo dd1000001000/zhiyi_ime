@@ -32,6 +32,8 @@ public:
     bool submit(cxxime::UserConfigMutationKind kind, const std::string& payload,
                 std::string* config_json, unsigned long* error_code);
     bool enqueue_patch(const std::string& merge_patch_json);
+    // Runs `task` on the writer's thread once every change asked for before is written.
+    bool run_after_writes(std::function<void()> task);
     bool snapshot_user_config(std::string* user_config_json, unsigned long* error_code);
 
 private:

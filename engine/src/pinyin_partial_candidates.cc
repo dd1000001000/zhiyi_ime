@@ -310,10 +310,11 @@ void append_pinyin_partial_candidates(Dict& dict,
     SyllabifierOptions options;
     options.enable_fuzzy = pinyin_query_policy.enable_fuzzy;
     options.fuzzy_groups = pinyin_query_policy.fuzzy_groups;
+    options.abbreviations = pinyin_query_policy.abbreviations;
     options.enable_terminal_completion = shuangpin;
     options.collect_path_metadata = true;
     SegmentResult segmented = pinyin_resources.segment(request.input, deadline, options);
-    keep_letter_word_readings(dict, segmented.paths);
+    if (pinyin_resources.letter_units()) keep_letter_word_readings(dict, segmented.paths);
     if (segmented.deadline_exceeded) {
         status = status == TranslationStatus::kFailed ? TranslationStatus::kFailed
                                                       : TranslationStatus::kStableDegraded;

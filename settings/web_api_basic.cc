@@ -1,16 +1,20 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The WebView2 settings pages of this group: fuzzy, keys, advanced (incl. the punctuation table),
-// privacy, update, about. How to add messages and settings: web_api_pages.h. The rules are in
+// The WebView2 settings pages of this group: keys, advanced (incl. the punctuation table), privacy,
+// update, about, and the saved fuzzy presets of the Languages & input page (web_api_input.cc). How to add messages and settings: web_api_pages.h. The rules are in
 // basic_view_model.h and punctuation_table.h, what needs Windows in basic_services.h.
 //
 // Settings (config.view / config.set, saved with Apply):
-//   engine.fuzzy_pinyin, engine.fuzzy_groups (the ten pairs' bits), engine.fuzzy_presets
-//   ([{name, groups}], the whole list; view.fuzzyRegions are the built-in ones), voice.key_mode,
-//   shortcuts.page_up / page_down, advanced.u_mode / v_mode / aux_code_key / aux_code_match /
-//   aux_code_show, privacy.experience_program / collect_input, update.notify, punctuation.keys,
+//   engine.fuzzy_presets ([{name, groups}], the whole list; view.fuzzyRegions are the built-in
+//   ones), voice.key_mode,
+//   shortcuts.page_up / page_down, advanced.u_mode / v_mode, privacy.experience_program /
+//   collect_input, profile.enabled, update.notify, punctuation.keys (Simplified's table), punctuation.en.keys
+//   (English's), punctuation.zh_hant.keys and punctuation.zh_hant.preset (Traditional's table and
+//   which of its two presets it is on, "corner" | "curly" | "custom"; setting a preset applies it;
+//   only when Traditional's data is installed),
 //   punctuation.auto_pair, and the five switch keys shortcuts.ascii_toggle / english_style /
-//   punct_toggle / shape_toggle / voice_input (a tapped modifier goes to ascii_composer.switch_key).
+//   punct_toggle / shape_toggle / voice_input (a tapped modifier goes to ascii_composer.switch_key),
+//   ascii_composer.shift_action / caps_action (what a tapped switch key and Caps Lock do, #62).
 // Messages:
 //   keys.captureStart {slot} -> {hooked}   a box waits for a key; hooked: the program reads the keys
 //                                          (event keys.captured {slot, ...capture}) and the page
@@ -23,17 +27,23 @@
 //                                          (the Keys page), [4] from the Voice page; cleared: [{slot, label,
 //                                          page}] boxes of the other page that had a restored key
 //   keys.notes -> [note|null x 5]          hotkeys of other programs / Windows (checked each time)
-//   punct.table {keys?} -> {keys, table}   the drawer's copy (default: the draft's)
-//   punct.edit {keys, key, column, text} / punct.toggleJoin {keys, key} / punct.reset {keys, key,
-//       column} -> {keys, table, changed}  OK sets punctuation.keys with config.set
+//   punct.table {lang?, keys?} -> {keys, table}   the drawer's copy (default: the draft's); lang:
+//       zh_hans (default) | zh_hant | en, each language its own table (#62)
+//   punct.edit {lang?, keys, key, column, text} / punct.toggleJoin {lang?, keys, key} / punct.reset
+//       {lang?, keys, key, column} -> {keys, table, changed}  OK sets the language's path with config.set
+//   punct.copy {lang, from} -> {keys, table, changed}   "Copy from…": the draft's table of `from`
+//       as keys of `lang`
 //   advanced.auxUser -> {present, chars, skipped};  advanced.openAuxFolder
 //   privacy.openLogs;  privacy.deleteLogs  (the page confirms first)
+//   profile.clear  the Profile page's counts (issue #78; the Privacy page confirms first)
 //   update.check -> {update};  update.download -> {job} (job.progress {done, total, status},
 //       job.done), then the installer (UAC, native) and the window closes;  update.skip {version}
-//   about.openLink / about.copyLink {link: project|upstream|glossary|privacy_doc|release}
+//   about.openLink / about.copyLink {link: website|project|upstream|glossary|privacy_doc|release|
+//     libchewing_data|rime_cantonese|wordshk|cc_by_4|lgpl_2_1}
 //   events: keys.captured {slot, ...capture}, update.state {update}, update.prompt {version,
 //           current, notes} (the automatic check found a version: the page asks in a sheet)
-//   view: values of the paths above, options["advanced.aux_code_key"], update {...}, startPage
+//   view: values of the paths above, options["advanced.aux_code_key"] (the aux-code lead keys every
+//         pinyin method's panel lists, web_api_input.cc), update {...}, startPage
 
 #include "web_api.h"
 #include "web_api_pages.h"
@@ -48,6 +58,8 @@
 #include <utility>
 
 #include <windows.h>
+
+#include <cxxime/punctuation.h>
 
 #include "basic_services.h"
 #include "basic_view_model.h"
@@ -89,10 +101,18 @@ constexpr unsigned long kErrorCancelled = 1223;  // ERROR_CANCELLED: the user de
 // The links the pages open (the URLs stay here: DESIGN §4.4).
 const char* link_url(const std::string& link, WebApiHost& host) {
     static std::string privacy;
+    if (link == "website") return "https://dd1000001000.github.io/zhiyi_ime/";
     if (link == "project") return "https://github.com/dd1000001000/zhiyi_ime";
     if (link == "upstream") return "https://github.com/deanxyuan/cxx-ime";
     if (link == "glossary") return "https://github.com/dd1000001000/zhiyi-glossary";
     if (link == "release") return "https://github.com/dd1000001000/zhiyi_ime/releases/latest";
+    // The Traditional data's sources (ZHUYIN_JYUTPING_DESIGN §7, §10): the Zhuyin and Jyutping panels, About.
+    if (link == "libchewing_data") return "https://github.com/chewing/libchewing-data/";
+    if (link == "rime_cantonese") return "https://github.com/rime/rime-cantonese/";
+    if (link == "wordshk") return "https://words.hk/faiman/analysis/";
+    // Their licences (About): CC BY 4.0 asks for a link to it; LGPL-2.1 the text (also in licenses\).
+    if (link == "cc_by_4") return "https://creativecommons.org/licenses/by/4.0/";
+    if (link == "lgpl_2_1") return "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html";
     if (link == "privacy_doc") {
         privacy = host.text("privacy.doc_url");  // the document in the UI language
         return privacy.c_str();
@@ -120,9 +140,10 @@ std::string utf8_prefix(const std::string& text, std::size_t limit) {
     return text;
 }
 
-// The notes in `language`, else English, else any (update::Manifest::notes_for).
+// The notes in `language` (other Chinese: zh-CN), else English, else any (update::Manifest::notes_for).
 std::string notes_for(const std::map<std::string, std::string>& notes, const std::string& language) {
-    for (const std::string& key : {language, std::string("en-US"), std::string("en")}) {
+    const std::string chinese = language.rfind("zh", 0) == 0 ? "zh-CN" : language;
+    for (const std::string& key : {language, chinese, std::string("en-US"), std::string("en")}) {
         const auto found = notes.find(key);
         if (found != notes.end()) return found->second;
     }
@@ -140,6 +161,8 @@ struct Basic : std::enable_shared_from_this<Basic> {
 
     // Advanced: data/punctuation.json, read once.
     std::optional<PunctMapping> punct_defaults;
+    // Traditional's data is installed (read once): its punctuation table is shown.
+    bool hant = false;
 
     // Update (the Win32 page's update_busy_ / have_update_ / update_status_ ...).
     enum class Busy { kNone, kChecking, kDownloading };
@@ -201,7 +224,7 @@ struct Basic : std::enable_shared_from_this<Basic> {
             out["view"] = api->view();
             break;
         }
-        // Set, cancelled or refused: the box stops capturing (key_capture.cc accept / stop_capture).
+        // Set, cancelled or refused: the box stops capturing.
         stop_capture();
         return out;
     }
@@ -389,10 +412,30 @@ struct Basic : std::enable_shared_from_this<Basic> {
     }
 };
 
-general::SetError punctuation_set(Config& config, const nlohmann::json& value) {
+// Each language's punctuation table (#62): its path, the language of a path.
+std::string punctuation_path(Language language) {
+    return language == Language::kHans ? "punctuation.keys" : "punctuation." + std::string(language_id(language)) + ".keys";
+}
+
+std::vector<std::string> punctuation_paths(bool hant) {
+    std::vector<std::string> paths = {punctuation_path(Language::kHans), punctuation_path(Language::kEnglish)};
+    if (hant) {
+        paths.push_back(punctuation_path(Language::kHant));
+        paths.push_back("punctuation.zh_hant.preset");
+    }
+    return paths;
+}
+
+Language punctuation_language(const std::string& path) {
+    if (path == punctuation_path(Language::kEnglish)) return Language::kEnglish;
+    if (path == punctuation_path(Language::kHant)) return Language::kHant;
+    return Language::kHans;
+}
+
+general::SetError punctuation_set(Config& config, Language language, const nlohmann::json& value) {
     punct::Keys keys;
     if (!punct::keys_from_json(value, &keys)) return general::SetError::kBadValue;
-    config.punctuation = std::move(keys);
+    punctuation_keys_for_edit(config, language) = std::move(keys);
     return general::SetError::kNone;
 }
 
@@ -441,11 +484,21 @@ void register_basic_handlers(WebApi& api) {
     };
     api.add_table(std::move(switch_keys));
 
+    // As the Languages & input page (web_api_input.cc): the self-test and test mode show Traditional.
+    self->hant = self->host().test_mode() || self->services->traditional_ready();
     SettingsTable punctuation;
-    punctuation.paths = {"punctuation.keys"};
-    punctuation.value = [](const Config& config, const std::string&) { return punct::keys_json(config.punctuation); };
-    punctuation.set = [](Config& config, const std::string&, const nlohmann::json& value) {
-        return punctuation_set(config, value);
+    punctuation.paths = punctuation_paths(self->hant);
+    punctuation.value = [self](const Config& config, const std::string& path) -> nlohmann::json {
+        if (path == "punctuation.zh_hant.preset") return punct::hant_preset(self->defaults(), config.punctuation_hant);
+        return punct::keys_json(punctuation_keys(config, punctuation_language(path)));
+    };
+    punctuation.set = [self](Config& config, const std::string& path, const nlohmann::json& value) {
+        if (path != "punctuation.zh_hant.preset") return punctuation_set(config, punctuation_language(path), value);
+        if (!value.is_string()) return general::SetError::kWrongType;
+        punct::Keys keys = config.punctuation_hant;
+        if (!punct::apply_hant_preset(self->defaults(), value.get<std::string>(), keys)) return general::SetError::kBadValue;
+        config.punctuation_hant = std::move(keys);
+        return general::SetError::kNone;
     };
     api.add_table(std::move(punctuation));
 
@@ -584,55 +637,79 @@ void register_basic_handlers(WebApi& api) {
     });
 
     // ---- the punctuation table (the drawer edits a copy; OK: config.set punctuation.keys)
-    const auto table_answer = [self](const punct::Keys& keys, bool changed) {
+    // Each language's own table (#62): its defaults, and the draft's keys unless the call has a copy.
+    const auto lang_arg = [self](const nlohmann::json& args, const char* name, Language* language) {
+        *language = Language::kHans;
+        if (!args.contains(name)) return std::string(name) == "lang";  // "from" must be given
+        if (!args[name].is_string()) return false;
+        const auto parsed = parse_language_id(args[name].get<std::string>());
+        if (!parsed || (*parsed == Language::kHant && !self->hant)) return false;
+        *language = *parsed;
+        return true;
+    };
+    const auto table_defaults = [self](Language language) { return default_punctuation(self->defaults(), language); };
+    const auto table_answer = [self, table_defaults](Language language, const punct::Keys& keys, bool changed) {
         return nlohmann::json{
             {"keys", punct::keys_json(keys)},
-            {"table", punct::table_json(self->defaults(), keys, self->draft().page_up_key, self->draft().page_down_key)},
+            {"table", punct::table_json(table_defaults(language), keys, self->draft().page_up_key, self->draft().page_down_key)},
             {"changed", changed}};
     };
-    const auto keys_arg = [self](const nlohmann::json& args, punct::Keys* keys) {
+    const auto keys_arg = [self, lang_arg](const nlohmann::json& args, Language* language, punct::Keys* keys) {
+        if (!lang_arg(args, "lang", language)) return false;
         if (!args.contains("keys")) {
-            *keys = self->draft().punctuation;
+            *keys = punctuation_keys(self->draft(), *language);
             return true;
         }
         return punct::keys_from_json(args["keys"], keys);
     };
     api.on("punct.table", [table_answer, keys_arg](const nlohmann::json& args, const WebBridge::Reply& reply) {
+        Language language = Language::kHans;
         punct::Keys keys;
-        if (!keys_arg(args, &keys)) return reply.fail("bad_request");
-        reply.ok(table_answer(keys, false));
+        if (!keys_arg(args, &language, &keys)) return reply.fail("bad_request");
+        reply.ok(table_answer(language, keys, false));
     });
-    api.on("punct.edit", [self, table_answer, keys_arg](const nlohmann::json& args, const WebBridge::Reply& reply) {
+    api.on("punct.edit", [self, table_defaults, table_answer, keys_arg](const nlohmann::json& args, const WebBridge::Reply& reply) {
+        Language language = Language::kHans;
         punct::Keys keys;
         char key = 0;
-        if (!keys_arg(args, &keys) || !key_arg(args, &key) || !args.contains("text") || !args["text"].is_string()) {
+        if (!keys_arg(args, &language, &keys) || !key_arg(args, &key) || !args.contains("text") || !args["text"].is_string()) {
             return reply.fail("bad_request");
         }
         const std::string column = args.value("column", std::string());
         if (column != "half" && column != "full") return reply.fail("bad_request");
-        if (!punct::edit_cell(self->defaults(), keys, key, column == "full", args["text"].get<std::string>())) {
+        if (!punct::edit_cell(table_defaults(language), keys, key, column == "full", args["text"].get<std::string>())) {
             return reply.fail("bad_value", self->host().text("web.invalid_value"));
         }
-        reply.ok(table_answer(keys, true));
+        reply.ok(table_answer(language, keys, true));
     });
-    api.on("punct.toggleJoin", [self, table_answer, keys_arg](const nlohmann::json& args, const WebBridge::Reply& reply) {
+    api.on("punct.toggleJoin", [self, table_defaults, table_answer, keys_arg](const nlohmann::json& args, const WebBridge::Reply& reply) {
+        Language language = Language::kHans;
         punct::Keys keys;
         char key = 0;
-        if (!keys_arg(args, &keys) || !key_arg(args, &key)) return reply.fail("bad_request");
-        const bool changed = punct::toggle_join(self->defaults(), keys, key, self->draft().page_up_key,
+        if (!keys_arg(args, &language, &keys) || !key_arg(args, &key)) return reply.fail("bad_request");
+        const bool changed = punct::toggle_join(table_defaults(language), keys, key, self->draft().page_up_key,
                                                 self->draft().page_down_key);
-        reply.ok(table_answer(keys, changed));
+        reply.ok(table_answer(language, keys, changed));
     });
     api.on("punct.reset", [table_answer, keys_arg](const nlohmann::json& args, const WebBridge::Reply& reply) {
+        Language language = Language::kHans;
         punct::Keys keys;
         char key = 0;
         punct::Column column = punct::Column::kKey;
-        if (!keys_arg(args, &keys) || !key_arg(args, &key) ||
+        if (!keys_arg(args, &language, &keys) || !key_arg(args, &key) ||
             !punct::column_of(args.value("column", std::string()), &column)) {
             return reply.fail("bad_request");
         }
         punct::reset_cell(keys, key, column);
-        reply.ok(table_answer(keys, true));
+        reply.ok(table_answer(language, keys, true));
+    });
+    api.on("punct.copy", [self, lang_arg, table_defaults, table_answer](const nlohmann::json& args, const WebBridge::Reply& reply) {
+        Language language = Language::kHans, from = Language::kHans;
+        if (!args.contains("lang") || !lang_arg(args, "lang", &language) || !lang_arg(args, "from", &from) || from == language) {
+            return reply.fail("bad_request");
+        }
+        const PunctMapping source = language_punctuation(self->defaults(), self->draft(), from);
+        reply.ok(table_answer(language, punct::copy_keys(source, table_defaults(language)), true));
     });
 
     // ---- advanced: the user's aux-code tables
@@ -655,6 +732,11 @@ void register_basic_handlers(WebApi& api) {
     api.on("privacy.openLogs", open_folder(BasicServices::Folder::kLogs));
     api.on("privacy.deleteLogs", [self](const nlohmann::json&, const WebBridge::Reply& reply) {
         self->services->delete_experience_logs();
+        reply.ok();
+    });
+    api.on("profile.clear", [self](const nlohmann::json&, const WebBridge::Reply& reply) {
+        if (self->host().test_mode()) return reply.ok({{"testMode", true}});  // never the user's file
+        if (!self->services->clear_profile_stats()) return reply.fail("failed", self->host().text("web.invalid_value"));
         reply.ok();
     });
 

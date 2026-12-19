@@ -41,7 +41,7 @@ preedit 为空时视为空闲状态，并将默认状态恢复为 `kIme`。`Cont
 
 以下情况会进入 `kInlineAscii`：
 
-- 中文模式空闲时输入 Shift+字母，直接开始保留大小写的英文组合；
+- 中文模式空闲时输入 Shift+字母，直接开始保留大小写的英文组合（输入方式的“Shift+字母”为“开始打英文”时，默认；为“直接打出大写字母”时这个字母直接上屏、不进组合，见 `Config::shift_letter`，PR #88）。这样开始的英文没有候选，不弹候选框，只显示程序里的输入文字（`Engine::composition_only`，见 [候选框](candidate-window.md)）；
 - 活动 IME 组合后按一个打出英文字符、且设为“接在编码后”的键，例如 `+`、`@`、`*` 等（标点表的 `join_code`，可在“设置 > 高级 > 自定义标点”里改，见 [自定义标点](punctuation.md)）；打出中文标点的键（中文标点下的 `^`、`_`、`$`、`~` 等）改为上屏候选并打出中文标点（`nihao` + Shift+6 → 你好……）；
 - 活动 IME 组合没有候选时输入可打印数字或符号；
 - 活动 IME 或 Symbol 组合中输入小键盘数字及 `+`、`-`、`*`、`/`、`.`，即使开启全角模式；
@@ -181,6 +181,8 @@ preedit 为空时视为空闲状态，并将默认状态恢复为 `kIme`。`Cont
 
 CapsLock 支持 `code`、`candidate`、`clear`、`append`、`noop`。`append` 保留 CapsLock 大小写输入，不单独切换组合；不适用于 CapsLock 的动作会按实现降级为 `clear`。
 
+切换中英文的几种动作（`inline_ascii` 空闲时、`code`、`candidate`、`clear` 和中英切换组合键）在引擎里只翻转中 / 英，同时记一次“切换语言”（`AsciiComposer::take_language_step()`）；服务端据此在勾选的语言（`languages.cycle`）里换到下一种，所以以后有第三种语言时也是同一个键。`set_ascii_mode` / `unset_ascii_mode` 是单向的：到 English / 回到上次的中文。按住 Shift 临时打英文、CapsLock 不换语言。只勾一种语言时服务端关掉切换（`set_language_switch(false)`）：这些动作什么都不做，已打的字母不上屏，组合键交给程序。
+
 修饰键必须单独按下并释放才执行绑定。期间出现普通按键，或同时按下多个受跟踪的修饰键，会取消本次切换。当前实现没有基于按住时长的超时规则。
 
 ## 9. 快捷键与模式边界
@@ -207,7 +209,7 @@ CapsLock 支持 `code`、`candidate`、`clear`、`append`、`noop`。`append` �
 | `engine/src/symbol_table.cc` | 符号分类和助记码 |
 | `data/punctuation.json` | `\`（顿号）等中文标点映射、全角栏、默认接在编码后的键（`join_code`）；用户的修改在配置的 `punctuation.keys`（`engine/src/punctuation.cc`） |
 | `data/symbol_catalog.json` | 符号收录与分类的唯一来源，构建期生成 `data/symbols.json` |
-| `settings/editor_shortcuts_panel.cc` | 修饰键动作配置界面 |
+| `settings/basic_view_model.cc`、`settings/web/pages/keys.js` | 设置的“按键”页 |
 
 主要回归测试位于：
 

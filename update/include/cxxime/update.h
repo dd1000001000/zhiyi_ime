@@ -77,7 +77,7 @@ struct Manifest {
     std::string mirror_url;  // the installer on the mirror ("" = none)
     int checked_from = -1;   // the Source this manifest came from (-1 = not checked online)
 
-    // The notes in `language`, else English, else any.
+    // The notes in `language` (other Chinese, as zh-TW: the zh-CN notes), else English, else any.
     std::string notes_for(const std::string& language) const;
 };
 

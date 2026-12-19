@@ -15,6 +15,7 @@
 #include "candidate_ui_element.h"
 #include "config_coordinator.h"
 #include "globals.h"
+#include "menu_owner.h"
 #include "resource_loader.h"
 #include "reading_ui_element.h"
 #include "search_candidate_list.h"
@@ -72,6 +73,8 @@ STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppvObj) {
         *ppvObj = static_cast<ITfThreadFocusSink*>(this);
     else if (IsEqualIID(riid, IID_ITfThreadMgrEventSink))
         *ppvObj = static_cast<ITfThreadMgrEventSink*>(this);
+    else if (IsEqualIID(riid, IID_ITfInputProcessorProfileActivationSink))
+        *ppvObj = static_cast<ITfInputProcessorProfileActivationSink*>(this);
     else if (IsEqualIID(riid, IID_ITfCompartmentEventSink))
         *ppvObj = static_cast<ITfCompartmentEventSink*>(this);
     else if (IsEqualIID(riid, IID_ITfTextEditSink))
@@ -394,7 +397,9 @@ STDMETHODIMP TextService::Deactivate() {
         _readingUiElement = nullptr;
     }
     _inputIndicator.shutdown();
+    cxxime_tsf::destroy_menu_owner_window();  // its procedure is in this DLL
 
+    _unregister_profile_activation_sink();
     _unregister_thread_sinks();
 
     _unregister_switch_keys();

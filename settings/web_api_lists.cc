@@ -32,8 +32,12 @@
 //   my.import -> {ask: "confirm", token, text} | {cancelled};  my.importConfirm {token} ->
 //       {mine, lists, text}  (the file's lines added a box at a time, as my.add)
 //   schemes.list {kind} -> {rows, viewKey};  schemes.view / recheck / export / delete / openFolder
-//       {kind, ref} -> {text?, rows?};  schemes.import {kind?} -> {text, kind} | {ask, token, text}
-//   schemes.importResolve {token, choice}
+//       {kind, ref} -> {text?, rows?};  schemes.import {path?} -> {text, kind} | {ask, token, text}
+//   schemes.info {kind, ref} -> lists::scheme_info_json (the scheme's own block on the Languages &
+//       input page, DESIGN §3.8: only shown, nothing to set; a scheme not there answers its row
+//       with the failed state). The ask of schemes.import also has the pack's `id` (re-import).
+//   schemes.importResolve {token, choice}   path: the method's scheme setting the import came from
+//       (methods.<l>.<m>.shuangpin_scheme | .aux_code_scheme), which chooses the imported scheme
 //   The word list messages ask zhiyi-server (5 s); they and the skin and scheme patches run on a
 //   worker thread and answer from the window thread.
 
@@ -60,6 +64,7 @@
 #include <cxxime/skin_package.h>
 #include <cxxime/word_list.h>
 
+#include "input_view_model.h"
 #include "lists_service.h"
 #include "lists_view_model.h"
 #include "scheme_choices.h"
@@ -152,6 +157,7 @@ bool word_from_json(const Json& value, MyWordInfo* word) {
 struct PendingImport {
     std::wstring path;
     SchemeKind kind = SchemeKind::kShuangpin;  // schemes
+    std::string setting;                       // schemes: the method's scheme path the import came from
     std::vector<std::string> boxes;            // my.import: the file's word lines, a box each
     std::size_t too_long = 0;                  // my.import: lines longer than a box
 };
@@ -388,22 +394,46 @@ public:
     Json scheme_rows_json(SchemeKind kind) {
         const sm::Places places = sm::default_places();
         const std::vector<sm::Entry> entries = sm::list_entries(kind, places, !english());
-        const std::vector<std::string> in_use = {saved_scheme(kind), page_scheme(kind)};
+        const std::vector<std::string> in_use = schemes_in_use(kind);
         Json rows = lists::scheme_rows(entries, in_use, texts());
         for (std::size_t i = 0; i < rows.size() && i < entries.size(); ++i) {
             rows[i]["deleteText"] = lists::scheme_delete_question(entries[i], rows[i]["inUse"].get<bool>(), texts());
         }
         return rows;
     }
-    std::string saved_scheme(SchemeKind kind) {
-        return kind == SchemeKind::kShuangpin ? loaded().shuangpin_scheme : loaded().advanced.aux_code_scheme;
+    // The schemes of a kind in use: by any method (issue #62: each has its own) or the old key, in
+    // the files or on the pages.
+    std::vector<std::string> schemes_in_use(SchemeKind kind) {
+        std::vector<std::string> refs = input::scheme_refs(loaded(), kind);
+        for (const std::string& ref : input::scheme_refs(draft(), kind)) {
+            if (std::find(refs.begin(), refs.end(), ref) == refs.end()) refs.push_back(ref);
+        }
+        return refs;
     }
-    std::string page_scheme(SchemeKind kind) {
-        return kind == SchemeKind::kShuangpin ? draft().shuangpin_scheme : draft().advanced.aux_code_scheme;
+    bool saved_in_use(const std::string& ref) {
+        for (SchemeKind kind : {SchemeKind::kShuangpin, SchemeKind::kAuxCode}) {
+            const std::vector<std::string> refs = input::scheme_refs(loaded(), kind);
+            if (std::find(refs.begin(), refs.end(), ref) != refs.end()) return true;
+        }
+        return false;
     }
-    void choose_scheme(SchemeKind kind, const std::string& ref, bool saved_too) {
-        (kind == SchemeKind::kShuangpin ? draft().shuangpin_scheme : draft().advanced.aux_code_scheme) = ref;
-        if (saved_too) (kind == SchemeKind::kShuangpin ? loaded().shuangpin_scheme : loaded().advanced.aux_code_scheme) = ref;
+    // The method the import came from (`setting`: methods.<l>.<m>.shuangpin_scheme or
+    // .aux_code_scheme) chooses `ref` in its dropdown of that kind, through the Languages & input
+    // table (saved with Apply); not while that dropdown is off (its aux codes off): false, the others
+    // keep theirs. Without a method, or one without such a dropdown: Simplified shuangpin's / full
+    // pinyin's (the old key's method), the old key itself when no table takes it.
+    bool choose_scheme(SchemeKind kind, const std::string& ref, const std::string& setting) {
+        const bool shuangpin = kind == SchemeKind::kShuangpin;
+        const char* field = shuangpin ? "shuangpin_scheme" : "aux_code_scheme";
+        const std::size_t dot = setting.rfind('.');
+        if (setting.rfind("methods.", 0) == 0 && dot != std::string::npos) {
+            const general::SetError error = api->set(setting.substr(0, dot + 1) + field, ref);
+            if (error != general::SetError::kUnknownPath) return error == general::SetError::kNone;
+        }
+        const std::string simplified = shuangpin ? "methods.zh_hans.shuangpin." : "methods.zh_hans.full.";
+        if (api->set(simplified + field, ref) == general::SetError::kNone) return true;
+        (shuangpin ? draft().shuangpin_scheme : draft().advanced.aux_code_scheme) = ref;
+        return true;
     }
 
     bool find_scheme(const Json& args, sm::Entry* entry) {
@@ -415,22 +445,24 @@ public:
         return entry->ref == ref;
     }
 
-    void scheme_import(const std::wstring& path, schemes::Collision collision, const Reply& reply) {
+    void scheme_import(const std::wstring& path, schemes::Collision collision, const std::string& setting,
+                       const Reply& reply) {
         const std::vector<std::string> spelled = spellings();
         const std::string root = schemes_root();
         const auto recycle = services->recycler();
         background(
             [path, collision, spelled, root, recycle] { return schemes::import_zip(path, root, spelled, collision, recycle); },
-            [path, collision, root, reply](Lists& self, const schemes::ImportResult& got) {
+            [path, collision, root, setting, reply](Lists& self, const schemes::ImportResult& got) {
                 schemes::ImportResult result = got;
                 if (!result.ok && result.id_taken && collision == schemes::Collision::kFail) {
                     const std::string other = schemes::free_id(root, result.kind, result.id);
                     if (other.empty()) {
                         result.error_key = "scheme.err_id_taken";
                     } else {
-                        const std::string token = self.token({path, result.kind});
+                        const std::string token = self.token({path, result.kind, setting});
                         return reply.ok({{"ask", "exists"},
                                          {"token", token},
+                                         {"id", result.id},
                                          {"text", lists::fill(self.text("scheme.import_exists_sheet"),
                                                               {{"0", result.id}, {"1", other}})}});
                     }
@@ -439,10 +471,9 @@ public:
                     return reply.fail("import_failed", lists::scheme_import_failed_text(result, self.texts()));
                 }
                 sm::save_report(schemes::kind_folder(root, result.kind) + "\\" + result.id, result.report);
-                // Chosen on the General page (saved with Apply); the other keeps what it has.
-                self.choose_scheme(result.kind, result.ref(), false);
-                if (result.replaced && (result.ref() == self.saved_scheme(SchemeKind::kShuangpin) ||
-                                        result.ref() == self.saved_scheme(SchemeKind::kAuxCode))) {
+                // Chosen by the method it came from (saved with Apply); the others keep what they have.
+                const bool chosen = self.choose_scheme(result.kind, result.ref(), setting);
+                if (result.replaced && self.saved_in_use(result.ref())) {
                     auto services = self.services;
                     services->run_worker([services] {
                         unsigned long ignored = 0;
@@ -450,7 +481,7 @@ public:
                     });
                 }
                 self.changed();
-                reply.ok({{"text", lists::scheme_import_done_text(result, self.texts())},
+                reply.ok({{"text", lists::scheme_import_done_text(result, chosen, self.texts())},
                           {"kind", kind_name(result.kind)},
                           {"ref", result.ref()},
                           {"warnings", !result.ignored_files.empty() ||
@@ -1165,6 +1196,34 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
             [reply](Lists&, const sm::KeyMap& map) { reply.ok(lists::scheme_keyboard_json(map)); });
     });
 
+    // A scheme's own block (DESIGN §3.8): its row and what its pack carries, read off the window
+    // thread (a shuangpin scheme is compiled for its zero-initial codes, as schemes.keys).
+    api.on("schemes.info", [self](const Json& args, const Reply& reply) {
+        SchemeKind kind = SchemeKind::kShuangpin;
+        const std::string ref = args.value("ref", std::string());
+        if (!kind_of(args, &kind) || ref.empty()) return reply.fail("bad_request");
+        const sm::Entry entry = sm::find_entry(kind, ref, sm::default_places(), !self->english());
+        const std::vector<std::string> in_use = self->schemes_in_use(kind);
+        const bool used = std::find(in_use.begin(), in_use.end(), ref) != in_use.end();
+        const std::vector<std::string> spelled = kind == SchemeKind::kShuangpin ? self->spellings() : std::vector<std::string>{};
+        struct Info {
+            bool read = false;
+            SchemeManifest manifest;
+            sm::KeyMap map;
+        };
+        self->background(
+            [entry, spelled] {
+                Info info;
+                info.read = sm::read_manifest(entry, &info.manifest);
+                if (info.read && entry.kind == SchemeKind::kShuangpin) info.map = sm::key_map(entry, spelled);
+                return info;
+            },
+            [entry, used, reply](Lists& lists, const Info& info) {
+                reply.ok(lists::scheme_info_json(entry, info.read ? &info.manifest : nullptr, info.map.ok ? &info.map : nullptr,
+                                                 used, !lists.english(), lists.texts()));
+            });
+    });
+
     api.on("schemes.recheck", [self](const Json& args, const Reply& reply) {
         sm::Entry entry;
         if (!self->find_scheme(args, &entry) || entry.builtin) return reply.fail("bad_request");
@@ -1172,8 +1231,7 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
         self->background([entry, spelled] { return sm::recheck(entry, spelled); },
                          [entry, reply](Lists& lists, const sm::CheckResult& result) {
                              // A pack in use was checked: the server reads it again (best effort).
-                             if (entry.ref == lists.saved_scheme(SchemeKind::kShuangpin) ||
-                                 entry.ref == lists.saved_scheme(SchemeKind::kAuxCode)) {
+                             if (lists.saved_in_use(entry.ref)) {
                                  auto services = lists.services;
                                  services->run_worker([services] {
                                      unsigned long ignored = 0;
@@ -1221,10 +1279,8 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
         if (!self->find_scheme(args, &entry)) return reply.fail("bad_request");
         if (!entry.can_delete()) return reply.fail("builtin", self->text("scheme.err_builtin_delete"));
         const SchemeKind kind = entry.kind;
-        const std::string saved = self->saved_scheme(kind);
-        const std::string on_page = self->page_scheme(kind);
         const sm::DeleteResult result =
-            sm::delete_imported(entry, sm::default_places(), {saved, on_page}, self->services->recycler());
+            sm::delete_imported(entry, sm::default_places(), self->schemes_in_use(kind), self->services->recycler());
         if (!result.ok) {
             return reply.fail("delete_failed", self->text(result.error_key.empty() ? "scheme.err_delete" : result.error_key));
         }
@@ -1232,19 +1288,18 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
             self->changed();  // the General page's dropdowns list what is there now (as the Win32 dialog)
             return reply.ok({{"rows", self->scheme_rows_json(kind)}});
         }
-        // The General page shows the default now; the saved value follows at once (the file should
-        // not name a scheme that is gone).
-        self->choose_scheme(kind, result.fallback, false);
+        // Every method (and the old key) that used it shows the default now; the saved values follow
+        // at once (the file should not name a scheme that is gone).
+        const std::string deleted = entry.ref;
+        input::replace_scheme(self->draft(), kind, deleted, result.fallback);
         const std::string name = lists::scheme_name(entry, self->texts());
         const std::string fallback_name = lists::scheme_fallback_name(kind, self->texts());
-        if (entry.ref != saved) {
+        const Json patch = input::scheme_patch(self->loaded(), kind, deleted, result.fallback);
+        if (patch.empty()) {
             self->changed();
             return reply.ok({{"rows", self->scheme_rows_json(kind)},
                              {"text", lists::fill(self->text("scheme.deleted_save_later"), {{"0", name}, {"1", fallback_name}})}});
         }
-        Json patch = Json::object();
-        if (kind == SchemeKind::kShuangpin) patch["engine"]["shuangpin_scheme"] = result.fallback;
-        else patch["advanced"]["aux_code_scheme"] = result.fallback;
         auto services = self->services;
         const std::string body = patch.dump();
         const std::string fallback = result.fallback;
@@ -1254,8 +1309,8 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
                 unsigned long error = 0;
                 return services->patch_config(body, &error);
             },
-            [kind, fallback, name, fallback_name, reply](Lists& lists, bool saved_now) {
-                if (saved_now) lists.choose_scheme(kind, fallback, true);
+            [kind, deleted, fallback, name, fallback_name, reply](Lists& lists, bool saved_now) {
+                if (saved_now) input::replace_scheme(lists.loaded(), kind, deleted, fallback);
                 lists.changed();
                 reply.ok({{"rows", lists.scheme_rows_json(kind)},
                           {"text", lists::fill(lists.text(saved_now ? "scheme.deleted_fallback" : "scheme.deleted_save_later"),
@@ -1263,19 +1318,20 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
             });
     });
 
-    api.on("schemes.import", [self](const Json&, const Reply& reply) {
+    api.on("schemes.import", [self](const Json& args, const Reply& reply) {
         if (self->api->saving()) return reply.fail("busy");
         WebApiHost::FilePick pick;
         pick.kind = WebApiHost::FilePick::Kind::kOpen;
         pick.title_key = "import.pick_zip";
         pick.filters = {{"import.zip_type", L"*.zip"}};
         pick.start_in_downloads = true;
+        const std::string setting = args.value("path", std::string());
         std::weak_ptr<Lists> weak = self;
-        self->host().pick_file(pick, [weak, reply](bool ok, const std::wstring& path) {
+        self->host().pick_file(pick, [weak, setting, reply](bool ok, const std::wstring& path) {
             auto lists = weak.lock();
             if (!lists) return;
             if (!ok) return reply.ok({{"cancelled", true}});
-            lists->scheme_import(path, schemes::Collision::kFail, reply);
+            lists->scheme_import(path, schemes::Collision::kFail, setting, reply);
         });
     });
 
@@ -1283,9 +1339,10 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
         const auto found = self->pending.find(args.value("token", std::string()));
         const std::string choice = args.value("choice", std::string());
         if (found == self->pending.end() || (choice != "replace" && choice != "rename")) return reply.fail("bad_request");
-        const std::wstring path = found->second.path;
+        const PendingImport item = found->second;
         self->pending.erase(found);
-        self->scheme_import(path, choice == "replace" ? schemes::Collision::kReplace : schemes::Collision::kRename, reply);
+        self->scheme_import(item.path, choice == "replace" ? schemes::Collision::kReplace : schemes::Collision::kRename,
+                            item.setting, reply);
     });
 }
 

@@ -13,6 +13,8 @@
 
 #include <cxxime/control_client.h>
 #include <cxxime/diagnostics_config.h>
+#include <cxxime/dictionary_manifest.h>
+#include <cxxime/input_methods.h>
 #include <cxxime/logging.h>
 
 #include "taskbar_theme_watcher.h"
@@ -23,6 +25,14 @@ namespace {
 
 // Guarded by g_coordinator_mutex.
 ConfigCoordinatorTestHooks g_test_hooks;
+
+// Issue #62 / #76 S11: as the server and settings judge it, from the installed dictionary manifest.
+void read_hant_data(bool* ready, std::vector<std::string>* not_installed) {
+    cxxime::DictionaryManifest manifest;
+    const bool read = cxxime::load_dictionary_manifest(cxxime::dictionary_manifest_default_path(), manifest);
+    *ready = read && cxxime::hant_ready(manifest);
+    *not_installed = read ? cxxime::hant_methods_not_installed(manifest) : std::vector<std::string>{};
+}
 
 struct Subscriber {
     HWND window = nullptr;
@@ -118,6 +128,9 @@ private:
             CXXIME_LOG(L"ControlChannel: rejected invalid config snapshot");
             return;
         }
+        bool hant_ready = false;  // read on this thread, not the program's
+        std::vector<std::string> hant_not_installed;
+        read_hant_data(&hant_ready, &hant_not_installed);
 
         std::vector<Subscriber> subscribers;
         {
@@ -128,6 +141,8 @@ private:
             }
             snapshot_.generation = generation;
             snapshot_.config = config;
+            snapshot_.hant_ready = hant_ready;
+            snapshot_.hant_not_installed = std::move(hant_not_installed);
             subscribers = subscribers_;
         }
 

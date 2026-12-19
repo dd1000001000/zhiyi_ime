@@ -9,6 +9,11 @@ namespace cxxime {
 
 bool open_settings(SettingsPanel panel = SettingsPanel::kInput);
 
+// Issue #62: whether a settings window is open (any install's), and telling each one the
+// language or method switched (kSettingsInputStateMessage).
+bool settings_window_open();
+void notify_settings_input_state();
+
 } // namespace cxxime
 
 #endif // CXXIME_SETTINGS_LAUNCHER_H_

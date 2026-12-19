@@ -3,8 +3,8 @@
 // Settings UI strings. Each language is a flat UTF-8 JSON file data/ui.<code>.json
 // ({"key": "text", ...}, plus "_language_name"); adding a language only needs a new file.
 // Keys missing from the selected language fall back to English, then to the key itself.
-// "Follow the system" picks the Windows UI language when a file exists for it (any region of
-// the same language), and English otherwise.
+// "Follow the system" picks the Windows UI language when a file exists for it (Chinese by
+// script: zh-HK -> zh-TW, zh-SG -> zh-CN; other languages any region), and English otherwise.
 
 #ifndef CXXIME_SETTINGS_I18N_H_
 #define CXXIME_SETTINGS_I18N_H_
@@ -20,8 +20,8 @@ inline constexpr char kFallbackUiLanguage[] = "en-US";
 inline constexpr char kAutoUiLanguage[] = "auto";
 
 struct UiLanguage {
-    std::string code;    // "zh-CN", "en-US"
-    std::wstring name;   // its own name: "简体中文", "English"
+    std::string code;    // "zh-CN", "zh-TW", "en-US"
+    std::wstring name;   // its own name: "简体中文", "繁體中文", "English"
 };
 
 // Languages with a data/ui.<code>.json file, the default language first.

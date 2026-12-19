@@ -96,10 +96,18 @@ ServerApp::initialize()
 
 ```cpp
 struct GlobalVisibleState {
-    cxxime::ImeStatus status;          // chinese_mode, caps_lock, full_shape, chinese_punct, input_mode, revision
-    bool base_chinese_mode = true;     // CapsLock overlay 下的"真实"模式
+    bool caps_lock;
+    cxxime::InputMode input_mode;      // 简体的方式（和 pinyin_style 一起）
+    bool english_words;
+    cxxime::PinyinStyle pinyin_style;
+    cxxime::Language language;         // 切换到的语言：zh_hans / en / zh_hant（#62）
+    cxxime::Language last_chinese;     // English 回到哪种中文
+    std::string hant_method;           // 繁體的方式
+    bool full_shape, chinese_punct;
 };
 ```
+
+`language`、`last_chinese`、`chinese_punct`、`full_shape` 存在 `input_state.json`（每秒一次 + 退出时；设置窗口开着时切语言 / 方式立即写，再在配置补丁写完后给它发 `Zhiyi.SettingsInputStateChanged`，见 `SessionManager::set_input_switch_handler`、`ConfigWriteCoordinator::run_after_writes`），重启后保持；`ImeStatus` 里 `CHINESE_MODE` = 不是 English，`TRADITIONAL` = 繁體。
 
 `ImeStatus` 定义在 `ipc_protocol.h:24-31`：
 

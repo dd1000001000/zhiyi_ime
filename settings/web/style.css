@@ -79,6 +79,13 @@
   color-scheme: light;
 }
 
+/* Traditional Chinese (ui.zh-TW.json, issue #62) in a Traditional font, so the glyphs are not the
+   mainland shapes. */
+html:lang(zh-TW) {
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+}
+
 html.dark {
   --accent: #A1C4F7;
   --accent-hover: #b4d1f9;
@@ -599,7 +606,7 @@ kbd {
   border: 1px solid var(--control-border); border-bottom-width: 2px;
 }
 
-/* Empty / placeholder page */
+/* An empty state (a card with a tile, a title and a line) */
 .empty { padding: 48px 24px; display: grid; justify-items: center; text-align: center; gap: 8px; color: var(--text-2); }
 .empty .tile { width: 56px; height: 56px; border-radius: 15px; margin-bottom: 6px; }
 .empty .tile svg { width: 30px; height: 30px; }
@@ -657,6 +664,15 @@ html.dark .footer { background: rgba(255,255,255,0.02); }
 @container (max-width: 560px) {
   .tb-chips { display: none; }
 }
+/* Drag to reorder (ui.js sortable): the lifted row, the rows making room, the slot it lands in. */
+[data-drow].lifted { z-index: 5; background: var(--card-bg); border-radius: 10px; box-shadow: var(--menu-shadow); }
+[data-drow].lifted::before, [data-drow].lifted + [data-drow]::before { opacity: 0; }
+.dragging > [data-drow]:not(.lifted) { transition: transform 180ms var(--ease); }
+body.grabbing, body.grabbing * { cursor: grabbing !important; user-select: none; }
+.drop-slot {
+  position: absolute; left: 6px; right: 6px; border: 1.5px dashed var(--accent-ring); border-radius: 10px;
+  background: var(--accent-soft); pointer-events: none; transition: top 180ms var(--ease);
+}
 html.preload *, html.preload *::before, html.preload *::after { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -666,7 +682,7 @@ html.preload *, html.preload *::before, html.preload *::after { transition: none
 /* ---------- Page tiles (DESIGN §7.3; classes, not inline styles) ---------- */
 .tile.t-general { background: linear-gradient(160deg, #9aa7bd, #5e6b83); }
 .tile.t-skin { background: linear-gradient(160deg, #ff86bd, #e2418d); }
-.tile.t-fuzzy { background: linear-gradient(160deg, #ffbd55, #f2871c); }
+.tile.t-input { background: linear-gradient(160deg, #ffbd55, #f2871c); }
 .tile.t-keys { background: linear-gradient(160deg, #a3abba, #666f80); }
 .tile.t-dictionary { background: linear-gradient(160deg, #d2a565, #a06c2c); }
 .tile.t-wordlists { background: linear-gradient(160deg, #52d68a, #1f9e57); }
@@ -675,6 +691,7 @@ html.preload *, html.preload *::before, html.preload *::after { transition: none
 .tile.t-learning { background: linear-gradient(160deg, #55c8ec, #1590c2); }
 .tile.t-models { background: linear-gradient(160deg, #a283ff, #6743e6); }
 .tile.t-advanced { background: linear-gradient(160deg, #8690a2, #4e5769); }
+.tile.t-profile { background: linear-gradient(160deg, #ff9f7a, #e5603a); }
 .tile.t-privacy { background: linear-gradient(160deg, #5aa4ff, #1363d8); }
 .tile.t-update { background: linear-gradient(160deg, #48d5a8, #0f9d74); }
 .tile.t-about { background: linear-gradient(160deg, #a8b0c0, #717b8e); }

@@ -2,6 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
+!include "WordFunc.nsh"
 !include "WinMessages.nsh"
 !include "Win\WinError.nsh"
 !include "x64.nsh"
@@ -60,6 +61,12 @@ VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION_NUMERIC}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) 2026 Zhiyi IME Contributors, GPL-3.0; based on CxxIME (Apache-2.0)"
 VIAddVersionKey /LANG=1033 "ProductName" "Zhiyi IME"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1028 "CompanyName" "${PUBLISHER}"
+VIAddVersionKey /LANG=1028 "FileDescription" "知意輸入法安裝程式"
+VIAddVersionKey /LANG=1028 "FileVersion" "${VERSION_NUMERIC}"
+VIAddVersionKey /LANG=1028 "LegalCopyright" "Copyright (c) 2026 知意輸入法 Contributors, GPL-3.0; based on CxxIME (Apache-2.0)"
+VIAddVersionKey /LANG=1028 "ProductName" "知意輸入法"
+VIAddVersionKey /LANG=1028 "ProductVersion" "${VERSION}"
 
 !define MUI_ICON "zhiyi.ico"
 !define MUI_UNICON "zhiyi.ico"
@@ -124,7 +131,59 @@ Var ExperienceProgram
 Var ExperienceCheckbox
 Var CollectInput
 Var CollectInputCheckbox
+Var ProfileStats
+Var ProfileStatsCheckbox
 Var UpdateMode
+Var UserDataDir
+Var UserConfigPath
+Var FirstInstall
+Var LangHans
+Var LangEn
+Var MethodFull
+Var MethodShuangpin
+Var MethodWubi
+Var MethodWords
+Var MethodLetters
+Var LangHansCheckbox
+Var LangEnCheckbox
+Var MethodFullCheckbox
+Var MethodShuangpinCheckbox
+Var MethodWubiCheckbox
+Var MethodWordsCheckbox
+Var MethodLettersCheckbox
+Var LanguageError
+Var LangHant
+Var MethodHantFull
+Var MethodHantShuangpin
+Var MethodZhuyin
+Var MethodJyutping
+Var LangHantCheckbox
+Var MethodHantFullCheckbox
+Var MethodHantShuangpinCheckbox
+Var MethodZhuyinCheckbox
+Var MethodJyutpingCheckbox
+Var HantFirst
+Var AutoVariant
+Var SetupHansSp
+Var SetupHansFuzzy
+Var SetupHantVariant
+Var SetupHantPunct
+Var SetupHantSp
+Var SetupZhuyinLayout
+Var SetupJyutping
+Var SetupEnCorrection
+Var SetupEnAutoSpace
+Var SetupHansSpList
+Var SetupHansFuzzyList
+Var SetupHantVariantList
+Var SetupHantPunctList
+Var SetupHantSpList
+Var SetupZhuyinList
+Var SetupJyutpingCheckbox
+Var SetupEnCorrectionCheckbox
+Var SetupEnAutoSpaceCheckbox
+Var SetupY
+Var SetupColumn
 
 ; Update mode (/UPDATE, from Settings > Updates) goes straight to the installation
 ; (SkipPageInUpdateMode, nsis\setup.nsh).
@@ -135,9 +194,13 @@ Var UpdateMode
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPageInUpdateMode
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstallDirectory
 !insertmacro MUI_PAGE_DIRECTORY
+; Languages and input methods: first install only (nsis\setup.nsh).
+Page custom LanguagePage LanguagePageLeave
+; A few settings for each ticked language: first install only, skipped when none (nsis\setup.nsh).
+Page custom LanguageSetupPage LanguageSetupPageLeave
 ; User experience improvement program (opt-in; nsis\setup.nsh).
 Page custom ExperiencePage ExperiencePageLeave
-; What a model plugin can see (experimental, off by default; nsis\setup.nsh).
+; What a model plugin can see (off by default; nsis\setup.nsh).
 Page custom PluginNoticePage
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_NOREBOOTSUPPORT
@@ -158,16 +221,24 @@ UninstPage custom un.ConfirmPage un.ConfirmPageLeave
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.FinishPageShow
 !insertmacro MUI_UNPAGE_FINISH
 ; The installer asks for its language (ChooseInstallerLanguage in nsis\setup.nsh): the
-; settings language, else the Windows UI language, is preselected; any language other than
-; Chinese preselects English, the first language inserted. Silent installs do not ask. The
-; uninstaller uses the language chosen at installation.
+; settings language, else the Windows UI language, is preselected (Taiwan, Hong Kong, Macau:
+; Traditional Chinese; other Chinese: Simplified; anything else: English). Silent installs do
+; not ask. The uninstaller uses the language chosen at installation.
+; The dialog's names: 简体中文 / 繁體中文 / English, not NSIS's "中文(简体)" (a predefined
+; LANGFILE_<id>_NAME makes LangFile.nsh keep our LANGFILE_<id>_LANGDLL). LangDLL's list is
+; sorted (CBS_SORT), so the order of the three names follows Windows' sort, not this file.
+!define LANGFILE_SimpChinese_NAME "简体中文"
+!define LANGFILE_SimpChinese_LANGDLL "简体中文"
+!define LANGFILE_TradChinese_NAME "繁體中文"
+!define LANGFILE_TradChinese_LANGDLL "繁體中文"
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "TradChinese"
 !insertmacro MUI_LANGUAGE "SimpChinese"
-; Both languages are listed whatever the system code page (A, not AC); the dialog is shown
-; before a language is chosen, so its text is in both.
+; All languages are listed whatever the system code page (A, not AC); the dialog is shown
+; before a language is chosen, so its text is in all three.
 !define MUI_LANGDLL_ALLLANGUAGES
-!define MUI_LANGDLL_WINDOWTITLE "Zhiyi IME / 知意输入法"
-!define MUI_LANGDLL_INFO "Please select a language.$\r$\n请选择安装语言。"
+!define MUI_LANGDLL_WINDOWTITLE "Zhiyi IME / 知意输入法 / 知意輸入法"
+!define MUI_LANGDLL_INFO "Please select a language.$\r$\n请选择安装语言。$\r$\n請選擇安裝語言。"
 !insertmacro MUI_RESERVEFILE_LANGDLL
 !include "nsis\lang.nsh"
 
@@ -292,9 +363,11 @@ Section "Install"
         Goto install_failed_after_transaction
 
     install_start_new_server:
-    ; Before the server starts and reads the user config.
+    ; Before the server starts and reads the user config; the full default config first.
+    Call CopyDefaultUserConfig
     Call ApplyInstallerLanguage
     Call ApplyExperienceProgram
+    Call ApplyLanguages
     Call StartNewServer
     Pop $0
     StrCmp $0 "1" install_prepare_system_ime
@@ -334,18 +407,6 @@ Section "Install"
         install_system_ime_warning_silent:
         DetailPrint "$FailureMessage"
     install_system_ime_committed:
-    ; The user data folder: <chosen folder>\zhiyi when a data folder is chosen and exists.
-    StrCpy $1 "$PROFILE\zhiyi"
-    ClearErrors
-    ReadRegStr $0 HKCU "Software\ZhiyiIME" "DataDirectory"
-    ${If} $0 != ""
-    ${AndIf} ${FileExists} "$0\*.*"
-        StrCpy $1 "$0\zhiyi"
-    ${EndIf}
-    CreateDirectory "$1"
-    IfFileExists "$1\default.json" install_user_config_ready
-        CopyFiles /SILENT /FILESONLY "$INSTDIR\data\default.json" "$1"
-    install_user_config_ready:
     Call CreateInstallShortcuts
     DetailPrint "$(L_011)"
     Goto install_done
@@ -510,6 +571,7 @@ Section "Uninstall"
         StrCpy $UninstallCleanupWarning 1
     ; Start menu folder in either language (the installer language may have changed).
     RMDir /r "$SMPROGRAMS\知意输入法"
+    RMDir /r "$SMPROGRAMS\知意輸入法"
     RMDir /r "$SMPROGRAMS\Zhiyi IME"
     Call un.CommitInstallLifecycle
     Pop $0
@@ -539,7 +601,8 @@ Section "Uninstall"
         RMDir "$UninstallUserDataDir\local"
     ${EndIf}
     ${If} $UninstallRemoveUserData == ${BST_CHECKED}
-        StrCpy $UninstallUserDataDirSuffix $UninstallUserDataDir 7 -7
+        ; "\zhiyi" is 6 characters: compare the last 6 (7 never matched, so the folder was never removed)
+        StrCpy $UninstallUserDataDirSuffix $UninstallUserDataDir 6 -6
         ${If} $UninstallUserDataDir != ""
         ${AndIf} $UninstallUserDataDirSuffix == "\zhiyi"
             RMDir /r "$UninstallUserDataDir"

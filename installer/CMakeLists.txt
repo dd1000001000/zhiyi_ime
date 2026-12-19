@@ -15,6 +15,10 @@ add_library(cxxime-installer-lock STATIC
 target_include_directories(cxxime-installer-lock PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+# installer_ui_language.cc reads the settings' language rules (cxxime/ui_language.h).
+target_include_directories(cxxime-installer-lock PRIVATE
+    ${CMAKE_SOURCE_DIR}/shared/include
+)
 
 target_link_libraries(cxxime-installer-lock PUBLIC Rstrtmgr.lib nlohmann_json ole32.lib)
 

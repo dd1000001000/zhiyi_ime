@@ -153,8 +153,10 @@ bool AsciiComposer::process_key(uint32_t key_code, bool is_key_up, Context& ctx,
                     win_pressed_ = false;
                     return false;
                 }
+                // One language ticked: the language keys do nothing (issue #62).
                 const bool binding_applied = style != AsciiModeSwitchStyle::NOOP &&
-                                             style != AsciiModeSwitchStyle::APPEND;
+                                             style != AsciiModeSwitchStyle::APPEND &&
+                                             language_switch_;
                 if (binding_applied) {
                     CXXIME_LOG(L"AsciiComposer::process_key: calling toggle_mode");
                     toggle_mode(key_code, ctx);
@@ -195,7 +197,8 @@ bool AsciiComposer::process_key(uint32_t key_code, bool is_key_up, Context& ctx,
 
 InlineAsciiResult AsciiComposer::process_inline_ascii_composition(const KeyEvent& event,
                                                                   Context& ctx,
-                                                                  bool chinese_mode) {
+                                                                  bool chinese_mode,
+                                                                  bool type_capital) {
     if (event.is_key_up || event.is_ctrl() || event.is_alt()) {
         return InlineAsciiResult::kNotHandled;
     }
@@ -248,10 +251,17 @@ InlineAsciiResult AsciiComposer::process_inline_ascii_composition(const KeyEvent
     }
 
     const std::optional<char> normalized = normalize_ascii_key(event);
+    if (normalized && type_capital) {
+        // Typed as it is: no composition, so no Space to end it (which would add a space).
+        ctx.committed_text = std::string(1, *normalized);
+        ctx.set_commit_source(CommitSource::kRawCodePreserveCase);
+        return InlineAsciiResult::kCommitted;
+    }
     if (!normalized ||
         !ctx.start_composition(CompositionScheme::kInlineAscii, std::string(1, *normalized), 1)) {
         return InlineAsciiResult::kNotHandled;
     }
+    ctx.mark_shift_english();
     ctx.clear_translation();
     ctx.reset_pagination();
     return InlineAsciiResult::kAccepted;
@@ -314,7 +324,7 @@ void AsciiComposer::toggle_mode(uint32_t key_code, Context& ctx) {
             }
             return;
         }
-        set_ascii_mode_from_switch(!ascii_mode_);
+        step_language();
         return;
 
     case AsciiModeSwitchStyle::CODE:
@@ -323,20 +333,20 @@ void AsciiComposer::toggle_mode(uint32_t key_code, Context& ctx) {
         } else {
             CXXIME_LOG(L"AsciiComposer::toggle_mode: CODE, not composing");
         }
-        set_ascii_mode_from_switch(!ascii_mode_);
+        step_language();
         return;
 
     case AsciiModeSwitchStyle::CLEAR:
         if (composing)
             ctx.reset();
-        set_ascii_mode_from_switch(!ascii_mode_);
+        step_language();
         return;
 
     case AsciiModeSwitchStyle::CANDIDATE:
         if (composing) {
             commit_candidate_or_raw(ctx);
         }
-        set_ascii_mode_from_switch(!ascii_mode_);
+        step_language();
         return;
 
     case AsciiModeSwitchStyle::APPEND:
@@ -347,10 +357,16 @@ void AsciiComposer::toggle_mode(uint32_t key_code, Context& ctx) {
 }
 
 void AsciiComposer::toggle_by_shortcut(Context& ctx) {
+    if (!language_switch_) return;
     if (ctx.is_composing()) {
         commit_raw_composition(ctx);
     }
+    step_language();
+}
+
+void AsciiComposer::step_language() {
     set_ascii_mode_from_switch(!ascii_mode_);
+    language_step_ = true;
 }
 
 void AsciiComposer::finish_temporary_ascii() {

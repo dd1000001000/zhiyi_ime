@@ -14,6 +14,28 @@ namespace {
 
 constexpr int kActivateImeHotkeyIds[] = {1, 2};
 
+// Issue #62: the service is registered under every Chinese language. Prefer the language the
+// foreground window types in, then the first of ours the user has installed, then zh-CN.
+LANGID profile_language_for_hotkey() {
+    const HWND foreground = GetForegroundWindow();
+    const DWORD thread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const LANGID current = LOWORD(reinterpret_cast<ULONG_PTR>(GetKeyboardLayout(thread)));
+    if (cxxime::is_text_service_language(current)) {
+        return current;
+    }
+
+    HKL layouts[64] = {};
+    const int count = GetKeyboardLayoutList(ARRAYSIZE(layouts), layouts);
+    for (LANGID langid : cxxime::kTextServiceLanguageIds) {
+        for (int i = 0; i < count; ++i) {
+            if (LOWORD(reinterpret_cast<ULONG_PTR>(layouts[i])) == langid) {
+                return langid;
+            }
+        }
+    }
+    return cxxime::kTextServiceLanguageId;
+}
+
 } // namespace
 
 InputMethodHotkey::~InputMethodHotkey() { shutdown(); }
@@ -141,13 +163,23 @@ bool InputMethodHotkey::activate_profile() {
     HRESULT result = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
                                       CLSCTX_INPROC_SERVER, IID_ITfInputProcessorProfileMgr,
                                       reinterpret_cast<void**>(&profile_manager));
+    LANGID langid = profile_language_for_hotkey();
     if (SUCCEEDED(result)) {
-        result = profile_manager->ActivateProfile(
-            TF_PROFILETYPE_INPUTPROCESSOR, cxxime::kTextServiceLanguageId,
-            cxxime::kTextServiceClsid, cxxime::kTextServiceProfileGuid, nullptr,
-            TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+        const DWORD flags = TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+        result = profile_manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid,
+                                                  cxxime::kTextServiceClsid,
+                                                  cxxime::kTextServiceProfileGuid, nullptr, flags);
+        // The user may have removed us from that language's list; the main profile is the
+        // one an install always enables.
+        if (FAILED(result) && langid != cxxime::kTextServiceLanguageId) {
+            langid = cxxime::kTextServiceLanguageId;
+            result = profile_manager->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid,
+                                                      cxxime::kTextServiceClsid,
+                                                      cxxime::kTextServiceProfileGuid, nullptr,
+                                                      flags);
+        }
         profile_manager->Release();
     }
-    CXXIME_LOG(L"activate_ime_hotkey event=activate result=%ld", result);
+    CXXIME_LOG(L"activate_ime_hotkey event=activate langid=0x%04x result=%ld", langid, result);
     return result == S_OK;
 }

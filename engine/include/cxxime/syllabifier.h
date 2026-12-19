@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include <cxxime/pinyin_scheme.h>
 #include <cxxime/spellings_index.h>
 
 namespace cxxime {
@@ -51,19 +52,28 @@ struct SegmentResult {
     bool deadline_exceeded = false;
 };
 
+// Whether the first `length` letters of `syllable` are an initial of the scheme: one letter, or a
+// two-letter initial (zh / ch / sh in Mandarin pinyin; ng / gw / kw in jyutping, issue #62 J2).
+bool is_initial_span(std::string_view syllable, size_t length, PinyinSchemeKind scheme = PinyinSchemeKind::kFullPinyin);
+
 // Initials only: true when `syllables` ("zhong:guo:ren") has exactly one syllable per typed
-// initial, each typed as its first letter or, for zh/ch/sh, as the two letters ("zgr" and
-// "zhgr" both match zhong:guo:ren).
-bool pinyin_matches_initials(std::string_view input, std::string_view syllables);
+// initial, each typed as its first letter or as its two-letter initial (is_initial_span: "zgr"
+// and "zhgr" both match zhong:guo:ren; jyutping "ngd" and "nd" ngo:dei).
+bool pinyin_matches_initials(std::string_view input, std::string_view syllables,
+                             PinyinSchemeKind scheme = PinyinSchemeKind::kFullPinyin);
 // Full pinyin mixed with initials: each syllable ("wo:shi:yi:ge") is typed in full or as its
-// initial (one letter, or zh/ch/sh), e.g. "wsyige", "woshiyg", "wshiyige".
-bool pinyin_matches_mixed(std::string_view input, std::string_view syllables);
+// initial (is_initial_span), e.g. "wsyige", "woshiyg", "wshiyige".
+bool pinyin_matches_mixed(std::string_view input, std::string_view syllables,
+                          PinyinSchemeKind scheme = PinyinSchemeKind::kFullPinyin);
 
 struct SyllabifierOptions {
     bool enable_fuzzy = true;
     uint16_t fuzzy_groups = kAllFuzzyGroups;  // enabled FuzzyGroup bits
     bool enable_terminal_completion = false;
     bool collect_path_metadata = false;
+    // Syllables typed as their initials (abbreviation spellings). Jyutping's 只打聲母 off: false
+    // (PinyinQueryPolicy::abbreviations).
+    bool abbreviations = true;
 };
 
 class Syllabifier {
@@ -98,8 +108,13 @@ private:
 
     const SpellingsIndex& spellings_;
     // F8 §6.5: the key that types the erhua 儿 after a syllable: the r initial's key of the
-    // scheme (ShuangpinPackInfo::erhua_key); 'r' for full pinyin; 0: no erhua.
+    // scheme (ShuangpinPackInfo::erhua_key); 'r' for full pinyin; 0: no erhua (jyutping).
     char erhua_key_ = 'r';
+    // The scheme's spelling rules (PinyinResourceSet::create). Jyutping (issue #62 J2) has no letter
+    // units (its one-letter syllable m, 唔, is a syllable) and no Mandarin syllable frequencies.
+    PinyinSchemeKind scheme_ = PinyinSchemeKind::kFullPinyin;
+    bool letter_unit(std::string_view syllable) const;
+    float syllable_weight(std::string_view syllable) const;
 
     // Best-first enumeration of the paths from 0 to end_pos, most plausible first.
     // Returns true if the deadline expired during enumeration.

@@ -10,7 +10,8 @@ namespace cxxime {
 namespace {
 
 // Full pinyin (initials-only abbreviations are part of it) and the shuangpin schemes, in the
-// order of ImeStatus::shuangpin_scheme().
+// order of ImeStatus::shuangpin_scheme(); then jyutping (issue #62 J2, only a Traditional method's runtime
+// names it: Config::load keeps engine.pinyin_scheme to the others).
 const std::vector<PinyinSchemeDescriptor> kBuiltInPinyinSchemes = {
     {"full_pinyin", L"全拼", PinyinSchemeKind::kFullPinyin, "pinyin_spellings",
      "pinyin.spellings.bin", "ni'hao"},
@@ -27,6 +28,8 @@ const std::vector<PinyinSchemeDescriptor> kBuiltInPinyinSchemes = {
      "pinyin_spellings_abc_shuangpin", "pinyin.abc-shuangpin.spellings.bin", "ni'hk"},
     {"shoudao_shuangpin", L"首道双拼", PinyinSchemeKind::kShuangpin,
      "pinyin_spellings_shoudao_shuangpin", "pinyin.shoudao-shuangpin.spellings.bin", "ni'hd"},
+    {"jyutping", L"粵拼", PinyinSchemeKind::kJyutping, "jyutping_spellings", "jyutping.spellings.bin",
+     "nei'hou"},
 };
 
 } // namespace

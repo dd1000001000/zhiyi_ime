@@ -33,8 +33,10 @@ inline bool scores_as_extension(const Candidate& candidate) {
 }
 
 // A common character: level 1 (3500 characters) of the 通用规范汉字表 (2013), from the Unihan field kTGH
-// (common_characters.inc, data/tools/generate_common_characters.py). `text`: one character in UTF-8.
-bool is_common_character(std::string_view text);
+// (common_characters.inc, data/tools/generate_common_characters.py). `traditional` (issue #62, a word of
+// the Traditional dictionary): Big5 level 1 (5401 常用字) with their Taiwan / Hong Kong forms instead
+// (common_characters_hant.inc). `text`: one character in UTF-8.
+bool is_common_character(std::string_view text, bool traditional = false);
 
 // A rare single character of the dictionary (the system dictionary or its Top-N index): not learned, not
 // in the user's order, and not a common character whatever the frequency of this reading (user,
@@ -49,7 +51,7 @@ inline bool is_rare_character(const Candidate& candidate) {
     for (const char c : candidate.text) {
         if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++code_points;
     }
-    return code_points == 1 && !is_common_character(candidate.text);
+    return code_points == 1 && !is_common_character(candidate.text, candidate.traditional);
 }
 
 }  // namespace cxxime

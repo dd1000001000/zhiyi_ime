@@ -2,7 +2,7 @@
 
 After the pinyin, press the **lead key** and type a few **shape-code** letters of the character you want: the candidates whose character has a code starting with those letters move to the front, and the other candidates with that reading follow in their usual order. Nothing is removed. It helps with syllables that have many characters (`ji`, `yi`, `zhang`) without paging.
 
-Off by default; turn on "Aux codes" on the General page of Settings and choose the scheme under "Shape code" just below it (setting `advanced.aux_code`); the lead key, "Which character", "Show the code after single-character candidates" and "My code table" are in the "Aux codes" card of the Advanced page. 中文：[辅助码](aux-code.md).
+Off by default; on the Languages & input page of Settings click full pinyin (or shuangpin), turn on "Aux codes" in its panel and choose the scheme under "Shape code" just below it; the lead key, "Which character", "Show the code after single-character candidates" and "My code table" are there too (since 1.9 each pinyin method has its own, settings `methods.<language>.<method>.aux_code*`; 1.8 had them on the General and Advanced pages as `advanced.aux_code*`). 中文：[辅助码](aux-code.md).
 
 ## Typing
 
@@ -37,7 +37,7 @@ While this is on, the lead key no longer commits `·` (backtick) or `/` while yo
 
 ## Shape codes
 
-The switch and the scheme are on the General page of Settings (the "Aux codes" switch; once it is on, the "Shape code" row below it: the list, "Import..." and "Manage..."); the lead key, which character, showing the code and the code data are on the Advanced page. Choose one under "Shape code":
+The switch and the scheme are in each pinyin method's panel on the Languages & input page of Settings (the "Aux codes" switch; once it is on, the "Shape code" row below it: the list and "Import..."; the chosen scheme opens its own block right below: code length, code keys, description and example, source and its manage buttons), with the lead key, which character, showing the code and my code table in that block too. Choose one under "Shape code":
 
 | Scheme | Code | Examples |
 |---|---|---|
@@ -56,10 +56,10 @@ Rules of the parts scheme:
 
 The shape data of the three built-in schemes comes with the installer (since 2026-12-08); nothing is downloaded. Each scheme is a scheme pack (`components.scheme.json` + `components.chars.tsv` + `components.LICENSE.txt`, the same for wubi and strokes, about 1.3 MB in all) in the program's `data\auxcode\` folder, updated with the program by the installer. Tick "Aux codes" and it works, fully offline.
 
-- The line under the aux scheme on the General page shows the scheme's state: a built-in scheme "comes with the program"; an imported scheme shows its own state (ready / files changed / failed to load / files not there); "My code table" shows whether `aux_user.tsv` is there.
+- The line under the aux scheme in the panel shows the scheme's state: a built-in scheme "comes with the program"; an imported scheme shows its own state (ready / files changed / failed to load / files not there); "My code table" shows whether `aux_user.tsv` is there.
 - When the built-in data is missing or broken (an incomplete install), that line says so; reinstall Zhiyi IME.
 - Data an older version downloaded into `%USERPROFILE%\zhiyi\auxcode\` (`state.json`, `aux_chars.v<N>.tsv`, `licenses\` and the packs) is no longer used (the program's own data comes first); it is harmless and can be deleted by hand. Your own `aux_user*.tsv` in that folder keep working.
-- "Manage…" shows a built-in scheme's code table and exports it as a scheme pack (to make a scheme of your own from it and import that), but cannot delete it.
+- A built-in scheme's block has "Code table" and "Export…": it shows the code table and exports it as a scheme pack (to make a scheme of your own from it and import that), but cannot delete it.
 
 ## My code table
 
@@ -84,11 +84,13 @@ Lines that do not parse are skipped; the card shows "N characters read, M lines 
 
 | Setting | Key | Default |
 |---|---|---|
-| Aux codes (General page; the main switch: when off, "Show the code…" does nothing either) | `advanced.aux_code` | off |
-| Shape code (General page) | `advanced.aux_code_scheme`: `components` `wubi` `strokes` `user`, or an imported `custom:<id>` | `components` |
+| Aux codes (the main switch: when off, "Show the code…" does nothing either) | `advanced.aux_code` | off |
+| Shape code | `advanced.aux_code_scheme`: `components` `wubi` `strokes` `user`, or an imported `custom:<id>` | `components` |
 | Lead key | `advanced.aux_code_key`: `` ` `` or `/` | `` ` `` |
 | Which character | `advanced.aux_code_match`: `last` the last character, `any` any character | `last` |
 | Show the code after single-character candidates | `advanced.aux_code_show`: a character's first code after it, also without aux codes typed | off |
+
+Since 1.9 the settings window writes each pinyin method's own copy: `methods.<language>.<method>.` plus the name above without `advanced.` (such as `methods.zh_hans.full.aux_code_key`). The `advanced.*` keys above are 1.8's: while the config file has no `methods`, every method reads them.
 
 - The lead key is a **physical key**: on German, French, Japanese and other keyboards it is the key where the US keyboard has the backtick or the slash; Settings shows the character it types on the current keyboard.
 - "Shuangpin: code right after the syllables" was dropped on 2026-12-08 in favour of the uppercase letters above; `advanced.aux_code_direct` in a settings file is ignored and not written back.

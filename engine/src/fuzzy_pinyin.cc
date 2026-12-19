@@ -155,6 +155,13 @@ uint64_t FuzzyPicks::version() const {
     return version_;
 }
 
+FuzzyGroupUnits fuzzy_group_units(const PinyinQueryPolicy& policy, const FuzzyPicks& picks) {
+    if (policy.fixed_fuzzy_units < 0.0) return picks.units();
+    FuzzyGroupUnits units;
+    units.fill(policy.fixed_fuzzy_units);
+    return units;
+}
+
 FuzzyPinyin::FuzzyPinyin(const PinyinResourceSet& pinyin, uint16_t groups, const FuzzyGroupUnits& units)
     : pinyin_(pinyin), groups_(groups), units_(units) {}
 

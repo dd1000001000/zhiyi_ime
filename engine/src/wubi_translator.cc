@@ -10,6 +10,17 @@
 
 namespace cxxime {
 
+namespace {
+
+// One character: one UTF-8 lead byte.
+bool is_single_character(const std::string& text) {
+    return !text.empty() && std::count_if(text.begin(), text.end(), [](char ch) {
+        return (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+    }) == 1;
+}
+
+} // namespace
+
 void WubiTranslator::set_dict(Dict* dict) {
     dict_ = dict;
     reset_query_snapshot();
@@ -38,13 +49,23 @@ void WubiTranslator::set_candidate_learning_enabled(bool enabled) {
     reset_query_snapshot();
 }
 
+void WubiTranslator::set_single_characters_only(bool on) {
+    if (single_characters_only_ == on) {
+        return;
+    }
+    single_characters_only_ = on;
+    reset_query_snapshot();
+}
+
 std::vector<Candidate> WubiTranslator::lookup_candidates(const std::string& code, int limit,
                                                         QueryTrace* trace,
-                                                        const QueryBudget* budget) {
+                                                        const QueryBudget* budget,
+                                                        std::size_t* found) {
     std::vector<Candidate> results;
 
     auto dict_results =
         budget ? dict_->lookup(code, limit, *budget, trace) : dict_->lookup(code, limit);
+    if (found) *found = dict_results.size();
     if (candidate_learning_enabled_) {
         dict_->apply_candidate_preferences(code, CandidateSource::kWubi, dict_results, limit);
     }
@@ -53,7 +74,8 @@ std::vector<Candidate> WubiTranslator::lookup_candidates(const std::string& code
         if ((int)results.size() >= limit) {
             break;
         }
-        if (!candidate_text_fits(candidate.text)) {
+        if (!candidate_text_fits(candidate.text) ||
+            (single_characters_only_ && !is_single_character(candidate.text))) {
             continue;
         }
         if (std::none_of(results.begin(), results.end(), [&](const Candidate& existing) {
@@ -102,16 +124,19 @@ CandidatePage WubiTranslator::translate_page(const std::string& code, int page_i
                                 ? snapshot_query_limit_ * 2
                                 : std::numeric_limits<int>::max();
         int query_limit = (std::max)(required_count, doubled_limit);
-        auto results = lookup_candidates(code, query_limit, trace, budget);
+        // With the "chars" filter, whether there is more is what the dictionary gave before it.
+        std::size_t found = 0;
+        auto results = lookup_candidates(code, query_limit, trace, budget, &found);
+        const std::size_t counted = single_characters_only_ ? found : results.size();
         snapshot_query_limit_ = query_limit;
         const bool collector_capacity_incomplete = budget &&
             budget->max_results_before_merge > 0 &&
             budget->max_results_before_merge < static_cast<uint32_t>(query_limit) &&
-            results.size() >= budget->max_results_before_merge &&
+            counted >= budget->max_results_before_merge &&
             (!trace || trace->topk_truncated);
         const bool query_incomplete = collector_capacity_incomplete ||
             (trace && (trace->deadline_exceeded || trace->scan_budget_truncated));
-        snapshot_exhausted_ = !query_incomplete && (int)results.size() < query_limit;
+        snapshot_exhausted_ = !query_incomplete && (int)counted < query_limit;
 
         size_t previous_size = snapshot_candidates_.size();
         for (auto& candidate : results) {
@@ -125,7 +150,8 @@ CandidatePage WubiTranslator::translate_page(const std::string& code, int page_i
         if (query_incomplete) {
             break;
         }
-        if (snapshot_candidates_.size() == previous_size) {
+        // Nothing new (the "chars" filter: only when the dictionary has no more either).
+        if (snapshot_candidates_.size() == previous_size && !single_characters_only_) {
             snapshot_exhausted_ = true;
         }
     }

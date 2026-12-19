@@ -105,8 +105,7 @@ std::string Dict::reverse_lookup(const std::string& text) {
     }
     for (uint32_t i = 0; i < dict_entry_count_; ++i) {
         const auto& entry = dict_entries_[i];
-        if (entry.text_len == text.size() &&
-            std::memcmp(dict_strings_ + entry.text_offset, text.data(), entry.text_len) == 0) {
+        if (shown_text_is(std::string_view(dict_strings_ + entry.text_offset, entry.text_len), text)) {
             return std::string(dict_strings_ + entry.syllable_ids_offset, entry.syllable_ids_len);
         }
     }
@@ -125,15 +124,43 @@ uint64_t Dict::user_dict_version() const {
 }
 
 void Dict::set_extension(std::vector<ExtensionWord> words, std::vector<std::string> withheld) {
+    if (kind_ != UserDictKind::PINYIN) {
+        // A code table: built with its own words (set_own_words).
+        std::lock_guard<std::mutex> lock(extension_words_mutex_);
+        list_words_ = std::move(words);
+        list_withheld_ = std::move(withheld);
+        rebuild_table_extension();
+        return;
+    }
     std::shared_ptr<const ExtensionLexicon> extension;
     if (!words.empty() || !withheld.empty()) {
-        extension = kind_ == UserDictKind::PINYIN
-                        ? ExtensionLexicon::build_pinyin(std::move(words), syllabary_, std::move(withheld))
-                        : ExtensionLexicon::build_wubi(std::move(words), std::move(withheld));
+        extension = ExtensionLexicon::build_pinyin(std::move(words), syllabary_, std::move(withheld));
     }
     std::atomic_store(&extension_, std::move(extension));
     ++extension_generation_;
 }
+
+void Dict::set_own_words(std::vector<ExtensionWord> words) {
+    if (kind_ == UserDictKind::PINYIN) return;
+    std::lock_guard<std::mutex> lock(extension_words_mutex_);
+    own_words_ = std::move(words);
+    rebuild_table_extension();
+}
+
+void Dict::rebuild_table_extension() {
+    std::vector<ExtensionWord> all = list_words_;
+    all.insert(all.end(), own_words_.begin(), own_words_.end());
+    std::shared_ptr<const ExtensionLexicon> extension;
+    if (!all.empty() || !list_withheld_.empty()) {
+        extension = ExtensionLexicon::build_wubi(std::move(all), list_withheld_);
+    }
+    std::atomic_store(&extension_, std::move(extension));
+    ++extension_generation_;
+}
+
+void Dict::set_table_words(std::shared_ptr<TableWords> words) { std::atomic_store(&table_words_, std::move(words)); }
+
+std::shared_ptr<TableWords> Dict::table_words() const { return std::atomic_load(&table_words_); }
 
 std::shared_ptr<const ExtensionLexicon> Dict::extension() const {
     return std::atomic_load(&extension_);
@@ -169,8 +196,7 @@ bool Dict::contains_system_entry(const std::string& text, const std::string& cod
     for (std::uint32_t index = lower; index < dict_entry_count_ && entry_code(index) == code;
          ++index) {
         const auto& entry = dict_entries_[index];
-        if (entry.text_len == text.size() &&
-            std::memcmp(dict_strings_ + entry.text_offset, text.data(), entry.text_len) == 0) {
+        if (shown_text_is(std::string_view(dict_strings_ + entry.text_offset, entry.text_len), text)) {
             return true;
         }
     }
@@ -402,9 +428,9 @@ bool Dict::resolve_manual_candidate(const ManualCandidateOrderEntry& entry, Cand
     for (std::uint32_t index = lower;
          index < dict_entry_count_ && entry_code(index) == target_code; ++index) {
         const auto& dictionary_entry = dict_entries_[index];
-        if (dictionary_entry.text_len != entry.text.size() ||
-            std::memcmp(dict_strings_ + dictionary_entry.text_offset, entry.text.data(),
-                        dictionary_entry.text_len) != 0) {
+        if (!shown_text_is(std::string_view(dict_strings_ + dictionary_entry.text_offset,
+                                            dictionary_entry.text_len),
+                           entry.text)) {
             continue;
         }
         fill_system_candidate(index, *candidate, 0);

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 
+from dictionary_bundle_layout import HANT_NGRAM, HANT_PACKAGE_ROLES
 from install_payload import aux_code_pack_files
 from package_checks.common import (
     MACHINE_X64,
@@ -18,6 +20,7 @@ from package_checks.diagnostics import check_diagnostics_script
 from package_checks.dictionary import check_dictionary_manifest
 from package_checks.installer import check_installer_script
 from package_checks.narrow_paths import check_narrow_path_apis
+from package_checks.no_maps import check_no_maps
 
 # The source tree the package is built from (scripts/package_checks/ is two levels below it).
 SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -51,9 +54,13 @@ def check_required_files(
         os.path.join("data", "settings_presets.json"),
         os.path.join("data", "themes.json"),
         os.path.join("data", "punctuation.json"),
+        os.path.join("data", "zhuyin_layouts.json"),
         os.path.join("data", "english.words.tsv"),
         os.path.join("data", "uv_chars.tsv"),
+        *(os.path.join("data", "opencc", f"{name}.txt") for name in (
+            "STPhrases", "STCharacters", "TSPhrases", "TSCharacters", "TWVariants", "HKVariants")),
         os.path.join("data", "ui.zh-CN.json"),
+        os.path.join("data", "ui.zh-TW.json"),
         os.path.join("data", "ui.en-US.json"),
         os.path.join("data", "symbols.json"),
         os.path.join("data", "skins", "spec", "skin.v1.json-schema.json"),
@@ -118,6 +125,52 @@ def check_licenses(errors: list[str], dist_dir: str) -> None:
         )
 
 
+def check_default_config(errors: list[str], dist_dir: str) -> None:
+    """Issue #62: the package's data/default.json has no "languages" / "methods" (nor #76's
+    "shape_tables", the user's imported tables). A layer without
+    "methods" gets each input method's settings from the old keys (engine/src/input_methods.cc);
+    the package having them would stop that migration for every user file."""
+    path = os.path.join(dist_dir, "data", "default.json")
+    if not os.path.isfile(path):
+        return  # check_required_files reports it
+    try:
+        config = json.loads(read_text(path))
+    except ValueError as error:
+        add_error(errors, f"data/default.json is not valid JSON: {error}")
+        return
+    if not isinstance(config, dict):
+        add_error(errors, "data/default.json is not a JSON object")
+        return
+    for key in ("languages", "methods", "shape_tables"):
+        if key in config:
+            add_error(errors, f'data/default.json must not hold "{key}" (defaults are in the code)')
+
+
+def check_traditional_data(errors: list[str], dist_dir: str) -> None:
+    """P19 (owner, plan A 2026-12-17): the installer carries all of the Traditional Chinese data and
+    nothing is downloaded: every Traditional role in dictionary_manifest.json (pinyin-hant.* with the
+    regions file, wubi86-hant.*, the four tables/<id>.*), the zh-Hant word n-gram as
+    ngram/zh-Hant.ngram, and the licenses the tables and the dictionary need."""
+    manifest_path = os.path.join(dist_dir, "data", "dictionary_manifest.json")
+    try:
+        manifest = json.loads(read_text(manifest_path))
+        roles = {item.get("role") for item in manifest.get("files", []) if isinstance(item, dict)}
+    except (OSError, ValueError, AttributeError):
+        return  # check_dictionary_manifest reports it
+    absent = sorted(HANT_PACKAGE_ROLES - roles)
+    if absent:
+        add_error(errors, "Traditional Chinese data missing in dictionary_manifest.json: " + ", ".join(absent))
+    require_file(errors, os.path.join(dist_dir, "ngram", HANT_NGRAM), dist_dir)
+    for name in ("LGPL-3.0.txt", "LGPL-2.1.txt", "Array-Input-Method-Public-License.txt", "CC-BY-4.0.txt"):
+        require_file(errors, os.path.join(dist_dir, "licenses", name), dist_dir)
+    notices_path = os.path.join(dist_dir, "THIRD_PARTY_NOTICES.txt")
+    if os.path.isfile(notices_path):
+        notices = read_text(notices_path)
+        for text in ("Traditional Chinese pinyin dictionary", "Built-in Traditional Chinese shape tables",
+                     f"ngram/{HANT_NGRAM}", "Zhuyin tone table", "Jyutping dictionary", "licenses/CC-BY-4.0.txt"):
+            require_text(errors, notices, text, "THIRD_PARTY_NOTICES.txt")
+
+
 def check_binary_architectures(
     errors: list[str],
     dist_dir: str,
@@ -147,10 +200,14 @@ def check_binary_architectures(
             require_machine(errors, os.path.join(dist_dir, name), dist_dir, MACHINE_X86)
 
 
-def run_checks(dist_dir: str, require_x86: bool, host_diagnostics: bool) -> list[str]:
+def run_checks(dist_dir: str, require_x86: bool, host_diagnostics: bool,
+               require_hant: bool = True) -> list[str]:
     errors: list[str] = []
     check_required_files(errors, dist_dir, require_x86, host_diagnostics)
     check_licenses(errors, dist_dir)
+    check_default_config(errors, dist_dir)
+    if require_hant:
+        check_traditional_data(errors, dist_dir)
 
     for name in ["zhiyi_tsf_x64.dll.old", "zhiyi_tsf_x86.dll.old"]:
         if os.path.exists(os.path.join(dist_dir, name)):
@@ -168,4 +225,6 @@ def run_checks(dist_dir: str, require_x86: bool, host_diagnostics: bool) -> list
     check_diagnostics_script(errors, dist_dir, require_x86, manifest_files)
     # Issue #55: no new narrow-path file API in the code that went into this package.
     check_narrow_path_apis(errors, SOURCE_ROOT)
+    # Issue #62 J1: no rime-cantonese maps file (ODbL) in the package.
+    check_no_maps(errors, dist_dir)
     return errors

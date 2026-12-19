@@ -10,6 +10,7 @@
 
 #include <json.hpp>
 
+#include <cxxime/config.h>
 #include <cxxime/logging.h>
 #include <cxxime/output_composer.h>
 #include <cxxime/utf8_path.h>
@@ -119,6 +120,10 @@ std::optional<PunctMapping> parse_punctuation_json(const std::string& json_text)
         PunctMapping mapping;
         parse_section(j, "half_shape", mapping.half_shape);
         parse_section(j, "full_shape", mapping.full_shape);
+        if (j.contains("zh_hant") && j["zh_hant"].is_object()) {
+            parse_section(j["zh_hant"], "half_shape", mapping.hant_half_shape);
+            parse_section(j["zh_hant"], "full_shape", mapping.hant_full_shape);
+        }
         if (j.contains("join_code") && j["join_code"].is_string()) {
             mapping.join_code = j["join_code"].get<std::string>();
         }
@@ -145,6 +150,69 @@ std::shared_ptr<PunctMapping> load_punctuation_file(const std::string& path) {
     auto mapping = parse_punctuation_json(text);
     if (!mapping) return nullptr;
     return std::make_shared<PunctMapping>(std::move(*mapping));
+}
+
+PunctMapping default_punctuation(const PunctMapping& file_table, Language language) {
+    PunctMapping table = file_table;
+    if (language == Language::kHant) {
+        for (const auto& [key, entry] : file_table.hant_half_shape) table.half_shape[key] = entry;
+        for (const auto& [key, entry] : file_table.hant_full_shape) table.full_shape[key] = entry;
+    } else if (language == Language::kEnglish) {
+        table.half_shape.clear();
+        table.full_shape.clear();
+        for (char key : kCustomPunctuationKeys) {
+            table.half_shape[std::string(1, key)] = PunctEntry{PunctType::COMMIT, std::string(1, key), {}, {}};
+            table.full_shape[std::string(1, key)] =
+                PunctEntry{PunctType::COMMIT, OutputComposer::to_full_width(key), {}, {}};
+        }
+    }
+    return table;
+}
+
+const std::vector<PunctuationKeyConfig>& punctuation_keys(const Config& config, Language language) {
+    if (language == Language::kHant) return config.punctuation_hant;
+    if (language == Language::kEnglish) return config.punctuation_en;
+    return config.punctuation;
+}
+
+std::vector<PunctuationKeyConfig>& punctuation_keys_for_edit(Config& config, Language language) {
+    if (language == Language::kHant) return config.punctuation_hant;
+    if (language == Language::kEnglish) return config.punctuation_en;
+    return config.punctuation;
+}
+
+PunctMapping language_punctuation(const PunctMapping& file_table, const Config& config, Language language) {
+    return apply_punctuation_config(default_punctuation(file_table, language), punctuation_keys(config, language));
+}
+
+namespace {
+
+// The entry `table` has for `key`, else `key_text` typed as it is.
+PunctEntry entry_or_key(const std::unordered_map<std::string, PunctEntry>& table, char key, std::string key_text) {
+    const auto found = table.find(std::string(1, key));
+    return found != table.end() ? found->second : PunctEntry{PunctType::COMMIT, std::move(key_text), {}, {}};
+}
+
+}  // namespace
+
+bool apply_hant_punctuation_preset(const PunctMapping& file_table, std::string_view preset,
+                                   std::vector<PunctuationKeyConfig>& hant_keys) {
+    if (preset != "corner" && preset != "curly") return false;
+    const PunctMapping hans = default_punctuation(file_table, Language::kHans);
+    for (char key : kHantPresetKeys) {
+        auto it = std::find_if(hant_keys.begin(), hant_keys.end(),
+                               [&](const PunctuationKeyConfig& k) { return k.key == key; });
+        if (preset == "curly") {
+            if (it == hant_keys.end()) it = hant_keys.insert(hant_keys.end(), PunctuationKeyConfig{key});
+            it->half_shape = entry_or_key(hans.half_shape, key, std::string(1, key));
+            it->full_shape = entry_or_key(hans.full_shape, key, OutputComposer::to_full_width(key));
+        } else if (it != hant_keys.end()) {
+            it->half_shape.reset();
+            it->full_shape.reset();
+            if (!it->join_code) hant_keys.erase(it);
+        }
+    }
+    return true;
 }
 
 PunctMapping apply_punctuation_config(PunctMapping table,
@@ -258,6 +326,19 @@ std::string voice_punctuation(const std::string& text, const PunctMapping& table
         while (!out.empty() && out.back() == ' ') out.pop_back();
     }
     return out;
+}
+
+PunctMapping voice_english_punctuation(const Config& config) {
+    PunctMapping table;
+    for (const char key : std::string_view(",.?!:;")) {
+        const PunctEntry same{PunctType::COMMIT, std::string(1, key), {}, {}};
+        table.half_shape[std::string(1, key)] = same;
+        table.full_shape[std::string(1, key)] = same;
+    }
+    const PunctEntry comma{PunctType::COMMIT, ",", {}, {}};  // 、
+    table.half_shape["\\"] = comma;
+    table.full_shape["\\"] = comma;
+    return apply_punctuation_config(std::move(table), punctuation_keys(config, Language::kEnglish));
 }
 
 }  // namespace cxxime

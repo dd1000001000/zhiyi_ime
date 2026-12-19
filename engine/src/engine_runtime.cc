@@ -8,6 +8,23 @@
 
 namespace cxxime {
 
+namespace {
+
+// Fuzzy pinyin as set; jyutping (issue #62 J2): its lazy pairs are the fuzzy groups (method_config),
+// each costing jyutping.lazy_penalty, and 只打聲母 decides the initials.
+PinyinQueryPolicy query_policy(const Config& config, const PinyinResourceSet& resources) {
+    PinyinQueryPolicy policy;
+    policy.enable_fuzzy = config.fuzzy_pinyin && config.fuzzy_groups != 0;
+    policy.fuzzy_groups = config.fuzzy_pinyin ? config.fuzzy_groups : uint16_t{0};
+    if (resources.kind() == PinyinSchemeKind::kJyutping) {
+        policy.abbreviations = config.input_methods.jyutping.initials_only;
+        policy.fixed_fuzzy_units = config.jyutping_lazy_penalty;
+    }
+    return policy;
+}
+
+}  // namespace
+
 EngineRuntimeState::EngineRuntimeState(
     Config config, std::shared_ptr<Dict> pinyin_dict, std::shared_ptr<Dict> wubi_dict,
     std::shared_ptr<const PinyinResourceSet> pinyin_resources,
@@ -19,8 +36,7 @@ EngineRuntimeState::EngineRuntimeState(
     , pinyin_resources_(std::move(pinyin_resources))
     , symbol_table_(std::move(symbol_table))
     , shuangpin_resources_(std::move(shuangpin_resources))
-    , pinyin_query_policy_{config_.fuzzy_pinyin && config_.fuzzy_groups != 0,
-                           config_.fuzzy_pinyin ? config_.fuzzy_groups : uint16_t{0}} {}
+    , pinyin_query_policy_(query_policy(config_, *pinyin_resources_)) {}
 
 std::shared_ptr<const EngineRuntimeState>
 EngineRuntimeState::create(Config config, std::shared_ptr<Dict> pinyin_dict,

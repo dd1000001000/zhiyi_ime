@@ -97,12 +97,17 @@ VoiceBarText voice_bar_text_from(const std::string& json_text) {
     return text;
 }
 
-const VoiceBarText& voice_bar_text(bool english) {
-    static std::once_flag once[2];
-    static VoiceBarText texts[2];
-    const int index = english ? 1 : 0;
+const VoiceBarText& voice_bar_text(const std::string& code) {
+    static const char* const kCodes[] = {"zh-CN", "zh-TW", "en-US"};
+    static std::once_flag once[3];
+    static VoiceBarText texts[3];
+    int index = 2;  // English for an unknown code
+    for (int i = 0; i < 3; ++i) {
+        if (code == kCodes[i]) index = i;
+    }
     std::call_once(once[index], [index] {
-        texts[index] = voice_bar_text_from(read_file(cxxime::data_path(index ? "ui.en-US.json" : "ui.zh-CN.json")));
+        const std::string file = std::string("ui.") + kCodes[index] + ".json";
+        texts[index] = voice_bar_text_from(read_file(cxxime::data_path(file.c_str())));
     });
     return texts[index];
 }

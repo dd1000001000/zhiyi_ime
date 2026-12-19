@@ -3,8 +3,7 @@
 // Reading and saving the settings without a window (dev/settings_web/DESIGN.md §2, §11 step 0):
 // the three files a Config is made of, starting zhiyi-server and waiting for it, the save through
 // it (replace_user_config, the whole user file) and why a save failed, as ui.*.json keys. The
-// Win32 window (editor_app.cc) shows the results in message boxes, the WebView2 one (web_api.cc)
-// in the page.
+// settings window (web_api.cc) shows the results in the page.
 
 #ifndef CXXIME_SETTINGS_SETTINGS_SERVICE_H_
 #define CXXIME_SETTINGS_SETTINGS_SERVICE_H_

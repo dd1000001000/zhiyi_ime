@@ -397,7 +397,32 @@ $dataFiles = @(
     "pinyin.reverse.idx",
     "wubi86.dict.bin",
     "wubi86.dict.idx",
-    "wubi86.reverse.idx"
+    "wubi86.reverse.idx",
+    # Traditional Chinese data (issue #62; optional roles of dictionary_manifest.json)
+    "pinyin-hant.dict.bin",
+    "pinyin-hant.dict.idx",
+    "pinyin-hant.topn.bin",
+    "pinyin-hant.regions.tsv",
+    "wubi86-hant.dict.bin",
+    "wubi86-hant.dict.idx",
+    "tables\cangjie5.dict.bin",
+    "tables\cangjie5.dict.idx",
+    "tables\cangjie5.json",
+    "tables\cangjie3.dict.bin",
+    "tables\cangjie3.dict.idx",
+    "tables\cangjie3.json",
+    "tables\quick3.dict.bin",
+    "tables\quick3.dict.idx",
+    "tables\quick3.json",
+    "tables\array30.dict.bin",
+    "tables\array30.dict.idx",
+    "tables\array30.json",
+    "zhuyin-tones.bin",
+    "jyutping.dict.bin",
+    "jyutping.dict.idx",
+    "jyutping.topn.bin",
+    "jyutping.spellings.bin",
+    "yue_colloquial.txt"
 )
 $userFiles = @(
     "default.json",

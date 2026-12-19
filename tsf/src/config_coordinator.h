@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <windows.h>
 
@@ -52,6 +53,12 @@ class ThemeChangeSource;
 struct ConfigSnapshot {
     cxxime::ConfigGeneration generation;
     std::shared_ptr<const cxxime::Config> config;
+    // Issue #62: Traditional Chinese's data is installed (cxxime::hant_ready), read with each
+    // config: until then the menu does not offer Traditional.
+    bool hant_ready = false;
+    // Issue #76 S11: Traditional's built-in methods whose files are not installed
+    // (cxxime::hant_methods_not_installed): the menu leaves them out.
+    std::vector<std::string> hant_not_installed;
 };
 
 std::uint32_t allocate_config_subscription_id();

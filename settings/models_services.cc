@@ -32,7 +32,7 @@
 #include <cxxime/voice_recognizer.h>
 
 #include "dev_hooks.h"
-#include "key_capture.h"
+#include "key_text.h"
 #include "models_install.h"
 #include "plugin_host.h"
 #include "plugin_manifest.h"

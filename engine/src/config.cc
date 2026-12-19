@@ -97,6 +97,19 @@ static nlohmann::json punctuation_value_json(const PunctEntry& entry) {
     return entry.commit;
 }
 
+static nlohmann::json punctuation_keys_json(const std::vector<PunctuationKeyConfig>& keys) {
+    nlohmann::json list = nlohmann::json::array();
+    for (const PunctuationKeyConfig& custom : keys) {
+        nlohmann::json item;
+        item["key"] = std::string(1, custom.key);
+        if (custom.half_shape) item["half"] = punctuation_value_json(*custom.half_shape);
+        if (custom.full_shape) item["full"] = punctuation_value_json(*custom.full_shape);
+        if (custom.join_code) item["join_code"] = *custom.join_code;
+        list.push_back(std::move(item));
+    }
+    return list;
+}
+
 // The custom punctuation keys; the list in the file replaces the one before (the package's).
 static void load_punctuation(const nlohmann::json& list, std::vector<PunctuationKeyConfig>& keys) {
     keys.clear();
@@ -189,7 +202,7 @@ static uint16_t fuzzy_group_bit(const std::string& name) {
 }
 
 // ["z_zh", "n_l", ...] <-> FuzzyGroup bits; unknown names are skipped.
-static uint16_t fuzzy_groups_of(const nlohmann::json& names) {
+uint16_t fuzzy_groups_of(const nlohmann::json& names) {
     uint16_t groups = 0;
     for (const auto& name : names) {
         if (name.is_string()) groups |= fuzzy_group_bit(name.get<std::string>());
@@ -197,12 +210,34 @@ static uint16_t fuzzy_groups_of(const nlohmann::json& names) {
     return groups;
 }
 
-static nlohmann::json fuzzy_group_names(uint16_t groups) {
+nlohmann::json fuzzy_group_names(uint16_t groups) {
     nlohmann::json names = nlohmann::json::array();
     for (const auto& [bit, name] : kFuzzyGroupNames) {
         if (groups & bit) names.push_back(name);
     }
     return names;
+}
+
+void normalize_aux_code_values(std::string& scheme, std::string& key, std::string& match) {
+    // Any other value is the default (the lead key is never ; ' or \).
+    const Config::AdvancedConfig defaults;
+    // Built-in ids early builds of this branch wrote (wubi2: the first design's two-key Wubi), read as
+    // today's; saved so from then on (user 2026-12-08). An imported pack's id ("custom:...") is its own.
+    static constexpr std::pair<const char*, const char*> kRenamedAuxSchemes[] = {
+        {"wubi86", "wubi"}, {"wubi2", "wubi"}, {"stroke", "strokes"}};
+    for (const auto& [old_id, id] : kRenamedAuxSchemes) {
+        if (scheme == old_id) {
+            CXXIME_LOG(L"Config: aux_code_scheme %S read as %S", old_id, id);
+            scheme = id;
+        }
+    }
+    // A built-in scheme, "user", an imported one ("custom:<id>"), or a bare id this version
+    // does not know: kept as written (F8 §4.6; the server treats a missing one as no data and
+    // Settings shows a "not found" row). Only a value that is not an id is the default.
+    SchemeRef aux_ref;
+    if (!parse_scheme_ref(scheme, &aux_ref)) scheme = defaults.aux_code_scheme;
+    if (key != "`" && key != "/") key = defaults.aux_code_key;
+    if (match != "last" && match != "any") match = defaults.aux_code_match;
 }
 
 std::string fuzzy_preset_name(const std::string& text) {
@@ -413,6 +448,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         if (config.input_mode < 0) config.input_mode = 0;
         if (config.input_mode > 1) config.input_mode = 0;
         load_string(e, "pinyin_scheme", config.pinyin_scheme);
+        // Jyutping is a Traditional method's scheme (method_config), never the loaded runtime's.
+        const PinyinSchemeDescriptor* named = find_pinyin_scheme(config.pinyin_scheme);
+        if (named && named->kind == PinyinSchemeKind::kJyutping) config.pinyin_scheme = default_pinyin_scheme().id;
         if (!find_pinyin_scheme(config.pinyin_scheme)) {
             CXXIME_LOG(L"Config: unknown pinyin scheme '%S', falling back to full Pinyin",
                        config.pinyin_scheme.c_str());
@@ -435,13 +473,15 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_bool(e, "wubi_restart_on_fifth_after_miss",
                   config.wubi_restart_on_fifth_after_miss);
         load_bool(e, "wubi_code_hint", config.wubi_code_hint);
+        load_bool(e, "wubi_pinyin_lookup", config.wubi_pinyin_lookup);
         load_bool(e, "candidate_learning", config.candidate_learning);
         // Retired initials mode is part of full pinyin. Explicit input_style wins.
         if (e.contains("pinyin_initials")) config.pinyin_style = PinyinStyle::kFull;
         std::string style;
         load_string(e, "input_style", style);
-        if (style == "wubi") {
+        if (is_table_method(style)) {  // "wubi" or "table:<id>" (issue #76)
             config.input_mode = 1;
+            config.input_methods.hans_table_style = style;
         } else if (style == "full" || style == "initials" || style == "shuangpin") {
             config.input_mode = 0;
             config.pinyin_style = style == "shuangpin" ? PinyinStyle::kShuangpin
@@ -543,13 +583,16 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_double(l, "decoder_weight", config.laya.decoder_weight);
         load_bool(l, "decoder_cache", config.laya.decoder_cache);
         load_string(l, "ngram", config.laya.ngram);
+        load_string(l, "ngram_hant", config.laya.ngram_hant);
         load_double(l, "ngram_weight", config.laya.ngram_weight);
+        load_double(l, "ngram_weight_hant", config.laya.ngram_weight_hant);
         load_bool(l, "ngram_without_context", config.laya.ngram_without_context);
         load_int(l, "model_sentences", config.laya.model_sentences);
         config.laya.model_sentences = std::clamp(config.laya.model_sentences, 0, 256);
         load_double(l, "model_sentence_ngram_weight", config.laya.model_sentence_ngram_weight);
         load_double(l, "model_sentence_margin", config.laya.model_sentence_margin);
         load_double(l, "compose_lm_weight", config.laya.compose_lm_weight);
+        load_double(l, "compose_lm_weight_hant", config.laya.compose_lm_weight_hant);
         load_int(l, "compose_beam", config.laya.compose_beam);
         config.laya.compose_beam = std::clamp(config.laya.compose_beam, 1, 64);
         load_int(l, "compose_sentences", config.laya.compose_sentences);
@@ -598,29 +641,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_string(adv, "aux_code_match", config.advanced.aux_code_match);
         load_bool(adv, "aux_code_show", config.advanced.aux_code_show);
         load_bool(adv, "later_page_segments", config.advanced.later_page_segments);
-        // Any other value is the default (the lead key is never ; ' or \).
-        const Config::AdvancedConfig defaults;
-        // Built-in ids early builds of this branch wrote (wubi2: the first design's two-key Wubi), read as
-        // today's; saved so from then on (user 2026-12-08). An imported pack's id ("custom:...") is its own.
-        static constexpr std::pair<const char*, const char*> kRenamedAuxSchemes[] = {
-            {"wubi86", "wubi"}, {"wubi2", "wubi"}, {"stroke", "strokes"}};
-        for (const auto& [old_id, id] : kRenamedAuxSchemes) {
-            if (config.advanced.aux_code_scheme == old_id) {
-                CXXIME_LOG(L"Config: advanced.aux_code_scheme %S read as %S", old_id, id);
-                config.advanced.aux_code_scheme = id;
-            }
-        }
-        const std::string& scheme = config.advanced.aux_code_scheme;
-        // A built-in scheme, "user", an imported one ("custom:<id>"), or a bare id this version
-        // does not know: kept as written (F8 §4.6; the server treats a missing one as no data and
-        // Settings shows a "not found" row). Only a value that is not an id is the default.
-        SchemeRef aux_ref;
-        if (!parse_scheme_ref(scheme, &aux_ref))
-            config.advanced.aux_code_scheme = defaults.aux_code_scheme;
-        if (config.advanced.aux_code_key != "`" && config.advanced.aux_code_key != "/")
-            config.advanced.aux_code_key = defaults.aux_code_key;
-        if (config.advanced.aux_code_match != "last" && config.advanced.aux_code_match != "any")
-            config.advanced.aux_code_match = defaults.aux_code_match;
+        normalize_aux_code_values(config.advanced.aux_code_scheme, config.advanced.aux_code_key,
+                                  config.advanced.aux_code_match);
     }
 
     if (j.contains("punctuation") && j["punctuation"].is_object()) {
@@ -628,7 +650,42 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         if (punctuation.contains("keys") && punctuation["keys"].is_array()) {
             load_punctuation(punctuation["keys"], config.punctuation);
         }
+        // Issue #62: Traditional's and English's own tables ({"keys": [...]} each).
+        const auto language_keys = [&](const char* language, std::vector<PunctuationKeyConfig>& keys) {
+            if (!punctuation.contains(language) || !punctuation[language].is_object()) return false;
+            auto& table = punctuation[language];
+            if (table.contains("keys") && table["keys"].is_array()) load_punctuation(table["keys"], keys);
+            return true;
+        };
+        if (language_keys("zh_hant", config.punctuation_hant)) config.punctuation_hant_loaded = true;
+        language_keys("en", config.punctuation_en);
         load_bool(punctuation, "auto_pair", config.punctuation_auto_pair);
+    }
+    // The migration (owner 2026-12-18): until a file has Traditional's table, the keys changed in
+    // Simplified's are Traditional's too.
+    if (!config.punctuation_hant_loaded) config.punctuation_hant = config.punctuation;
+
+    if (j.contains("zhuyin") && j["zhuyin"].is_object()) {
+        load_bool(j["zhuyin"], "tone_relax", config.zhuyin_tone_relax);
+        load_int(j["zhuyin"], "space_tone_demote", config.zhuyin_space_tone_demote);
+        load_double(j["zhuyin"], "space_tone_penalty", config.zhuyin_space_tone_penalty);
+        load_int(j["zhuyin"], "pick_max_syllables", config.zhuyin_pick_max_syllables);
+        load_int(j["zhuyin"], "pick_char_limit", config.zhuyin_pick_char_limit);
+        config.zhuyin_space_tone_demote = std::clamp(config.zhuyin_space_tone_demote, 0, 1000);
+        config.zhuyin_space_tone_penalty = std::clamp(config.zhuyin_space_tone_penalty, 0.0, 100.0);
+        config.zhuyin_pick_max_syllables = std::clamp(config.zhuyin_pick_max_syllables, 1, 10);
+        config.zhuyin_pick_char_limit = std::clamp(config.zhuyin_pick_char_limit, 9, 500);
+    }
+    if (j.contains("jyutping") && j["jyutping"].is_object()) {
+        auto& jp = j["jyutping"];
+        load_double(jp, "lazy_penalty", config.jyutping_lazy_penalty);
+        load_double(jp, "colloquial_boost", config.jyutping_colloquial_boost);
+        config.jyutping_lazy_penalty = std::clamp(config.jyutping_lazy_penalty, 0.0, 100.0);
+        config.jyutping_colloquial_boost = std::clamp(config.jyutping_colloquial_boost, 0.0, 100.0);
+    }
+    if (j.contains("zh_hant") && j["zh_hant"].is_object()) {
+        load_int(j["zh_hant"], "extension_extra_chars", config.hant_extension_extra_chars);
+        config.hant_extension_extra_chars = std::clamp(config.hant_extension_extra_chars, -1, 20);
     }
 
     if (j.contains("english") && j["english"].is_object()) {
@@ -744,6 +801,27 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_bool(j["privacy"], "collect_input", config.collect_input);
     }
     if (!config.experience_program) config.collect_input = false;  // needs the first tier
+    if (j.contains("profile") && j["profile"].is_object()) {
+        auto& p = j["profile"];
+        load_bool(p, "enabled", config.profile.enabled);
+        load_int(p, "keep_days", config.profile.keep_days);
+        load_int(p, "flush_seconds", config.profile.flush_seconds);
+        config.profile.keep_days = std::clamp(config.profile.keep_days, 1, 3660);
+        config.profile.flush_seconds = std::clamp(config.profile.flush_seconds, 5, 3600);
+        if (p.contains("latency_bounds_ms") && p["latency_bounds_ms"].is_array()) {
+            // Rising whole milliseconds, 1-16 of them; anything else keeps the earlier list.
+            std::vector<int> bounds;
+            for (const auto& value : p["latency_bounds_ms"]) {
+                if (!value.is_number_integer()) break;
+                const int ms = value.template get<int>();
+                if (ms <= 0 || (!bounds.empty() && ms <= bounds.back())) break;
+                bounds.push_back(ms);
+            }
+            if (!bounds.empty() && bounds.size() == p["latency_bounds_ms"].size() && bounds.size() <= 16) {
+                config.profile.latency_bounds_ms = std::move(bounds);
+            }
+        }
+    }
     if (j.contains("update") && j["update"].is_object()) {
         load_bool(j["update"], "notify", config.update_notify);
     }
@@ -838,7 +916,25 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         reset_switch_keys(config);
     }
 
+    // Issue #76: the limits for importing a table (no control in the settings program).
+    if (j.contains("tables") && j["tables"].is_object()) {
+        auto& t = j["tables"];
+        load_int(t, "import_max_entries", config.tables_import_max_entries);
+        config.tables_import_max_entries = std::clamp(config.tables_import_max_entries, 1, 10000000);
+        load_double(t, "import_max_bad_ratio", config.tables_import_max_bad_ratio);
+        config.tables_import_max_bad_ratio = std::clamp(config.tables_import_max_bad_ratio, 0.0, 1.0);
+        load_int(t, "pinyin_lookup_candidates", config.tables_pinyin_lookup_candidates);
+        config.tables_pinyin_lookup_candidates = std::clamp(config.tables_pinyin_lookup_candidates, 1, 1000);
+        load_int(t, "auto_word_min_chars", config.tables_auto_word_min_chars);
+        load_int(t, "auto_word_max_chars", config.tables_auto_word_max_chars);
+        config.tables_auto_word_min_chars = std::clamp(config.tables_auto_word_min_chars, 2, 16);
+        config.tables_auto_word_max_chars =
+            std::clamp(config.tables_auto_word_max_chars, config.tables_auto_word_min_chars, 16);
+    }
+
     apply_context_section(config, j);
+    // Last: the old keys of this layer are read (the migration copies them, input_methods.h).
+    load_input_methods(j, config);
 }
 
 template <typename Json>
@@ -894,6 +990,11 @@ static bool apply_color_schemes(Config& config, Json& schemes) {
 bool Config::english_spaced() const {
     return auto_space && std::find(translation_space_languages.begin(), translation_space_languages.end(), "en") !=
                              translation_space_languages.end();
+}
+
+bool Config::mixed_spaced() const {
+    return mixed_space && std::find(translation_space_languages.begin(), translation_space_languages.end(), "en") !=
+                              translation_space_languages.end();
 }
 
 bool Config::load(const std::string& path) {
@@ -1020,7 +1121,8 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["schema"]["description"] = "Zhiyi IME default configuration";
 
     j["engine"]["page_size"] = config.page_size;
-    j["engine"]["input_style"] = input_style_name(config.input_mode, config.pinyin_style);
+    j["engine"]["input_style"] = config.input_mode == 1 ? config.input_methods.hans_table_style
+                                                         : input_style_name(config.input_mode, config.pinyin_style);
     j["engine"]["pinyin_scheme"] = normalize_pinyin_scheme_id(config.pinyin_scheme);
     j["engine"]["wubi_auto_commit"] = config.wubi_auto_commit;
     j["engine"]["auto_space"] = config.auto_space;
@@ -1031,6 +1133,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["engine"]["wubi_restart_on_fifth_after_miss"] =
         config.wubi_restart_on_fifth_after_miss;
     j["engine"]["wubi_code_hint"] = config.wubi_code_hint;
+    j["engine"]["wubi_pinyin_lookup"] = config.wubi_pinyin_lookup;
     j["engine"]["candidate_learning"] = config.candidate_learning;
     j["engine"]["shuangpin_scheme"] = normalize_shuangpin_scheme_ref(config.shuangpin_scheme);
     j["engine"]["fuzzy_pinyin"] = config.fuzzy_pinyin;
@@ -1077,12 +1180,15 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["laya"]["decoder_weight"] = config.laya.decoder_weight;
     j["laya"]["decoder_cache"] = config.laya.decoder_cache;
     j["laya"]["ngram"] = config.laya.ngram;
+    j["laya"]["ngram_hant"] = config.laya.ngram_hant;
     j["laya"]["ngram_weight"] = config.laya.ngram_weight;
+    j["laya"]["ngram_weight_hant"] = config.laya.ngram_weight_hant;
     j["laya"]["ngram_without_context"] = config.laya.ngram_without_context;
     j["laya"]["model_sentences"] = config.laya.model_sentences;
     j["laya"]["model_sentence_ngram_weight"] = config.laya.model_sentence_ngram_weight;
     j["laya"]["model_sentence_margin"] = config.laya.model_sentence_margin;
     j["laya"]["compose_lm_weight"] = config.laya.compose_lm_weight;
+    j["laya"]["compose_lm_weight_hant"] = config.laya.compose_lm_weight_hant;
     j["laya"]["compose_beam"] = config.laya.compose_beam;
     j["laya"]["compose_sentences"] = config.laya.compose_sentences;
     j["laya"]["english_freq_weight"] = config.laya.english_freq_weight;
@@ -1102,15 +1208,9 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["advanced"]["aux_code_show"] = config.advanced.aux_code_show;
     j["advanced"]["later_page_segments"] = config.advanced.later_page_segments;
 
-    j["punctuation"]["keys"] = nlohmann::json::array();
-    for (const PunctuationKeyConfig& custom : config.punctuation) {
-        nlohmann::json item;
-        item["key"] = std::string(1, custom.key);
-        if (custom.half_shape) item["half"] = punctuation_value_json(*custom.half_shape);
-        if (custom.full_shape) item["full"] = punctuation_value_json(*custom.full_shape);
-        if (custom.join_code) item["join_code"] = *custom.join_code;
-        j["punctuation"]["keys"].push_back(std::move(item));
-    }
+    j["punctuation"]["keys"] = punctuation_keys_json(config.punctuation);
+    j["punctuation"]["zh_hant"]["keys"] = punctuation_keys_json(config.punctuation_hant);
+    j["punctuation"]["en"]["keys"] = punctuation_keys_json(config.punctuation_en);
     j["punctuation"]["auto_pair"] = config.punctuation_auto_pair;
 
     j["english"]["mixed_in_chinese"] = config.english.mixed_in_chinese;
@@ -1210,6 +1310,10 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["shortcuts"]["hold_ms"] = config.shortcut_hold_ms;
     j["privacy"]["experience_program"] = config.experience_program;
     j["privacy"]["collect_input"] = config.collect_input && config.experience_program;
+    j["profile"]["enabled"] = config.profile.enabled;
+    j["profile"]["keep_days"] = config.profile.keep_days;
+    j["profile"]["flush_seconds"] = config.profile.flush_seconds;
+    j["profile"]["latency_bounds_ms"] = config.profile.latency_bounds_ms;
     j["update"]["notify"] = config.update_notify;
     j["startup"]["autostart"] = config.autostart;
     j["learning"]["chinese_target"] = config.chinese_gloss_target;
@@ -1233,6 +1337,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["voice"]["auto_stop_ms"] = config.voice_auto_stop_ms;
     j["voice"]["min_gpu_memory_mb"] = config.voice_min_gpu_memory_mb;
 
+    write_input_methods(config, j);  // only when the user file has them (input_methods.h)
     return j;
 }
 

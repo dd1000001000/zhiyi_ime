@@ -28,7 +28,9 @@
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/pinyin_composer.h>
 #include <cxxime/pinyin_typo.h>
+#include <cxxime/profile_stats.h>
 #include <cxxime/reading_penalty.h>
+#include <cxxime/script_convert.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/translation_result.h>
 
@@ -79,6 +81,15 @@ struct State {
     std::shared_ptr<laya::Reranker> model;
     // The word n-gram next to it (laya.ngram), loaded with the model; nullptr when off or missing.
     std::shared_ptr<const laya::Ngram> ngram;
+    // Issue #62: Traditional's (laya.ngram_hant), loaded on its own while Traditional is ticked or in use
+    // (wants_traditional), not with the model: a change of it never reloads the model. `ngram_hant_file` the file it
+    // is (or is being loaded) from; `ngram_hant_generation` makes a loader of an older file or of before an unload
+    // drop what it read.
+    std::shared_ptr<const laya::Ngram> ngram_hant;
+    std::string ngram_hant_file;
+    bool ngram_hant_loading = false;
+    bool ngram_hant_failed = false;
+    std::uint64_t ngram_hant_generation = 0;
     // Next words (联想): the model's next-word decoder with its rows (next_rows.json beside the
     // model); nullptr when the model has none. Refers to `model` (kept with it).
     std::shared_ptr<const laya::NextWords> next;
@@ -175,6 +186,91 @@ std::wstring missing_model_file(const laya::RerankerOptions& opt) {
 // laya.ngram as a path ("" when off).
 std::string ngram_path(const Config& config) {
     return config.laya.ngram.empty() ? std::string() : resolve_model_dir(config.laya.ngram);
+}
+
+// Issue #62: the configuration is Traditional's (method_config with Language::kHant): the model reads the <zh-Hant>
+// tag, Traditional's n-gram replaces laya.ngram.
+bool traditional(const Config& config) { return config.script == Language::kHant; }
+
+// Traditional is in use or ticked among the languages: its n-gram is kept loaded.
+bool wants_traditional(const Config& config) {
+    const auto& cycle = config.input_methods.language_cycle;
+    return traditional(config) || std::find(cycle.begin(), cycle.end(), Language::kHant) != cycle.end();
+}
+
+// laya.ngram_hant as a path ("" when off).
+std::string ngram_hant_path(const Config& config) {
+    return config.laya.ngram_hant.empty() ? std::string() : resolve_model_dir(config.laya.ngram_hant);
+}
+
+// Drops Traditional's n-gram (the caller holds the lock): a loader in flight drops what it reads.
+void drop_ngram_hant(State& s) {
+    s.ngram_hant.reset();
+    s.ngram_hant_file.clear();
+    s.ngram_hant_loading = false;
+    s.ngram_hant_failed = false;
+    ++s.ngram_hant_generation;
+    s.stats.ngram_hant_ready = false;
+}
+
+// Traditional's n-gram, starting a background load (a mapped file: a few hundred ms) on first use; nullptr until it
+// is loaded, when Traditional is not wanted, when no scenario uses the model, or when laya.ngram_hant is off or
+// missing.
+std::shared_ptr<const laya::Ngram> get_ngram_hant(const Config& config) {
+    if (!laya_needs(config).any() || !wants_traditional(config)) return nullptr;
+    const std::string file = ngram_hant_path(config);
+    State& s = state();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (s.unloaded) return nullptr;
+    if (s.ngram_hant_file != file) {
+        drop_ngram_hant(s);
+        s.ngram_hant_file = file;
+    }
+    if (file.empty() || s.ngram_hant || s.ngram_hant_loading || s.ngram_hant_failed) return s.ngram_hant;
+    s.ngram_hant_loading = true;
+    const std::uint64_t generation = s.ngram_hant_generation;
+    std::thread([file, generation] {
+        auto ngram = std::make_shared<laya::Ngram>();
+        if (ngram->open(file)) {
+            laya_log(L"Traditional n-gram loaded from " + laya::utf8_to_wide(file) + L" (" +
+                     std::to_wstring(ngram->bytes() >> 20) + L" MB)");
+        } else {
+            laya_log(L"no Traditional n-gram: " + laya::utf8_to_wide(file) + L" missing or not a .ngram file");
+            ngram.reset();
+        }
+        State& st = state();
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (st.ngram_hant_generation != generation) return;  // another file, or unloaded, while loading
+        st.ngram_hant_loading = false;
+        st.ngram_hant = ngram;
+        st.ngram_hant_failed = !ngram;
+        st.stats.ngram_hant_ready = static_cast<bool>(ngram);
+    }).detach();
+    return nullptr;
+}
+
+// The word n-gram of the configuration's script: laya.ngram, or under Traditional laya.ngram_hant (never the
+// Simplified one: its words are not Traditional's).
+std::shared_ptr<const laya::Ngram> ngram_for(const Config& config) {
+    if (traditional(config)) return get_ngram_hant(config);
+    State& s = state();
+    std::lock_guard<std::mutex> lk(s.mu);
+    return s.ngram;
+}
+
+// Text as Traditional's n-gram reads it: in Taiwan forms (ngram-ml-1024 holds no others; the dictionary's words are
+// in OpenCC's standard forms, 裏 / 着, or the user's region's).
+std::string taiwan_forms(const std::string& text) {
+    return ScriptConverter::shared()->apply_variants(text, Variant::kTaiwan);
+}
+
+// ln P(each text | the context) by `ngram`; under Traditional the context and the texts in Taiwan forms first.
+std::vector<double> ngram_scores(const laya::Ngram& ngram, bool hant, const std::string& context,
+                                 const std::vector<std::string>& texts) {
+    if (!hant) return ngram.score(context, texts);
+    std::vector<std::string> forms;
+    for (const auto& t : texts) forms.push_back(taiwan_forms(t));
+    return ngram.score(taiwan_forms(context), forms);
 }
 
 // Returns the shared model, starting a background load on first use. nullptr until ready.
@@ -278,6 +374,9 @@ std::shared_ptr<laya::Reranker> get_model(const Config& config) {
         st.failed = !model;
         st.stats.model_ready = static_cast<bool>(model);
         st.stats.model_failed = !model;
+        st.stats.model_name = !model ? std::string()
+                              : !model->graph_name().empty() ? model->graph_name()
+                                                             : std::filesystem::path(laya::utf8_to_wide(opt.onnx_file)).stem().string();
     }).detach();
     return nullptr;
 }
@@ -331,8 +430,10 @@ void LayaRerank::configure(const Config& config) {
             std::lock_guard<std::mutex> lk(s.mu);
             s.unloaded = false;
             s.stats.unloaded = false;
+            if (!wants_traditional(config)) drop_ngram_hant(s);  // Traditional no longer ticked
         }
         get_model(config);  // starts the background load when it is not loaded
+        get_ngram_hant(config);  // ... and Traditional's n-gram while Traditional is ticked
         return;
     }
     // Declared model, ngram, next, composer: destroyed in the reverse order, so the decoder and the composer
@@ -341,10 +442,13 @@ void LayaRerank::configure(const Config& config) {
     std::shared_ptr<const laya::Ngram> ngram;
     std::shared_ptr<const laya::NextWords> next;
     std::shared_ptr<const laya::DecoderComposer> composer;
+    std::shared_ptr<const laya::Ngram> ngram_hant;
     State& s = state();
     {
         std::lock_guard<std::mutex> lk(s.mu);
         s.unloaded = true;
+        ngram_hant = std::move(s.ngram_hant);
+        drop_ngram_hant(s);
         ++s.generation;
         s.loading = false;
         s.failed = false;
@@ -366,6 +470,7 @@ void LayaRerank::configure(const Config& config) {
         s.stats.model_ready = false;
         s.stats.ngram_ready = false;
         s.stats.model_failed = false;
+        s.stats.model_name.clear();
         s.stats.unloaded = true;
     }
 }
@@ -396,6 +501,19 @@ constexpr double kRankPriorEn[] = {-0.3147, -2.1045, -3.0250, -3.4286, -3.8235, 
 template <size_t N>
 double rank_prior(const double (&table)[N], size_t rank) {
     return table[(std::min)(rank, N - 1)];
+}
+
+// Issue #78: one run of the model (not a cache hit) in `scene`, for the Profile page's speed.
+void count_model_time(ProfileStats::Scene scene, double ms) {
+    std::string model;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> lk(s.mu);
+        model = s.stats.model_name;
+    }
+    if (model.empty()) return;
+    ProfileStats::instance().count_latency(ProfileStats::provider_key(false, model), scene,
+                                           static_cast<std::uint32_t>(ms + 0.5));
 }
 
 // Nothing before the caret (or only spaces and line breaks): the model has nothing to go on,
@@ -454,25 +572,34 @@ std::string join_syllables(const std::vector<std::string>& syllables) {
     return out;
 }
 
+bool jyutping_keys(const LayaTyped& typed) { return typed.kind == LayaTyped::Kind::kJyutping; }
+
+// The model's unit kind of a syllable typed in full: 'f', jyutping's 'F' (jf:).
+char full_kind(const LayaTyped& typed) { return jyutping_keys(typed) ? 'F' : 'f'; }
+
 // The model's units of `syllables` as typed in `code` (laya::slot_units, `erhua` its 儿 slots); when the
-// code does not spell them so (shuangpin keys, a fuzzy reading): every syllable as typed in full.
+// code does not spell them so (shuangpin keys, a fuzzy reading): every syllable as typed in full. `typed` (issue #62
+// M): jyutping's units, zhuyin's tones.
 std::vector<laya::Unit> units_or_full(const std::vector<std::string>& syllables, const std::string& code,
-                                      uint32_t* erhua, char erhua_key) {
-    std::vector<laya::Unit> units = laya::slot_units(syllables, code, erhua, erhua_key);
+                                      uint32_t* erhua, char erhua_key, const LayaTyped& typed = {}) {
+    std::vector<laya::Unit> units = laya::slot_units(syllables, code, erhua, erhua_key, jyutping_keys(typed));
     if (units.empty()) {
-        for (const auto& s : syllables) units.push_back({'f', s});
+        for (const auto& s : syllables) units.push_back({full_kind(typed), s});
     }
+    laya::set_tones(units, typed.tones);
     return units;
 }
 
-// The last unit typed in full read as a prefix too (p:zu: every syllable it starts, for 座 zuo): true, and
-// `units` ends in that p: unit, when the prefix reads more than the syllable does (zhong starts no other).
+// The last unit typed in full read as a prefix too (p:zu: every syllable it starts, for 座 zuo; jyutping's jp:):
+// true, and `units` ends in that prefix unit, when the prefix reads more than the syllable does (zhong starts no
+// other).
 bool read_last_as_prefix(const laya::UnifiedVocab& vocab, std::vector<laya::Unit>& units) {
-    if (units.empty() || units.back().kind != 'f') return false;
+    if (units.empty() || (units.back().kind != 'f' && units.back().kind != 'F') || units.back().tone) return false;
+    const char kind = laya::prefix_kind(units.back().kind);
     const int64_t full = vocab.unit_id(units.back());
-    const int64_t prefix = vocab.unit_id({'p', units.back().text});
+    const int64_t prefix = vocab.unit_id({kind, units.back().text});
     if (!full || !prefix || vocab.allowed(prefix) == vocab.allowed(full)) return false;
-    units.back().kind = 'p';
+    units.back().kind = kind;
     return true;
 }
 
@@ -501,6 +628,7 @@ std::string continuation_key(const std::string& context, const std::vector<laya:
     for (const auto& u : units) {
         key += u.kind + u.text;
         for (const auto& syllable : u.syllables) key += '|' + syllable;  // a set slot's
+        if (u.tone) key += '^' + std::to_string(u.tone);                // a zhuyin tone
         key += ':';
     }
     return key;
@@ -558,27 +686,33 @@ EncodedPtr run_encode(laya::Reranker& model, const std::string& context, const s
     return encoded ? encoded : std::make_shared<const laya::Encoded>();
 }
 
-// A decoder-composing model (zhen-feather-1206): laya.compose_beam / compose_sentences / compose_lm_weight.
+// A decoder-composing model (zhen-feather-1206): laya.compose_beam / compose_sentences / compose_lm_weight; under
+// Traditional (issue #62) the <zh-Hant> tag and Traditional's characters (ComposeLang) and compose_lm_weight_hant.
 struct ComposeSettings {
     laya::ComposeSearchOptions search;
     double lm_weight = laya::kComposeLmWeightSimplified;
+    laya::ComposeLang lang = laya::ComposeLang::kSimplified;
 };
 
-ComposeSettings compose_settings(const Config::LayaConfig& lc) {
+ComposeSettings compose_settings(const Config& config) {
+    const auto& lc = config.laya;
     ComposeSettings cs;
     cs.search.beam = static_cast<size_t>((std::max)(1, lc.compose_beam));
     cs.search.count = static_cast<size_t>((std::max)(1, lc.compose_sentences));
-    cs.lm_weight = lc.compose_lm_weight;
+    cs.lang = traditional(config) ? laya::ComposeLang::kTraditional : laya::ComposeLang::kSimplified;
+    cs.lm_weight = traditional(config) ? lc.compose_lm_weight_hant : lc.compose_lm_weight;
     return cs;
 }
 
-// The units' key, with the 儿 slots (they change what the decoder may write) and the settings.
+// The units' key, with the 儿 slots (they change what the decoder may write), the settings and the language (the
+// same syllables write other sentences under Traditional).
 std::string compose_key(const std::string& context, const std::vector<laya::Unit>& units, uint32_t erhua,
                         const ComposeSettings& cs) {
     std::string key = continuation_key(context, units);
     if (erhua) key += "\x1e" + std::to_string(erhua);
     key += "\x1d" + std::to_string(cs.search.beam) + ',' + std::to_string(cs.search.count) + ',' +
            std::to_string(cs.lm_weight);
+    if (cs.lang == laya::ComposeLang::kTraditional) key += ",zh-Hant";
     return key;
 }
 
@@ -604,7 +738,7 @@ ComposedPtr run_compose(const laya::DecoderComposer& composer, const std::string
                         const std::function<bool()>& stale = {}) {
     auto rows = std::make_shared<ComposedRows>();
     try {
-        laya::ComposeInput in = composer.sequence(context, units);
+        laya::ComposeInput in = composer.sequence(context, units, cs.lang);
         in.erhua = erhua;
         auto scored = composer.compose_scored(context, in, cs.search, cs.lm_weight, stale);
         if (!scored) return nullptr;
@@ -630,7 +764,7 @@ std::vector<double> score_and_cache(const laya::DecoderComposer& composer, const
                                     uint32_t erhua, const ComposeSettings& cs, const std::vector<std::string>& texts) {
     std::vector<double> ln_p(texts.size(), std::numeric_limits<double>::quiet_NaN());
     try {
-        laya::ComposeInput in = composer.sequence(context, units);
+        laya::ComposeInput in = composer.sequence(context, units, cs.lang);
         in.erhua = erhua;
         ln_p = composer.score_texts(context, in, texts, cs.search, cs.lm_weight);
     } catch (const std::exception& e) {
@@ -1022,16 +1156,18 @@ private:
 class ComposeScorer : public SpanScorer {
 public:
     ComposeScorer(std::shared_ptr<laya::Reranker> model, std::shared_ptr<const laya::DecoderComposer> composer,
-                  std::string context, const Config::LayaConfig& lc, size_t candidate_limit, bool background)
+                  std::string context, const Config::LayaConfig& lc, ComposeSettings settings, size_t candidate_limit,
+                  bool background)
         : model_(std::move(model)),
           composer_(std::move(composer)),
           context_(std::move(context)),
-          settings_(compose_settings(lc)),
+          settings_(std::move(settings)),
           min_syllables_(static_cast<size_t>((std::max)(1, lc.continuation_min_syllables))),
           max_paths_(static_cast<size_t>((std::max)(1, lc.continuation_paths))),
           candidate_limit_(candidate_limit),
           background_(background) {}
     void set_erhua_key(char key) { erhua_key_ = key; }
+    void set_typed(LayaTyped typed) { typed_ = std::move(typed); }
 
     bool prepare(const CompositionPath&, const std::string&) override { return false; }
     bool score(const std::string&, size_t, size_t, double&) const override { return false; }
@@ -1078,7 +1214,7 @@ public:
             const std::string code =
                 letters_only(!c.input_code.empty() ? c.input_code : model_pinyin.empty() ? input : model_pinyin);
             uint32_t erhua = 0;  // the slots of a 儿 typed as r (huar)
-            std::vector<laya::Unit> units = units_or_full(syllables, code, &erhua, erhua_key_);
+            std::vector<laya::Unit> units = units_or_full(syllables, code, &erhua, erhua_key_, typed_);
             const std::string key = compose_key(context_, units, erhua, settings_);
             if (!seen.insert(key).second) continue;
             PathSentences ps;
@@ -1088,8 +1224,9 @@ public:
             const bool first = paths++ == 0;
             add_path(key, units, erhua, ps);
             // The first path's last syllable typed in full may be unfinished ("...zu" for 座 zuo); in full pinyin
-            // only (above).
-            if (!first || !model_pinyin.empty() || (erhua & (1u << ((units.size() - 1) & 31))) ||
+            // and jyutping only (above; a zhuyin syllable is finished).
+            if (!first || !model_pinyin.empty() || typed_.kind == LayaTyped::Kind::kZhuyin ||
+                (erhua & (1u << ((units.size() - 1) & 31))) ||
                 !read_last_as_prefix(*model_->vocab(), units)) {
                 continue;
             }
@@ -1110,7 +1247,7 @@ public:
             const int c = i < chars.size() ? vocab.char_index(chars[i]) : -1;
             const FuzzyReading* best = nullptr;
             for (const FuzzyReading& r : slot) {
-                const int64_t id = vocab.unit_id({'f', r.syllable});
+                const int64_t id = vocab.unit_id({full_kind(typed_), r.syllable});
                 if (c >= 0 && id && vocab.allowed(id)[static_cast<size_t>(c)] && (!best || r.units < best->units))
                     best = &r;
             }
@@ -1154,13 +1291,14 @@ private:
                 e.candidate.syllables.empty() || !reads_as_typed(&fuzzy, e, input))
                 continue;
             page_typed = laya::split_syllables(e.candidate.syllables);
-            if (!laya::slot_units(page_typed, letters, nullptr, erhua_key_).empty()) break;
+            if (!laya::slot_units(page_typed, letters, nullptr, erhua_key_, jyutping_keys(typed_)).empty()) break;
             page_typed.clear();
         }
         const std::vector<std::string> typed = fuzzy.typed_syllables(letters);
         if (page_typed.empty() && typed.size() >= min_syllables_ && typed.size() <= max_slots) {
             uint32_t erhua = 0;
-            const std::vector<laya::Unit> units = laya::slot_units(typed, letters, &erhua, erhua_key_);
+            const std::vector<laya::Unit> units =
+                laya::slot_units(typed, letters, &erhua, erhua_key_, jyutping_keys(typed_));
             const std::string key = compose_key(context_, units, erhua, settings_);
             if (!units.empty() && seen.insert(key).second) {
                 PathSentences ps;
@@ -1174,15 +1312,16 @@ private:
         const std::vector<std::string>& base = typed.empty() ? page_typed : typed;
         if (base.size() < min_syllables_ || base.size() > max_slots) return;
         uint32_t erhua = 0;
-        std::vector<laya::Unit> units = laya::slot_units(base, letters, &erhua, erhua_key_);
+        std::vector<laya::Unit> units = laya::slot_units(base, letters, &erhua, erhua_key_, jyutping_keys(typed_));
         const laya::UnifiedVocab& vocab = *model_->vocab();
+        const char full = full_kind(typed_);
         PathSentences ps;
         ps.syllables = join_syllables(base);
         ps.code = input;
         bool any = false;
         for (size_t i = 0; i < units.size(); ++i) {
             std::vector<FuzzyReading> readings = {{base[i]}};
-            if (units[i].kind == 'f' && !(erhua & (1u << (i & 31)))) readings = fuzzy.readings(base[i]);
+            if (units[i].kind == full && !(erhua & (1u << (i & 31)))) readings = fuzzy.readings(base[i]);
             if (readings.size() > 1) {
                 // The encoder reads the readings' common initial (p:s for san / shan / sang / shang), else the
                 // syllable as typed.
@@ -1190,8 +1329,9 @@ private:
                 const bool same_initial = std::all_of(readings.begin(), readings.end(), [&](const FuzzyReading& r) {
                     return r.syllable[0] == base[i][0];
                 });
-                units[i] = same_initial && vocab.unit_id({'p', initial}) ? laya::Unit{'p', initial}
-                                                                         : laya::Unit{'f', base[i]};
+                const char prefix = laya::prefix_kind(full);
+                units[i] = same_initial && vocab.unit_id({prefix, initial}) ? laya::Unit{prefix, initial}
+                                                                            : laya::Unit{full, base[i]};
                 for (const FuzzyReading& r : readings) units[i].syllables.push_back(r.syllable);
                 any = true;
             }
@@ -1258,6 +1398,7 @@ private:
     size_t candidate_limit_;
     bool background_;
     char erhua_key_ = 'r';  // the scheme's erhua key (F8 §6.5; slot_units)
+    LayaTyped typed_;       // zhuyin's tones, jyutping's units (issue #62 M)
     std::vector<std::string> rivals_;  // the page's candidates covering the input (read_paths)
     std::vector<std::vector<laya::Unit>> missing_;  // the paths left for the background
     std::vector<uint32_t> missing_erhua_;
@@ -1268,7 +1409,8 @@ private:
 
 }  // namespace
 
-std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config& config, const std::string& context, char erhua_key) {
+std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config& config, const std::string& context, char erhua_key,
+                                                    const LayaTyped& typed) {
     const auto& lc = config.laya;
     if (!lc.enable || !lc.continuation || !laya_needs(config).sentences) return nullptr;
     std::shared_ptr<laya::Reranker> model = get_model(config);
@@ -1288,12 +1430,15 @@ std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config& config, const 
     if (model->composes_by_decoder()) {
         if (!composer || lc.model_sentences <= 0) return nullptr;
         auto scorer = std::make_unique<ComposeScorer>(
-            std::move(model), std::move(composer), ctx, lc,
+            std::move(model), std::move(composer), ctx, lc, compose_settings(config),
             static_cast<size_t>((std::max)(2, config.laya_candidate_count())), background);
         scorer->set_erhua_key(erhua_key);
+        scorer->set_typed(typed);
         return scorer;
     }
-    if (!has_context(context)) return nullptr;
+    // The older models (a continuation head, a character decoder) were not trained with the <zh-Hant> tag, zhuyin's
+    // tones or jyutping.
+    if (traditional(config) || typed.kind != LayaTyped::Kind::kPinyin || !has_context(context)) return nullptr;
     if (model->has_decoder()) {
         auto scorer = std::make_unique<DecoderScorer>(std::move(model), ctx, lc, background);
         scorer->set_erhua_key(erhua_key);
@@ -1326,10 +1471,20 @@ std::shared_ptr<const ContinuationWork> LayaRerank::take_continuation_work(SpanS
 }
 
 bool LayaRerank::compute_continuation(const Config& config, const ContinuationWork& work,
-                                      const std::function<bool()>& stale) {
+                                      const std::function<bool()>& stale, bool profile) {
     if (!laya_needs(config).sentences) return false;  // work queued before a compose plugin was chosen
     std::shared_ptr<laya::Reranker> model = get_model(config);
     if (!model || !model->has_slots() || !model->has_continuation()) return false;
+    // Issue #78: the whole job's time, once it ran the model (a job found all cached is not counted).
+    const auto started = std::chrono::steady_clock::now();
+    bool ran = false;
+    auto counted = [&](bool done) {
+        if (profile && ran && done) {
+            count_model_time(ProfileStats::Scene::kSentence,
+                             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+        }
+        return done;
+    };
     if (model->composes_by_decoder()) {  // the decoder's sentences per path (ComposeScorer)
         std::shared_ptr<const laya::DecoderComposer> composer;
         {
@@ -1338,14 +1493,15 @@ bool LayaRerank::compute_continuation(const Config& config, const ContinuationWo
             if (s.model == model) composer = s.composer;
         }
         if (!composer) return false;
-        const ComposeSettings cs = compose_settings(config.laya);
+        const ComposeSettings cs = compose_settings(config);
         // Stale (a newer composition of the session, or the worker stopping): no more paths; a path stopped between
         // its search and its language model is not cached.
-        return laya::run_until_stale(work.units.size(), stale, [&](size_t i) {
+        return counted(laya::run_until_stale(work.units.size(), stale, [&](size_t i) {
             const uint32_t erhua = i < work.erhua.size() ? work.erhua[i] : 0;
             const std::string key = compose_key(work.context, work.units[i], erhua, cs);
             ComposedPtr rows = cached_composed(key);
             if (!rows) {
+                ran = true;
                 rows = run_compose(*composer, work.context, work.units[i], erhua, cs, stale);
                 if (!rows) return false;
                 cache_composed(key, rows);
@@ -1354,20 +1510,25 @@ bool LayaRerank::compute_continuation(const Config& config, const ContinuationWo
             const std::vector<std::string> texts = unscored(key, *rows, work.texts[i]);
             if (texts.empty()) return true;
             if (stale && stale()) return false;
+            ran = true;
             score_and_cache(*composer, work.context, key, work.units[i], erhua, cs, texts);
             return true;
-        });
+        }));
     }
-    return laya::run_until_stale(work.units.size(), stale, [&](size_t i) {
+    return counted(laya::run_until_stale(work.units.size(), stale, [&](size_t i) {
         const auto& units = work.units[i];
         const std::string key = continuation_key(work.context, units);
         if (model->has_decoder()) {
-            if (!cached_encoded(key)) cache_encoded(key, run_encode(*model, work.context, units));
-        } else {
-            if (!cached_continuation(key)) cache_continuation(key, run_continuation(*model, work.context, units));
+            if (!cached_encoded(key)) {
+                ran = true;
+                cache_encoded(key, run_encode(*model, work.context, units));
+            }
+        } else if (!cached_continuation(key)) {
+            ran = true;
+            cache_continuation(key, run_continuation(*model, work.context, units));
         }
         return true;
-    });
+    }));
 }
 
 bool LayaRerank::apply(const Config& config, const std::string& context, const std::string& input,
@@ -1379,13 +1540,11 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     // compares only the covering candidates of that kind, and only on a page that kind leads.
     const bool both_kinds = options.score_words && options.score_sentences;
     // The word n-gram, for pinyin (options.slots; Wubi was not measured with it): with it the
-    // choice also runs with nothing before the caret (laya.ngram_without_context).
+    // choice also runs with nothing before the caret (laya.ngram_without_context). Traditional's under Traditional.
+    const bool hant = traditional(config);
+    const double ngram_weight = hant ? lc.ngram_weight_hant : lc.ngram_weight;
     std::shared_ptr<const laya::Ngram> ngram;
-    if (options.slots && lc.ngram_weight > 0) {
-        State& s = state();
-        std::lock_guard<std::mutex> lk(s.mu);
-        ngram = s.ngram;
-    }
+    if (options.slots && ngram_weight > 0) ngram = ngram_for(config);
     if (!has_context(context) && !(ngram && lc.ngram_without_context)) return false;
 
     // The candidates the model compares: those covering the whole input among the first
@@ -1439,6 +1598,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                 break;
             }
             result.entries[i].candidate.recommended = true;
+            result.entries[i].candidate.recommended_by = RecommendedBy::kLayaSentence;
+            result.entries[i].candidate.promoted = i != start;
             if (i == start) return false;
             std::rotate(result.entries.begin() + static_cast<std::ptrdiff_t>(start),
                         result.entries.begin() + static_cast<std::ptrdiff_t>(i),
@@ -1476,16 +1637,21 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                                              : std::string();
     const std::string ctx = laya::utf8_tail(context, static_cast<size_t>((std::max)(0, lc.context_chars)));
     std::vector<std::string> texts;
+    // Issue #62 zhuyin: a candidate off the first tone Space typed (filter_zhuyin_tones).
+    const double tone_penalty = config.zhuyin_space_tone_penalty;
     std::string key = ctx + '\x1f' + pinyin + '\x1f' + std::to_string(lc.rank_prior_weight) + '\x1f' +
                       (sentences ? std::to_string(lc.sentence_score_weight) : std::string()) + '' +
-                      (ngram ? std::to_string(lc.ngram_weight) : std::string());
+                      (ngram ? std::to_string(ngram_weight) : std::string());
     // One kind only: its own cache entries (the default key stays as it always was).
     if (!both_kinds) key += std::string("\x1d") + (options.score_sentences ? "S" : "W");
+    if (hant) key += "\x1dzh-Hant";  // the model reads the tag and the typed letters: another order
+    if (hant && !options.typed.text.empty()) key += "\x1d" + options.typed.text;  // zhuyin: the symbols and tones
     for (size_t k = 0; k < idx.size(); ++k) {
         texts.push_back(result.entries[idx[k]].candidate.text);
         key += '\x1f' + texts.back();
         if (fuzzy[k] > 0.0) key += '\x1c' + std::to_string(fuzzy[k]);
         if (corrected[k]) key += "\x1c~";
+        if (result.entries[idx[k]].candidate.off_space_tone) key += "\x1c^" + std::to_string(tone_penalty);
     }
     // The composer's score of each candidate (composed_reading_score); anything else (a learned or
     // user word) gets the best of the others, so only the model weighs it.
@@ -1526,6 +1692,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         if (scored != s.cache_scores.end()) order_scores = scored->second;
     }
     if (options.scores && order_scores.size() != texts.size()) order.clear();  // ranked without them
+    double model_ms = -1.0;  // the model ran (not the cache): its time, for the Profile page (issue #78)
     if (order.empty()) {
         try {
             auto t0 = std::chrono::steady_clock::now();
@@ -1534,22 +1701,37 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             // (options.slots off) go without.
             size_t slots_from = 0;
             while (slots_from + 1 < idx.size() && (fuzzy[slots_from] > 0.0 || corrected[slots_from])) ++slots_from;
-            const std::vector<laya::Unit> units =
-                options.slots ? pinyin_units(*model, result.entries[idx[slots_from]].candidate.syllables,
-                                             model_pinyin.empty() ? input : model_pinyin)
-                              : std::vector<laya::Unit>();
-            std::vector<float> p = model->score(ctx, texts, units);
+            std::vector<float> p;
+            if (hant) {
+                // Traditional (issue #62): the <zh-Hant> tag and the typed letters as text, shuangpin's as full
+                // pinyin (the model pinyin), jyutping's as typed, zhuyin's symbols (M); none for a table's code. A
+                // model without that format leaves the order.
+                if (!model->has_hant_choice()) return false;
+                const std::string typed = !options.slots ? std::string()
+                                          : !options.typed.text.empty()
+                                              ? options.typed.text
+                                              : letters_only(model_pinyin.empty() ? input : model_pinyin);
+                p = model->score_hant(ctx, typed, texts);
+            } else {
+                const std::vector<laya::Unit> units =
+                    options.slots ? pinyin_units(*model, result.entries[idx[slots_from]].candidate.syllables,
+                                                 model_pinyin.empty() ? input : model_pinyin)
+                                  : std::vector<laya::Unit>();
+                p = model->score(ctx, texts, units);
+            }
             if (p.size() != texts.size()) return false;
             // ln P(candidate | the text before it) by the n-gram (bench sci_combo.py: added to
             // the choice logits, lam tuned on choice2 dev).
-            const std::vector<double> ng = ngram ? ngram->score(ctx, texts) : std::vector<double>(texts.size(), 0.0);
+            const std::vector<double> ng =
+                ngram ? ngram_scores(*ngram, hant, ctx, texts) : std::vector<double>(texts.size(), 0.0);
             std::vector<double> mixed(p.size());
             for (size_t i = 0; i < p.size(); ++i) {
                 const double score = std::log((std::max)(p[i], 1e-9f)) +
                                      lc.rank_prior_weight * rank_prior(kRankPriorZh, i) +
                                      (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
-                                     (ngram ? lc.ngram_weight * ng[i] : 0.0);
-                mixed[i] = after_reading_penalty(score, fuzzy[i], corrected[i]);
+                                     (ngram ? ngram_weight * ng[i] : 0.0);
+                mixed[i] = after_reading_penalty(score, fuzzy[i], corrected[i]) -
+                           (result.entries[idx[i]].candidate.off_space_tone ? tone_penalty : 0.0);
             }
             order.resize(p.size());
             std::iota(order.begin(), order.end(), size_t{0});
@@ -1557,6 +1739,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                              [&](size_t a, size_t b) { return mixed[a] > mixed[b]; });
             double ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
+            model_ms = ms;
             std::lock_guard<std::mutex> lk(s.mu);
             s.stats.last_ms = ms;
             if (s.cache.size() > 4096) {
@@ -1596,7 +1779,16 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         std::lock_guard<std::mutex> lk(s.mu);
         ++s.stats.reordered;
     }
-    result.entries[idx[0]].candidate.recommended = true;
+    Candidate& recommended = result.entries[idx[0]].candidate;
+    recommended.recommended = true;
+    recommended.recommended_by =
+        recommended.origin == CandidateOrigin::kComposed ? RecommendedBy::kLayaSentence : RecommendedBy::kLayaWord;
+    recommended.promoted = top != 0;
+    if (options.profile && model_ms >= 0.0) {
+        count_model_time(recommended.recommended_by == RecommendedBy::kLayaSentence ? ProfileStats::Scene::kSentence
+                                                                                    : ProfileStats::Scene::kWord,
+                         model_ms);
+    }
     return top != 0;
 }
 
@@ -1646,18 +1838,13 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
             }
         }
     }
-    std::shared_ptr<const laya::Ngram> ngram;
-    {
-        State& s = state();
-        std::lock_guard<std::mutex> lk(s.mu);
-        ngram = s.ngram;
-    }
+    const std::shared_ptr<const laya::Ngram> ngram = ngram_for(config);
     const double weight = ngram ? lc.model_sentence_ngram_weight : 0.0;
     std::vector<double> ng(texts.size() + 1, 0.0);
     if (weight != 0.0) {
         std::vector<std::string> all = texts;
         all.push_back(lead.text);
-        ng = ngram->score(context, all);
+        ng = ngram_scores(*ngram, traditional(config), context, all);
         if (ng.size() != all.size()) return false;
     }
     size_t best = 0;
@@ -1699,6 +1886,8 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
     pick.frequency = lead.frequency;
     pick.composed_score = lead.composed_score < 0 ? lead.composed_score : -1;
     pick.recommended = true;
+    pick.recommended_by = RecommendedBy::kLayaSentence;
+    pick.promoted = true;
     // laya.exact_pinyin_first (issue #34): a sentence that does not spell the input exactly does
     // not displace one that does.
     if (spells_exactly && spells_exactly(lead) && !spells_exactly(pick)) return false;
@@ -1709,12 +1898,16 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
     }
 
     result.entries[first].candidate.recommended = false;
+    result.entries[first].candidate.recommended_by = RecommendedBy::kNone;
+    result.entries[first].candidate.promoted = false;
     auto same = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& e) {
         return covers_input(e) && e.candidate.text == pick.text;
     });
     if (same != result.entries.end()) {
         CandidateEntry entry = std::move(*same);
         entry.candidate.recommended = true;
+        entry.candidate.recommended_by = RecommendedBy::kLayaSentence;
+        entry.candidate.promoted = true;
         result.entries.erase(same);
         result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(first), std::move(entry));
     } else {
@@ -1725,7 +1918,7 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
 }
 
 bool LayaRerank::apply_english(const Config& config, const std::string& context,
-                               const std::string& typed, std::vector<EnglishWord>& words) {
+                               const std::string& typed, std::vector<EnglishWord>& words, bool profile) {
     const auto& lc = config.laya;
     if (!lc.enable || !lc.english || words.size() < 2 || typed.empty() || !has_context(context) ||
         !laya_needs(config).words) {
@@ -1761,6 +1954,7 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
         auto it = s.cache.find(key);
         if (it != s.cache.end()) order = it->second;
     }
+    double model_ms = -1.0;  // as in apply
     if (order.empty()) {
         try {
             auto t0 = std::chrono::steady_clock::now();
@@ -1783,6 +1977,7 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
                              [&](size_t a, size_t b) { return mixed[a] > mixed[b]; });
             double ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
+            model_ms = ms;
             std::lock_guard<std::mutex> lk(s.mu);
             s.stats.last_ms = ms;
             if (s.cache.size() > 4096) {
@@ -1795,6 +1990,7 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
             return false;
         }
     }
+    if (profile && model_ms >= 0.0) count_model_time(ProfileStats::Scene::kWord, model_ms);
 
     // The model's pick goes first; the others keep the dictionary (frequency) order.
     const size_t top = order.front();
@@ -1833,9 +2029,14 @@ std::vector<std::string> LayaRerank::next_words(const Config& config, const std:
     marks.style = chinese_punctuation ? laya::MarkStyle::kFullWidth : laya::MarkStyle::kHalfWidth;
     marks.per_page = static_cast<size_t>((std::max)(0, lc.next_marks_per_page));
     marks.page_size = static_cast<size_t>((std::max)(1, config.page_size));
+    // Traditional (issue #62): the decoder's words are Simplified, so it reads the context in Simplified (and the
+    // Simplified n-gram with it) and its words are put in Traditional, in the user's forms (languages.zh_hant.variant).
+    const bool hant = traditional(config) && lang == "zh";
+    const std::shared_ptr<const ScriptConverter> converter = hant ? ScriptConverter::shared() : nullptr;
+    const std::string read = hant ? converter->convert(context, ConvertDirection::kToSimplified) : context;
     std::vector<laya::NextWord> words;
     try {
-        words = next->predict_mixed(context, lang, k, static_cast<size_t>((std::max)(1, lc.next_beam)), ngram.get(),
+        words = next->predict_mixed(read, lang, k, static_cast<size_t>((std::max)(1, lc.next_beam)), ngram.get(),
                                     lc.next_ngram_weight, k, static_cast<size_t>((std::max)(0, lc.next_ngram_pool)),
                                     lc.next_min_probability, (std::max)(1, lc.next_min_chars),
                                     (std::max)(1, lc.next_max_chars), lc.next_relative_probability, marks);
@@ -1844,7 +2045,13 @@ std::vector<std::string> LayaRerank::next_words(const Config& config, const std:
         return {};
     }
     std::vector<std::string> out;
-    for (auto& w : words) out.push_back(std::move(w.text));
+    const Variant variant = parse_variant(hant_variant_for(config.input_methods, config.method)).value_or(Variant::kGeneric);
+    for (auto& w : words) {
+        std::string text = std::move(w.text);
+        if (hant) text = converter->apply_variants(converter->convert(text, ConvertDirection::kToTraditional), variant);
+        // Two Simplified words may be one Traditional word: once, where the better came.
+        if (std::find(out.begin(), out.end(), text) == out.end()) out.push_back(std::move(text));
+    }
     return out;
 }
 

@@ -58,6 +58,9 @@ bool TextService::_start_config_updates() {
         _configGeneration = snapshot.generation;
         _config = *snapshot.config;
     }
+    // Kept by the indicator for the button it makes when the service activates.
+    _inputIndicator.set_menu_choices(
+        cxxime_tsf::ime_menu_choices(_config, snapshot.hant_ready, snapshot.hant_not_installed));
     return true;
 }
 
@@ -86,6 +89,8 @@ void TextService::_apply_config_snapshot() {
 
     _configGeneration = snapshot.generation;
     _config = *snapshot.config;
+    _inputIndicator.set_menu_choices(
+        cxxime_tsf::ime_menu_choices(_config, snapshot.hant_ready, snapshot.hant_not_installed));
 
     if (!_activated) {
         return;

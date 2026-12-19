@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <unordered_set>
 
@@ -13,6 +14,7 @@
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/extension_lexicon.h>
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/hant_forms.h>
 #include <cxxime/letter_units.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/logging.h>
@@ -25,6 +27,7 @@
 
 #include "binary_format.h"
 #include "wubi_prefix_index.h"
+#include "wubi_prefix_index_format.h"
 
 static const char DICT_MAGIC_V2[] = "CXDIC\x02\x00\x00";
 static constexpr int kExactSpanCollectionBoost = 100000000;
@@ -109,8 +112,8 @@ Dict::Dict(UserDictKind kind)
     , candidate_preference_(std::make_unique<CandidatePreference>(kind))
     , manual_candidate_order_(std::make_unique<ManualCandidateOrder>(kind))
     , disabled_system_lexicon_(std::make_unique<DisabledSystemLexicon>(kind))
-    , fuzzy_picks_(std::make_unique<FuzzyPicks>())
-    , typo_suppressions_(std::make_unique<TypoSuppressions>()) {}
+    , fuzzy_picks_(std::make_shared<FuzzyPicks>())
+    , typo_suppressions_(std::make_shared<TypoSuppressions>()) {}
 
 Dict::~Dict() { unload_dict(); }
 
@@ -122,7 +125,26 @@ void Dict::fill_system_candidate(uint32_t entry_index, Candidate& candidate,
                        entry.syllable_ids_len);
     candidate.source_frequency = entry.frequency;
     candidate.frequency = entry.frequency + frequency_boost;
+    if (const auto forms = std::atomic_load(&hant_forms_)) forms->apply(candidate, frequency_boost);
 }
+
+bool Dict::shown_text_is(std::string_view stored, std::string_view text) const {
+    if (stored == text) return true;
+    const auto forms = std::atomic_load(&hant_forms_);
+    return forms && forms->shown(stored) == text;
+}
+
+void Dict::share_fuzzy_and_typo_learning(const Dict& simplified) {
+    fuzzy_picks_ = simplified.fuzzy_picks_;
+    typo_suppressions_ = simplified.typo_suppressions_;
+}
+
+void Dict::set_hant_forms(std::shared_ptr<const HantForms> forms) {
+    short_cache_.set_hant_forms(forms);
+    std::atomic_store(&hant_forms_, std::move(forms));
+}
+
+std::shared_ptr<const HantForms> Dict::hant_forms() const { return std::atomic_load(&hant_forms_); }
 
 bool Dict::open(const std::string& dict_path, const std::string& user_dict_path) {
     if (!open_dict(dict_path))
@@ -162,6 +184,20 @@ bool Dict::open_wubi_bundle(const std::string& dict_path, const std::string& use
 
 bool Dict::has_wubi_prefix_index() const {
     return wubi_prefix_index_ != nullptr && wubi_prefix_index_->is_loaded();
+}
+
+std::string_view Dict::alphabet() const {
+    if (!has_wubi_prefix_index()) {
+        return kWubiPrefixIndexV1Alphabet;
+    }
+    return wubi_prefix_index_->alphabet();
+}
+
+int Dict::max_code_length() const {
+    if (!has_wubi_prefix_index()) {
+        return static_cast<int>(kWubiPrefixIndexMaxCodeLength);
+    }
+    return static_cast<int>(wubi_prefix_index_->max_code_length());
 }
 
 bool Dict::is_open() const {
@@ -347,7 +383,10 @@ std::vector<Candidate> Dict::lookup_by_syllables(
         }
     }
 
-    // Collect all entries with matching syllable_ids (SQL already sorted by freq desc)
+    // Collect all entries with matching syllable_ids (SQL already sorted by freq desc; a region's
+    // weights can raise a later one: then all are read, sorted below)
+    const auto region_forms = std::atomic_load(&hant_forms_);
+    const bool region_weighted = region_forms && region_forms->weights_syllables(key);
     while (lo < dict_entry_count_) {
         const auto& e = dict_entries_[lo];
         if (e.syllable_ids_len != key_len)
@@ -360,13 +399,17 @@ std::vector<Candidate> Dict::lookup_by_syllables(
         c.code = concat_code;
         c.syllables = key;
         c.frequency = e.frequency;
+        if (region_forms) {
+            c.source_frequency = e.frequency;
+            region_forms->apply(c, 0);
+        }
         if (filter_disabled && is_system_entry_disabled(c.text)) {
             ++lo;
             continue;
         }
         if (!contains_text(results, c.text)) {
             merge_candidate_by_score(results, std::move(c));
-            if ((int)results.size() >= limit)
+            if ((int)results.size() >= limit && !region_weighted)
                 break;
         }
         ++lo;

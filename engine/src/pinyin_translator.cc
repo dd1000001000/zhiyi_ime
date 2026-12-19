@@ -28,11 +28,14 @@
 #include <cxxime/reading_penalty.h>
 #include <cxxime/short_code_cache.h>
 #include <cxxime/topk_collector.h>
+#include <cxxime/yue_colloquial.h>
+#include <cxxime/zhuyin_input.h>
 
 #include "candidate_tiers.h"
 #include "pinyin_path_filter.h"
 #include "pinyin_partial_candidates.h"
 #include "pinyin_translator_internal.h"
+#include "reading_match.h"
 
 namespace cxxime {
 
@@ -138,8 +141,8 @@ uint32_t erhua_mask(const SegmentedPath& path) {
     return mask;
 }
 
-// The syllable "er" typed as r is 儿 only (花儿, not 华尔 or 十二): drops the candidates whose
-// character at an erhua position is another one.
+// The syllable "er" typed as r is 儿 only (花儿, not 华尔 or 十二; a Traditional word's: 兒): drops
+// the candidates whose character at an erhua position is another one.
 void keep_erhua_characters(std::vector<Candidate>& candidates, uint32_t mask) {
     candidates.erase(
         std::remove_if(candidates.begin(), candidates.end(),
@@ -150,8 +153,8 @@ void keep_erhua_characters(std::vector<Candidate>& candidates, uint32_t mask) {
                                const unsigned char lead = static_cast<unsigned char>(text[pos]);
                                const size_t length = lead < 0x80 ? 1 : lead < 0xE0 ? 2
                                                      : lead < 0xF0 ? 3 : 4;
-                               if ((mask & (1u << index)) &&
-                                   text.compare(pos, length, "儿") != 0) {
+                               if ((mask & (1u << index)) && text.compare(pos, length, "儿") != 0 &&
+                                   !(candidate.traditional && text.compare(pos, length, "兒") == 0)) {
                                    return true;
                                }
                                pos += length;
@@ -300,7 +303,7 @@ bool reads_as_syllables(const std::string& input, const std::vector<SegmentedPat
 // Spelling credibility of reading `input` as these syllables, each in full or as its initial
 // (z / zh): ln(0.5) per initial, as build_pinyin_topn.py key_quality. A letter unit (u of U盘) is
 // scored like an initial.
-float typed_credibility(const std::string& input, const std::string& syllables) {
+float typed_credibility(const std::string& input, const std::string& syllables, PinyinSchemeKind scheme) {
     std::vector<std::string_view> parts;
     std::string_view rest(syllables);
     while (!rest.empty()) {
@@ -318,15 +321,14 @@ float typed_credibility(const std::string& input, const std::string& syllables) 
             }
             const std::string_view s = parts[i];
             const std::string_view typed(input.data() + p, input.size() - p);
-            if (is_letter_unit(s)) {
+            if (scheme != PinyinSchemeKind::kJyutping && is_letter_unit(s)) {
                 if (typed[0] == s[0]) walk(i + 1, p + 1, credibility + kAbbreviationCredibility);
                 return;
             }
             if (typed.substr(0, s.size()) == s) walk(i + 1, p + s.size(), credibility);
-            // Its initial: the first letter, or zh / ch / sh.
-            const bool retroflex =
-                s.size() > 2 && s[1] == 'h' && (s[0] == 'z' || s[0] == 'c' || s[0] == 's');
-            for (std::size_t length = 1; length <= (retroflex ? 2u : 1u); ++length) {
+            // Its initial: the first letter, or a two-letter one (zh / ch / sh; jyutping ng / gw / kw).
+            const bool two_letters = s.size() > 2 && is_initial_span(s, 2, scheme);
+            for (std::size_t length = 1; length <= (two_letters ? 2u : 1u); ++length) {
                 if (length < s.size() && typed.substr(0, length) == s.substr(0, length)) {
                     walk(i + 1, p + length, credibility + kAbbreviationCredibility);
                 }
@@ -507,6 +509,59 @@ PinyinSchemeKind PinyinTranslator::pinyin_scheme() const {
     return pinyin_resources_ ? pinyin_resources_->kind() : PinyinSchemeKind::kFullPinyin;
 }
 
+std::shared_ptr<const YueColloquial> PinyinTranslator::boost_colloquial(std::vector<Candidate>& candidates,
+                                                                        bool take_back) const {
+    if (colloquial_boost_ <= 0.0) return nullptr;
+    std::shared_ptr<const YueColloquial> table = YueColloquial::shared();
+    if (!table) return nullptr;
+    const int amount = static_cast<int>(std::lround(kLogScale * colloquial_boost_));
+    const int boost = take_back ? -amount : amount;
+    bool boosted = false;
+    for (Candidate& candidate : candidates) {
+        if (!table->contains(candidate.text)) continue;
+        candidate.frequency += boost;
+        boosted = true;
+    }
+    return boosted ? table : nullptr;
+}
+
+// What the keys typed spell of an extension word is the shortest start of its reading they spell in full, the
+// last syllable maybe cut short (頭髮花白 tou:fa:hua:bai for "toufa" or "touf": tou:fa, two characters); the
+// rest goes on past the keys. A word whose start the keys do not spell that way (initials before a syllable)
+// is kept. One syllable is one character.
+void PinyinTranslator::limit_extension_words(const std::string& pinyin, std::vector<Candidate>& candidates) const {
+    if (extension_extra_chars_ < 0 || !pinyin_resources_ ||
+        std::none_of(candidates.begin(), candidates.end(), scores_as_extension)) {
+        return;
+    }
+    TypedReadingOptions options;
+    options.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
+    options.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
+    options.still_typing = true;
+    const TypedReadingMatcher matcher(*pinyin_resources_, pinyin, options);
+    const auto too_long = [&](const Candidate& candidate) {
+        // The dictionary's words only: the user's words, learned or pinned ones are always listed.
+        if (!scores_as_extension(candidate) || candidate.learned ||
+            (candidate.origin != CandidateOrigin::kSystem && candidate.origin != CandidateOrigin::kCache)) {
+            return false;
+        }
+        const std::string& reading = candidate.syllables;
+        std::size_t typed = 0;  // the syllables of the start tried
+        for (std::size_t colon = reading.find(':'); colon != std::string::npos; colon = reading.find(':', colon + 1)) {
+            ++typed;
+            if (matcher.matches(std::string_view(reading).substr(0, colon))) {
+                return candidate_syllable_count(candidate) - typed > static_cast<std::size_t>(extension_extra_chars_);
+            }
+        }
+        return false;
+    };
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(), too_long), candidates.end());
+}
+
+void PinyinTranslator::keep_letter_readings(std::vector<SegmentedPath>& paths) const {
+    if (!pinyin_resources_ || pinyin_resources_->letter_units()) keep_letter_word_readings(*dict_, paths);
+}
+
 void PinyinTranslator::set_sentence_composition_enabled(bool enabled) {
     if (bridge_) bridge_->set_sentence_composition_enabled(enabled);
     if (sentence_composition_enabled_ == enabled) {
@@ -593,6 +648,7 @@ PinyinTranslator::IndexedFastResult PinyinTranslator::lookup_indexed_fast(
         }
     }
 
+    boost_colloquial(result.candidates);  // sorted below
     if (candidate_learning_enabled_ && dict_) {
         dict_->apply_candidate_preferences(key, CandidateSource::kPinyin, result.candidates,
                                            limit);
@@ -706,14 +762,14 @@ SyllabifierOptions PinyinTranslator::fuzzy_options() const {
     SyllabifierOptions options;
     options.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
     options.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
+    options.abbreviations = pinyin_query_policy_.abbreviations;
     return options;
 }
 
 void PinyinTranslator::annotate_fuzzy_matches(const std::string& input,
                                               std::vector<CandidateEntry>& entries, int begin,
                                               int end) const {
-    if (!pinyin_query_policy_.enable_fuzzy || !pinyin_resources_ ||
-        pinyin_scheme() != PinyinSchemeKind::kFullPinyin) {
+    if (!pinyin_query_policy_.enable_fuzzy || !pinyin_resources_ || !keys_spell_syllables()) {
         return;
     }
     for (int index = begin; index < end; ++index) {
@@ -886,10 +942,12 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         return true;
     };
 
-    // Full Pinyin keeps its existing zero-decode Top-N fast path.
-    if (pinyin_scheme() == PinyinSchemeKind::kFullPinyin && is_indexable_key(pinyin)) {
+    // Full Pinyin keeps its existing zero-decode Top-N fast path; so does jyutping (its own Top-N index),
+    // unless initials are off (the index holds the initials' keys too).
+    if (keys_spell_syllables() && pinyin_query_policy_.abbreviations && is_indexable_key(pinyin)) {
         fast = lookup_indexed_fast(pinyin, need, trace);
         remove_oversized_candidates(fast.candidates);
+        limit_extension_words(pinyin, fast.candidates);
         if (finish_complete_fast_path()) {
             if (std::getenv("LAYA_TRACE")) std::fprintf(stderr, "[trace] %s: fast path, %zu candidates\n", pinyin.c_str(), page.candidates.size());
             return page;
@@ -977,12 +1035,13 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             SyllabifierOptions syllabifier;
             syllabifier.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
             syllabifier.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
+            syllabifier.abbreviations = pinyin_query_policy_.abbreviations;
             syllabifier.enable_terminal_completion =
                 pinyin_scheme() == PinyinSchemeKind::kShuangpin;
             syllabifier.collect_path_metadata = true;
             segment_result = pinyin_resources_->segment(
                 pinyin, budget ? &budget->deadline : nullptr, syllabifier);
-            keep_letter_word_readings(*dict_, segment_result.paths);
+            keep_letter_readings(segment_result.paths);
             if (bounded) {
                 // The shuangpin bridge's reading: only the paths with one syllable per token.
                 auto& paths = segment_result.paths;
@@ -1098,6 +1157,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
 
     if (pinyin_scheme() == PinyinSchemeKind::kShuangpin && !deadline_hit) {
         fast = lookup_shuangpin_paths(pinyin, segment_result.paths, kMaxPaths, need, input_is_syllables, trace);
+        limit_extension_words(pinyin, fast.candidates);
         if (finish_complete_fast_path()) {
             return page;
         }
@@ -1146,11 +1206,12 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         SyllabifierOptions completion_options;
         completion_options.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
         completion_options.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
+        completion_options.abbreviations = pinyin_query_policy_.abbreviations;
         completion_options.enable_terminal_completion = true;
         completion_options.collect_path_metadata = true;
         auto completion_result = pinyin_resources_->segment(
             pinyin, budget ? &budget->deadline : nullptr, completion_options);
-        keep_letter_word_readings(*dict_, completion_result.paths);
+        keep_letter_readings(completion_result.paths);
         if (completion_result.deadline_exceeded) {
             deadline_hit = true;
             if (trace) {
@@ -1199,12 +1260,12 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     TopKCollector merged(topk_cap, options.paging);
 
     // Seed the collector with fast-path candidates before fallback.
+    // The Top-N list carries the colloquial boost (lookup_indexed_fast); the full list gets it once, below.
     if (fast.hit) {
-        for (auto& c : fast.candidates) {
-            if (!merged.contains(c.text)) {
-                Candidate copy = c;
-                merged.offer(std::move(copy));
-            }
+        std::vector<Candidate> seeds = fast.candidates;
+        boost_colloquial(seeds, true);
+        for (auto& c : seeds) {
+            if (!merged.contains(c.text)) merged.offer(std::move(c));
         }
     }
 
@@ -1256,7 +1317,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
 
     // Full pinyin mixed with initials typed first ("wsyige" -> 我是一个): the words under the
     // initials ("wsyg") whose syllables fit the input, full where typed in full.
-    if (pinyin_scheme() == PinyinSchemeKind::kFullPinyin && !deadline_hit) {
+    if (keys_spell_syllables() && !deadline_hit) {
         static constexpr size_t kMaxMixedKeys = 3;
         static constexpr int kMixedFetch = 64;
         std::vector<std::string> keys;
@@ -1275,11 +1336,11 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         for (const std::string& key : keys) {
             IndexedFastResult found = lookup_indexed_fast(key, kMixedFetch, nullptr);
             for (auto& candidate : found.candidates) {
-                if (!pinyin_matches_mixed(pinyin, candidate.syllables)) {
+                if (!pinyin_matches_mixed(pinyin, candidate.syllables, pinyin_scheme())) {
                     continue;
                 }
                 if (!rank_fallback_candidate(candidate, PathMatchTier::kMixed, key.size(),
-                                             typed_credibility(pinyin, candidate.syllables),
+                                             typed_credibility(pinyin, candidate.syllables, pinyin_scheme()),
                                              input_is_syllables, true, false)) {
                     continue;
                 }
@@ -1342,8 +1403,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         std::vector<CompositionPath> composition_paths;
         composition_paths.reserve(composition_specs.size());
         std::optional<FuzzyPinyin> fuzzy;
-        if (pinyin_query_policy_.enable_fuzzy && pinyin_resources_ && pinyin_scheme() == PinyinSchemeKind::kFullPinyin)
-            fuzzy.emplace(*pinyin_resources_, pinyin_query_policy_.fuzzy_groups, dict_->fuzzy_picks().units());
+        if (pinyin_query_policy_.enable_fuzzy && pinyin_resources_ && keys_spell_syllables())
+            fuzzy.emplace(*pinyin_resources_, pinyin_query_policy_.fuzzy_groups,
+                          fuzzy_group_units(pinyin_query_policy_, dict_->fuzzy_picks()));
         for (const auto& spec : composition_specs) {
             if (spec.id_sequence_index >= id_sequences.size() ||
                 spec.segmented_path_index >= segment_result.paths.size()) {
@@ -1669,16 +1731,30 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     if (options.aux_plain_out) options.aux_plain_out->typed_spans = typed_span_composed;
 
     remove_oversized_candidates(sorted);
+    // Jyutping's 粵語口語優先: the boosted ones move up by their new scores, the others keep their order.
+    if (const std::shared_ptr<const YueColloquial> table = boost_colloquial(sorted)) {
+        std::vector<Candidate> boosted;
+        for (auto it = sorted.begin(); it != sorted.end();) {
+            if (table->contains(it->text)) {
+                boosted.push_back(std::move(*it));
+                it = sorted.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (Candidate& candidate : boosted) insert_by_score(sorted, std::move(candidate));
+    }
 
     // Learned words and the user's order are kept under the letters ("xi'an" as "xian").
     const std::string learned_key = without_separators(pinyin);
-    if (pinyin_scheme() == PinyinSchemeKind::kFullPinyin && candidate_learning_enabled_) {
+    if (keys_spell_syllables() && candidate_learning_enabled_) {
         dict_->apply_candidate_preferences(learned_key, CandidateSource::kPinyin, sorted, need);
     }
     dict_->filter_disabled_system_candidates(sorted);
+    limit_extension_words(pinyin, sorted);
     defer_extension_candidates(sorted);
     // The user's order, then the longer words below it, as on the Top-N path.
-    if (pinyin_scheme() == PinyinSchemeKind::kFullPinyin) {
+    if (keys_spell_syllables()) {
         dict_->apply_manual_candidate_order(learned_key, CandidateSource::kPinyin, sorted, need);
         keep_separator_matches(pinyin, sorted);  // learned words under the letters alone
     } else {
@@ -2094,6 +2170,13 @@ TranslationResult PinyinTranslator::translate(const TranslationRequest& request)
     // Full pinyin that reads as typed: perhaps a correction for the 2nd place (step 2), searched only
     // after the list (its time never cuts the list's own work).
     add_typo_correction(request, result);
+    // Zhuyin: the tones typed (issue #62 Z4; nothing without the tone table).
+    if (!request.tones.empty()) {
+        if (const std::shared_ptr<const ZhuyinTones> tones = ZhuyinTones::shared()) {
+            filter_zhuyin_tones(result, request.input, request.tones, *tones, request.tone_relax,
+                                request.space_tone_demote);
+        }
+    }
     return result;
 }
 
@@ -2269,7 +2352,7 @@ TranslationResult PinyinTranslator::translate_paging(const TranslationRequest& r
     // Only the user's full-pinyin abbreviations get the deeper scan. The shuangpin
     // bridge also runs a full-pinyin translator, with required token boundaries.
     const bool abbreviated =
-        pinyin_scheme() == PinyinSchemeKind::kFullPinyin && required_bounds_.empty() &&
+        keys_spell_syllables() && required_bounds_.empty() &&
         input.find_first_not_of("'") != std::string::npos &&
         input.find_first_not_of("bcdfghjklmnpqrstwxyz'") == std::string::npos;
     const QueryBudget budget = paging_budget(input, abbreviated ? kAbbreviationPagingEffort : 0,

@@ -1,0 +1,6 @@
+/* A chosen scheme's own block (scheme_block.js, DESIGN §3.8): its rows are ordinary rows. */
+.in-scheme-block[hidden] { display: none; }
+.in-scheme-block:empty { display: none; }
+.in-scheme-zero { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.in-scheme-zero b, .in-scheme-block .row-desc b { font-weight: 600; color: var(--text); }
+.in-scheme-url { color: var(--text-3, var(--text-2)); overflow-wrap: anywhere; }

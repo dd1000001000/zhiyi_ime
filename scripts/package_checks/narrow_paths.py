@@ -242,9 +242,6 @@ ALLOWED = {
     ("settings/data_move.cc",
      "returnpath_within(places.local,places.user)?fs::path(places.local).parent_path():fs::path();"),
     ("settings/dictionary_page.cc", "skips.add(fs::path(places.local)/kBrowserProfileFolder);"),
-    # voice::InstalledModel::dir is std::wstring (engine/include/cxxime/voice_files.h)
-    ("settings/editor_voice_panel.cc",
-     "constfs::pathold=have?fs::path(installed.dir)/fs::u8path(file.file):fs::path();"),
 }
 
 

@@ -568,7 +568,8 @@ private:
         if (number("calls") > 0) {
             calls = fill(tr("plugins.status_calls"),
                          {std::to_string(static_cast<long long>(number("calls") + 0.5)),
-                          std::to_string(static_cast<long long>(number("p50_ms") + 0.5))});
+                          std::to_string(static_cast<long long>(number("p50_ms") + 0.5)),
+                          std::to_string(static_cast<long long>(number("p95_ms") + 0.5))});
         }
         std::string state;
         std::string detail;
@@ -1403,7 +1404,7 @@ private:
         case ImportFailure::kBadManifest: return fill(tr("models.import_bad_manifest"), {detail});
         case ImportFailure::kZip:
             return fill(tr("models.import_zip_error"),
-                        {api_.host().language() == "zh-CN" && !job.detail_zh.empty() ? one_line(job.detail_zh, 300) : detail});
+                        {api_.host().language().rfind("zh", 0) == 0 && !job.detail_zh.empty() ? one_line(job.detail_zh, 300) : detail});
         default:
             if (job.detail.empty()) return tr("models.import_unexpected");
             return fill(tr("models.import_io"), {detail});

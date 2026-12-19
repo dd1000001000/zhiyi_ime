@@ -1064,6 +1064,58 @@ nlohmann::json scheme_keyboard_json(const sm::KeyMap& map) {
     return {{"ok", map.ok}, {"keys", keys}, {"zeroKey", zero_key}};
 }
 
+nlohmann::json scheme_info_json(const sm::Entry& entry, const SchemeManifest* manifest, const sm::KeyMap* map,
+                                bool in_use, bool chinese, const Text& text) {
+    nlohmann::json info = scheme_rows({entry}, in_use ? std::vector<std::string>{entry.ref} : std::vector<std::string>{},
+                                      text)[0];
+    info["kind"] = entry.kind == SchemeKind::kShuangpin ? "shuangpin" : "aux";
+    info["deleteText"] = scheme_delete_question(entry, in_use, text);
+    info["user"] = entry.builtin && entry.id == "user";
+    const auto either = [chinese](const std::string& zh, const std::string& en) {
+        return one_line(chinese ? (zh.empty() ? en : zh) : (en.empty() ? zh : en));
+    };
+    info["description"] = manifest ? either(manifest->description, manifest->description_en) : "";
+    info["sourceUrl"] = manifest ? one_line(manifest->source_url) : "";
+    info["file"] = manifest && manifest->has_converted_from ? one_line(manifest->converted_from.file) : "";
+    if (entry.kind == SchemeKind::kShuangpin) {
+        nlohmann::json zero = nlohmann::json::array();
+        if (map && map->ok) {
+            for (const auto& [syllable, codes] : map->zero_initials) zero.push_back({syllable, codes});
+        }
+        info["zeroInitials"] = zero;
+        // lü, nü: the keys of v (itself when left out); lüe, nüe: those of ve, else of ue (scheme_package.h).
+        const auto keys_of = [&](const std::string& final, const std::string& fallback) {
+            nlohmann::json keys = nlohmann::json::array();
+            if (!manifest) return keys;
+            const auto& finals = manifest->shuangpin.finals;
+            auto it = finals.find(final);
+            if (it == finals.end()) it = finals.find(fallback);
+            if (it != finals.end()) {
+                for (const char key : it->second) keys.push_back(std::string(1, key));
+            } else if (fallback == final) {
+                keys.push_back(final);
+            }
+            return keys;
+        };
+        info["v"] = keys_of("v", "v");
+        info["ve"] = keys_of("ve", "ue");
+        info["aliases"] = manifest && manifest->shuangpin.has_final_aliases ? "own" : "standard";
+        info["example"] = manifest ? nlohmann::json{{"text", one_line(manifest->shuangpin.example_text)},
+                                                    {"keys", one_line(manifest->shuangpin.example_keys)}}
+                                   : nlohmann::json{{"text", ""}, {"keys", ""}};
+    } else {
+        const AuxCodeSpec* aux = manifest ? &manifest->aux_code : nullptr;
+        info["maxCodeLen"] = aux ? aux->max_code_len : 0;
+        info["alphabet"] = aux ? aux->alphabet : "";
+        info["suggestedMatch"] = aux ? aux->suggested_match : "";
+        info["hintColumn"] = aux && aux->hint_column;
+        info["example"] = aux ? either(aux->example_zh, aux->example_en) : "";
+        SchemeRef ref;
+        info["userFile"] = entry.id != "user" && parse_scheme_ref(entry.ref, &ref) ? aux_supplement_file_name(ref) : "";
+    }
+    return info;
+}
+
 std::string scheme_table_text(const sm::TableSummary& summary, const Text& text) {
     if (!summary.ok) return scheme_error_text(summary.error, text);
     std::string out = fill(text("scheme.table_stats"), {{"0", number(summary.lines_read)},
@@ -1129,8 +1181,8 @@ std::string scheme_import_failed_text(const schemes::ImportResult& result, const
     return fill(text("scheme.import_failed"), {{"0", reason}});
 }
 
-std::string scheme_import_done_text(const schemes::ImportResult& result, const Text& text) {
-    std::string out = fill(text("scheme.import_done"), {{"0", result.id}});
+std::string scheme_import_done_text(const schemes::ImportResult& result, bool chosen, const Text& text) {
+    std::string out = fill(text(chosen ? "scheme.import_done" : "scheme.import_done_off"), {{"0", result.id}});
     std::size_t shown = 0;
     for (const SchemeIssue& issue : result.report.issues()) {
         if (issue.error || shown >= kImportWarningsShown) continue;

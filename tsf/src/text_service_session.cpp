@@ -91,7 +91,8 @@ bool TextService::_ensure_ipc_session() {
         cxxime::kClientCapabilityAuxCode |
         cxxime::kClientCapabilityLongContext |  // F4: SET_CONTEXT with a head
         cxxime::kClientCapabilityExpandedPanel |  // #69: the panel's clicks and wheel
-        cxxime::kClientCapabilityNextWordKeys;    // arrow keys and Space on the next words
+        cxxime::kClientCapabilityNextWordKeys |   // arrow keys and Space on the next words
+        cxxime::kClientCapabilityCompositionOnly;  // PR #88: Shift+letter English, no window
     if (!_client.start_session(session_id, kClientCapabilities) ||
         session_id == 0) {
         CXXIME_LOG(L"Failed to start IPC session");

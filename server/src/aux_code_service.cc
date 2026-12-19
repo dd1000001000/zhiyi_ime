@@ -6,6 +6,7 @@
 #include <chrono>
 #include <utility>
 
+#include <cxxime/config.h>
 #include <cxxime/data_path.h>
 #include <cxxime/logging.h>
 
@@ -72,6 +73,24 @@ void add_files(const std::string& directory, bool user_files, std::string* out, 
 }
 
 }  // namespace
+
+AuxCodeWanted aux_code_wanted(const cxxime::Config& config) {
+    const cxxime::InputMethodsConfig& methods = config.input_methods;
+    AuxCodeWanted wanted;
+    wanted.scheme = config.advanced.aux_code_scheme;
+    bool scheme_chosen = false;
+    for (const auto* table : {&methods.hans_pinyin, &methods.hant_pinyin}) {
+        for (const char* method : {"full", "shuangpin"}) {
+            const auto it = table->find(method);
+            if (it == table->end() || !(it->second.aux_code || it->second.aux_code_show)) continue;
+            wanted.aux_code = wanted.aux_code || it->second.aux_code;
+            wanted.aux_code_show = wanted.aux_code_show || it->second.aux_code_show;
+            if (!scheme_chosen) wanted.scheme = it->second.aux_code_scheme;
+            scheme_chosen = true;
+        }
+    }
+    return wanted;
+}
 
 AuxCodeService::AuxCodeService(Options options) : options_(std::move(options)) {}
 

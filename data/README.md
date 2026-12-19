@@ -11,11 +11,19 @@
 | 词典源数据 | `pinyin_additions.tsv` | 是 | 手工补进拼音词典的词（rime-ice 没有的，如 #59 的 对勾），每行“词、音节、权重”，打包时加进临时库 |
 | 词典源数据 | `pinyin_letter_words.tsv` | 是 | 字母词（U盘、B站、卡拉OK），同上格式；来自 rime-ice `others/cn_en.txt`（GPL-3.0-only，文件头记着 commit 和 SHA-256），由 `tools/build_letter_words.py` 生成：只留汉字加 ASCII 字母、每段字母是一个字母或全大写的词，字母的音节是它自己的小写，汉字按拼音词典注音，权重按语料次数换算（最低 100）。不要手改 |
 | 词典源数据 | `wubi86.dict.db.zip` | 是 | 未修改的五笔 86 词典源数据 |
+| 词典源数据 | `pinyin-hant.dict.db.zip` | 是 | 繁體拼音 SQLite 词典（#62），由 `tools/build_hant_pinyin_dictionary.py` 生成，不要手改；不进安装包（繁體数据另行下载） |
+| 词典源数据 | `pinyin-hant.regions.tsv` | 是 | 繁體词库的台灣 / 香港用词权重（#62），与上面同一次生成，不要手改；随繁體数据分发 |
+| 简繁转换表 | `opencc/*.txt` | 是 | OpenCC ver.1.4.2 的 `STPhrases`、`STCharacters`、`TSPhrases`、`TSCharacters`、`TWVariants`、`HKVariants`（Apache-2.0），原样不改（SHA-256 与 `tools/dict_builder/opencc_tables.py` 固定的一致）；引擎的 `script_convert.h` 读它按词简繁转换、换台灣 / 香港字形，随安装包分发 |
 | 英文词表 | `english.words.tsv`、`english/` | 是 | 英文单词与词频（`tools/build_english_dictionary.py` 由 `english/` 下的 rime-ice 词表和 wordfreq 生成） |
 | 界面文字 | `ui.zh-CN.json`、`ui.en-US.json` | 是 | 设置程序的中英文界面文字 |
 | 授权材料 | `licenses/rime-ice-GPL-3.0.txt` | 是 | 雾凇拼音 GPL-3.0-only 完整许可证 |
 | 可审查派生数据 | `symbols.json` | 是 | 从五笔源词典拆出的独立符号分类 |
 | 默认配置 | `default.json`、`themes.json` 等 | 是 | 安装包使用的出厂配置 |
+| 注音字调表 | `zhuyin-tones.bin` | 是 | 每个字在每个读音上的声调（#62 Z2），由 `tools/build_zhuyin_tones.py` 从 libchewing-data `tsi.csv`（LGPL-2.1+）生成，不要手改；随安装包分发 |
+| 词典源数据 | `jyutping.dict.db.zip` | 是 | 粵拼 SQLite 词典（#62 J1），由 `tools/build_jyutping_dictionary.py` 生成，不要手改；随安装包分发 |
+| 粤语口语表 | `yue_colloquial.txt` | 是 | 粤语口语字词（“粤语口语优先”用），与上面同一次生成，不要手改 |
+| 粵拼拼写规则 | `jyutping.schema.json` | 是 | 粵拼的简拼（n、ng、gw、kw）和七对懒音（模糊位 1～64，顺序同设置的 `lazy_pairs`），打包时生成 `jyutping.spellings.bin`；可手改，改后跑 `jyutping_dictionary_test` |
+| 注音键盘布局 | `zhuyin_layouts.json` | 是 | 注音六种键盘布局（大千、倚天、IBM、许氏、倚天 26、汉语拼音）的“键 → 符号”、声调键和 26 键改写规则（#62，`engine/src/zhuyin_layout.h` 读它）；键位按 libchewing v0.11.0 核对，可手改，改后跑 `zhuyin_layout_test` |
 | 临时源数据 | `*.dict.db` | 否 | 从压缩源解包或下载得到的 SQLite 文件 |
 | 运行时数据 | `*.dict.bin`、`*.dict.idx`、`*.spellings.bin`、`*.topn.bin`、`*.reverse.idx` | 否 | 打包阶段生成的二进制文件 |
 
@@ -32,15 +40,109 @@ Unicode License v3，见 `THIRD_PARTY_NOTICES.txt`。
 `dictionary_manifest.json` 由打包流水线在所有运行时数据生成完毕后写入，记录文件角色、大小和
 SHA-256；它同样不作为源文件维护。
 
+`pinyin-hant.dict.db.zip` 是繁體拼音词库（#62），由 `tools/build_hant_pinyin_dictionary.py` 生成：主干是上面
+补词、修音、裁剪之后的简体词库，按词用 OpenCC 转成繁體（OpenCC 标准字形，如 裏、麪；台灣 / 香港字形在显示时
+按 OpenCC 的 TWVariants / HKVariants 逐字换）；一字多繁时只留在原生繁體来源（知意 zh-Hant n-gram、
+rime-luna-pinyin、libchewing 的 tsi.csv）里出现过的写法，并补进这些来源里转换得不到的词（軟體、捷運）；
+单字权重按 n-gram 字频拆给各个繁体写法，有 n-gram 概率的词按分位数对齐换算到 rime-ice 的权重量纲，
+权重正好 100 又没有原生来源的简体长尾词不收（约 50 万条）。来源和 OpenCC 表只在生成时下载
+（脚本里固定了 commit 和 SHA-256，默认放在不入库的 `tools-cache/hant-sources/`），n-gram 由
+`python scripts/fetch_deps.py` 取（`hant` 组，安装包构建默认就取）。`tools/check_hant_dictionary.py` 检查回归词
+（頭髮、以後、乾淨、麵條……）、没有简体专用字、注音转拼音和音节表（与简体相同，拼写表和双拼表共用）。
+运行时文件 `pinyin-hant.*` 由 `scripts/prepare_dictionary_bundle.py` 的 `prepare_hant_pinyin_dictionary` 生成。
+
+繁體数据全部进安装包（#62 P19，owner 2026-12-17 方案 A，不做任何下载）：`scripts/package.py` 在准备词库时一起调用
+`prepare_hant_data`（繁體拼音词库 + `pinyin-hant.regions.tsv`、五笔 86（繁體）、四张内置码表），把 zh-Hant n-gram
+`models/ngram/zh-Hant-free.ngram`（只认 `scripts/deps.lock.json` 固定的 SHA-256）装成程序目录的 `ngram\zh-Hant.ngram`；
+简繁转换表 `opencc/` 本来就在安装包里。词库清单里它们仍是可选角色（运行时有文件才开放繁體），正式打包时由
+`verify_dictionary_bundle.py --require-hant` 和 `verify_package.py`（`package_checks/preflight.py` 的
+`check_traditional_data`）要求全部都在；`--allow-missing` 的开发包缺来源时只警告、不带繁體数据。
+
+同一次生成还写出 `pinyin-hant.regions.tsv`：台灣、香港字形下用的地区用词权重，每行“字形（`tw` / `hk`）、词
+（标准字形）、音节、权重”，表示在这种字形下这个词条改用这个权重（只会更高）；通用字形不用它。台灣按 libchewing
+tsi.csv 的词频，只给词库里没有权重的词（不高于 100、n-gram 没有概率：台北、史瓦辛格、東勢區）——n-gram 本来就偏台湾，
+有权重的词不再动；香港按 [words.hk](https://words.hk/faiman/analysis/) 语料的词频（公有领域，
+`existingwordcount.csv`，2026-11-29 版，SHA-256 固定在脚本里），只给 words.hk 用得比权重所示多 16 倍以上的词
+（的士、返工、鎖匙、靚女），单字不动。两边都按分位数把词频对齐到权重量纲，取它和原权重的几何平均（香港最多
+8 倍），并且不超过该地区词频不低于它的同音词。`tools/check_hant_dictionary.py` 检查 15 个回归词在三种字形下名次
+不变，以及 台灣 zixun→資訊、wanglu→網路、ruanti→軟體、yingpian→影片，香港 ruanjian→軟件、dishi→的士 排第一。
+
+繁體五笔码表“五笔 86（繁體）”（#62）没有开放许可的原生繁体五笔码表可用，由 `tools/build_hant_wubi.py` 推导，
+不冒充王码官方繁体版：字码用极点五笔 86（`wubi86.dict.db.zip`）本来就给繁体字编的码（頭 gkum、髮 dedc），
+去掉简体专用字（简体拼音词库有、繁體拼音词库没有的字）；词取繁體拼音词库里权重大于 100 的多字词，极点有同形词的
+用极点的码，其余按 86 取码规则从每个字最长的码推出（二字各取前两码，三字 1+1+2，四字及以上取前三字和末字首码；
+在极点自己的词上 99.97% 一致），某个字没有码的词不收。词的权重是 log2(拼音权重 / 100)（与极点的 10 同一量纲），
+繁體拼音词库里权重低于 100 的生僻字权重记 0，候选顺序再按 `wubi_ranking.py` 以繁體拼音词库为语料排。码表只存标准字形，
+不过字形表（五笔按字形取码，裏 / 裡 各有各的码）。码表不入库：打包时由 `prepare_dictionary_bundle.py` 的
+`prepare_hant_wubi_dictionary` 现推，生成 `wubi86-hant.dict.bin / .dict.idx`（约 13 MB + 9 MB）；
+`tools/check_hant_dictionary.py --wubi wubi86.dict.db.zip` 检查回归词的码和排名（頭髮 gkde、以後 nytx、麪條 swwh……
+排第一或第二）、取码规则的一致率、繁体字的覆盖率和简体专用字。
+
+内置繁體码表（#76）倉頡五代 `table:cangjie5`、倉頡三代 `table:cangjie3`、速成（三代速成）`table:quick3`、
+行列 30 `table:array30` 由 `tools/build_builtin_tables.py` 从上游原文件编成 `tables/<id>.dict.bin / .dict.idx / .json`
+（码表索引 v2：码元表 + 最长 6 码，`tools/dict_builder/table_index.py`；`.json` 记码元、键名（倉頡 日月金……、
+行列 1↑ 1‐ 1↓……）、文件里的选项和 Rime 造词规则）。来源固定 commit 和 SHA-256 写在 `scripts/deps.lock.json`
+（`python scripts/fetch_deps.py`，`hant` 组，放在不入库的 `tools-cache/tables/`）：rime-cangjie 的
+`cangjie5.base / .stem / .extended`，ibus-table-chinese 的 `cangjie3.txt`、`quick3.txt`，rime-array 的
+`array30_main`、`array30_phrases`。只收码元内的编码（ibus 表里 `"` → “ 这类标点行不收）和不含私用区字的条目；
+行列的简码 / 特别码标记 `!`、`@` 按它的 schema 去掉，词组码末尾的 `'` 是码元。候选顺序：码短的在前，倉頡 / 速成
+同码长按繁體拼音词库的字频，行列保持文件顺序（rime 的 `sort: original`，简码位置固定）。打包时由
+`scripts/prepare_dictionary_bundle.py` 的 `prepare_table_dictionary` 生成，装在程序的 `data\tables\`，清单里是可选角色
+`table_<id>_dict / _index / _meta`。
+
+注音字调表 `zhuyin-tones.bin`（#62 Z2）由 `tools/build_zhuyin_tones.py` 从 libchewing-data 的 `tsi.csv`
+生成（同 `build_hant_pinyin_dictionary.py` 固定的提交和下载目录）：单字和词里每个字的读音都算，注音换成不带调的拼音
+音节 + 声调；字按 tsi.csv 的台灣字形和繁體词库的标准字形各记一份。格式（小端）：头 `"ZYTONES\0"`、版本 1、音节数、
+音节字节数、条目数；音节表（不带调的拼音，NUL 结尾，排好序，位置就是 id）；条目 `{u32 码位, u16 音节 id, u8 声调位, u8 0}`
+按（码位, 音节 id）排序，声调位 bit t-1 = 第 t 声（5 = 轻声）。表里没有的（字, 音节）引擎不按声调过滤。
+`tools/check_hant_dictionary.py` 检查它按权重覆盖繁體词库单字的 99% 以上（luna 补的生僻读音没有调）。
+
+粵拼词库（#62 J1）由 `tools/build_jyutping_dictionary.py` 生成 `jyutping.dict.db.zip` 和 `yue_colloquial.txt`，来源都在脚本里
+固定提交号 / SHA-256（下载到不入库的 `tools-cache/jyutping-sources/`）：rime-cantonese（CC BY 4.0）的
+`jyut6ping3.chars / .words / .phrase` 和 `essay-cantonese.txt`，**不用**它 ODbL 的 maps 文件（脚本拒绝任何名字带 maps 的
+来源，打包检查 `scripts/package_checks/no_maps.py` 保证安装包里没有）；words.hk 公有领域的 `charlist / wordslist /
+charcount / existingwordcount.csv`（网址不带版本，SHA-256 变了就报错，要更新固定值）。音节是不带调的粵拼（约 700 个，
+唔 m、五 ng 也是音节）；字形按 OpenCC 换成标准字形，去掉简体专用字。权重：words.hk 语料次数为主，次数缺的词用
+essay-cantonese 的词频按两者都有的词的中位比例换算；`100 + 10 × 次数`，按读音份额拆；没有次数的单字低于 100（生僻），
+词为 100（不进 Top-N）。phrase 表没有注音，按已知的词和字的主要读音注一个。口语表：rime-cantonese 的字和词，
+words.hk 至少出现 3 次，繁體普通话词库里没有或权重低于 30000、且低于粤语权重的一半（同时看台灣 / 香港字形和简转繁后的写法）。
+`tools/check_jyutping_dictionary.py` 检查回归读音（nei → 你、keoidei → 佢哋、m → 唔……）、口语表（佢 哋 嘢 喺 咗 嘅 冇 啲 嚟
+都在）、七对懒音各一例、音节数和条目数上限。打包时 `scripts/prepare_dictionary_bundle.py` 的 `prepare_jyutping_dictionary`
+按 `jyutping.schema.json` 写拼写表，生成 `jyutping.dict.bin / .dict.idx / .spellings.bin / .topn.bin`（Top-N 用
+`build_pinyin_topn.py --scheme jyutping`：ng / gw / kw 声母、没有字母单元），清单里是可选角色 `jyutping_dict`、
+`jyutping_idx`、`jyutping_topn`、`jyutping_spellings`、`yue_colloquial`，注音字调表是 `zhuyin_tones`；都随繁體数据进安装包。
+
+`engine/src/common_characters_hant.inc` 是繁體的常用字表：Big5 一级常用字 5401 个（Unihan kBigFive A440～C67E），
+加上它们按 OpenCC TWVariants / HKVariants 对应的标准字形（爲、裏），共 5427 字；
+`python data\tools\generate_common_characters.py --unihan Unihan.zip --traditional --opencc <OpenCC 表所在目录>`。
+
 ## 数据授权
 
 - 拼音词典派生自 [rime-ice](https://github.com/iDvel/rime-ice)，按 GPL-3.0-only
   发布。完整许可证保存在 `licenses/rime-ice-GPL-3.0.txt`，并随安装包分发。
 - 五笔词典和 `symbols.json` 派生自
   [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，按
-  Apache-2.0 发布。
+  Apache-2.0 发布。繁體五笔码表的字码同样来自它，词表来自繁體拼音词库（GPL-3.0-only），整个码表按 GPL-3.0-only 发布。
+- 注音字调表派生自 libchewing-data 的 `tsi.csv`，按 LGPL-2.1-or-later 作为独立数据文件发布（`licenses/LGPL-2.1.txt`）。
+- 粵拼词库和粤语口语表派生自 [rime-cantonese](https://github.com/rime/rime-cantonese)（CC BY 4.0，已修改，
+  `licenses/CC-BY-4.0.txt`）和 [words.hk](https://words.hk/faiman/analysis/) 的公有领域数据，署名见 `THIRD_PARTY_NOTICES.txt`。
 - 英文词表来自 rime-ice（GPL-3.0-only），词频来自 [wordfreq](https://github.com/rspeer/wordfreq)
   （数据 CC BY-SA 4.0，只在生成时使用）。
+- 繁體拼音词库派生自上面的 rime-ice 词库（整体仍按 GPL-3.0-only），生成时用到
+  [OpenCC](https://github.com/BYVoid/OpenCC) ver.1.4.2（Apache-2.0）、
+  [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin)（LGPL-3.0）、
+  [libchewing-data](https://github.com/chewing/libchewing-data) v2026.3.22 的 `tsi.csv`（LGPL-2.1-or-later）
+  和知意 zh-Hant n-gram（ngram-ml-1024，Apache-2.0）；`pinyin-hant.regions.tsv` 另用到
+  [words.hk 粵典](https://words.hk/) 的语料词频（公有领域，感谢 words.hk）；版本和 SHA-256 见 `THIRD_PARTY_NOTICES.txt`。
+- 内置繁體码表：倉頡五代来自 [rime-cangjie](https://github.com/rime/rime-cangjie)（码表头写“License: GPL”未写版本，
+  按 GPL-3.0 随本体分发；《五倉世紀》出自 www.chinesecj.com，方法为朱邦復的公有领域工作）；倉頡三代、三代速成来自
+  [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese)（文件头“Freely redistributable without
+  restriction”，出自 chinesecj.com）；行列 30 来自 [rime-array](https://github.com/rime/rime-array)（GPL-3.0）及发明人
+  廖明德的 Array Input Method Public License（全文 `licenses/Array-Input-Method-Public-License.txt`）。
+- `opencc/` 是 [OpenCC](https://github.com/BYVoid/OpenCC) ver.1.4.2 的词典表原文件（Apache-2.0），
+  出处见 `THIRD_PARTY_NOTICES.txt`。
+- `zhuyin_layouts.json` 只记键位（事实数据，没有许可问题）；规则照 [libchewing](https://github.com/chewing/libchewing)
+  v0.11.0 的布局代码写成数据，没有复制它的代码，libchewing 只在生成私有测试样例时用到。
 - 知意输入法整体按 GPL-3.0-only 发布，不替代上述第三方词典数据各自的许可证；
   Apache-2.0 全文见 `licenses/Apache-2.0.txt`。
 
@@ -80,18 +182,26 @@ python data\tools\build_runtime_dictionary.py ^
 | `generate_pinyin_syllable_ids.py` | 为拼音 SQLite 词典生成音节 ID 分段字段（最长匹配，会切错 `xi'an` 这类词；打包时由下一项修正） |
 | `repair_pinyin_dictionary.py` | 按每个字的读音修正拼音词的音节，为 tencent 无注音词注音（打包时在临时库上运行） |
 | `split_wubi_symbols.py` | 从五笔源词典生成符号表和过滤后的临时词典 |
+| `build_hant_pinyin_dictionary.py` | 生成繁體拼音源词库 `pinyin-hant.dict.db.zip`（只在更新来源时运行） |
+| `check_hant_dictionary.py` | 检查繁體拼音词库（回归词、简体专用字、读音、音节表、大小），`--samples` 打印常见输入的候选，`--wubi` 再查繁體五笔码表 |
+| `build_hant_wubi.py` | 推导繁體五笔 86 码表（`.dict.db`，打包时现推，不入库） |
+| `build_builtin_tables.py` | 编内置繁體码表 倉頡五代 / 倉頡三代 / 速成 / 行列 30（`tables/<id>.*`，打包时现编，不入库） |
+| `generate_common_characters.py` | 生成候选分档的常用字表（`--traditional`：繁體） |
 
 `data/tools/dict_builder/` 是构建实现包，不是面向用户的命令集合：
 
 | 模块 | 生成内容 |
 |------|---------|
 | `runtime_dictionary.py` | 通用 `.dict.bin` |
+| `table_index.py` | 码表的 `.dict.bin`、前缀索引 v2 `.dict.idx` 和 `.json`（#76） |
 | `pinyin_spellings.py` | 拼音 `.spellings.bin` |
 | `pinyin_syllable_index.py` | 拼音 `.dict.idx` |
 | `wubi_prefix_index.py` | 五笔完整前缀候选 `.dict.idx` |
 | `wubi_ranking.py` | 五笔可见候选的离线语料排序与全量验收 |
 | `reverse_index.py` | Settings 词语反查使用的 `.reverse.idx` |
 | `source_archive.py` | 安全解析 `.dict.db` 与 `.dict.db.zip` 输入 |
+| `opencc_tables.py` | 读 OpenCC 文本表（固定版本）、按词简转繁、台灣字形归一 |
+| `zhuyin_pinyin.py` | 注音 → 不带声调的拼音（ü 写 v） |
 
 ## 数据流水线
 

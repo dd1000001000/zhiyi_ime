@@ -144,6 +144,7 @@ Function CreateInstallShortcuts
     SetShellVarContext all
     ; One start menu folder, named in the installer language.
     RMDir /r "$SMPROGRAMS\知意输入法"
+    RMDir /r "$SMPROGRAMS\知意輸入法"
     RMDir /r "$SMPROGRAMS\Zhiyi IME"
     CreateDirectory "$SMPROGRAMS\$(L_022)"
     CreateShortCut "$SMPROGRAMS\$(L_022)\$(L_056).lnk" "$INSTDIR\zhiyi-settings.exe"

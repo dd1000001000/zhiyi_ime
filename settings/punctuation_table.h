@@ -5,6 +5,10 @@
 // the WebView2 drawer (web_api_basic.cc). The drawer edits a copy (sent back and forth as the
 // "punctuation.keys" JSON of default.json); OK puts it into the draft with config.set, saved with
 // Apply. Tested in test/settings/basic_view_model_test.cc.
+//
+// Issue #62 (owner 2026-12-18): one table per language (Simplified punctuation.keys, Traditional
+// punctuation.zh_hant.keys, English punctuation.en.keys), each over its own defaults
+// (engine default_punctuation): the functions below take the language's defaults.
 
 #ifndef CXXIME_SETTINGS_PUNCTUATION_TABLE_H_
 #define CXXIME_SETTINGS_PUNCTUATION_TABLE_H_
@@ -52,6 +56,16 @@ bool edit_cell(const PunctMapping& defaults, Keys& keys, char key, bool full, co
 bool toggle_join(const PunctMapping& defaults, Keys& keys, char key, char page_up, char page_down);
 // A cell's default back (on the key: the whole row).
 void reset_cell(Keys& keys, char key, Column column);
+
+// "Copy from…": the keys that make a language whose defaults are `to_defaults` type what `from`
+// (another language's whole table, language_punctuation) types, cell by cell.
+Keys copy_keys(const PunctMapping& from, const PunctMapping& to_defaults);
+
+// Traditional's two presets (engine apply_hant_punctuation_preset: " ' [ ] { } half width), one
+// click in its language panel. hant_preset: the one the keys are on ("corner", "curly"), or
+// "custom" when those keys type something else. apply_hant_preset: false for an unknown preset.
+std::string hant_preset(const PunctMapping& file_table, const Keys& hant_keys);
+bool apply_hant_preset(const PunctMapping& file_table, const std::string& preset, Keys& hant_keys);
 
 }  // namespace punct
 }  // namespace settings

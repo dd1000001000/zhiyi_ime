@@ -27,6 +27,61 @@
       ]
     },
     {
+      "name": "ngram-hant",
+      "group": "hant",
+      "what": "zh-Hant word n-gram ngram-ml-1024 (Apache-2.0): the Traditional dictionary's word weights (data/tools/build_hant_pinyin_dictionary.py); in the installer as ngram/zh-Hant.ngram (scripts/package.py copy_hant_ngram)",
+      "url": "https://github.com/dd1000001000/zhiyi_models/releases/download/ngram-ml-1024/zhiyi-ngram-zh-Hant-1024.zip",
+      "sha256": "c3e26b75450e5374accebb42162926db3b6af6b235c08ef1bb8c354a6ba3d5ca",
+      "dest": "models/ngram",
+      "extract": [
+        {"member": "zh-Hant.ngram", "to": "zh-Hant-free.ngram", "sha256": "d13f8840572599855cd8778fe3c7b6754a87908a22198baace25f9c35c6b1fb8"}
+      ]
+    },
+    {
+      "name": "table-cangjie5",
+      "group": "hant",
+      "what": "倉頡五代 (table:cangjie5), data/tools/build_builtin_tables.py: rime-cangjie at a fixed commit. Repository LGPL-3.0; the table headers say 'License: GPL' (no version), shipped under GPL-3.0; 《五倉世紀》 from www.chinesecj.com, after 朱邦復's public-domain method. cangjie5.dict.yaml only for its encoder rules (造词)",
+      "url_base": "https://raw.githubusercontent.com/rime/rime-cangjie/09f8650c378229eeeb720f8e4a00eccb36175382/",
+      "dest": "tools-cache/tables/rime-cangjie",
+      "files": [
+        {"name": "cangjie5.dict.yaml", "sha256": "1514afcfb56dc347db596a6602c8dfefee798fa504e35d10eaa1e11536648d3a"},
+        {"name": "cangjie5.base.dict.yaml", "sha256": "0b7a801720bbf04cea06c55577c159e2e67b9bbb763bf00026a8520497772799"},
+        {"name": "cangjie5.stem.dict.yaml", "sha256": "a15208351dbc33d5ade8d16ece75907ef2a7310e3962f4e54003dab9bbd49b8a"},
+        {"name": "cangjie5.extended.dict.yaml", "sha256": "a6a0b06427c599d9fa7fc1e02a618bf234eb1dc9fc9b6b92f3292fc02213b3cd"}
+      ]
+    },
+    {
+      "name": "table-cangjie3",
+      "group": "hant",
+      "what": "倉頡三代 (table:cangjie3), data/tools/build_builtin_tables.py: ibus-table-chinese at a fixed commit. File header (read 2026-12-17): 'LICENSE = Freely redistributable without restriction', source chinesecj.com, author Roy Hiu-yeung Chan",
+      "url_base": "https://raw.githubusercontent.com/mike-fabian/ibus-table-chinese/c7fcdcb822fba6bfabefe865a2c85ce0d339bf6b/tables/cangjie/",
+      "dest": "tools-cache/tables/ibus-table-chinese",
+      "files": [
+        {"name": "cangjie3.txt", "sha256": "a42088dd77ca37121988e51ea586dfbae90f954f2380348f55af3440c46f9a79"}
+      ]
+    },
+    {
+      "name": "table-quick3",
+      "group": "hant",
+      "what": "速成 (三代速成, table:quick3), data/tools/build_builtin_tables.py: ibus-table-chinese at a fixed commit. File header (read 2026-12-17): 'LICENSE = Freely redistributable without restriction', source chinesecj.com, author Roy Hiu-yeung Chan",
+      "url_base": "https://raw.githubusercontent.com/mike-fabian/ibus-table-chinese/c7fcdcb822fba6bfabefe865a2c85ce0d339bf6b/tables/quick/",
+      "dest": "tools-cache/tables/ibus-table-chinese",
+      "files": [
+        {"name": "quick3.txt", "sha256": "ec1f606cf0a6569e5b4a20dd128f5cf7291fa69774c2214e797a9d76507209c2"}
+      ]
+    },
+    {
+      "name": "table-array30",
+      "group": "hant",
+      "what": "行列 30 (table:array30), data/tools/build_builtin_tables.py: rime-array at a fixed commit, GPL-3.0, with the inventor's Array Input Method Public License (data/licenses/Array-Input-Method-Public-License.txt)",
+      "url_base": "https://raw.githubusercontent.com/rime/rime-array/65cada61571db64d9beea30fa3b47df5816fb06b/",
+      "dest": "tools-cache/tables/rime-array",
+      "files": [
+        {"name": "array30_main.dict.yaml", "sha256": "92dc90f1a6bab7f9af2cc68bbf94b55d878ff54cde43bec98b498108ba7a00a4"},
+        {"name": "array30_phrases.dict.yaml", "sha256": "5346d3be27a518569e6305ea601aa3ec17d98c3795136daeacf1c8e60682374d"}
+      ]
+    },
+    {
       "name": "onnxruntime",
       "group": "runtime",
       "what": "ONNX Runtime 1.24.4, DirectML build (NuGet Microsoft.ML.OnnxRuntime.DirectML, MIT)",

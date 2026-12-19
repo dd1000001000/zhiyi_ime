@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The real DataServices (data_services.h) of the settings program, as the Win32 pages did the work
-// (editor_backup.cc, editor_data_folder.cc, editor_learning_panel.cc), and the one of test mode. Registered
+// The real DataServices (data_services.h) of the settings program (backup, the data folder, the Learning
+// page's packs and translation targets), and the one of test mode. Registered
 // as the factory when this file is part of the program (it is not in the tests).
 
 #include "data_services.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -28,7 +29,9 @@
 
 #include "dictionary_page.h"
 #include "learning_page.h"
-#include "models_choice.h"
+#include "models_util.h"
+#include "plugin_host.h"
+#include "plugin_manifest.h"
 #include "settings_service.h"
 #include "web_api.h"
 
@@ -54,6 +57,25 @@ bool server_running() {
     HANDLE instance = OpenMutexW(SYNCHRONIZE, FALSE, kServerInstanceMutex);
     if (!instance) return false;
     CloseHandle(instance);
+    return true;
+}
+
+// The translation plugin whose languages the Learning page offers: the chosen one, else the one kept while
+// translation is switched off (plugins.translate_paused, 2026-12-10: switching it on again must not find the
+// target language cleared). Its targets for `source`; false without one, or when its sources lack `source`.
+bool plugin_translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) {
+    std::string id = models::shown_plugins(config.plugins).translate;
+    if (id.empty()) id = config.plugins.translate_paused;
+    if (id.empty()) return false;
+    plugin::Manifest manifest;
+    std::string error;
+    if (!plugin::load_manifest(plugin::HostOptions::for_user().plugins_dir, id, &manifest, &error) ||
+        !manifest.translate) {
+        return false;
+    }
+    const std::vector<std::string>& sources = manifest.translate_options.sources;
+    if (std::find(sources.begin(), sources.end(), source) == sources.end()) return false;
+    if (targets) *targets = manifest.translate_options.targets;
     return true;
 }
 
@@ -108,11 +130,23 @@ public:
         return dictionary::backup_file_path(folder, prefix, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
                                             [](const std::wstring& path) { return exists(path); });
     }
-    bool export_backup(const std::wstring& path) override {
+    bool export_backup(const std::wstring& path, bool with_plugins) override {
+        const std::uint32_t components =
+            with_plugins ? kPortableUserBackupComponents
+                         : kPortableUserBackupComponents &
+                               ~user_backup_component_flag(UserBackupComponent::kPlugins);
         UserBackupControlResult result;
-        return UserBackupControlClient(kBackupTimeoutMs)
-                   .export_backup(utf8_of(path), kPortableUserBackupComponents, &result) &&
+        return UserBackupControlClient(kBackupTimeoutMs).export_backup(utf8_of(path), components, &result) &&
                result.succeeded;
+    }
+    std::uint64_t plugins_size() override {
+        std::uint64_t size = 0;
+        std::error_code error;
+        fs::recursive_directory_iterator it(fs::path(wide_of(user_data_path("plugins"))), error), end;
+        for (; !error && it != end; it.increment(error)) {
+            if (it->is_regular_file(error)) size += it->file_size(error);
+        }
+        return size;
     }
     BackupSummary inspect_backup(const std::wstring& path) override {
         UserBackupControlResult result;
@@ -130,6 +164,8 @@ public:
                        .import_backup(utf8_of(path), kPortableUserBackupComponents, &result);
         out.succeeded = result.succeeded;
         out.error_code = result.error_code;
+        out.skipped = result.skipped_count;
+        out.plugins = (result.summary.components & user_backup_component_flag(UserBackupComponent::kPlugins)) != 0;
         return out;
     }
     bool reveal_file(const std::wstring& path) override {
@@ -251,7 +287,7 @@ public:
         return update::extract_offline_file(package, pack.file, pack.size, pack.sha256, path, {}, nullptr);
     }
     bool translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) override {
-        return models_translate_targets(config, source, targets);
+        return plugin_translate_targets(config, source, targets);
     }
     // Opened for the lines and closed again: an open pack could not be replaced or removed.
     std::vector<std::string> preview_glosses(const std::string& source, const std::string& target) override {
@@ -273,7 +309,7 @@ class TestDataServices final : public RealDataServices {
 public:
     bool ensure_server() override { return true; }
     bool clear_learning() override { return true; }
-    bool export_backup(const std::wstring& path) override {
+    bool export_backup(const std::wstring& path, bool) override {
         std::ofstream file(fs::path(path), std::ios::binary | std::ios::trunc);
         file << "zhiyi settings test-mode backup\n";
         return static_cast<bool>(file);

@@ -27,7 +27,7 @@ namespace settings {
 
 class WebApi;
 
-// web_api_basic.cc: fuzzy, keys, advanced (incl. the punctuation table), privacy, update, about.
+// web_api_basic.cc: keys, advanced (incl. the punctuation table), privacy, update, about.
 void register_basic_handlers(WebApi& api);
 // web_api_lists.cc: skin, phrases, wordlists + my words, the scheme manager.
 void register_lists_handlers(WebApi& api);
@@ -35,6 +35,13 @@ void register_lists_handlers(WebApi& api);
 void register_data_handlers(WebApi& api);
 // web_api_models.cc: models (plugins and their consent, translator, voice).
 void register_models_handlers(WebApi& api);
+// web_api_input.cc: languages and input (issue #62), the languages and each method's settings.
+void register_input_handlers(WebApi& api);
+// web_api_tables.cc: the shape-code tables (issue #76): import, rename, reimport, export, delete,
+// and each table's own words (造词).
+void register_tables_handlers(WebApi& api);
+// web_api_profile.cc: the Profile page (issue #78), what zhiyi-server counted.
+void register_profile_handlers(WebApi& api);
 
 }  // namespace settings
 }  // namespace cxxime

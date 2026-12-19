@@ -19,7 +19,13 @@ add_library(cxxime-engine STATIC
     src/extension_lexicon.cc
     src/word_list_read.cc
     src/word_list_resolve.cc
+    src/table_source.cc
+    src/table_compiler.cc
+    src/table_files.cc
+    src/table_word_code.cc
+    src/table_words.cc
     src/user_data_file.cc
+    src/profile_stats.cc  # issue #78
     src/disabled_system_lexicon.cc
     src/user_lexicon.cc
     src/user_lexicon_state.cc
@@ -46,12 +52,21 @@ add_library(cxxime-engine STATIC
     src/wubi_translator.cc
     src/wubi_processor.cc
     src/wubi_input_policy.cc
+    src/table_keys.cc
+    src/table_reverse.cc
     src/config.cc
+    src/input_methods.cc
     src/config_skin.cc
     src/glossary.cc
     src/candidate_placement.cc
     src/method_traits.cc
+    src/zhuyin_layout.cc  # issue #62 Z1 (data line)
+    src/zhuyin_input.cc
+    src/zhuyin_processor.cc
+    src/yue_colloquial.cc  # issue #62 J2
     src/custom_phrases.cc
+    src/script_convert.cc
+    src/hant_forms.cc
     src/aux_code.cc
     src/scheme_package.cc
     src/scheme_chars.cc

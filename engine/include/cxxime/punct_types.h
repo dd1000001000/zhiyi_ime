@@ -36,6 +36,10 @@ struct PunctMapping {
     std::unordered_map<std::string, PunctEntry> half_shape;
     std::unordered_map<std::string, PunctEntry> full_shape;
     std::string join_code = kDefaultJoinCodeKeys;
+    // Issue #62: data/punctuation.json "zh_hant" "half_shape" / "full_shape", the keys Traditional's
+    // default table has instead of Simplified's (「」『』 on " ' [ ] { } in both columns; default_punctuation).
+    std::unordered_map<std::string, PunctEntry> hant_half_shape;
+    std::unordered_map<std::string, PunctEntry> hant_full_shape;
 };
 
 // One key of Settings' custom punctuation (config.json "punctuation"): what is set replaces

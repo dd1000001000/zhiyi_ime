@@ -2,17 +2,24 @@
 # Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 """Downloads the files the installer build needs, at the URLs and SHA-256 of scripts/deps.lock.json.
 
-  python scripts/fetch_deps.py                    # everything
+  python scripts/fetch_deps.py                    # everything the installer build needs
   python scripts/fetch_deps.py --group runtime    # only ONNX Runtime + DirectML (also: model, voice,
-                                                  # glossary, webview2, nsis; repeat --group for more)
+                                                  # glossary, webview2, nsis, hant; repeat --group for more)
+  python scripts/fetch_deps.py --group hant       # only the Traditional Chinese data's sources
   python scripts/fetch_deps.py --list             # what the lock file pins
 
 Where the files go (all ignored by git):
-  models/laya, models/ngram      the word-choice model and the word n-gram
+  models/laya, models/ngram      the word-choice model and the word n-grams (zh, and zh-Hant for the
+                                 Traditional data)
   models/voice, models/glossary  Silero VAD and the two built-in language packs
   third_party/onnxruntime        ONNX Runtime and DirectML.dll
   third_party/webview2           the WebView2 SDK (headers + static loader)
   tools-cache/nsis-3.13          NSIS, the installer compiler
+  tools-cache/tables             the built-in Traditional shape tables' sources (group hant;
+                                 data/tools/build_builtin_tables.py)
+
+The Traditional Chinese data is in the installer (P19, plan A: nothing is downloaded at run time), so
+its group hant is part of the installer build like the rest.
 
 Downloads are kept by SHA-256 in tools-cache/downloads (ZHIYI_DEPS_CACHE overrides), so a second run
 and a CI cache restore need no network. Any hash that does not match is an error; nothing falls back
@@ -196,7 +203,7 @@ def fetch(entry: dict, offline: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--group", action="append",
-                        help="only this group (model, runtime, voice, glossary, webview2, nsis); repeatable")
+                        help="only this group (model, runtime, voice, glossary, webview2, nsis, hant); repeatable")
     parser.add_argument("--offline", action="store_true", help="use the download cache only")
     parser.add_argument("--list", action="store_true", help="print the pinned files and exit")
     parser.add_argument("--lock", default=str(LOCK), help=argparse.SUPPRESS)

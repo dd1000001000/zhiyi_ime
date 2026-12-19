@@ -3,7 +3,7 @@
 // The "Manage schemes" dialog (F8 design §5.2) without its window: the input schemes of one kind
 // (shuangpin, aux codes), built-in and imported, with their state; re-checking an imported pack;
 // exporting a pack to a .zip; deleting an imported pack (to the Recycle Bin); the key map of a
-// shuangpin scheme and the summary of an aux-code table. The dialog is editor_scheme_manager.cc.
+// shuangpin scheme and the summary of an aux-code table. The sheet is settings/web/pages/schemes.js.
 //
 // The state of an imported pack is not worked out while listing (an aux table can be 64 MB): a full
 // check (recheck, or the import) saves its result beside the pack as .report.json with the sizes
@@ -76,6 +76,11 @@ std::vector<Entry> list_entries(SchemeKind kind, const Places& places, bool chin
 // The entry of `ref` (the General page's status line): one not there is kFailed,
 // "scheme.err_not_found".
 Entry find_entry(SchemeKind kind, const std::string& ref, const Places& places, bool chinese);
+
+// The manifest of `entry` (its scheme.json; a built-in aux pack's flat file), read and parsed again
+// for the scheme's own block on the Languages & input page (DESIGN §3.8). False when there is none
+// ("user", a missing or broken pack); `out` is filled as far as it could be read either way.
+bool read_manifest(const Entry& entry, SchemeManifest* out);
 
 // ---- Re-check (imported packs only) ----
 

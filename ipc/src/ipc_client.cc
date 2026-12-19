@@ -422,6 +422,15 @@ bool IpcClient::set_chinese_mode(uint32_t session_id, bool chinese_mode,
     return send_request(req, response);
 }
 
+bool IpcClient::set_language(uint32_t session_id, LanguageCommand language,
+                             IPCResponse& response) {
+    IPCRequest req = {};
+    req.command = IPCCommand::SET_LANGUAGE;
+    req.session_id = session_id;
+    req.candidate_index = static_cast<uint32_t>(language);
+    return send_request(req, response);
+}
+
 bool IpcClient::set_input_style(uint32_t session_id, bool english_style, bool value,
                                 IPCResponse& response) {
     IPCRequest req = {};
@@ -437,6 +446,22 @@ bool IpcClient::set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResp
     req.session_id = session_id;
     req.candidate_index = (style == PinyinStyle::kInitials ? 2u : 0u) |
                           (style == PinyinStyle::kShuangpin ? 4u : 0u);
+    return send_request(req, response);
+}
+
+bool IpcClient::set_traditional_method(uint32_t session_id, bool zhuyin, IPCResponse& response) {
+    IPCRequest req = {};
+    req.command = IPCCommand::SET_INPUT_STYLE;
+    req.session_id = session_id;
+    req.candidate_index = zhuyin ? 8u : 16u;
+    return send_request(req, response);
+}
+
+bool IpcClient::set_traditional_table(uint32_t session_id, uint32_t table, IPCResponse& response) {
+    IPCRequest req = {};
+    req.command = IPCCommand::SET_INPUT_STYLE;
+    req.session_id = session_id;
+    req.candidate_index = 32u | (table << 8);
     return send_request(req, response);
 }
 

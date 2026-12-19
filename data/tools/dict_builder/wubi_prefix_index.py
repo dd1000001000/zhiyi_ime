@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Build complete ranked prefix postings for a Wubi runtime dictionary."""
+"""Build complete ranked prefix postings for a Wubi runtime dictionary.
+
+The format (engine/src/wubi_prefix_index_format.h): a code packs as 5 bits per code key, a key's value
+= its place in the alphabet + 1, first key highest. With the default alphabet (a-z) and longest code
+(4) the index is version 1, byte for byte as before (wubi86.dict.idx). Any other alphabet or length
+writes version 2: max_code_length 1-6, and the last header field (0 in v1) is the offset of a
+32-byte alphabet right after the header (1-31 different printable ASCII keys, NUL padded).
+"""
 
 from __future__ import annotations
 
@@ -33,21 +40,36 @@ from .wubi_ranking import (
 MAGIC = b"CXWIDX\x01\x00"
 VERSION = 1
 MAX_CODE_LENGTH = 4
+DEFAULT_ALPHABET = "abcdefghijklmnopqrstuvwxyz"
+VERSION_2 = 2
+MAX_CODE_LENGTH_V2 = 6
+ALPHABET_SIZE = 32  # up to 31 keys: packed value 0 means "no key"
 HEADER_FORMAT = "<8s10I"
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)
 KEY_FORMAT = "<III"
 KEY_SIZE = struct.calcsize(KEY_FORMAT)
 
 
-def pack_code(code: bytes) -> int:
-    if not code or len(code) > MAX_CODE_LENGTH:
+def check_alphabet(alphabet: str, max_code_length: int) -> None:
+    if not 1 <= len(alphabet) < ALPHABET_SIZE or len(set(alphabet)) != len(alphabet):
+        raise ValueError(f"alphabet must have 1-{ALPHABET_SIZE - 1} different keys: {alphabet!r}")
+    if any(not ("!" <= key <= "~") for key in alphabet):
+        raise ValueError(f"alphabet keys must be printable ASCII: {alphabet!r}")
+    if not 1 <= max_code_length <= MAX_CODE_LENGTH_V2:
+        raise ValueError(f"max_code_length must be 1-{MAX_CODE_LENGTH_V2}: {max_code_length}")
+
+
+def pack_code(code: bytes, alphabet: str = DEFAULT_ALPHABET,
+              max_code_length: int = MAX_CODE_LENGTH) -> int:
+    if not code or len(code) > max_code_length:
         raise ValueError(f"invalid Wubi code length: {code!r}")
 
     packed = 0
     for character in code:
-        if character < ord("a") or character > ord("z"):
+        place = alphabet.find(chr(character))
+        if place < 0:
             raise ValueError(f"invalid Wubi code: {code!r}")
-        packed = (packed << 5) | (character - ord("a") + 1)
+        packed = (packed << 5) | (place + 1)
     return packed
 
 
@@ -148,8 +170,23 @@ def build(
     ranking_source_path: str,
     baseline_path: Optional[str] = None,
     overrides_path: Optional[str] = None,
+    audit_report_only: bool = False,
+    alphabet: str = DEFAULT_ALPHABET,
+    max_code_length: int = MAX_CODE_LENGTH,
 ) -> int:
-    """Build complete ranked postings for every reachable dictionary prefix."""
+    """Build complete ranked postings for every reachable dictionary prefix.
+
+    audit_report_only prints the ranking audit's findings instead of failing: for a table with no
+    reviewed source order (the derived Traditional table, data/tools/build_hant_wubi.py).
+    alphabet / max_code_length: the code keys and the longest code; the defaults write version 1
+    (Wubi 86), anything else version 2. Codes outside them are skipped as unreachable."""
+    check_alphabet(alphabet, max_code_length)
+    version = (VERSION if (alphabet, max_code_length) == (DEFAULT_ALPHABET, MAX_CODE_LENGTH)
+               else VERSION_2)
+
+    def pack(code: bytes) -> int:
+        return pack_code(code, alphabet, max_code_length)
+
     entries = _read_dictionary(dict_path)
     general_frequencies = load_general_frequencies(
         ranking_source_path, {text for _, text, _ in entries}
@@ -160,7 +197,7 @@ def build(
     skipped_codes = 0
     for entry_index, (code, _, _) in enumerate(entries):
         try:
-            pack_code(code)
+            pack(code)
         except ValueError:
             skipped_codes += 1
             continue
@@ -173,7 +210,7 @@ def build(
     ranked_records = []
     audit = RankingAudit()
     applied_override_prefixes: Set[bytes] = set()
-    for prefix in sorted(prefixes, key=pack_code):
+    for prefix in sorted(prefixes, key=pack):
         source_ranking = unique_source_ranking(
             prefixes[prefix], entries, len(prefix)
         )
@@ -197,11 +234,16 @@ def build(
         source_records.append((prefix, source_ranking))
         ranked_records.append((prefix, ranked))
 
-        key_records.append((pack_code(prefix), len(postings), len(ranked)))
+        key_records.append((pack(prefix), len(postings), len(ranked)))
         postings.extend(ranked)
 
     validate_ranking_override_coverage(overrides, applied_override_prefixes)
-    audit.validate()
+    try:
+        audit.validate()
+    except ValueError as error:
+        if not audit_report_only:
+            raise
+        print(f"  {error} (reported only)")
     _validate_baseline(
         baseline,
         entries,
@@ -212,13 +254,14 @@ def build(
         overrides,
     )
 
-    keys_offset = HEADER_SIZE
+    alphabet_offset = HEADER_SIZE if version == VERSION_2 else 0
+    keys_offset = HEADER_SIZE + (ALPHABET_SIZE if version == VERSION_2 else 0)
     postings_offset = keys_offset + len(key_records) * KEY_SIZE
     file_size = postings_offset + len(postings) * 4
     header = struct.pack(
         HEADER_FORMAT,
         MAGIC,
-        VERSION,
+        version,
         HEADER_SIZE,
         file_size,
         len(entries),
@@ -226,13 +269,15 @@ def build(
         len(postings),
         keys_offset,
         postings_offset,
-        MAX_CODE_LENGTH,
-        0,
+        max_code_length,
+        alphabet_offset,
     )
 
     temporary_path = output_path + ".tmp"
     with open(temporary_path, "wb") as output:
         output.write(header)
+        if version == VERSION_2:
+            output.write(alphabet.encode("ascii").ljust(ALPHABET_SIZE, b"\0"))
         for record in key_records:
             output.write(struct.pack(KEY_FORMAT, *record))
         if postings:

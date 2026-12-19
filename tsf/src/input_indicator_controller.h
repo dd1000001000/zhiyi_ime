@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <windows.h>
 #include <msctf.h>
 
+#include <cxxime/config.h>
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_protocol.h>
 
@@ -18,6 +20,11 @@
 class CLangBarItemButton;
 
 namespace cxxime_tsf {
+
+// Issue #62: the menu's languages (the ones the switch keys cycle through, Traditional only once
+// its data is installed) and each language's ticked methods, from the settings.
+cxxime::ImeMenuChoices ime_menu_choices(const cxxime::Config& config, bool hant_ready,
+                                        const std::vector<std::string>& hant_not_installed = {});
 
 class InputIndicatorController {
 public:
@@ -39,6 +46,8 @@ public:
     void shutdown();
     void update_from_status(const cxxime::ImeStatus& status);
     void set_menu_language(bool chinese);
+    // Issue #62: the languages and methods the menu lists (kept across initialize).
+    void set_menu_choices(const cxxime::ImeMenuChoices& choices);
     // F8: how the button gets the imported shuangpin scheme's name (kept across initialize).
     void set_scheme_name_callback(SchemeNameCallback callback);
     bool reconcile_host_registration();
@@ -58,6 +67,7 @@ private:
     CLangBarItemButton* button_ = nullptr;
     IndicatorIconHooks icon_hooks_;
     SchemeNameCallback scheme_name_callback_;
+    cxxime::ImeMenuChoices menu_choices_;
     RegistrationState registration_state_ = RegistrationState::kNotRegistered;
 };
 

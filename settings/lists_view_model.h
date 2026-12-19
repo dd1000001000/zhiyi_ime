@@ -2,12 +2,10 @@
 //
 // The list pages of the WebView2 settings window without a window (dev/settings_web/DESIGN.md §11
 // step 5; INVENTORY §3.2, §3.6, §3.7, §3.14): Skin (the skin list and the candidate box card),
-// Phrases, Word lists + My words, and the scheme manager the General page opens. What the Win32
-// pages (editor_skin_panel.cc, editor_phrase_panel.cc, editor_word_list_panel.cc,
-// editor_my_words.cc, editor_scheme_manager.cc, editor_schemes.cc) worked out in their window
-// procedures is here as functions of data, so web_api_lists.cc only glues them to the messages and
-// test/settings/lists_view_model_test.cc checks them. Texts are built with a Text function (the
-// window's tr(), in UTF-8), with the same ui.*.json keys and placeholders as the Win32 pages.
+// Phrases, Word lists + My words, and the scheme manager the General page opens. What the old Win32
+// pages worked out in their window procedures is here as functions of data, so web_api_lists.cc only
+// glues them to the messages and test/settings/lists_view_model_test.cc checks them. Texts are built
+// with a Text function (the window's tr(), in UTF-8), with the same ui.*.json keys and placeholders.
 
 #ifndef CXXIME_SETTINGS_LISTS_VIEW_MODEL_H_
 #define CXXIME_SETTINGS_LISTS_VIEW_MODEL_H_
@@ -236,6 +234,17 @@ std::string scheme_key_map_text(const scheme_manager::KeyMap& map, const Text& t
 // syllable's own first letter (Microsoft, Sogou, Smart ABC: "o"); empty when there is none (Xiaohe).
 nlohmann::json scheme_keyboard_json(const scheme_manager::KeyMap& map);
 std::string scheme_table_text(const scheme_manager::TableSummary& summary, const Text& text);
+// A scheme's own block on the Languages & input page (DESIGN §3.8, schemes.info): its row (as
+// scheme_rows, with deleteText) and, to show only, what its pack carries. `manifest`: null when it
+// could not be read ("user", an old column file, a broken pack); `map`: a shuangpin scheme's
+// compiled key map (its zero-initial codes are what the IME types), or null.
+//   shuangpin: zeroInitials [[syllable, [codes]]], v / ve [keys of lü / lüe], aliases "standard" |
+//              "own" (final_aliases_by_initial written or not), example {text, keys}
+//   aux: maxCodeLen, alphabet, suggestedMatch ("last" | "any" | ""), hintColumn, example,
+//        userFile (aux_user.<id>.tsv, its own supplement; "" for "user")
+//   both: description, sourceUrl, file (the file it was converted from), user (the "user" table)
+nlohmann::json scheme_info_json(const scheme_manager::Entry& entry, const SchemeManifest* manifest,
+                                const scheme_manager::KeyMap* map, bool in_use, bool chinese, const Text& text);
 // The re-check's result: the line and up to 12 issues.
 std::string scheme_recheck_text(const scheme_manager::CheckResult& result, const Text& text);
 // The delete question (scheme.delete_in_use with the default it falls back to).
@@ -243,8 +252,9 @@ std::string scheme_delete_question(const scheme_manager::Entry& entry, bool in_u
 std::string scheme_fallback_name(SchemeKind kind, const Text& text);
 // An import that failed: its first error, the failure the report does not hold, or "not a pack".
 std::string scheme_import_failed_text(const schemes::ImportResult& result, const Text& text);
-// An import that went through: the line and up to 8 warnings, files that were left out.
-std::string scheme_import_done_text(const schemes::ImportResult& result, const Text& text);
+// An import that went through: the line (chosen in a dropdown or not: its method's aux codes are
+// off) and up to 8 warnings, files that were left out.
+std::string scheme_import_done_text(const schemes::ImportResult& result, bool chosen, const Text& text);
 
 }  // namespace lists
 }  // namespace settings

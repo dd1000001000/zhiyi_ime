@@ -1,4 +1,4 @@
-# Model plugins (experimental)
+# Model plugins
 
 [中文](model-plugins.md)
 
@@ -32,8 +32,7 @@ voice key). While a feature is off, its chosen plugin is kept in `plugins.transl
 the IME does not read these, so the plugin is not started and receives nothing; turning the switch on moves it back
 to `plugins.translate` / `plugins.voice`. A plugin that is gone or unusable is still shown in the row, marked
 "(missing)", with a "Fix" button that switches to a downloaded built-in model, or turns the feature off when there is
-none (saved at once); it never switches to another plugin. The old settings window on 32-bit Windows still has
-"Not used". A voice plugin needs a second confirmation after the first one ("Confirm voice": the recording
+none (saved at once); it never switches to another plugin. A voice plugin needs a second confirmation after the first one ("Confirm voice": the recording
 goes to the plugin; the dialog names its mode and whether it is `cloud`); until then the installed list says it needs the voice confirmation. A
 recognition language the plugin's `voice.languages` lacks is sent as `auto` when listed, otherwise the voice
 bar says "The plugin does not support this language". A translation plugin's targets come from its
@@ -68,7 +67,8 @@ run and uses no memory. English word completion belongs to word choice: with a w
 
 The confirmation is kept on this computer (`%LOCALAPPDATA%\zhiyi\plugin_consent.json`; with a changed data
 location, `<data location>\zhiyi\local\plugin_consent.json`), not in backups, and
-holds on this computer only. **It covers the whole plugin package**: any file in the plugin's folder added,
+holds on this computer only (the plugin folders themselves go with the export on the Dictionary page,
+which asks first when they are large; imported on another computer, they are confirmed again there). **It covers the whole plugin package**: any file in the plugin's folder added,
 removed, renamed or changed (scripts, programs, models, `plugin.json`), or another program path, needs a new
 confirmation (asked automatically on an update; after editing files by hand click "Reload"). This holds alike
 for imported plugins and folders you put there yourself. Only folders named `__pycache__` (Python's bytecode

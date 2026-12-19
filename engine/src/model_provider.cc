@@ -78,8 +78,11 @@ ModelProviderInfo configured_provider(ModelScenario scenario, const Config& conf
 LayaNeeds laya_needs(const Config& config) {
     LayaNeeds needs;
     if (!config.laya.enable) return needs;
-    needs.words = !plugin_chosen(config, ModelScenario::kRank);
-    needs.sentences = !plugin_chosen(config, ModelScenario::kCompose);
+    // A chosen plugin replaces the model, but not for jyutping: the plugins read Mandarin pinyin
+    // (MethodTraits::model_plugins), the model reads jyutping (issue #62 M).
+    const bool plugins = config.method != "jyutping";
+    needs.words = !(plugins && plugin_chosen(config, ModelScenario::kRank));
+    needs.sentences = !(plugins && plugin_chosen(config, ModelScenario::kCompose));
     needs.next = config.laya.next_words && !plugin_chosen(config, ModelScenario::kNext);
     return needs;
 }

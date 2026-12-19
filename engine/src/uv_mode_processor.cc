@@ -31,13 +31,17 @@ bool UvModeProcessor::is_active(const Context& context) {
     return context.composition_scheme() == CompositionScheme::kUvMode;
 }
 
+bool UvModeProcessor::is_table_pinyin(const Context& context) {
+    return context.composition_scheme() == CompositionScheme::kTablePinyin;
+}
+
 bool UvModeProcessor::digits_are_input(const Context& context) {
     return is_active(context) && v_mode(context);
 }
 
 ProcessResult UvModeProcessor::process_key(const KeyEvent& event, std::optional<char> ch,
                                            Context& context) const {
-    if (event.is_key_up || !is_active(context)) return ProcessResult::REJECTED;
+    if (event.is_key_up || !(is_active(context) || is_table_pinyin(context))) return ProcessResult::REJECTED;
     const uint32_t vk = event.keycode;
     const bool v = v_mode(context);
 

@@ -76,7 +76,7 @@ def check_installer_payload(
         "licenses/miniz-MIT.txt",
         "licenses/rime-ice-GPL-3.0.txt",
         "licenses/LGPL-2.1.txt",
-        *(f"data/{name}" for name in manifest_files),
+        *(f"data/{name}".replace("\\", "/") for name in manifest_files),
         # The built-in aux-code packs (user decision 2026-12-08: in the installer).
         *aux_code_pack_files(),
     }

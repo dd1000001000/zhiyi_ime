@@ -24,6 +24,10 @@ enum class InputMethod {
     kFullPinyin,
     kShuangpin,
     kWubi,
+    // Issue #62 Z4: zhuyin, typed as Traditional full pinyin underneath (cxxime/zhuyin_input.h).
+    kZhuyin,
+    // Issue #62 J2: Cantonese jyutping, its own scheme (PinyinSchemeKind::kJyutping) and dictionary.
+    kJyutping,
 };
 
 // An English word among the Chinese candidates (Engine::english_candidate).
@@ -68,16 +72,33 @@ struct MethodTraits {
     // Two keys: a candidate of the syllable they spell keeps first place (user 2026-12-10: vg 正, then
     // 中国 by the bridge).
     bool two_keys_spelled_first = false;
+    // Only a candidate the keys spell in full may go first (laya.exact_pinyin_first, always on): the model
+    // was never shown completions for these keys (jyutping, issue #62 M: 累計值 before 累計 for "leoigai").
+    bool spelled_first = false;
     // Keys typed alone are also read through the full-pinyin translator (shuangpin_bridge.cc); what the
     // model and the plugins add learns by its syllables.
     bool full_pinyin_bridge = false;
     // The paging pool grows a page at a time (Wubi's snapshot); pinyin's is the whole list at once.
     bool paging_pool_grows = false;
+    // U and V start U / V mode (without Shift where keys_spell_pinyin, else with it). Zhuyin's letters
+    // are its symbols and Shift+letter types the capital letter.
+    bool uv_modes = true;
+    // The erhua key (F8 §6.5) reads r after a syllable as 儿化. Zhuyin writes an initial ㄖ typed alone
+    // as r: never erhua.
+    bool erhua = true;
+    // A pinyin page that reads nothing offers the keys as typed (an English word, typed_text_due).
+    // Zhuyin's keys are pinyin it wrote: it shows its symbols and offers nothing.
+    bool typed_text = true;
+    // The built-in model and the model plugins judge the candidates.
+    bool models = true;
+    // ... and the plugins too: they are told Mandarin pinyin (PluginRankQuery::pinyin); jyutping goes with the
+    // built-in model only (it reads jyutping's units since issue #62 package M).
+    bool model_plugins = true;
 };
 
 // The method a composition in `scheme` is typed with (`shuangpin`: pinyin mode reads the keys as
-// shuangpin).
-InputMethod input_method(CompositionScheme scheme, bool shuangpin);
+// shuangpin; `zhuyin`: they are zhuyin's pinyin; `jyutping`: they are jyutping).
+InputMethod input_method(CompositionScheme scheme, bool shuangpin, bool zhuyin = false, bool jyutping = false);
 const MethodTraits& method_traits(InputMethod method);
 
 }  // namespace cxxime

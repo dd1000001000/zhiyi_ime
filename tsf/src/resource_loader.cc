@@ -39,6 +39,8 @@ bool ui_language_is_chinese() {
 }
 
 const wchar_t* localized_display_name() {
+    // Issue #62: the Traditional name on a Traditional Chinese display (zh-TW, zh-HK, zh-MO).
+    if (cxxime::is_traditional_chinese_language(GetUserDefaultUILanguage())) return L"知意輸入法";
     return ui_language_is_chinese() ? L"知意输入法" : L"Zhiyi IME";
 }
 

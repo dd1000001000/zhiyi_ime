@@ -8,7 +8,7 @@
 
 | 脚本 | 职责 |
 |------|------|
-| `fetch_deps.py`、`deps.lock.json` | 按固定地址和 SHA-256 下载构建与安装包需要的文件（模型、n-gram、VAD、语言包、ONNX Runtime、WebView2 SDK、NSIS） |
+| `fetch_deps.py`、`deps.lock.json` | 按固定地址和 SHA-256 下载构建与安装包需要的文件（模型、n-gram、VAD、语言包、ONNX Runtime、WebView2 SDK、NSIS），以及繁體数据的来源（`hant` 组：zh-Hant n-gram、内置繁體码表的上游原文件；繁體数据全部进安装包，默认就取） |
 | `fetch_onnxruntime.py` | 只下载 ONNX Runtime 和 DirectML 到 `third_party/onnxruntime/`（`fetch_deps.py --group runtime`） |
 | `fetch_model.py` | 只下载 Laya 模型到 `models/laya/`、词语 n-gram 到 `models/ngram/` |
 | `package.py` | 构建 x64 与 x86、准备词典、收集文件、校验、用 NSIS 生成安装包（`package_laya.bat` 调用） |
@@ -20,9 +20,9 @@
 | `finish_release.py` | 维护者发版收尾：下载 Actions 建的 draft release 的文件、验证来源证明、本地重建比较、装上后跑 e2e；都通过后请维护者批准 workflow 的签名任务，等 `latest.json(.sig)` 进 draft 后核对（不上传、不发布）；`--manifest-only` 只做最后的核对；`--sign-local` 是 workflow 没签时的后备：本地签名并传到 draft |
 | `update_signing.py` | 更新签名：`ci-sign` 是 release workflow 的签名步骤（私钥和口令是 GitHub 环境 `release` 的 secret）；`verify-pub` 只用公钥验签，`check` 再核对清单正好是那个安装包的 |
 | `dictionary_bundle_layout.py` | 运行时词典文件与 manifest 角色的共享清单 |
-| `prepare_dictionary_bundle.py` | 并行准备拼音、五笔运行时词典并生成 manifest |
+| `prepare_dictionary_bundle.py` | 并行准备拼音、五笔运行时词典并生成 manifest；`--with-hant` 再加繁體数据（`package.py` 总是加） |
 | `build_pinyin_topn.py` | 生成供 `topn_builder` 使用的拼音 Top-N 中间索引 |
-| `verify_dictionary_bundle.py` | 校验运行时词典、索引及 manifest 的一致性 |
+| `verify_dictionary_bundle.py` | 校验运行时词典、索引及 manifest 的一致性；`--require-hant` 要求繁體数据齐全（正式打包） |
 | `collect_diagnostics.ps1` | 收集已安装版本的诊断信息（随安装包分发） |
 
 ## 生成词典

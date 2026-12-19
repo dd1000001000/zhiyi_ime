@@ -23,11 +23,14 @@ public:
 
     void clear_query_cache() override;
     void set_candidate_learning_enabled(bool enabled) override;
+    // Issue #76, a table's "words": "chars": single characters only (no words).
+    void set_single_characters_only(bool on);
 
 private:
     void reset_query_snapshot();
     std::vector<Candidate> lookup_candidates(const std::string& code, int limit,
-                                             QueryTrace* trace, const QueryBudget* budget);
+                                             QueryTrace* trace, const QueryBudget* budget,
+                                             std::size_t* found = nullptr);
 
     Dict* dict_ = nullptr;
     std::string snapshot_code_;
@@ -39,6 +42,7 @@ private:
     int snapshot_query_limit_ = 0;
     bool snapshot_exhausted_ = false;
     bool candidate_learning_enabled_ = false;
+    bool single_characters_only_ = false;
 };
 
 } // namespace cxxime

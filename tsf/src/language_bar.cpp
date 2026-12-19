@@ -3,11 +3,13 @@
 #include "language_bar.h"
 
 #include <cwchar>
+#include <iterator>
 #include <string>
 
 #include <cxxime/logging.h>
 
 #include "globals.h"
+#include "menu_owner.h"
 #include "resource_loader.h"
 
 #ifndef CONNECT_E_CANNOTCONNECT
@@ -25,10 +27,23 @@ namespace {
 // The taskbar theme is read at most this often, except when the registry said it changed.
 constexpr auto kThemeReadInterval = std::chrono::milliseconds(1500);
 
-// Which of the three states, whatever the theme (an icon change between states).
-UINT mode_icon_id(bool chinese_mode, bool caps_lock) {
+// Which of the four states, whatever the theme (an icon change between states).
+UINT mode_icon_id(bool chinese_mode, bool caps_lock, bool traditional) {
     return cxxime_tsf::indicator_icon_id(cxxime_tsf::IndicatorTheme::kLight, chinese_mode,
-                                         caps_lock);
+                                         caps_lock, traditional);
+}
+
+// Who has the foreground when the menu opens: a window of another thread or process (the taskbar,
+// a player) is what the menu has to show over.
+void log_menu_foreground() {
+    const HWND foreground = GetForegroundWindow();
+    DWORD process_id = 0;
+    const DWORD thread_id = foreground ? GetWindowThreadProcessId(foreground, &process_id) : 0;
+    wchar_t class_name[64] = L"";
+    if (foreground) GetClassNameW(foreground, class_name, static_cast<int>(std::size(class_name)));
+    CXXIME_LOG(L"IndicatorMenu open: foreground=%p class=%s same_thread=%d same_process=%d pid=%lu",
+               foreground, class_name, thread_id == GetCurrentThreadId() ? 1 : 0,
+               process_id == GetCurrentProcessId() ? 1 : 0, process_id);
 }
 
 }  // namespace
@@ -190,7 +205,7 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
         if (!hMenu) return E_FAIL;
 
         const std::wstring imported_name = imported_scheme_name();
-        for (const cxxime::ImeMenuItem& item : cxxime::kImeMenuItems) {
+        for (const cxxime::ImeMenuItem& item : cxxime::ime_menu_items(_menu_choices, _status)) {
             if (item.starts_group) {
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
             }
@@ -202,11 +217,25 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
                         cxxime::ime_menu_item_label(item, _menu_chinese, _status, imported_name).c_str());
         }
 
-        // Get foreground window for TrackPopupMenuEx
-        HWND hwnd = GetForegroundWindow();
-        UINT wID = TrackPopupMenuEx(hMenu,
-                                    TPM_NONOTIFY | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                    pt.x, pt.y, hwnd, nullptr);
+        // Owned by this thread's hidden window, which keeps the menu above "always on top"
+        // windows while it is open (WM_ENTERIDLE, so no TPM_NONOTIFY). The foreground stays where
+        // it is: the program keeps its focus and composition (dev/design/bugs/menu_topmost.md).
+        log_menu_foreground();
+        HWND owner = cxxime_tsf::menu_owner_window();
+        TPMPARAMS params = {};
+        const bool exclude = cxxime_tsf::menu_exclude_params(prcArea, &params);
+        UINT wID = 0;
+        if (owner) {
+            // rcExclude: the menu does not cover the button, it opens above or below it.
+            wID = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_VERTICAL,
+                                   pt.x, pt.y, owner, exclude ? &params : nullptr);
+            const DWORD error = wID ? 0 : GetLastError();  // 0 also when closed without a choice
+            PostMessageW(owner, WM_NULL, 0, 0);            // KB135788
+            CXXIME_LOG(L"IndicatorMenu closed: command=%u error=%lu raises=%d", wID, error,
+                       cxxime_tsf::menu_raise_count());
+        } else {
+            CXXIME_LOG(L"IndicatorMenu no owner window: error=%lu", GetLastError());
+        }
         DestroyMenu(hMenu);
 
         if (wID > 0) {
@@ -220,7 +249,7 @@ STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
     if (!pMenu) return E_INVALIDARG;
 
     const std::wstring imported_name = imported_scheme_name();
-    for (const cxxime::ImeMenuItem& item : cxxime::kImeMenuItems) {
+    for (const cxxime::ImeMenuItem& item : cxxime::ime_menu_items(_menu_choices, _status)) {
         if (item.starts_group) {
             pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr,
                                nullptr, 0, nullptr);
@@ -249,7 +278,7 @@ STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
     if (!phIcon) return E_INVALIDARG;
     const cxxime_tsf::IndicatorTheme theme = _current_theme();
     _shown_theme = theme;
-    UINT iconId = cxxime_tsf::indicator_icon_id(theme, _chinese_mode, _caps_lock);
+    UINT iconId = cxxime_tsf::indicator_icon_id(theme, _chinese_mode, _caps_lock, _traditional);
     HICON source = _fallback_ids.count(iconId) ? nullptr : _icon(iconId);
     const UINT lightId = cxxime_tsf::light_indicator_icon_id(iconId);
     if (!source && lightId != iconId) {
@@ -310,17 +339,20 @@ void CLangBarItemButton::update_from_status(const cxxime::ImeStatus& status) {
     const bool tooltip_changed =
         status.input_mode != _status.input_mode || status.flags != _status.flags;
     _status = status;
-    if (_chinese_mode == status.chinese_mode() && _caps_lock == status.caps_lock()) {
+    if (_chinese_mode == status.chinese_mode() && _caps_lock == status.caps_lock() &&
+        _traditional == status.traditional()) {
         if (tooltip_changed && _pSink) {
             _pSink->OnUpdate(TF_LBI_TOOLTIP);  // e.g. punctuation or full width
         }
         return;
     }
     {
-        UINT old_icon = mode_icon_id(_chinese_mode, _caps_lock);
-        UINT new_icon = mode_icon_id(status.chinese_mode(), status.caps_lock());
+        UINT old_icon = mode_icon_id(_chinese_mode, _caps_lock, _traditional);
+        UINT new_icon =
+            mode_icon_id(status.chinese_mode(), status.caps_lock(), status.traditional());
         _chinese_mode = status.chinese_mode();
         _caps_lock = status.caps_lock();
+        _traditional = status.traditional();
         if (_pSink) {
             DWORD flags = TF_LBI_STATUS | TF_LBI_TOOLTIP;
             if (old_icon != new_icon) flags |= TF_LBI_ICON;
@@ -355,6 +387,10 @@ void CLangBarItemButton::set_menu_language(bool chinese) {
     if (_menu_chinese == chinese) return;
     _menu_chinese = chinese;
     if (_pSink) _pSink->OnUpdate(TF_LBI_TOOLTIP);
+}
+
+void CLangBarItemButton::set_menu_choices(const cxxime::ImeMenuChoices& choices) {
+    _menu_choices = choices;  // read when the menu opens; nothing shown to update
 }
 
 void CLangBarItemButton::notify_full_update() {

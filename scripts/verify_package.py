@@ -29,12 +29,18 @@ def main() -> int:
         action="store_true",
         help="Require the host diagnostics package layout.",
     )
+    parser.add_argument(
+        "--allow-missing-hant",
+        action="store_true",
+        help="Development packages (package.py --allow-missing): the Traditional Chinese data may be absent.",
+    )
     args = parser.parse_args()
 
     errors = run_checks(
         os.path.abspath(args.dist_dir),
         require_x86=not args.allow_missing_x86,
         host_diagnostics=args.host_diag,
+        require_hant=not args.allow_missing_hant,
     )
     if errors:
         print("Package preflight FAILED:", file=sys.stderr)

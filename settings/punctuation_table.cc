@@ -249,6 +249,53 @@ void reset_cell(Keys& keys, char key, Column column) {
     tidy(keys);
 }
 
+Keys copy_keys(const PunctMapping& from, const PunctMapping& to_defaults) {
+    Keys keys;
+    for (const char key : kCustomPunctuationKeys) {
+        PunctuationKeyConfig custom;
+        custom.key = key;
+        for (const bool full : {false, true}) {
+            const PunctEntry entry = entry_of(from, key, full);
+            if (!valid_punctuation_entry(entry) || entry == entry_of(to_defaults, key, full)) continue;
+            (full ? custom.full_shape : custom.half_shape) = entry;
+        }
+        const bool joins = from.join_code.find(key) != std::string::npos;
+        if (joins != (to_defaults.join_code.find(key) != std::string::npos)) custom.join_code = joins;
+        if (custom.half_shape || custom.full_shape || custom.join_code) keys.push_back(std::move(custom));
+    }
+    return keys;
+}
+
+std::string hant_preset(const PunctMapping& file_table, const Keys& hant_keys) {
+    const PunctMapping defaults = default_punctuation(file_table, Language::kHant);
+    const PunctMapping now = apply_punctuation_config(defaults, hant_keys);
+    // A preset is the one in use when choosing it changes none of its keys.
+    for (const char* preset : {"corner", "curly"}) {
+        Keys keys = hant_keys;
+        apply_hant_punctuation_preset(file_table, preset, keys);
+        const PunctMapping with = apply_punctuation_config(defaults, keys);
+        bool same = true;
+        for (const char key : kHantPresetKeys) {
+            same = same && entry_of(with, key, false) == entry_of(now, key, false) &&
+                   entry_of(with, key, true) == entry_of(now, key, true);
+        }
+        if (same) return preset;
+    }
+    return "custom";
+}
+
+bool apply_hant_preset(const PunctMapping& file_table, const std::string& preset, Keys& hant_keys) {
+    if (!apply_hant_punctuation_preset(file_table, preset, hant_keys)) return false;
+    // A value equal to the default is no change (as edit_cell keeps it).
+    const PunctMapping defaults = default_punctuation(file_table, Language::kHant);
+    for (PunctuationKeyConfig& custom : hant_keys) {
+        if (custom.half_shape && *custom.half_shape == entry_of(defaults, custom.key, false)) custom.half_shape.reset();
+        if (custom.full_shape && *custom.full_shape == entry_of(defaults, custom.key, true)) custom.full_shape.reset();
+    }
+    tidy(hant_keys);
+    return true;
+}
+
 }  // namespace punct
 }  // namespace settings
 }  // namespace cxxime

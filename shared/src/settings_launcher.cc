@@ -119,7 +119,7 @@ bool activate_existing_settings(const std::wstring& path, SettingsPanel panel) {
         return false;
     }
 
-    // Settings brings itself forward on this message too (editor_app.cc), with the right passed on.
+    // Settings brings itself forward on this message too (web_host.cc), with the right passed on.
     DWORD process_id = 0;
     GetWindowThreadProcessId(window, &process_id);
     if (process_id != 0) AllowSetForegroundWindow(process_id);
@@ -133,6 +133,20 @@ bool activate_existing_settings(const std::wstring& path, SettingsPanel panel) {
 }
 
 } // namespace
+
+bool settings_window_open() {
+    return FindWindowW(kSettingsWindowClass, nullptr) != nullptr;
+}
+
+void notify_settings_input_state() {
+    const UINT message = RegisterWindowMessageW(kSettingsInputStateMessage);
+    if (message == 0) return;
+    // Every settings window: the message carries nothing, so another install's only reads again.
+    for (HWND window = FindWindowExW(nullptr, nullptr, kSettingsWindowClass, nullptr); window;
+         window = FindWindowExW(nullptr, window, kSettingsWindowClass, nullptr)) {
+        PostMessageW(window, message, 0, 0);
+    }
+}
 
 bool open_settings(SettingsPanel panel) {
     InstallationExclusion exclusion;

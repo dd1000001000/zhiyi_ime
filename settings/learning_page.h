@@ -37,7 +37,7 @@ const std::vector<std::string>& paths();
 struct Offers {
     // The pack <source>-<target> is installed.
     std::function<bool(const std::string& source, const std::string& target)> installed;
-    // The chosen translation plugin's targets for `source` (models_translate_targets); false without one.
+    // The chosen translation plugin's targets for `source` (DataServices::translate_targets); false without one.
     std::function<bool(const Config&, const std::string& source, std::vector<std::string>* targets)> plugin_targets;
 };
 

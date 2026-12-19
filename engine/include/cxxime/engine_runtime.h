@@ -29,6 +29,11 @@ public:
     const Config& config() const { return config_; }
     Dict& pinyin_dict() const { return *pinyin_dict_; }
     Dict* wubi_dict() const { return wubi_dict_.get(); }
+    // The dictionary that keeps the fuzzy pinyin and correction learning (learning_fuzzy.txt,
+    // learning_typo.txt): one for every method and script. A Traditional runtime's pinyin
+    // dictionary is the Traditional one, which keeps them in the Simplified one's
+    // (Dict::share_fuzzy_and_typo_learning).
+    Dict& learning_dict() const { return *pinyin_dict_; }
     const PinyinResourceSet& pinyin_resources() const { return *pinyin_resources_; }
     const SymbolTable* symbol_table() const { return symbol_table_.get(); }
     PinyinQueryPolicy pinyin_query_policy() const { return pinyin_query_policy_; }

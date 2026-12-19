@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 #include <cxxime/candidate.h>
@@ -63,7 +64,34 @@ enum class ImeStatusFlag : uint32_t {
     SHUANGPIN_SCHEME_LOW = 1u << 7,
     SHUANGPIN_SCHEME_HIGH = 1u << 8,
     SHUANGPIN_SCHEME_TOP = 1u << 9,
+    // Issue #62: the Chinese typed is Traditional (CHINESE_MODE set too). Older clients ignore it
+    // and show Chinese.
+    TRADITIONAL = 1u << 10,
+    // Issue #62 Z7 / J4: Traditional's method is zhuyin or 粵拼 (else its pinyin style says it).
+    // Older clients ignore them and show full pinyin.
+    ZHUYIN = 1u << 11,
+    JYUTPING = 1u << 12,
+    // Issue #76 S11: the table a table method (InputMode::WUBI) types with, numbered by the three
+    // TABLE bits: kStatusTableMethods (0 Wubi 86, 1-4 Traditional's built-in tables) or
+    // kStatusImportedTable. Older clients ignore them and show Wubi.
+    TABLE_LOW = 1u << 13,
+    TABLE_HIGH = 1u << 14,
+    TABLE_TOP = 1u << 15,
 };
+
+// The table methods ImeStatus::table() and SET_INPUT_STYLE bit 5 number (Wubi 86 in either
+// language, Traditional's built-in tables); any other table method is kStatusImportedTable.
+inline constexpr const char* kStatusTableMethods[] = {"wubi", "table:cangjie5", "table:cangjie3",
+                                                      "table:quick3", "table:array30"};
+inline constexpr uint32_t kStatusTableCount = 5;
+inline constexpr uint32_t kStatusImportedTable = 5;
+
+inline uint32_t status_table_number(std::string_view method) {
+    for (uint32_t i = 0; i < kStatusTableCount; ++i) {
+        if (method == kStatusTableMethods[i]) return i;
+    }
+    return kStatusImportedTable;
+}
 
 constexpr uint32_t ime_status_flag(ImeStatusFlag flag) noexcept {
     return static_cast<uint32_t>(flag);
@@ -96,6 +124,22 @@ struct ImeStatus {
 
     void set_chinese_mode(bool enabled) noexcept {
         set_flag(ImeStatusFlag::CHINESE_MODE, enabled);
+    }
+
+    bool traditional() const noexcept {
+        return has_flag(ImeStatusFlag::TRADITIONAL);
+    }
+
+    void set_traditional(bool enabled) noexcept {
+        set_flag(ImeStatusFlag::TRADITIONAL, enabled);
+    }
+
+    bool zhuyin() const noexcept { return has_flag(ImeStatusFlag::ZHUYIN); }
+    bool jyutping() const noexcept { return has_flag(ImeStatusFlag::JYUTPING); }
+
+    void set_hant_method(bool zhuyin, bool jyutping) noexcept {
+        set_flag(ImeStatusFlag::ZHUYIN, zhuyin);
+        set_flag(ImeStatusFlag::JYUTPING, jyutping);
     }
 
     bool caps_lock() const noexcept {
@@ -149,6 +193,18 @@ struct ImeStatus {
         set_flag(ImeStatusFlag::SHUANGPIN, style == PinyinStyle::kShuangpin);
     }
 
+    // The table typed with (see TABLE), shown in the taskbar menu.
+    uint32_t table() const noexcept {
+        return (has_flag(ImeStatusFlag::TABLE_LOW) ? 1u : 0u) | (has_flag(ImeStatusFlag::TABLE_HIGH) ? 2u : 0u) |
+               (has_flag(ImeStatusFlag::TABLE_TOP) ? 4u : 0u);
+    }
+
+    void set_table(uint32_t number) noexcept {
+        set_flag(ImeStatusFlag::TABLE_LOW, (number & 1u) != 0);
+        set_flag(ImeStatusFlag::TABLE_HIGH, (number & 2u) != 0);
+        set_flag(ImeStatusFlag::TABLE_TOP, (number & 4u) != 0);
+    }
+
     // The shuangpin scheme (0-5, see SHUANGPIN), shown in the taskbar menu.
     uint32_t shuangpin_scheme() const noexcept {
         return (has_flag(ImeStatusFlag::SHUANGPIN_SCHEME_LOW) ? 1u : 0u) |
@@ -197,7 +253,9 @@ enum class IPCCommand : uint32_t {
     SET_INPUT_TARGET = 28,
     // The pinyin style (full pinyin / shuangpin) or the English style (word completion /
     // letter by letter), from the taskbar menu. candidate_index: bit 0 selects the English
-    // style, bit 1 is English word completion (formerly initials for Chinese), bit 2 shuangpin.
+    // style, bit 1 is English word completion (formerly initials for Chinese), bit 2 shuangpin;
+    // issue #62: bit 3 Traditional's zhuyin, bit 4 its 粵拼 (an older server reads full pinyin);
+    // issue #76 S11: bit 5 Traditional's table method kStatusTableMethods[bits >> 8].
     SET_INPUT_STYLE = 29,
     // The text before the caret, read when a composition starts (UTF-8, search_query then
     // search_result continuing it, both cut from the end on character boundaries; since F4 an
@@ -229,6 +287,17 @@ enum class IPCCommand : uint32_t {
     // Issue #69: the expanded panel's button or the mouse wheel over it. candidate_index: an
     // ExpandedPanelAction; candidate_ui as for PROCESS_KEY. Answered like PROCESS_KEY (no commit).
     EXPANDED_PANEL = 37,
+    // Issue #62: switch the language. candidate_index: a LanguageCommand. Answered like
+    // SET_CHINESE_MODE (the letters being typed are committed as they are).
+    SET_LANGUAGE = 38,
+};
+
+// Issue #62: SET_LANGUAGE's candidate_index. kNext: the next ticked language (as a tapped Shift).
+enum class LanguageCommand : uint32_t {
+    kSimplified = 0,
+    kEnglish = 1,
+    kTraditional = 2,
+    kNext = 0xFF,
 };
 
 // Issue #69: EXPANDED_PANEL's candidate_index and UiCommandType::kExpandedPanel's value.
@@ -297,6 +366,9 @@ constexpr uint64_t kClientCapabilityExpandedPanel = 1ULL << 8;
 // highlighted word; the client understands PreeditPresentationFlag::NoHighlight (the page before an
 // arrow key). An older DLL still loaded in a running program keeps the page as before (arrow keys close it).
 constexpr uint64_t kClientCapabilityNextWordKeys = 1ULL << 9;
+// PR #88: the client understands PreeditPresentationFlag::CompositionOnly. An older DLL still
+// loaded in a running program gets no such flag (and shows the typed text in its window as before).
+constexpr uint64_t kClientCapabilityCompositionOnly = 1ULL << 10;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,
@@ -310,6 +382,10 @@ enum class PreeditPresentationFlag : uint32_t {
     // The page has no highlight: the next words before an arrow key (sent only to a client with
     // kClientCapabilityNextWordKeys; IPCResponse and UiPresentationSnapshot alike).
     NoHighlight = 1u << 4,
+    // PR #88: nothing to offer but the text typed (English begun by Shift+letter, no candidates):
+    // no candidate window while the document shows the composition (sent only to a client with
+    // kClientCapabilityCompositionOnly; IPCResponse only).
+    CompositionOnly = 1u << 5,
 };
 
 constexpr uint32_t preedit_presentation_flag(PreeditPresentationFlag flag) noexcept {

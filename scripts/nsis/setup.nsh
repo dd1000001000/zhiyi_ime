@@ -22,18 +22,50 @@ Function AcquireInstallerMutex
     StrCpy $InstallMutexHandle $1
 FunctionEnd
 
-; Language dialog. Preselected: the settings language (ui.language in the user config, so an
-; upgrade keeps it), else NSIS's match of the Windows UI language. Silent installs skip it.
+; The user data folder and its config, chosen as zhiyi-server chooses them (docs\path-resolution.md):
+; <chosen folder>\zhiyi when a data folder is chosen in Settings and exists, else $PROFILE\zhiyi.
+; $FirstInstall is 1 when there is no user config yet.
+Function LoadUserConfigPath
+    StrCpy $UserDataDir "$PROFILE\zhiyi"
+    ClearErrors
+    ReadRegStr $0 HKCU "Software\ZhiyiIME" "DataDirectory"
+    ${If} $0 != ""
+    ${AndIf} ${FileExists} "$0\*.*"
+        StrCpy $UserDataDir "$0\zhiyi"
+    ${EndIf}
+    StrCpy $UserConfigPath "$UserDataDir\default.json"
+    StrCpy $FirstInstall 1
+    ${If} ${FileExists} "$UserConfigPath"
+        StrCpy $FirstInstall 0
+    ${EndIf}
+FunctionEnd
+
+; A new user gets the full default config before the helper changes it (set-ui-language,
+; set-privacy): a config with only those keys would make zhiyi-server take the user for an
+; earlier one (keep_earlier_fuzzy_pairs). An existing config is kept.
+Function CopyDefaultUserConfig
+    CreateDirectory "$UserDataDir"
+    ${IfNot} ${FileExists} "$UserConfigPath"
+        CopyFiles /SILENT /FILESONLY "$INSTDIR\data\default.json" "$UserDataDir"
+    ${EndIf}
+FunctionEnd
+
+; Language dialog: Simplified Chinese, Traditional Chinese, English. Preselected by the helper's
+; get-installer-language: the settings language (ui.language in the user config, so an upgrade
+; keeps it), else the Windows UI language (Taiwan, Hong Kong, Macau: Traditional; other Chinese:
+; Simplified; anything else: English). Silent installs skip the dialog.
 Function ChooseInstallerLanguage
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=zhiyi-installer-helper.exe "zhiyi-installer-helper.exe"
-    nsExec::ExecToStack '"$PLUGINSDIR\zhiyi-installer-helper.exe" get-ui-language "$PROFILE\zhiyi\default.json"'
+    nsExec::ExecToStack '"$PLUGINSDIR\zhiyi-installer-helper.exe" get-installer-language "$UserConfigPath"'
     Pop $0
     Pop $1
     ${If} $0 == "0"
         ${If} $1 == "zh-CN"
             StrCpy $LANGUAGE ${LANG_SIMPCHINESE}
+        ${ElseIf} $1 == "zh-TW"
+            StrCpy $LANGUAGE ${LANG_TRADCHINESE}
         ${ElseIf} $1 == "en-US"
             StrCpy $LANGUAGE ${LANG_ENGLISH}
         ${EndIf}
@@ -65,11 +97,20 @@ FunctionEnd
 
 ; User experience improvement program, two tiers (docs\privacy.md): the program (basic
 ; information) and input collection, which needs the program. Both unchecked unless the user
-; chose them before; silent installs keep the current answers.
+; chose them before; silent installs keep the current answers. The page's third box is on its
+; own: the Profile page's statistics (issue #78, profile.enabled), checked unless turned off.
 Function LoadExperienceProgram
     StrCpy $ExperienceProgram ${BST_UNCHECKED}
     StrCpy $CollectInput ${BST_UNCHECKED}
-    nsExec::ExecToStack '"$PLUGINSDIR\zhiyi-installer-helper.exe" get-privacy "$PROFILE\zhiyi\default.json"'
+    StrCpy $ProfileStats ${BST_CHECKED}
+    nsExec::ExecToStack '"$PLUGINSDIR\zhiyi-installer-helper.exe" get-profile "$UserConfigPath"'
+    Pop $0
+    Pop $1
+    ${If} $0 == "0"
+    ${AndIf} $1 == "off"
+        StrCpy $ProfileStats ${BST_UNCHECKED}
+    ${EndIf}
+    nsExec::ExecToStack '"$PLUGINSDIR\zhiyi-installer-helper.exe" get-privacy "$UserConfigPath"'
     Pop $0
     Pop $1
     ${If} $0 == "0"
@@ -97,24 +138,29 @@ Function ExperiencePage
     Pop $ExperienceCheckbox
     ${NSD_SetState} $ExperienceCheckbox $ExperienceProgram
     ${NSD_OnClick} $ExperienceCheckbox ExperienceCheckboxClick
-    ${NSD_CreateLabel} 12u 14u -22u 18u "$(L_111)"
+    ${NSD_CreateLabel} 12u 13u -22u 18u "$(L_111)"
     Pop $0
-    ${NSD_CreateCheckbox} 0u 38u -10u 12u "$(L_115)"
+    ${NSD_CreateCheckbox} 0u 34u -10u 12u "$(L_115)"
     Pop $CollectInputCheckbox
     ${NSD_SetState} $CollectInputCheckbox $CollectInput
     ${NSD_OnClick} $CollectInputCheckbox CollectInputCheckboxClick
-    ${NSD_CreateLabel} 12u 52u -22u 18u "$(L_112)"
+    ${NSD_CreateLabel} 12u 47u -22u 18u "$(L_112)"
     Pop $0
-    ${NSD_CreateLabel} 0u 80u -10u 18u "$(L_114)"
+    ${NSD_CreateCheckbox} 0u 68u -10u 12u "$(L_176)"
+    Pop $ProfileStatsCheckbox
+    ${NSD_SetState} $ProfileStatsCheckbox $ProfileStats
+    ${NSD_CreateLabel} 12u 81u -22u 18u "$(L_177)"
+    Pop $0
+    ${NSD_CreateLabel} 0u 102u -10u 18u "$(L_114)"
     Pop $0
     ; The full list of what each tier records (docs on GitHub, in the setup language).
-    ${NSD_CreateLink} 0u 102u -10u 12u "$(L_117)"
+    ${NSD_CreateLink} 0u 124u -10u 12u "$(L_117)"
     Pop $0
     ${NSD_OnClick} $0 OpenPrivacyDocument
     nsDialogs::Show
 FunctionEnd
 
-; Model plugins (docs\model-plugins.md): experimental and off by default. Nothing is chosen here;
+; Model plugins (docs\model-plugins.md): off by default. Nothing is chosen here;
 ; the page says what a plugin can see, as Settings does. Not shown by update or silent installs.
 Function PluginNoticePage
     ${If} $UpdateMode == 1
@@ -164,6 +210,7 @@ FunctionEnd
 Function ExperiencePageLeave
     ${NSD_GetState} $ExperienceCheckbox $ExperienceProgram
     ${NSD_GetState} $CollectInputCheckbox $CollectInput
+    ${NSD_GetState} $ProfileStatsCheckbox $ProfileStats
 FunctionEnd
 
 Function ApplyExperienceProgram
@@ -178,10 +225,617 @@ Function ApplyExperienceProgram
     ${If} $CollectInput == ${BST_CHECKED}
         StrCpy $2 "on"
     ${EndIf}
-    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" set-privacy "$PROFILE\zhiyi\default.json" $0 $2'
+    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" set-privacy "$UserConfigPath" $0 $2'
     Pop $1
     ${If} $1 != "0"
         DetailPrint "Experience program settings not changed ($1)"
+    ${EndIf}
+    StrCpy $0 "off"
+    ${If} $ProfileStats == ${BST_CHECKED}
+        StrCpy $0 "on"
+    ${EndIf}
+    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" set-profile "$UserConfigPath" $0'
+    Pop $1
+    ${If} $1 != "0"
+        DetailPrint "Profile statistics setting not changed ($1)"
+    ${EndIf}
+FunctionEnd
+
+; Languages and input methods (issue #62, docs\installation.md, DESIGN §7): two pages on a first
+; install only (no user config yet), written with the helper's set-languages before the server
+; starts. The preselection follows the language chosen for the setup (get-language-defaults):
+; Traditional Chinese -> Traditional (pinyin) + English, Traditional first; else Simplified (full
+; pinyin, Wubi, shuangpin) + English = today's setup. A language not ticked keeps its methods
+; ticked (Simplified's three, Traditional's pinyin). Traditional's 字形 default follows the Windows
+; region. Silent installs write the preselection with every quick setup item at its default.
+Function LoadLanguageDefaults
+    StrCpy $0 "en-US"
+    ${If} $LANGUAGE == ${LANG_SIMPCHINESE}
+        StrCpy $0 "zh-CN"
+    ${ElseIf} $LANGUAGE == ${LANG_TRADCHINESE}
+        StrCpy $0 "zh-TW"
+    ${EndIf}
+    StrCpy $HantFirst 0
+    StrCpy $AutoVariant "generic"
+    nsExec::ExecToStack '"$PLUGINSDIR\zhiyi-installer-helper.exe" get-language-defaults $0'
+    Pop $1
+    Pop $2
+    ${If} $1 == "0"
+        StrCpy $3 $2 4
+        ${If} $3 == "hant"
+            StrCpy $HantFirst 1
+        ${EndIf}
+        StrCpy $3 $2 "" 5
+        ${If} $3 == "tw"
+        ${OrIf} $3 == "hk"
+            StrCpy $AutoVariant $3
+        ${EndIf}
+    ${EndIf}
+    StrCpy $LangHans ${BST_CHECKED}
+    StrCpy $LangHant ${BST_UNCHECKED}
+    ${If} $HantFirst == 1
+        StrCpy $LangHans ${BST_UNCHECKED}
+        StrCpy $LangHant ${BST_CHECKED}
+    ${EndIf}
+    StrCpy $LangEn ${BST_CHECKED}
+    StrCpy $MethodFull ${BST_CHECKED}
+    StrCpy $MethodShuangpin ${BST_CHECKED}
+    StrCpy $MethodWubi ${BST_CHECKED}
+    StrCpy $MethodHantFull ${BST_CHECKED}
+    StrCpy $MethodHantShuangpin ${BST_UNCHECKED}
+    StrCpy $MethodZhuyin ${BST_UNCHECKED}
+    StrCpy $MethodJyutping ${BST_UNCHECKED}
+    StrCpy $MethodWords ${BST_CHECKED}
+    StrCpy $MethodLetters ${BST_CHECKED}
+    ; The quick setup: the defaults of the settings (list positions, see ApplyLanguages).
+    StrCpy $SetupHansSp 0
+    StrCpy $SetupHansFuzzy 0
+    StrCpy $SetupHantVariant 0
+    ${If} $AutoVariant == "tw"
+        StrCpy $SetupHantVariant 1
+    ${ElseIf} $AutoVariant == "hk"
+        StrCpy $SetupHantVariant 2
+    ${EndIf}
+    StrCpy $SetupHantPunct 0
+    StrCpy $SetupHantSp 0
+    StrCpy $SetupZhuyinLayout 0
+    StrCpy $SetupJyutping ${BST_UNCHECKED}
+    StrCpy $SetupEnCorrection ${BST_CHECKED}
+    StrCpy $SetupEnAutoSpace ${BST_CHECKED}
+FunctionEnd
+
+; One language's row at $R1 (dialog units): the language, its methods underneath.
+Function CreateHansRow
+    ${NSD_CreateCheckbox} 0u $R1u -10u 12u "$(L_126)"
+    Pop $LangHansCheckbox
+    IntOp $R2 $R1 + 12
+    ${NSD_CreateCheckbox} 12u $R2u 70u 12u "$(L_127)"
+    Pop $MethodFullCheckbox
+    ${NSD_CreateCheckbox} 86u $R2u 70u 12u "$(L_128)"
+    Pop $MethodShuangpinCheckbox
+    ${NSD_CreateCheckbox} 160u $R2u 70u 12u "$(L_129)"
+    Pop $MethodWubiCheckbox
+FunctionEnd
+
+Function CreateEnRow
+    ${NSD_CreateCheckbox} 0u $R1u -10u 12u "$(L_130)"
+    Pop $LangEnCheckbox
+    IntOp $R2 $R1 + 12
+    ${NSD_CreateCheckbox} 12u $R2u 70u 12u "$(L_131)"
+    Pop $MethodWordsCheckbox
+    ${NSD_CreateCheckbox} 86u $R2u 70u 12u "$(L_132)"
+    Pop $MethodLettersCheckbox
+FunctionEnd
+
+Function CreateHantRow
+    ${NSD_CreateCheckbox} 0u $R1u -10u 12u "$(L_137)"
+    Pop $LangHantCheckbox
+    IntOp $R2 $R1 + 12
+    ${NSD_CreateCheckbox} 12u $R2u 60u 12u "$(L_138)"
+    Pop $MethodHantFullCheckbox
+    ${NSD_CreateCheckbox} 76u $R2u 60u 12u "$(L_128)"
+    Pop $MethodHantShuangpinCheckbox
+    ${NSD_CreateCheckbox} 140u $R2u 60u 12u "$(L_139)"
+    Pop $MethodZhuyinCheckbox
+    ${NSD_CreateCheckbox} 204u $R2u 60u 12u "$(L_140)"
+    Pop $MethodJyutpingCheckbox
+FunctionEnd
+
+Function LanguagePage
+    ${If} $UpdateMode == 1
+    ${OrIf} $FirstInstall != 1
+        Abort
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "$(L_123)" "$(L_124)"
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+        Abort
+    ${EndIf}
+    ${NSD_CreateLabel} 0u 0u -10u 20u "$(L_125)"
+    Pop $0
+    ; The rows in the order of the languages: Traditional, English, Simplified when the setup
+    ; speaks Traditional Chinese; else Simplified, English, Traditional.
+    ${If} $HantFirst == 1
+        StrCpy $R1 24
+        Call CreateHantRow
+        StrCpy $R1 50
+        Call CreateEnRow
+        StrCpy $R1 76
+        Call CreateHansRow
+    ${Else}
+        StrCpy $R1 24
+        Call CreateHansRow
+        StrCpy $R1 50
+        Call CreateEnRow
+        StrCpy $R1 76
+        Call CreateHantRow
+    ${EndIf}
+    ${NSD_CreateLabel} 0u 104u -10u 12u "$(L_133)"
+    Pop $0
+    ${NSD_CreateLabel} 0u 118u -10u 12u ""
+    Pop $LanguageError
+    SetCtlColors $LanguageError 0xC00000 transparent
+    ${NSD_SetState} $LangHansCheckbox $LangHans
+    ${NSD_SetState} $MethodFullCheckbox $MethodFull
+    ${NSD_SetState} $MethodShuangpinCheckbox $MethodShuangpin
+    ${NSD_SetState} $MethodWubiCheckbox $MethodWubi
+    ${NSD_SetState} $LangEnCheckbox $LangEn
+    ${NSD_SetState} $MethodWordsCheckbox $MethodWords
+    ${NSD_SetState} $MethodLettersCheckbox $MethodLetters
+    ${NSD_SetState} $LangHantCheckbox $LangHant
+    ${NSD_SetState} $MethodHantFullCheckbox $MethodHantFull
+    ${NSD_SetState} $MethodHantShuangpinCheckbox $MethodHantShuangpin
+    ${NSD_SetState} $MethodZhuyinCheckbox $MethodZhuyin
+    ${NSD_SetState} $MethodJyutpingCheckbox $MethodJyutping
+    ${NSD_OnClick} $LangHansCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodFullCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodShuangpinCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodWubiCheckbox LanguagePageClick
+    ${NSD_OnClick} $LangEnCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodWordsCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodLettersCheckbox LanguagePageClick
+    ${NSD_OnClick} $LangHantCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodHantFullCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodHantShuangpinCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodZhuyinCheckbox LanguagePageClick
+    ${NSD_OnClick} $MethodJyutpingCheckbox LanguagePageClick
+    ${NSD_OnBack} LanguagePageBack
+    Call UpdateLanguagePage
+    nsDialogs::Show
+FunctionEnd
+
+Function LanguagePageClick
+    Pop $0
+    Call UpdateLanguagePage
+FunctionEnd
+
+; Reads the boxes: an unticked language greys its methods; the first problem shows in red and
+; greys "Next" (at least one language, and a method for each ticked one).
+Function UpdateLanguagePage
+    ${NSD_GetState} $LangHansCheckbox $LangHans
+    ${NSD_GetState} $MethodFullCheckbox $MethodFull
+    ${NSD_GetState} $MethodShuangpinCheckbox $MethodShuangpin
+    ${NSD_GetState} $MethodWubiCheckbox $MethodWubi
+    ${NSD_GetState} $LangEnCheckbox $LangEn
+    ${NSD_GetState} $MethodWordsCheckbox $MethodWords
+    ${NSD_GetState} $MethodLettersCheckbox $MethodLetters
+    ${NSD_GetState} $LangHantCheckbox $LangHant
+    ${NSD_GetState} $MethodHantFullCheckbox $MethodHantFull
+    ${NSD_GetState} $MethodHantShuangpinCheckbox $MethodHantShuangpin
+    ${NSD_GetState} $MethodZhuyinCheckbox $MethodZhuyin
+    ${NSD_GetState} $MethodJyutpingCheckbox $MethodJyutping
+    StrCpy $1 1
+    ${If} $LangHans != ${BST_CHECKED}
+        StrCpy $1 0
+    ${EndIf}
+    EnableWindow $MethodFullCheckbox $1
+    EnableWindow $MethodShuangpinCheckbox $1
+    EnableWindow $MethodWubiCheckbox $1
+    StrCpy $1 1
+    ${If} $LangEn != ${BST_CHECKED}
+        StrCpy $1 0
+    ${EndIf}
+    EnableWindow $MethodWordsCheckbox $1
+    EnableWindow $MethodLettersCheckbox $1
+    StrCpy $1 1
+    ${If} $LangHant != ${BST_CHECKED}
+        StrCpy $1 0
+    ${EndIf}
+    EnableWindow $MethodHantFullCheckbox $1
+    EnableWindow $MethodHantShuangpinCheckbox $1
+    EnableWindow $MethodZhuyinCheckbox $1
+    EnableWindow $MethodJyutpingCheckbox $1
+    Call LanguageChoiceError
+    ${NSD_SetText} $LanguageError $0
+    StrCpy $1 1
+    ${If} $0 != ""
+        StrCpy $1 0
+    ${EndIf}
+    GetDlgItem $2 $HWNDPARENT 1
+    EnableWindow $2 $1
+FunctionEnd
+
+; $0: what is wrong with the choice, empty when nothing.
+Function LanguageChoiceError
+    StrCpy $0 ""
+    ${If} $LangHans != ${BST_CHECKED}
+    ${AndIf} $LangEn != ${BST_CHECKED}
+    ${AndIf} $LangHant != ${BST_CHECKED}
+        StrCpy $0 "$(L_134)"
+    ${ElseIf} $LangHans == ${BST_CHECKED}
+    ${AndIf} $MethodFull != ${BST_CHECKED}
+    ${AndIf} $MethodShuangpin != ${BST_CHECKED}
+    ${AndIf} $MethodWubi != ${BST_CHECKED}
+        StrCpy $0 "$(L_135)"
+    ${ElseIf} $LangHant == ${BST_CHECKED}
+    ${AndIf} $MethodHantFull != ${BST_CHECKED}
+    ${AndIf} $MethodHantShuangpin != ${BST_CHECKED}
+    ${AndIf} $MethodZhuyin != ${BST_CHECKED}
+    ${AndIf} $MethodJyutping != ${BST_CHECKED}
+        StrCpy $0 "$(L_141)"
+    ${ElseIf} $LangEn == ${BST_CHECKED}
+    ${AndIf} $MethodWords != ${BST_CHECKED}
+    ${AndIf} $MethodLetters != ${BST_CHECKED}
+        StrCpy $0 "$(L_136)"
+    ${EndIf}
+FunctionEnd
+
+; "Back" with a problem on the page: the other pages get their "Next" back.
+Function LanguagePageBack
+    GetDlgItem $0 $HWNDPARENT 1
+    EnableWindow $0 1
+FunctionEnd
+
+; Enter on the page still leaves through here: stays while something is wrong.
+Function LanguagePageLeave
+    Call UpdateLanguagePage
+    ${If} $0 != ""
+        Abort
+    ${EndIf}
+FunctionEnd
+
+; Quick setup (DESIGN §7.4): a few settings for each ticked language, a group per language in the
+; order of the languages; an item only for a ticked method. No group at all: the page is skipped.
+; The values stay in the Setup* variables (list positions or checkbox states) when the user goes
+; back; ApplyLanguages writes only the ones changed from the defaults.
+
+; $0: 1 when the Simplified / Traditional / English group has an item.
+Function HasHansSetup
+    StrCpy $0 0
+    ${If} $LangHans == ${BST_CHECKED}
+        ${If} $MethodFull == ${BST_CHECKED}
+        ${OrIf} $MethodShuangpin == ${BST_CHECKED}
+            StrCpy $0 1
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+Function HasEnSetup
+    StrCpy $0 0
+    ${If} $LangEn == ${BST_CHECKED}
+    ${AndIf} $MethodWords == ${BST_CHECKED}
+        StrCpy $0 1
+    ${EndIf}
+FunctionEnd
+
+; Starts a group named $R0 on a new line.
+Function SetupGroup
+    ${If} $SetupColumn == 1
+        IntOp $SetupY $SetupY + 14
+        StrCpy $SetupColumn 0
+    ${EndIf}
+    StrCpy $R5 $SetupY
+    ${NSD_CreateLabel} 0u $R5u -10u 10u "$R0"
+    Pop $R0
+    IntOp $SetupY $SetupY + 11
+FunctionEnd
+
+; The next of two places in a line: $R5 its top, $R6 the label's left, $R7 the control's left.
+Function SetupSlot
+    StrCpy $R5 $SetupY
+    ${If} $SetupColumn == 0
+        StrCpy $R6 8
+        StrCpy $R7 70
+        StrCpy $SetupColumn 1
+    ${Else}
+        StrCpy $R6 152
+        StrCpy $R7 214
+        StrCpy $SetupColumn 0
+        IntOp $SetupY $SetupY + 14
+    ${EndIf}
+FunctionEnd
+
+; A label $R0 and a drop-down list in the next place; the list's handle in $R1.
+Function SetupDropList
+    Call SetupSlot
+    IntOp $R4 $R5 + 2
+    ${NSD_CreateLabel} $R6u $R4u 60u 10u "$R0"
+    Pop $R4
+    ${NSD_CreateDropList} $R7u $R5u 78u 80u ""
+    Pop $R1
+    SendMessage $R1 ${CB_SETDROPPEDWIDTH} 200 0
+FunctionEnd
+
+; A checkbox $R0 in the next place; its handle in $R1.
+Function SetupCheckbox
+    Call SetupSlot
+    ${NSD_CreateCheckbox} $R6u $R5u 140u 12u "$R0"
+    Pop $R1
+FunctionEnd
+
+!macro SetupShuangpinSchemes LIST
+    ${NSD_CB_AddString} ${LIST} "$(L_154)"
+    ${NSD_CB_AddString} ${LIST} "$(L_155)"
+    ${NSD_CB_AddString} ${LIST} "$(L_156)"
+    ${NSD_CB_AddString} ${LIST} "$(L_157)"
+    ${NSD_CB_AddString} ${LIST} "$(L_158)"
+    ${NSD_CB_AddString} ${LIST} "$(L_159)"
+!macroend
+
+Function CreateHansSetup
+    Call HasHansSetup
+    ${If} $0 == 0
+        Return
+    ${EndIf}
+    StrCpy $R0 "$(L_126)"
+    Call SetupGroup
+    ${If} $MethodShuangpin == ${BST_CHECKED}
+        StrCpy $R0 "$(L_145)"
+        Call SetupDropList
+        StrCpy $SetupHansSpList $R1
+        !insertmacro SetupShuangpinSchemes $SetupHansSpList
+        ${NSD_CB_SetSelectionIndex} $SetupHansSpList $SetupHansSp
+    ${EndIf}
+    StrCpy $R0 "$(L_146)"
+    Call SetupDropList
+    StrCpy $SetupHansFuzzyList $R1
+    ${NSD_CB_AddString} $SetupHansFuzzyList "$(L_153)"
+    ${NSD_CB_AddString} $SetupHansFuzzyList "$(L_160)"
+    ${NSD_CB_AddString} $SetupHansFuzzyList "$(L_161)"
+    ${NSD_CB_AddString} $SetupHansFuzzyList "$(L_162)"
+    ${NSD_CB_AddString} $SetupHansFuzzyList "$(L_163)"
+    ${NSD_CB_AddString} $SetupHansFuzzyList "$(L_164)"
+    ${NSD_CB_SetSelectionIndex} $SetupHansFuzzyList $SetupHansFuzzy
+FunctionEnd
+
+Function CreateHantSetup
+    ${If} $LangHant != ${BST_CHECKED}
+        Return
+    ${EndIf}
+    StrCpy $R0 "$(L_137)"
+    Call SetupGroup
+    StrCpy $R0 "$(L_147)"
+    Call SetupDropList
+    StrCpy $SetupHantVariantList $R1
+    ${NSD_CB_AddString} $SetupHantVariantList "$(L_165)"
+    ${NSD_CB_AddString} $SetupHantVariantList "$(L_166)"
+    ${NSD_CB_AddString} $SetupHantVariantList "$(L_167)"
+    ${NSD_CB_SetSelectionIndex} $SetupHantVariantList $SetupHantVariant
+    StrCpy $R0 "$(L_148)"
+    Call SetupDropList
+    StrCpy $SetupHantPunctList $R1
+    ${NSD_CB_AddString} $SetupHantPunctList "$(L_168)"
+    ${NSD_CB_AddString} $SetupHantPunctList "$(L_169)"
+    ${NSD_CB_SetSelectionIndex} $SetupHantPunctList $SetupHantPunct
+    ${If} $MethodHantShuangpin == ${BST_CHECKED}
+        StrCpy $R0 "$(L_145)"
+        Call SetupDropList
+        StrCpy $SetupHantSpList $R1
+        !insertmacro SetupShuangpinSchemes $SetupHantSpList
+        ${NSD_CB_SetSelectionIndex} $SetupHantSpList $SetupHantSp
+    ${EndIf}
+    ${If} $MethodZhuyin == ${BST_CHECKED}
+        StrCpy $R0 "$(L_149)"
+        Call SetupDropList
+        StrCpy $SetupZhuyinList $R1
+        ${NSD_CB_AddString} $SetupZhuyinList "$(L_170)"
+        ${NSD_CB_AddString} $SetupZhuyinList "$(L_171)"
+        ${NSD_CB_AddString} $SetupZhuyinList "$(L_172)"
+        ${NSD_CB_AddString} $SetupZhuyinList "$(L_173)"
+        ${NSD_CB_AddString} $SetupZhuyinList "$(L_174)"
+        ${NSD_CB_AddString} $SetupZhuyinList "$(L_175)"
+        ${NSD_CB_SetSelectionIndex} $SetupZhuyinList $SetupZhuyinLayout
+    ${EndIf}
+    ${If} $MethodJyutping == ${BST_CHECKED}
+        StrCpy $R0 "$(L_150)"
+        Call SetupCheckbox
+        StrCpy $SetupJyutpingCheckbox $R1
+        ${NSD_SetState} $SetupJyutpingCheckbox $SetupJyutping
+    ${EndIf}
+FunctionEnd
+
+Function CreateEnSetup
+    Call HasEnSetup
+    ${If} $0 == 0
+        Return
+    ${EndIf}
+    StrCpy $R0 "$(L_130)"
+    Call SetupGroup
+    StrCpy $R0 "$(L_151)"
+    Call SetupCheckbox
+    StrCpy $SetupEnCorrectionCheckbox $R1
+    ${NSD_SetState} $SetupEnCorrectionCheckbox $SetupEnCorrection
+    StrCpy $R0 "$(L_152)"
+    Call SetupCheckbox
+    StrCpy $SetupEnAutoSpaceCheckbox $R1
+    ${NSD_SetState} $SetupEnAutoSpaceCheckbox $SetupEnAutoSpace
+FunctionEnd
+
+Function LanguageSetupPage
+    ${If} $UpdateMode == 1
+    ${OrIf} $FirstInstall != 1
+        Abort
+    ${EndIf}
+    Call HasHansSetup
+    StrCpy $1 $0
+    Call HasEnSetup
+    ${If} $1 == 0
+    ${AndIf} $0 == 0
+    ${AndIf} $LangHant != ${BST_CHECKED}
+        Abort
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "$(L_142)" "$(L_143)"
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+        Abort
+    ${EndIf}
+    ${NSD_CreateLabel} 0u 0u -10u 20u "$(L_144)"
+    Pop $0
+    ; Handles of this visit only (nsDialogs makes the controls again on every visit).
+    StrCpy $SetupHansSpList 0
+    StrCpy $SetupHansFuzzyList 0
+    StrCpy $SetupHantVariantList 0
+    StrCpy $SetupHantPunctList 0
+    StrCpy $SetupHantSpList 0
+    StrCpy $SetupZhuyinList 0
+    StrCpy $SetupJyutpingCheckbox 0
+    StrCpy $SetupEnCorrectionCheckbox 0
+    StrCpy $SetupEnAutoSpaceCheckbox 0
+    StrCpy $SetupY 22
+    StrCpy $SetupColumn 0
+    ${If} $HantFirst == 1
+        Call CreateHantSetup
+        Call CreateEnSetup
+        Call CreateHansSetup
+    ${Else}
+        Call CreateHansSetup
+        Call CreateEnSetup
+        Call CreateHantSetup
+    ${EndIf}
+    ${NSD_OnBack} SaveLanguageSetup
+    nsDialogs::Show
+FunctionEnd
+
+; Keeps the values of the controls shown on this visit.
+Function SaveLanguageSetup
+    ${If} $SetupHansSpList != 0
+        ${NSD_CB_GetSelectionIndex} $SetupHansSpList $SetupHansSp
+    ${EndIf}
+    ${If} $SetupHansFuzzyList != 0
+        ${NSD_CB_GetSelectionIndex} $SetupHansFuzzyList $SetupHansFuzzy
+    ${EndIf}
+    ${If} $SetupHantVariantList != 0
+        ${NSD_CB_GetSelectionIndex} $SetupHantVariantList $SetupHantVariant
+    ${EndIf}
+    ${If} $SetupHantPunctList != 0
+        ${NSD_CB_GetSelectionIndex} $SetupHantPunctList $SetupHantPunct
+    ${EndIf}
+    ${If} $SetupHantSpList != 0
+        ${NSD_CB_GetSelectionIndex} $SetupHantSpList $SetupHantSp
+    ${EndIf}
+    ${If} $SetupZhuyinList != 0
+        ${NSD_CB_GetSelectionIndex} $SetupZhuyinList $SetupZhuyinLayout
+    ${EndIf}
+    ${If} $SetupJyutpingCheckbox != 0
+        ${NSD_GetState} $SetupJyutpingCheckbox $SetupJyutping
+    ${EndIf}
+    ${If} $SetupEnCorrectionCheckbox != 0
+        ${NSD_GetState} $SetupEnCorrectionCheckbox $SetupEnCorrection
+    ${EndIf}
+    ${If} $SetupEnAutoSpaceCheckbox != 0
+        ${NSD_GetState} $SetupEnAutoSpaceCheckbox $SetupEnAutoSpace
+    ${EndIf}
+FunctionEnd
+
+Function LanguageSetupPageLeave
+    Call SaveLanguageSetup
+FunctionEnd
+
+; Appends ID to the comma-separated list in VAR ("-" = empty) when STATE is checked.
+!macro AppendChoiceId VAR STATE ID
+    ${If} ${STATE} == ${BST_CHECKED}
+        ${If} ${VAR} == "-"
+            StrCpy ${VAR} "${ID}"
+        ${Else}
+            StrCpy ${VAR} "${VAR},${ID}"
+        ${EndIf}
+    ${EndIf}
+!macroend
+
+; Appends " KEY=<the INDEX-th (from 0) word of IDS>" to $5 when INDEX is not 0 (the default).
+!macro AppendSetupChoice KEY IDS INDEX
+    ${If} ${INDEX} > 0
+        IntOp $6 ${INDEX} + 1
+        ${WordFind} "${IDS}" " " "+$6" $6
+        StrCpy $5 "$5 ${KEY}=$6"
+    ${EndIf}
+!macroend
+
+!define SETUP_SHUANGPIN_IDS "xiaohe_shuangpin microsoft_shuangpin ziranma_shuangpin sogou_shuangpin shoudao_shuangpin abc_shuangpin"
+!define SETUP_FUZZY_IDS "off southwest huguang east mintai guangdong"
+!define SETUP_ZHUYIN_IDS "dachen eten eten26 hsu ibm pinyin"
+
+Function ApplyLanguages
+    ${If} $UpdateMode == 1
+    ${OrIf} $FirstInstall != 1
+        Return
+    ${EndIf}
+    StrCpy $0 "-"
+    !insertmacro AppendChoiceId $0 $LangHans "zh_hans"
+    !insertmacro AppendChoiceId $0 $LangEn "en"
+    !insertmacro AppendChoiceId $0 $LangHant "zh_hant"
+    StrCpy $2 "-"
+    !insertmacro AppendChoiceId $2 $MethodFull "full"
+    !insertmacro AppendChoiceId $2 $MethodWubi "wubi"
+    !insertmacro AppendChoiceId $2 $MethodShuangpin "shuangpin"
+    StrCpy $3 "-"
+    !insertmacro AppendChoiceId $3 $MethodWords "words"
+    !insertmacro AppendChoiceId $3 $MethodLetters "letters"
+    StrCpy $4 "-"
+    !insertmacro AppendChoiceId $4 $MethodHantFull "full"
+    !insertmacro AppendChoiceId $4 $MethodHantShuangpin "shuangpin"
+    !insertmacro AppendChoiceId $4 $MethodZhuyin "zhuyin"
+    !insertmacro AppendChoiceId $4 $MethodJyutping "jyutping"
+    ; The order of the languages and Traditional's 字形 default, then the quick setup's changes
+    ; (only for a ticked language and method, as the page showed them).
+    StrCpy $5 " hant.auto_variant=$AutoVariant"
+    ${If} $HantFirst == 1
+        StrCpy $5 "$5 order=zh_hant,en,zh_hans"
+    ${EndIf}
+    ${If} $LangHans == ${BST_CHECKED}
+        ${If} $MethodShuangpin == ${BST_CHECKED}
+            !insertmacro AppendSetupChoice "hans.sp" "${SETUP_SHUANGPIN_IDS}" $SetupHansSp
+        ${EndIf}
+        ${If} $MethodFull == ${BST_CHECKED}
+        ${OrIf} $MethodShuangpin == ${BST_CHECKED}
+            !insertmacro AppendSetupChoice "hans.fuzzy" "${SETUP_FUZZY_IDS}" $SetupHansFuzzy
+        ${EndIf}
+    ${EndIf}
+    ${If} $LangHant == ${BST_CHECKED}
+        IntOp $7 $SetupHantVariant + 1
+        ${WordFind} "generic tw hk" " " "+$7" $6
+        ${If} $6 != $AutoVariant
+            StrCpy $5 "$5 hant.variant=$6"
+        ${EndIf}
+        ${If} $SetupHantPunct == 1
+            StrCpy $5 "$5 hant.punct=curly"
+        ${EndIf}
+        ${If} $MethodHantShuangpin == ${BST_CHECKED}
+            !insertmacro AppendSetupChoice "hant.sp" "${SETUP_SHUANGPIN_IDS}" $SetupHantSp
+        ${EndIf}
+        ${If} $MethodZhuyin == ${BST_CHECKED}
+            !insertmacro AppendSetupChoice "zhuyin.layout" "${SETUP_ZHUYIN_IDS}" $SetupZhuyinLayout
+        ${EndIf}
+        ${If} $MethodJyutping == ${BST_CHECKED}
+        ${AndIf} $SetupJyutping == ${BST_CHECKED}
+            StrCpy $5 "$5 jyutping.colloquial=on"
+        ${EndIf}
+    ${EndIf}
+    ${If} $LangEn == ${BST_CHECKED}
+    ${AndIf} $MethodWords == ${BST_CHECKED}
+        ${If} $SetupEnCorrection != ${BST_CHECKED}
+            StrCpy $5 "$5 en.correction=off"
+        ${EndIf}
+        ${If} $SetupEnAutoSpace != ${BST_CHECKED}
+            StrCpy $5 "$5 en.auto_space=off"
+        ${EndIf}
+    ${EndIf}
+    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" set-languages "$UserConfigPath" $0 $2 $3 $4$5'
+    Pop $1
+    ${If} $1 != "0"
+        DetailPrint "Languages and input methods not changed ($1)"
     ${EndIf}
 FunctionEnd
 
@@ -195,8 +849,10 @@ Function ApplyInstallerLanguage
     StrCpy $0 "en-US"
     ${If} $LANGUAGE == ${LANG_SIMPCHINESE}
         StrCpy $0 "zh-CN"
+    ${ElseIf} $LANGUAGE == ${LANG_TRADCHINESE}
+        StrCpy $0 "zh-TW"
     ${EndIf}
-    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" set-ui-language "$PROFILE\zhiyi\default.json" $0'
+    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" set-ui-language "$UserConfigPath" $0'
     Pop $1
     ${If} $1 != "0"
         DetailPrint "Settings language not changed ($1)"
@@ -250,8 +906,10 @@ Function .onInit
     ${EndIf}
 
     Call AcquireInstallerMutex
+    Call LoadUserConfigPath
     Call ChooseInstallerLanguage
     Call LoadExperienceProgram
+    Call LoadLanguageDefaults
     SetShellVarContext all
     SetRegView 64
     ; $INSTDIR is InstallDir or the /D= folder: a fresh install goes there, checked like a

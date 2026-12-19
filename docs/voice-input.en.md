@@ -14,7 +14,6 @@ with a voice plugin chosen, the recording is handed to the plugin and leaves Zhi
 2. Turn on "Turn on voice input" (`voice.enable`).
 3. On the same page, give voice input a shortcut (none by default). Like the four switch keys on the Keys page, it can be Shift or Ctrl tapped alone,
    a Ctrl / Alt combination, Shift + Space or F1–F11, and it cannot repeat one of them. The arrow on the right of the key box picks a one-sided key such as right Ctrl.
-   (In the old settings window on 32-bit Windows, the model is chosen and downloaded in the "Voice" row on the Models page, "Not used" turns it off, and the shortcut is on the Keys page.)
 4. In an input box, press the shortcut and start speaking. The voice bar appears at the bottom of the screen (the screen the input box is on): a microphone on the left, a waveform in the middle that moves while someone speaks
    and is a flat line otherwise, and a stop button on the right.
 5. Press the shortcut again, or click the stop button on the voice bar, to finish. The voice bar shows "Recognizing", usually for less than a second.
@@ -52,7 +51,7 @@ In these cases a message is shown where the voice bar is, disappears after a few
 | No microphone found / The microphone cannot be used | There is no microphone, or the microphone failed |
 | Microphone access is off (Windows privacy settings) | "Let desktop apps access your microphone" is off in Windows "Settings > Privacy & security > Microphone" |
 | Download the voice model in Settings first | The model has not been downloaded yet |
-| Voice input is off | The switch on the Voice input page is off (old settings window: the "Voice" row on the Models page is set to "Not used") |
+| Voice input is off | The switch on the Voice input page is off |
 | The plugin does not support this language | A voice plugin is chosen, and the recognition language is not in the plugin's `languages`, nor does the plugin list `auto` |
 | Restart this program to use voice input | This program is still using the input method components from before an update; restarting the program fixes it |
 

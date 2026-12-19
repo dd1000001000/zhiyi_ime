@@ -9,9 +9,9 @@
 <title></title>
 <link rel="stylesheet" href="style.css">
 <!-- Each page's own styles (pages/<id>.css; the shared ones are style.css). -->
+<link rel="stylesheet" href="pages/input.css">
 <link rel="stylesheet" href="pages/general.css">
 <link rel="stylesheet" href="pages/skin.css">
-<link rel="stylesheet" href="pages/fuzzy.css">
 <link rel="stylesheet" href="pages/keys.css">
 <link rel="stylesheet" href="pages/dictionary.css">
 <link rel="stylesheet" href="pages/wordlists.css">
@@ -20,9 +20,15 @@
 <link rel="stylesheet" href="pages/learning.css">
 <link rel="stylesheet" href="pages/models.css">
 <link rel="stylesheet" href="pages/advanced.css">
+<link rel="stylesheet" href="pages/profile.css">
 <link rel="stylesheet" href="pages/privacy.css">
 <link rel="stylesheet" href="pages/update.css">
 <link rel="stylesheet" href="pages/about.css">
+<!-- Blocks several pages share: the fuzzy box, the shuangpin keyboard, the punctuation drawer. -->
+<link rel="stylesheet" href="fuzzy_box.css">
+<link rel="stylesheet" href="sp_keyboard.css">
+<link rel="stylesheet" href="scheme_block.css">
+<link rel="stylesheet" href="punct_drawer.css">
 <!-- The scheme manager / import sheet the General page opens (pages/schemes.js). -->
 <link rel="stylesheet" href="pages/schemes.css">
 <!-- Light / dark, sidebar and the opaque look before the first paint (from the host's URL). -->
@@ -66,11 +72,18 @@
 <script src="ui.js"></script>
 <script src="pinyin.js"></script>
 <script src="search.js"></script>
-<script src="pages/placeholder.js"></script>
 <script src="pages/schemes.js"></script>
 <!-- Shared by several pages: the key boxes (Keys, Voice), the built-in models' cards (Learning, Voice, General). -->
 <script src="keys_capture.js"></script>
 <script src="model_cards.js"></script>
+<!-- Blocks of the input settings (fuzzy pinyin, shuangpin keyboard, punctuation table). -->
+<script src="fuzzy_box.js"></script>
+<script src="sp_keyboard.js"></script>
+<script src="scheme_block.js"></script>
+<script src="punct_drawer.js"></script>
+<!-- The Languages & input page's panels (pages/input.js). -->
+<script src="input_tables.js"></script>
+<script src="input_panels.js"></script>
 <!-- app.js loads pages/<id>.js for every page (ui.js PAGES). -->
 <script src="app.js"></script>
 </body>

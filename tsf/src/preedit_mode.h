@@ -181,6 +181,15 @@ inline bool popup_shows_preedit(bool ui_element_only, bool show_preedit_in_popup
            (pinyin_in_candidates && chinese_mode);
 }
 
+// PR #88: English begun by Shift+letter has nothing to offer (composition_only): no candidate
+// window while the document shows the text. Where it does not (the program draws no composition,
+// the preview style's empty inline text) the window still shows it, the only place it is seen.
+inline bool composition_only_hides_window(bool composition_only, bool ui_element_only,
+                                          const PreeditDecision& decision) {
+    return composition_only && !ui_element_only && decision.start_composition &&
+           !decision.inline_text.empty();
+}
+
 inline bool empty_composition_requires_placeholder(bool immersive_mode, bool composition_active,
                                                    const std::wstring& current_text,
                                                    const std::wstring& next_text) {

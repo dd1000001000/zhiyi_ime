@@ -337,6 +337,52 @@ Python 格式: `"<IIIIi"`
 
 `Dict::open_wubi_bundle()` 加载 `wubi86.dict.bin` + `wubi86.dict.idx`；`Dict::lookup()` 优先走 `WubiPrefixIndex::find()`（对 `packed_code` 二分查找），直接返回预排序 postings。`wubi86.dict.idx` 是必需文件：索引缺失或加载失败时 `open_wubi_bundle()` 返回失败，服务端启动即报错，不再回退到旧的全表扫描路径。
 
+#### 码表索引 v2（形码，#76）
+
+五笔以外的码表（内置繁體码表 倉頡五代 / 倉頡三代 / 速成 / 行列 30，以后导入的码表）用同一格式的第 2 版，由
+`data/tools/dict_builder/table_index.py` 写（内置表的入口是 `data/tools/build_builtin_tables.py`），
+`wubi86.dict.idx` 仍是 v1、不重编：
+
+- 头一样是 48 字节、magic 不变，`version = 2`；`max_code_length` 取 1–6；v1 的 `reserved` 改为 `alphabet_offset`（= 48），
+  指向头后 32 字节的码元表（最多 31 个可打印 ASCII，按码表自己的顺序，余下补 0），所以 `keys_offset = 80`
+- `packed_code`：每个码元 5 bit，值 = 它在码元表里的下标 + 1（0 表示没有这一位），先打的在高位；key 按它升序
+- postings：这个前缀下的全部词条，码短的在前（`short_code_first`），同码长按权重降序，再按源文件里的先后；同码同字只留一条
+- 同名 `.json` 记码元、`max_code_length`、键名（倉頡 a→日，行列 q→1↑）、文件里的选项、Rime 造词规则（`encoder`，连同 stem 列的构词码 `encoder.stems`：字 → 构词码，造词时代替字的编码）、条数和来源 SHA-256
+- 内置表的运行时文件：`tables/<id>.dict.bin / .dict.idx / .json`，清单可选角色 `table_<id>_dict / _index / _meta`
+- 读：`WubiPrefixIndex` 按 `version` 分两支——v1 照旧只认 a–z、最长 4、`alphabet_offset = 0`；v2 校验码元表（1–31 个不重复的可打印 ASCII，之后全是 0）和每个 key 的码元值、码长；`Dict::alphabet()` / `Dict::max_code_length()` 给出索引头里的值（没有索引时按五笔 86：a–z、4）
+- `wubi_prefix_index.py` 的 `build(..., alphabet=, max_code_length=)`（命令行 `build_runtime_dictionary.py --code-alphabet / --max-code-length`）：默认值（a–z、4）写 v1，和加参数前逐字节相同；其它值写 v2
+- 导入的码表在用户机器上用 C++ 编（没有 Python）：`cxxime/table_source.h` 读文件，`cxxime/table_compiler.h` 写上面三种文件，
+  和 `table_index.py` 的 `write_table` 对同一份条目逐字节相同（`table_compiler_test` 守着）。每个文件先写临时名再
+  `MoveFileExW` 换上；`.json` 先删、最后写，所以 `.json` 在就说明另两个文件完整。
+  - 格式按文件名认：`*.dict.yaml`（Rime：读头里的 `name` / `columns` / `sort` / `use_preset_vocabulary` / `encoder`，跟着
+    `import_tables` 读同目录的其他 `.dict.yaml`；同名 `.schema.yaml` 读 `schema/name`、`speller/alphabet`、
+    `speller/max_code_length`、`speller/auto_select`、`menu/alternative_select_keys`、`translator/dictionary`；也可以直接给
+    `.schema.yaml`）、`*.cin`（`%cname` / `%ename` / `%selkey` / `%keyname`、`%chardef`，别的段跳过）、其余按纯文本
+    “编码 Tab 字词 [Tab 权重]”（第一列不是 ASCII 而第二列是时认作“字词 Tab 编码”；没有 Tab 时按第一个空白分）
+  - 编码：BOM（UTF-8 / UTF-16LE / UTF-16BE）→ 没有 BOM 的 UTF-16 → 严格 UTF-8 → UTF-8、GBK、Big5 各自逐行解，取解出
+    常用字多的；哪种都解不出的行算坏行（香港增补字这类）；坏行超限且多半是这种行时报 `unreadable`（请先转成 UTF-8）
+  - Rime 有 `encoder` 时，只有字词没有编码的行（留给 encoder 编的词）跳过不算坏行，`skipped.uncoded_rows` 记条数
+  - 坏行（缺列、编码有空格或非 ASCII、编码超过 6 码、码元不在声明的码元里、字词空或超过 64 字节）跳过并计数，记前 5 行的
+    行号；坏行超过 `tables.import_max_bad_ratio`（默认 5%）、没有可用条目、去重后条数超过 `tables.import_max_entries`
+    （默认 100 万）、文件合计超过“条数上限 × 64 字节”、编码多数带空格或 Rime 没有 `code` 列（拼音词库）、编码只差大小写、
+    码元超过 31 个时整表拒收。编码里的大写字母读成小写
+  - `.json` 另记 `format`、`encoding`、`source.files`、`options_from_file`（文件定的选字键、最长码长、唯一自动上屏）、
+    `script_guess`（抽 2000 个单字按两张常用字表猜简繁）、`skipped`、`warnings`；Rime `sort: original` 的表权重全记 0（按文件顺序）
+
+#### 码表造词（#76）
+
+- 每张码表自己的词放在用户数据文件夹的词文件里（五笔 86：`words_wubi.tsv`，繁體 `words_wubi_hant.tsv`；其他码表
+  `tables\<id>.words.tsv`），每行“编码 Tab 词”，`#` 开头是注释；导出码表时带上，设置程序里能看、能删
+- 两个来源：设置程序码表面板的“添加词…”（按规则算编码，也可以手填），和打字时自动造词：同一张码表连着用单字打出
+  `tables.auto_word_min_chars`–`auto_word_max_chars`（默认 2–4）个字，之后打了别的（标点、词、交给程序的键，比如回车）
+  就记成一个新词（最后一个字由标点键顺带上屏也算）；中间按了退格 / Delete 或 Ctrl / Alt 快捷键（如 Ctrl+Z）、换了输入框、在密码 / 隐私框里、关了自学习时不造。码表里已经有的词不再造
+- 编码规则：五笔 86 用 86 规则（2 字 AaAbBaBb，3 字 AaBaCaCb，4 字以上 AaBaCaZa）；其他码表用 `.json` 里的
+  `encoder`（Rime `.schema.yaml` 的造词规则，导入时读出）；没有规则的码表（`.cin`、纯文本）只能在设置程序里手填编码。
+  字的编码取它在码表里最长的那个（有构词码 `encoder.stems` 时用构词码），实现在 `cxxime/table_word_code.h`
+- 运行时：`cxxime/table_words.h` 的 `TableWords` 挂在码表的 `Dict` 上（`Dict::set_table_words`），词和“我的词表”的
+  五笔词一起放进扩展词典（`Dict::set_own_words`），排在同类码表词之后；服务端在会话用到这张码表时按文件大小和修改时间
+  重读，所以设置程序里加删的词下次打字就生效
+
 ### 3.4 当前格式版本
 
 运行时加载与构建校验（`scripts/verify_dictionary_bundle.py`）只接受以下当前格式：
@@ -347,6 +393,7 @@ Python 格式: `"<IIIIi"`
 | dict v2 | `43 58 44 49 43 02 00 00` / `CXDIC\x02\x00\x00` | 平坦排序数组（词条 = `CandidateStoreEntry`，20 字节） |
 | dict.idx v3 | `43 58 49 44 58 00 00 00 00` / `CXIDX\0\0\0\0` | 整数 ID 索引（音节→词条，zero-copy） |
 | wubi idx v1 | `43 58 57 49 44 58 01 00` / `CXWIDX\x01\x00` | 五笔完整前缀索引（packed code → 排序 postings） |
+| wubi idx v2 | 同上，`version = 2` | 码表前缀索引：头后 32 字节码元表，最长 6 码（§3.3“码表索引 v2”） |
 | topn.bin v4 | `43 58 54 4F 50 4E 04 00` / `CXTOPN\x04\0` | 共享候选格式：Darts-clone 双数组 Trie 键索引 + 8 字节 posting（词典词条索引 + score）；文本 / 音节 / 词频复用 dict.bin，并用 `dictionary_entry_count` + FNV-1a 指纹绑定词典 |
 
 ## 4. 数据存储方案
@@ -537,6 +584,59 @@ rime-ice 的 tencent 词表没有注音列，约 98 万条的权重被当成了�
 用户词评分分双档：`UserScoringProfile::kPinyin` 和 `kWubi`，由 `Dict` 初始化时通过 `UserLexicon::set_scoring_profile()` 设置（拼音词典用 `kPinyin`，五笔词典用 `kWubi`）；候选偏好得分高于普通用户词，用于把学过的候选稳定置前；手动候选顺序在偏好之上直接前置固定项。完整优先级见 [候选排序](candidate-ordering.md)。
 
 详见 [用户词库与候选偏好](user-dictionary.md)。
+
+### 6.1 繁體拼音词典（#62）
+
+繁體用自己的一套拼音词典（清单角色 `pinyin_hant_dict` / `pinyin_hant_idx` / `pinyin_hant_topn`，文件
+`pinyin-hant.dict.bin / .dict.idx / .topn.bin`），格式和简体相同，词按 OpenCC 标准字形存（裏、着）。
+
+- 什么时候加载：勾选了繁體（`languages.cycle` 里有 `zh_hant`）且这三份文件都在（`hant_ready`）时，第一次用到才打开
+  （约 100 MB 映射，不用不占）；没勾或没装时轮换里没有繁體。
+- 用户文件各自一套：`user_pinyin_hant.tsv`、`learning_pinyin_hant.tsv`、`candidate_order_pinyin_hant.tsv`、
+  `disabled_pinyin_hant.tsv`；模糊音和纠错的学习（`learning_fuzzy.txt`、`learning_typo.txt`）简繁共用。
+- 字形（`languages.zh_hant.variant`）：通用 = 标准字形；台灣 / 香港时词典给出的每个词（含 Top-N 快速路径）换成该地
+  字形（OpenCC `TWVariants` / `HKVariants`，裏→裡），并用 `pinyin-hant.regions.tsv`（清单角色 `pinyin_hant_regions`，
+  可选）里该地区的权重代替词典词频（只会更高；每行 `variant<TAB>词<TAB>音节<TAB>权重`，词是标准字形）。Top-N 列表里
+  被提权的词在同一档（完整 / 补全 / 延伸）里按权重重排；Top-N 没收的词，短输入时不会补进来。换字形只换这一层，
+  词典不重开。
+- 生僻字分档：繁體词典的单字按 Big5 一级常用字（5401 字及其台港字形，`common_characters_hant.inc`）判断常用，
+  不按简体的通用规范字表。
+- 儿化：末尾单打的 r 在繁體词典里认 `兒`（小孩兒）。
+- 没有繁體数据的地方按词转换（`ScriptConverter`，OpenCC 表 `data/opencc/`，再按字形换成台灣 / 香港写法）：用简体写的
+  自定义短语、内置日期时间星期和 `/` 菜单里的这三类、V 模式的中文数字（贰→貳）；表情跟随词和学习模式的语言包按词转成
+  简体再查（說話→说话）。简体打字从不读转换表。
+
+### 6.2 注音字调表和粵拼词典（#62 Z2、J1）
+
+两份都是繁體数据，随安装包分发，清单里是可选角色；数据的来源和生成见 `data/README.md`。
+
+- **注音字调表** `zhuyin-tones.bin`（角色 `zhuyin_tones`）：注音用繁體拼音词典，打了声调时按这张表只留这个调的字。
+  格式（小端）：头 `8s "ZYTONES\0"`、`u32` 版本 1、音节数、音节字节数、条目数；音节表是 NUL 结尾、排好序的不带调拼音
+  （位置 = id）；条目 `{u32 码位, u16 音节 id, u8 声调位, u8 0}` 按（码位, 音节 id）排序，声调位 bit t-1 = 第 t 声，
+  第 5 声是轻声。同一个字的台灣字形和标准字形（裡 / 裏）都在表里；表里没有的（字, 音节）不按声调过滤。
+- **粵拼词典** `jyutping.dict.bin / .dict.idx / .topn.bin / .spellings.bin`（角色 `jyutping_dict` / `jyutping_idx` /
+  `jyutping_topn` / `jyutping_spellings`）：格式和拼音词典相同，音节是不带调的粵拼（`nei:hou`，唔 = `m`、五 = `ng`，
+  不是字母单元）。拼写表来自 `data/jyutping.schema.json`：简拼（首字母，ng / gw / kw 两字母声母）和七对懒音，懒音各占
+  一个模糊位，位 1、2、4…64 依次是 `n_l`、`ng_zero`、`gw_g`、`kw_k`、`ng_n`、`k_t`、`ng_m`（同设置 `lazy_pairs` 的 id）；
+  懒音在简拼之前算，所以 `l` 也能简拼出 nei（带 n_l 位）。
+- **粤语口语表** `yue_colloquial.txt`（角色 `yue_colloquial`）：UTF-8，`#` 开头是注释，其余每行一个字或词（标准字形），
+  “粤语口语优先”开时同读音下这些字词加分。
+- **引擎怎么读粵拼**（#62 J2）：粵拼是一种拼音方案（`PinyinSchemeKind::kJyutping`，方案 id `jyutping`，只给繁體的粵拼
+  方式用；`engine.pinyin_scheme` 写成 `jyutping` 时按全拼读）。打法和全拼一样：整个音节或声母，声母可以是
+  ng / gw / kw 两个字母；勾了的懒音对就是开着的模糊位，每对扣 `jyutping.lazy_penalty` 个模糊音单位（不按选字学习）；
+  “只打声母”关时不读简拼（最后一个没打完的音节照样补全）；“粤语口语优先”开时，口语表里的字词在排序前加
+  `jyutping.colloquial_boost`（ln 单位）。普通话的规则都不用：没有 rq / sj / xq 日期、英文词、字母词（唔 的 `m` 是音节）、
+  儿化、U / V 模式（u 是 屋 uk 的开头）、打字纠错。
+- **粵拼和模型**（#62 包 M）：内置模型（Feather 1212 起）读粵拼：组句的单元是 `jf:`（整个音节）/ `jp:`（声母前缀，
+  `ng` / `gw` / `kw` 是一个前缀），哪些字能出来按模型自带的 `ml.jyutping` 读音表；选词时模型看到的“打的字”是粵拼字母
+  （`leoigai`）。模型没见过补全的词（打 `leoigai` 时的 累計值），所以粵拼下总是只让音节全打出来的候选排第一
+  （同 `laya.exact_pinyin_first`，不看这个设置）。模型插件（只认普通话拼音）在粵拼下不用。
+- **服务端怎么用**（#62 Z7、J4）：注音和繁體全拼、双拼共用繁體拼音词典和它的四份用户文件（`*_pinyin_hant.tsv`），
+  字形按方式取（`languages.zh_hant.variant` 是 `auto` 时注音用台灣、拼音按 Windows 语言）；勾了注音才读字调表。粵拼的
+  词典、拼写表、口语表只在勾了繁體和粵拼、清单里有 `jyutping_dict / _idx / _spellings` 时第一次用到才打开（`_topn`、
+  `yue_colloquial` 可以没有），用自己的四份用户文件 `user_jyutping.tsv`、`learning_jyutping.tsv`、
+  `candidate_order_jyutping.tsv`、`disabled_jyutping.tsv`（模糊音、纠错的学习不共用：懒音不按选字学），字形 `auto` 时用香港。
+  没有粵拼数据的旧词库包里，切换键和任务栏菜单跳过粵拼。
 
 ## 7. 二进制加载
 

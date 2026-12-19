@@ -16,11 +16,16 @@
 
 #include <cxxime/aux_code.h>
 #include <cxxime/data_path.h>
+#include <cxxime/dictionary_manifest.h>
 #include <cxxime/diagnostic_log_path.h>
 #include <cxxime/experience_log.h>
+#include <cxxime/input_methods.h>
 #include <cxxime/key_event.h>
+#include <cxxime/lexicon_control.h>
 #include <cxxime/punctuation.h>
+#include <cxxime/server_launcher.h>
 #include <cxxime/update.h>
+#include <cxxime/utf8_path.h>
 
 #include "aux_code_data.h"
 #include "dev_hooks.h"
@@ -49,7 +54,7 @@ UpdateStatus status_of(update::Status status) {
     }
 }
 
-// ---- the key boxes' hook (key_capture.cc capture_hook_proc): while a box captures and the
+// ---- the key boxes' hook (as the old Win32 key box's capture_hook_proc): while a box captures and the
 // settings window is in front, every key but the modifiers goes to the box first, before other
 // programs' global hotkeys and input methods. Modifiers pass (the page shows them); a modifier let
 // go with no other key since the first modifier went down is a tap. Keys that leave the window
@@ -197,6 +202,11 @@ public:
         return table ? *table : PunctMapping{};
     }
 
+    bool traditional_ready() override {
+        DictionaryManifest manifest;
+        return load_dictionary_manifest(dictionary_manifest_default_path(), manifest) && hant_ready(manifest);
+    }
+
     AuxUserTables aux_user_tables() override {
         const aux_data::UserTables tables = aux_data::read_user_tables(aux_code_directory());
         AuxUserTables out;
@@ -243,6 +253,17 @@ public:
     }
 
     void delete_experience_logs() override { ExperienceLog::delete_all_logs(); }
+
+    bool clear_profile_stats() override {
+        // zhiyi-server writes the file from its memory: it must forget the counts itself.
+        if (HANDLE server = OpenMutexW(SYNCHRONIZE, FALSE, kServerInstanceMutex)) {
+            CloseHandle(server);
+            LexiconControlResult result;
+            return LexiconControlClient().clear_profile_stats(&result);
+        }
+        const std::wstring path = utf8_to_wide_path(user_data_path("profile_stats.json"));
+        return DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    }
 
     UpdateInfo check_update(const std::string& current_version) override {
         const update::CheckResult result = update::check_latest(current_version);

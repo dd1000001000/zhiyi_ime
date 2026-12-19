@@ -57,6 +57,8 @@ public:
     void set_scheme_name_callback(SchemeNameCallback cb);
     // Menu and tooltip language (the IME interface language).
     void set_menu_language(bool chinese);
+    // Issue #62: the languages and methods the menu lists (the ticked ones).
+    void set_menu_choices(const cxxime::ImeMenuChoices& choices);
     void notify_full_update();
     // Issue #56: reads the taskbar theme again and, when it differs from the one of the icon the
     // taskbar last got, tells the taskbar to fetch the icon again (TF_LBI_ICON). Reads at most
@@ -74,6 +76,7 @@ private:
     GUID _guid;
     bool _chinese_mode = true;
     bool _caps_lock = false;
+    bool _traditional = false;  // issue #62: 繁 instead of 中
     cxxime::ImeStatus _status;  // the menu's check marks and the tooltip
     cxxime_tsf::IndicatorIconHooks _hooks;
     int _icon_cx = 0;
@@ -96,6 +99,7 @@ private:
     // The imported scheme's name in the menu language (empty: "custom").
     std::wstring imported_scheme_name() const;
     bool _menu_chinese = true;
+    cxxime::ImeMenuChoices _menu_choices;
 };
 
 #endif // CXXIME_TSF_LANGUAGE_BAR_H_

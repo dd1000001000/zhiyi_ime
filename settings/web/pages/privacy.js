@@ -17,13 +17,18 @@
     var program = U.card(
       row({ anchor: "experience", title: esc(label("privacy.experience")), desc: esc(t("privacy.what")), ctl: U.sw("privacy.experience_program") }) +
       row({ anchor: "collect-input", title: esc(label(COLLECT)), desc: esc(t("privacy.input_what")), ctl: collect }));
+    // Issue #78: the Profile page's counts. Off keeps them; the button clears them.
+    var profile = U.card(
+      row({ anchor: "profile-stats", title: esc(label("profile.enabled")), desc: esc(t("privacy.profile_what")),
+        ctl: '<button type="button" class="btn small danger" data-act="profile-clear">' + esc(t("privacy.clear_profile")) + "</button>" + U.sw("profile.enabled") }));
     // The section says "Records"; the row says where they stay (no second "Records").
     var records = U.card(
       row({ anchor: "records", title: esc(t("privacy.local")),
         desc: '<button type="button" class="link" data-act="privacy-doc">' + esc(t("privacy.doc_link")) +
         U.svg('<path d="M4.5 2.5h5v5M9.5 2.5 3 9"/>', "0 0 12 12") + "</button>",
         ctl: U.btn(t("privacy.open_logs"), "privacy-open-logs") + '<button type="button" class="btn small danger" data-act="privacy-delete-logs">' + esc(t("privacy.delete_logs")) + "</button>" }));
-    return U.pageHead(p) + U.section(t("privacy.card_program"), program) + U.section(t("privacy.card_records"), records);
+    return U.pageHead(p) + U.section(t("privacy.card_program"), program) + U.section(t("privacy.card_profile"), profile) +
+      U.section(t("privacy.card_records"), records);
   }
 
   function update(view) {
@@ -54,6 +59,11 @@
         if (!yes) return;
         B.call("privacy.deleteLogs").then(function () { U.toast(t("privacy.deleted")); }, function (err) { failed(err, "web.invalid_value"); });
       });
+    } else if (a.dataset.act === "profile-clear") {
+      U.confirm(t("privacy.clear_profile"), t("privacy.clear_profile_confirm"), { danger: true, ok: t("privacy.clear_profile") }).then(function (yes) {
+        if (!yes) return;
+        B.call("profile.clear").then(function () { U.toast(t("privacy.profile_cleared")); }, function (err) { failed(err, "web.invalid_value"); });
+      });
     } else if (a.dataset.act === "privacy-doc") {
       B.call("about.openLink", { link: "privacy_doc" }).catch(function (err) { failed(err, "about.open_failed"); });
     }
@@ -65,6 +75,7 @@
   var search = [
     { id: "experience", title: "privacy.experience", desc: "privacy.what", path: "privacy.experience_program", keywords: "体验改进 统计 隐私 telemetry" },
     { id: "collect-input", title: "privacy.collect_input", desc: "privacy.input_what", path: "privacy.collect_input", keywords: "收集 输入 记录 隐私" },
+    { id: "profile-stats", title: "profile.enabled", desc: "privacy.profile_what", path: "profile.enabled", options: ["privacy.clear_profile"], keywords: "个人主页 统计 打字数 清除 profile" },
     { id: "records", title: "privacy.card_records", desc: "privacy.local", options: ["privacy.open_logs", "privacy.delete_logs", "privacy.doc_link"], keywords: "日志 记录 删除 log" },
   ];
 

@@ -1,0 +1,76 @@
+/* The Profile page (pages/profile.js, issue #78): header with the account, the totals, the year of
+   typing, a card per model, insights. Chart colours by class: the CSP has no inline styles. */
+
+.profile-head { align-items: center; }
+.profile-who { flex: 1; min-width: 0; }
+.profile-since { font-size: 12.5px; color: var(--text-2); margin-top: 3px; }
+.profile-avatar {
+  width: 56px; height: 56px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 21px; font-weight: 600; font-family: var(--font-display);
+}
+.profile-avatar.av0 { background: linear-gradient(160deg, #e889c4, #c2569c); }
+.profile-avatar.av1 { background: linear-gradient(160deg, #5aa4ff, #1363d8); }
+.profile-avatar.av2 { background: linear-gradient(160deg, #52d68a, #1f9e57); }
+.profile-avatar.av3 { background: linear-gradient(160deg, #ffbd55, #e07b10); }
+.profile-avatar.av4 { background: linear-gradient(160deg, #a283ff, #6743e6); }
+.profile-range { min-width: 0; flex: none; }
+.profile-range-label { color: var(--text-2); }
+
+/* Totals: five cells in a row. */
+.profile-totals { display: grid; grid-template-columns: repeat(5, 1fr); padding: 14px 0; text-align: center; }
+.profile-stat + .profile-stat { border-left: 1px solid var(--divider); }
+.profile-stat-value { font-size: 20px; font-weight: 600; font-family: var(--font-display); margin-bottom: 3px; }
+.profile-stat-label { font-size: 12.5px; color: var(--text-2); }
+
+/* Cards with a title and a segmented control on the right. */
+.profile-activity .card, .profile-card { padding: 14px 16px 16px; }
+.profile-cards .card + .card { margin-top: 12px; }
+.profile-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.profile-card-title { font-weight: 600; font-size: 14px; }
+.profile-tag {
+  font-size: 11.5px; font-weight: 400; margin-left: 8px; padding: 1px 7px; border-radius: 5px;
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.profile-seg button { height: 26px; padding: 0 12px; font-size: 12.5px; }
+.profile-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+.profile-one { margin-top: 12px; }
+.profile-box { background: var(--sub-bg); border-radius: 8px; padding: 10px 12px 6px; }
+.profile-box-head { font-size: 12.5px; color: var(--text-2); }
+.profile-box-head b { color: var(--text); font-size: 15px; font-weight: 600; margin-left: 8px; }
+.profile-line { font-size: 12.5px; color: var(--text-2); margin-top: 10px; }
+.profile-empty { padding: 16px; text-align: center; font-size: 13px; color: var(--text-2); }
+
+/* Charts */
+.profile-chart, .profile-heat { display: block; margin-top: 8px; overflow: visible; }
+.profile-chart .axis { stroke: var(--divider); stroke-width: 1; }
+.profile-chart .tick, .profile-heat .tick { fill: var(--text-3); font-size: 10px; font-family: var(--font); }
+.profile-chart .bar { fill: var(--accent); opacity: 0.55; }
+.profile-chart .hit { fill: transparent; }
+.profile-chart .hit:hover { fill: var(--accent-soft); }
+.profile-chart .area { fill: var(--accent-soft); }
+.profile-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.profile-chart .dot { fill: var(--accent); }
+
+/* The year of typing: five steps of blue (0 = nothing typed). */
+.hm0 { fill: rgba(20, 30, 50, 0.07); }
+.hm1 { fill: #cfe0f8; }
+.hm2 { fill: #8fb6ee; }
+.hm3 { fill: #4a8be0; }
+.hm4 { fill: #1363d8; }
+html.dark .hm0 { fill: rgba(255, 255, 255, 0.07); }
+html.dark .hm1 { fill: #24497d; }
+html.dark .hm2 { fill: #3470c0; }
+html.dark .hm3 { fill: #4a8be0; }
+html.dark .hm4 { fill: #a1c4f7; }
+.profile-heat rect:hover { stroke: var(--text); stroke-width: 1; }
+
+/* Insights: name left, value right. */
+.profile-kv { display: flex; justify-content: space-between; gap: 16px; padding: 11px 16px; font-size: 13px; }
+.profile-kv + .profile-kv { border-top: 1px solid var(--divider); }
+.profile-kv span:first-child { color: var(--text-2); }
+
+@media (max-width: 720px) {
+  .profile-two { grid-template-columns: 1fr; }
+  .profile-totals { grid-template-columns: repeat(3, 1fr); row-gap: 12px; }
+}

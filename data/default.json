@@ -15,6 +15,7 @@
         "wubi_commit_first_on_fifth_key": true,
         "wubi_restart_on_fifth_after_miss": true,
         "wubi_code_hint": false,
+        "wubi_pinyin_lookup": true,
         "candidate_learning": true,
         "input_style": "full",
         "fuzzy_pinyin": true,
@@ -71,6 +72,12 @@
         "experience_program": false,
         "collect_input": false
     },
+    "profile": {
+        "enabled": true,
+        "keep_days": 400,
+        "flush_seconds": 60,
+        "latency_bounds_ms": [2, 5, 10, 20, 50, 100, 200, 500]
+    },
     "update": {
         "notify": true
     },
@@ -102,6 +109,27 @@
         "aux_code_match": "last",
         "aux_code_show": false,
         "later_page_segments": true
+    },
+    "tables": {
+        "import_max_entries": 1000000,
+        "import_max_bad_ratio": 0.05,
+        "pinyin_lookup_candidates": 100,
+        "auto_word_min_chars": 2,
+        "auto_word_max_chars": 4
+    },
+    "zhuyin": {
+        "tone_relax": true,
+        "space_tone_demote": 3,
+        "space_tone_penalty": 2.0,
+        "pick_max_syllables": 4,
+        "pick_char_limit": 60
+    },
+    "jyutping": {
+        "lazy_penalty": 1.5,
+        "colloquial_boost": 0.8
+    },
+    "zh_hant": {
+        "extension_extra_chars": 1
     },
     "theme": "moon_light",
     "theme_follow_system": false,

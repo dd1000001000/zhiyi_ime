@@ -3,11 +3,12 @@
   zhiyi.ico     app / installer icon: blue rounded square, white "知", gold four-point sparkle
                 (the same mark the candidate window puts on the Laya recommendation)
   icon_zh.ico   language bar / tray: 中      icon_en.ico: 英      icon_c.ico: A (Caps Lock)
+  icon_hant.ico 繁 (Traditional Chinese, issue #62)
                 one set per taskbar theme (issue #56): no suffix on a light taskbar, _dark on a dark
                 one, _accent on one showing the accent colour; the three states share the colour
 
   python resource/make_icons.py               all icons
-  python resource/make_icons.py --mode-only   only the 中/英/A icons (zhiyi.ico untouched)
+  python resource/make_icons.py --mode-only   only the 中/英/繁/A icons (zhiyi.ico untouched)
   --out DIR writes into DIR instead of resource/. Needs Pillow and the Microsoft YaHei / Segoe UI
   fonts.
 """
@@ -131,13 +132,14 @@ def save_ico(path, images):
 
 MODE_ICONS = (("icon_zh", "中", "msyhbd.ttc", 0.92),
               ("icon_en", "英", "msyhbd.ttc", 0.92),
+              ("icon_hant", "繁", "msyhbd.ttc", 0.92),
               ("icon_c", "A", "segoeuib.ttf", 0.95))
 
 
 def main():
     parser = argparse.ArgumentParser(description="Draws the Zhiyi IME icons.")
     parser.add_argument("--mode-only", action="store_true",
-                        help="only the taskbar 中/英/A icons, not zhiyi.ico")
+                        help="only the taskbar 中/英/繁/A icons, not zhiyi.ico")
     parser.add_argument("--out", default=HERE, help="output folder (default: resource/)")
     args = parser.parse_args()
     check_palette()

@@ -53,6 +53,7 @@ v 后面的数字和 `. + - * / ^ % ! ( ) , :` 都是输入，所以候选用 **
 ## 和其他功能
 
 - 选中的结果不记入学习（候选来源是符号）。
+- 繁體中文（#62）：V 模式的结果按词转成繁體、按“字形”换写法（壹佰贰拾叁 → 壹佰貳拾叁，一万 → 一萬）；U 模式的结果不转。
 - 中文状态下打以 u、v 开头的英文单词（`very`、`user`、`update`）时，单词仍在第 2 位。
 - 字母词（U盘、V站，[候选排序](candidate-ordering.md) 1.7 节）：输入整串正好是字母词的打全读法时（`upan`、`vzhan`），
   字母词排在最前面（最多 3 个），英文单词紧跟其后，然后才是笔画、拆字的结果。字母词是拼音候选，选了会记入学习。
@@ -75,4 +76,4 @@ U 模式的字表 `data/uv_chars.tsv` 由 `data/tools/build_uv_data.py` 生成�
 - `engine/src/uv_mode_processor.cc`：按键；组合方式 `CompositionScheme::kUvMode`，输入以 u / v 开头。
 - `engine/src/engine.cc`（`uv_mode_trigger`、`translate_uv_mode`）：进入模式、出候选、翻页。
 - 候选用字母标号：`TranslationResult::letter_labels` → `PreeditPresentationFlag::LetterLabels` → 候选窗口。
-- `settings/editor_advanced_panel.cc`：“高级”页。
+- `settings/web/pages/advanced.js`：设置的“高级”页。

@@ -59,9 +59,10 @@ struct ComposeTokens {
 ComposeTokens compose_tokens(const std::string& tokenizer_json, const UnifiedVocab& vocab, int64_t eos);
 
 // The characters each slot may write, Simplified (UnitMasks.row(0, u): the readings of the first 6163
-// characters), 儿 only in the slots of `erhua`, a set slot's (Unit::syllables) those of its syllables.
+// characters), 儿 only in the slots of `erhua` (`traditional`: 儿 or 兒, issue #62), a set slot's
+// (Unit::syllables) those of its syllables.
 std::vector<std::vector<uint8_t>> slot_masks(const UnifiedVocab& vocab, const std::vector<Unit>& units,
-                                             uint32_t erhua);
+                                             uint32_t erhua, bool traditional = false);
 
 // ln softmax of a decoder step's logits over all n tokens, as numpy does in float32; `undo_push_down`: logits
 // below -5e3 get 1e4 back first (next-word mode lowers the tokens it never writes by 1e4; as a language model
@@ -148,8 +149,8 @@ class DecoderComposer {
                     const ComposeSearchOptions& o, double lm_weight) const;
 
   const ComposeTokens& tokens() const { return tokens_; }
-  // The characters each slot of `in` may write (Traditional: unified_vocab.json's ml.pinyin, no Simplified-only
-  // character).
+  // The characters each slot of `in` may write (Traditional: unified_vocab.json's ml.pinyin, ml.jyutping for the
+  // jyutping units 'F' / 'P', a set slot's syllables; no Simplified-only character; a zhuyin tone does not narrow it).
   std::vector<std::vector<uint8_t>> masks(const ComposeInput& in) const;
 
  private:
@@ -159,6 +160,7 @@ class DecoderComposer {
   std::vector<int64_t> hant_tag_;    // "<zh-Hant>"
   // Traditional (UnitMasks py / hant_ok): syllable -> characters, and the characters Traditional may write.
   std::unordered_map<std::string, std::vector<int>> hant_readings_;
+  std::unordered_map<std::string, std::vector<int>> jyutping_readings_;  // ml.jyutping (issue #62 M)
   std::vector<uint8_t> hant_ok_;
 };
 

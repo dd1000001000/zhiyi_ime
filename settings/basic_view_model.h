@@ -4,7 +4,7 @@
 // Fuzzy pinyin (INVENTORY §3.3), Keys (§3.4), Advanced (§3.10, the punctuation table is
 // punctuation_table.h), Privacy (§3.11) and the reminder switch of Update (§3.12), as JSON paths
 // of default.json with their checks and gray-out rules, like general:: (settings_view_model.h);
-// and the Keys page's key boxes: what a pressed key becomes (the Win32 box key_capture.cc), which
+// and the Keys page's key boxes: what a pressed key becomes (as the old Win32 key box), which
 // box already has it, and the notes after a key (hotkey_check.h).
 // Tested in test/settings/basic_view_model_test.cc.
 
@@ -29,20 +29,26 @@ namespace cxxime {
 namespace settings {
 namespace basic {
 
-// engine.fuzzy_pinyin, engine.fuzzy_groups, voice.key_mode, shortcuts.page_up,
-// shortcuts.page_down, advanced.u_mode, advanced.v_mode, advanced.aux_code_key,
-// advanced.aux_code_match, advanced.aux_code_show, privacy.experience_program,
-// privacy.collect_input, update.notify, punctuation.auto_pair, engine.fuzzy_presets
-// (punctuation.keys: punctuation_table.h; the five switch keys: keys:: below).
+// voice.key_mode, shortcuts.page_up, shortcuts.page_down, advanced.u_mode, advanced.v_mode,
+// privacy.experience_program, privacy.collect_input, profile.enabled, update.notify, punctuation.auto_pair, engine.fuzzy_presets,
+// ascii_composer.shift_action, ascii_composer.caps_action (punctuation.keys: punctuation_table.h; the five switch keys: keys:: below).
+// Issue #62: fuzzy pinyin and the aux-code options are each pinyin method's own (input_view_model.h
+// methods.*.*); the saved fuzzy presets stay one list for all of them.
 const std::vector<std::string>& paths();
 
-// engine.fuzzy_groups: the FuzzyGroup bits (spellings_index.h), ten pairs. engine.fuzzy_presets:
-// the saved presets as [{name, groups}], set as a whole list (each entry: add_fuzzy_preset).
+// Issue #62, the Keys page's "when a key is tapped alone": ascii_composer.shift_action is what the
+// tapped language switch key (Shift by default, ascii_composer.switch_key's entries of that switch)
+// does with the letters typed so far: "code" (typed as they are), "clear", "candidate" (the first
+// candidate); ascii_composer.caps_action is Caps Lock's switch_key entry: "clear" (clear, then type
+// capitals) or "noop" (only the letters' case). Another value in the file reads as "custom" and is
+// kept; it cannot be set. shift_action is grayed out while the language switch is not a tapped key.
+//
+// engine.fuzzy_presets: the saved presets as [{name, groups}] (FuzzyGroup bits, spellings_index.h,
+// ten pairs), set as a whole list (each entry: add_fuzzy_preset).
 inline constexpr int kFuzzyGroupCount = 10;
 
 nlohmann::json value(const Config& config, const std::string& path);
-// engine.fuzzy_groups needs fuzzy pinyin on (the pairs keep their marks), advanced.aux_code_show
-// the aux codes on (General page).
+// ascii_composer.shift_action needs a tapped language switch key.
 bool enabled(const Config& config, const std::string& path);
 // Checked as the Win32 page's controls allowed. privacy.collect_input on also turns the program on,
 // privacy.experience_program off also turns collect_input off (the two tiers, docs/privacy.md).
@@ -67,7 +73,7 @@ nlohmann::json choice_json(const KeyChoice& choice);
 // The page's {"kind": "none"} or a tap: false for anything else (a combination is only ever
 // pressed, never typed in as JSON).
 bool choice_from_json(const nlohmann::json& value, KeyChoice* choice);
-// Two boxes cannot share a key: a tapped modifier overlaps either side (key_capture.cc).
+// Two boxes cannot share a key: a tapped modifier overlaps either side.
 bool same_choice(const KeyChoice& left, const KeyChoice& right);
 
 nlohmann::json value(const Config& config, const std::string& path);
@@ -85,7 +91,7 @@ constexpr int kVoiceSlot = 4;
 // The page a box is on ("keys" or "voice"), for "taken by ... on page ...".
 const char* slot_page(int slot);
 
-// What a key does to a box while it captures (key_capture.cc on_key_down / on_key_up).
+// What a key does to a box while it captures (the old Win32 key box's rules).
 enum class Outcome {
     kIgnore,  // a modifier: wait for the rest
     kSet,     // taken: `choice`
@@ -113,7 +119,7 @@ std::uint32_t vk_of_code(const std::string& code);
 // kept for "...Left"/"...Right"); 0 when unknown.
 std::uint32_t tap_vk_of(const std::string& name);
 
-// The note after a box's key (key_capture_set_note): another program's global hotkey (a warning),
+// The note after a box's key: another program's global hotkey (a warning),
 // a Windows input method hotkey taken over, a common program shortcut (information); null for none.
 struct HotkeyProbe {
     std::function<bool(const KeyboardShortcut&)> taken_by_other_program;

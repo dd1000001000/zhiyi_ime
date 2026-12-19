@@ -16,13 +16,22 @@ namespace laya {
 
 struct Unit {
   char kind = 'f';   // 'f' a syllable typed in full, 'p' a prefix of one (an initial, or the
-                     // unfinished last syllable), 'l' an English letter
+                     // unfinished last syllable), 'l' an English letter; issue #62: 'F' / 'P' the same
+                     // in jyutping (the model's jf: / jp: units)
   std::string text;  // the syllable, the prefix, or the letter
   // A set slot (fuzzy pinyin): the slot writes the characters of these syllables, not kind:text's
   // (still what the encoder reads). Empty: an ordinary slot.
   std::vector<std::string> syllables;
-  bool operator==(const Unit& o) const { return kind == o.kind && text == o.text && syllables == o.syllables; }
+  // Issue #62 zhuyin: the tone typed, 1-5 (5 = 輕聲), 0 none; the unit's row + tone x tone_stride.
+  uint8_t tone = 0;
+  bool operator==(const Unit& o) const {
+    return kind == o.kind && text == o.text && syllables == o.syllables && tone == o.tone;
+  }
 };
+
+// The prefix kind of a full kind ('f' -> 'p', 'F' -> 'P'), and whether a kind is jyutping's.
+inline char prefix_kind(char kind) { return kind == 'F' ? 'P' : 'p'; }
+inline bool is_jyutping_kind(char kind) { return kind == 'F' || kind == 'P'; }
 
 // p2c_common.slot_units: the unit of each syllable as it was typed in `code` (letters only, no
 // separators). Empty when the code does not spell the syllables that way (a fuzzy reading, or a
@@ -32,9 +41,13 @@ struct Unit {
 // when given, gets bit i set for each such slot. `erhua_key`: the key that types that 儿, the
 // scheme's (PinyinResourceSet::erhua_key: r in full pinyin, a shuangpin scheme's r initial key,
 // F8 §6.5); 0: the scheme has no erhua. A letter unit of a letter word (U盘 u:pan) is its letter's
-// slot ('l').
+// slot ('l'). `jyutping` (issue #62): the syllables are jyutping's, units 'F' / 'P', its initials
+// (one letter, or ng / gw / kw), no letter units (m is 唔), no erhua.
 std::vector<Unit> slot_units(const std::vector<std::string>& syllables, const std::string& code,
-                             uint32_t* erhua = nullptr, char erhua_key = 'r');
+                             uint32_t* erhua = nullptr, char erhua_key = 'r', bool jyutping = false);
+
+// Issue #62 zhuyin: the tones typed, one per unit (0 = none); nothing changes when the counts differ.
+void set_tones(std::vector<Unit>& units, const std::vector<uint8_t>& tones);
 
 // English: one unit per typed letter (lowercased), at most max_slots.
 std::vector<Unit> letter_units(const std::string& typed, size_t max_slots);
@@ -48,11 +61,14 @@ class UnifiedVocab {
  public:
   explicit UnifiedVocab(const std::string& json_path);  // throws std::runtime_error
 
-  int64_t unit_id(const Unit& unit) const;  // 0 when the vocabulary has no such unit
+  // 0 when the vocabulary has no such unit; a tone adds tone x tone_stride (ml.tone_stride, issue #62).
+  int64_t unit_id(const Unit& unit) const;
+  int64_t tone_stride() const { return tone_stride_; }
   size_t char_count() const { return chars_.size(); }
   const std::vector<std::string>& chars() const { return chars_; }
   int char_index(std::string_view utf8_char) const;  // -1 when not a character of the head
-  // The characters a unit can spell (one byte per character, 1 = can), cached per unit.
+  // The characters a unit can spell (one byte per character, 1 = can), cached per unit (its tone aside):
+  // pinyin units by the Simplified readings, jyutping's by ml.jyutping.
   const std::vector<uint8_t>& allowed(int64_t unit_id) const;
 
   int max_slots() const { return max_slots_; }
@@ -83,6 +99,8 @@ class UnifiedVocab {
   std::vector<std::string> chars_;
   std::unordered_map<std::string, int> char_index_;
   std::vector<std::vector<std::string>> readings_;  // per character
+  std::vector<std::vector<std::string>> jyutping_;  // per character (ml.jyutping)
+  int64_t tone_stride_ = 0;                         // ml.tone_stride; 0: no tone units
   std::vector<std::string> unit_names_;              // row -> "f:zhong"
   int max_slots_ = 24;
   int max_context_tokens_ = 160;

@@ -23,7 +23,7 @@
 #include "tsf_imm_mode.h"
 #include "tsf_ui_element_observer.h"
 
-// The taskbar indicator's menu (cxxime::kImeMenuItems).
+// The taskbar indicator's menu (cxxime::ime_menu_items).
 void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     cxxime::ImeStatus status;
     {
@@ -69,13 +69,19 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
 
     switch (command) {
     case cxxime::ImeMenuCommand::kChinese:
-    case cxxime::ImeMenuCommand::kEnglish: {
-        const bool chinese = command == cxxime::ImeMenuCommand::kChinese;
+    case cxxime::ImeMenuCommand::kEnglish:
+    case cxxime::ImeMenuCommand::kTraditional: {
         // Closed by a program or a hotkey, shown as English: a choice opens it again.
         if (!_keyboardOpen) _open_keyboard("menu");
-        if (chinese == _chinese_mode) break;
+        if (cxxime::ime_status_language(status) == command) break;
+        cxxime::LanguageCommand language = cxxime::LanguageCommand::kSimplified;
+        if (command == cxxime::ImeMenuCommand::kEnglish) {
+            language = cxxime::LanguageCommand::kEnglish;
+        } else if (command == cxxime::ImeMenuCommand::kTraditional) {
+            language = cxxime::LanguageCommand::kTraditional;
+        }
         // Like a switch key: an open composition is committed as typed.
-        if (_ensure_ipc_session() && _client.set_chinese_mode(_sessionId, chinese, response) &&
+        if (_ensure_ipc_session() && _client.set_language(_sessionId, language, response) &&
             response.status == cxxime::IPCStatus::OK) {
             ITfContext* context = _current_edit_context_for_composition();
             BOOL eaten = FALSE;
@@ -93,14 +99,37 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
         }
         break;
     case cxxime::ImeMenuCommand::kWubi:
-        switch_mode(cxxime::InputMode::WUBI);
+    case cxxime::ImeMenuCommand::kCangjie5:
+    case cxxime::ImeMenuCommand::kCangjie3:
+    case cxxime::ImeMenuCommand::kQuick3:
+    case cxxime::ImeMenuCommand::kArray30:
+        // Simplified's Wubi is its mode; Traditional's tables are its methods (issue #76 S11).
+        if (command == cxxime::ImeMenuCommand::kWubi && !status.traditional()) {
+            switch_mode(cxxime::InputMode::WUBI);
+            break;
+        }
+        response = {};
+        apply_status(_ensure_ipc_session() &&
+                     _client.set_traditional_table(_sessionId, cxxime::ime_menu_table_number(command), response));
+        break;
+    case cxxime::ImeMenuCommand::kZhuyin:
+    case cxxime::ImeMenuCommand::kJyutping:
+        // Traditional's methods (issue #62 Z7 / J4): the server sets the mode with the method.
+        response = {};
+        apply_status(_ensure_ipc_session() &&
+                     _client.set_traditional_method(_sessionId, command == cxxime::ImeMenuCommand::kZhuyin,
+                                                    response));
         break;
     case cxxime::ImeMenuCommand::kMixed:
         switch_mode(cxxime::InputMode::MIXED);
         break;
     case cxxime::ImeMenuCommand::kEnglishWords:
-        set_style(true, !status.english_words());
+    case cxxime::ImeMenuCommand::kEnglishLetters: {
+        // A choice of one, as the punctuation below.
+        const bool words = command == cxxime::ImeMenuCommand::kEnglishWords;
+        if (words != status.english_words()) set_style(true, words);
         break;
+    }
     case cxxime::ImeMenuCommand::kChinesePunct:
     case cxxime::ImeMenuCommand::kEnglishPunct:
         // A choice of one: the chosen item only switches when it is not already set.
@@ -286,6 +315,11 @@ void TextService::_initialize_optional_activation_services() {
 
     _register_switch_keys();
 
+    // Issue #62: the language this profile runs under, now and after a switch between our
+    // Chinese profiles that keeps this instance active.
+    _read_active_profile_langid();
+    _register_profile_activation_sink();
+
     cxxime_tsf::trace_activation_step("conversion_sink", "attempt", S_OK, false);
     _register_conversion_compartment_sink();
     _register_open_close_compartment_sink();
@@ -336,6 +370,73 @@ HRESULT TextService::_register_thread_focus_sink() {
         IID_ITfThreadFocusSink, static_cast<ITfThreadFocusSink*>(this), &_dwThreadFocusCookie);
     source->Release();
     return result;
+}
+
+HRESULT TextService::_register_profile_activation_sink() {
+    ITfSource* source = nullptr;
+    const HRESULT source_hr =
+        _threadMgr ? _threadMgr->QueryInterface(IID_ITfSource, reinterpret_cast<void**>(&source))
+                   : E_POINTER;
+    if (FAILED(source_hr) || !source) {
+        return FAILED(source_hr) ? source_hr : E_NOINTERFACE;
+    }
+
+    const HRESULT result = source->AdviseSink(
+        IID_ITfInputProcessorProfileActivationSink,
+        static_cast<ITfInputProcessorProfileActivationSink*>(this), &_dwProfileActivationCookie);
+    source->Release();
+    if (FAILED(result)) {
+        _dwProfileActivationCookie = TF_INVALID_COOKIE;
+    }
+    return result;
+}
+
+void TextService::_unregister_profile_activation_sink() {
+    if (_threadMgr && _dwProfileActivationCookie != TF_INVALID_COOKIE) {
+        ITfSource* source = nullptr;
+        if (SUCCEEDED(_threadMgr->QueryInterface(IID_ITfSource,
+                                                 reinterpret_cast<void**>(&source))) &&
+            source) {
+            source->UnadviseSink(_dwProfileActivationCookie);
+            source->Release();
+        }
+    }
+    _dwProfileActivationCookie = TF_INVALID_COOKIE;
+}
+
+void TextService::_read_active_profile_langid() {
+    _profileLangId = cxxime::kTextServiceLanguageId;
+    ITfInputProcessorProfileMgr* profile_mgr = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_ITfInputProcessorProfileMgr,
+                                reinterpret_cast<void**>(&profile_mgr))) ||
+        !profile_mgr) {
+        return;
+    }
+    TF_INPUTPROCESSORPROFILE profile = {};
+    if (SUCCEEDED(profile_mgr->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &profile)) &&
+        IsEqualCLSID(profile.clsid, c_clsidTextService) &&
+        cxxime::is_text_service_language(profile.langid)) {
+        _profileLangId = profile.langid;
+    }
+    profile_mgr->Release();
+    CXXIME_LOG(L"profile_langid event=activate langid=0x%04x", _profileLangId);
+}
+
+STDMETHODIMP TextService::OnActivated(DWORD dwProfileType,
+                                      LANGID langid,
+                                      REFCLSID clsid,
+                                      REFGUID /*catid*/,
+                                      REFGUID /*guidProfile*/,
+                                      HKL /*hkl*/,
+                                      DWORD dwFlags) {
+    if (dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        (dwFlags & TF_IPSINK_FLAG_ACTIVE) != 0 && IsEqualCLSID(clsid, c_clsidTextService) &&
+        cxxime::is_text_service_language(langid) && langid != _profileLangId) {
+        _profileLangId = langid;
+        CXXIME_LOG(L"profile_langid event=switch langid=0x%04x", _profileLangId);
+    }
+    return S_OK;
 }
 
 void TextService::_unregister_thread_sinks() {

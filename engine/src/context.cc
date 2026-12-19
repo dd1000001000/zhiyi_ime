@@ -41,7 +41,7 @@ const Candidate* Context::candidate(int index) const {
 
 bool Context::set_ime_scheme(CompositionScheme scheme) {
     if (scheme == CompositionScheme::kSymbol || scheme == CompositionScheme::kInlineAscii ||
-        scheme == CompositionScheme::kUvMode) {
+        scheme == CompositionScheme::kUvMode || scheme == CompositionScheme::kTablePinyin) {
         return false;
     }
     if (!composition_.set_scheme(scheme)) {
@@ -61,7 +61,8 @@ bool Context::start_composition(CompositionScheme scheme, std::string text,
     if (text.empty() || cursor > text.size() ||
         (scheme == CompositionScheme::kSymbol && (text.front() != kSymbolPrefix || cursor == 0)) ||
         (scheme == CompositionScheme::kUvMode &&
-         ((text.front() != kUModePrefix && text.front() != kVModePrefix) || cursor == 0))) {
+         ((text.front() != kUModePrefix && text.front() != kVModePrefix) || cursor == 0)) ||
+        (scheme == CompositionScheme::kTablePinyin && cursor == 0)) {
         return false;
     }
     CompositionState next = composition_;
@@ -71,10 +72,11 @@ bool Context::start_composition(CompositionScheme scheme, std::string text,
     }
     composition_ = std::move(next);
     if (scheme != CompositionScheme::kSymbol && scheme != CompositionScheme::kInlineAscii &&
-        scheme != CompositionScheme::kUvMode) {
+        scheme != CompositionScheme::kUvMode && scheme != CompositionScheme::kTablePinyin) {
         ime_scheme_ = scheme;
     }
     composition_origin_.reset();
+    shift_english_ = false;
     commit_source_ = scheme == CompositionScheme::kInlineAscii
                          ? CommitSource::kRawCodePreserveCase
                          : CommitSource::kRawCode;
@@ -101,6 +103,7 @@ bool Context::enter_inline_ascii(bool preserve_origin) {
     if (!composition_.set_scheme(CompositionScheme::kInlineAscii)) {
         return false;
     }
+    shift_english_ = false;
     commit_source_ = CommitSource::kRawCodePreserveCase;
     return true;
 }
@@ -113,6 +116,7 @@ bool Context::restore_composition_origin() {
     const bool original_input_restored = active_input() == origin.input;
     if (!original_input_restored &&
         (origin.scheme == CompositionScheme::kSymbol || origin.scheme == CompositionScheme::kUvMode ||
+         origin.scheme == CompositionScheme::kTablePinyin ||
          !is_resumable_ime_code(active_input()))) {
         return false;
     }
@@ -214,6 +218,7 @@ void Context::reset() {
     requested_candidate_index_.reset();
     requested_navigation_.reset();
     corrected_input_.clear();
+    zhuyin = {};
 }
 
 bool Context::commit_candidate(int index) {

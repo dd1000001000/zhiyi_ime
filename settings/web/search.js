@@ -4,25 +4,30 @@
 //   ZhiyiPages.register({id: "general", ..., search: [
 //     { id: "aux-code",               // the row's anchor: U.row({anchor: "aux-code"}) -> data-anchor
 //       title: "general.aux_code",    // ui.*.json key: the result shows "<page> › <title>"
-//       desc: "general.aux_code_hint",          // optional key
+//       desc: "general.autostart_hint",         // optional key
 //       options: ["advanced.aux_code_scheme_wubi", ...],  // optional keys: choices, buttons of the row
 //       path: "advanced.aux_code",              // optional config key (matched as typed)
-//       keywords: "形码 选字 aux code" },       // optional words of our own, Chinese and English
+//       keywords: "形码 选字 aux code",        // optional words of our own, Chinese and English
+//       need: "zhuyin" },                       // optional: hidden unless Traditional (and this method) is installed
 //   ]})
 //
-// Every page is an entry too (its nav.<id> name). A page not ported yet still has its entries: a
-// result opens the page (the "open in the old window" card). test/settings/check_settings_web.py
-// checks that every key is in both ui.*.json, and with --live that every anchor of a ported page is
-// on the page when it is drawn.
+// Every page is an entry too (its nav.<id> name). test/settings/check_settings_web.py checks that every
+// key is in both ui.*.json, and with --live that every anchor of a page is on the page when it is drawn.
 //
-// Matching: case-insensitive substrings of the zh-CN and en-US texts (both, whatever the interface
-// language: app.searchStrings) of title, options, keywords, description and path, and the pinyin of
-// the Chinese title, full or initials ("fuzhuma", "fzm" -> 辅助码; pinyin.js, generated). Several
+// Matching: case-insensitive substrings of the zh-CN, zh-TW and en-US texts (all three, whatever the
+// interface language: app.searchStrings) of title, options, keywords, description and path, and the
+// pinyin of the Chinese title, full or initials ("fuzhuma", "fzm" -> 辅助码 / 輔助碼; pinyin.js,
+// generated; under a Chinese interface the title shown, else the zh-CN one). Several
 // words: each must match. Results: up to 12, ranked title > pinyin > keywords > options >
 // description > path; ↑ ↓ Enter Esc; choosing one opens the page, scrolls the row into view and
 // flashes it (app.js goTo; no motion under prefers-reduced-motion). The line under a result shows
 // what matched, in the interface's language only: never a config path, of the keywords only the
 // word that matched, no Chinese text under the English interface.
+//
+// Old places (issue #62): the Fuzzy page and the input rows of the General and Advanced pages moved
+// to the Languages & input page. resolve(page, anchor) gives the new place of an old page id or
+// "page#anchor" (ALIASES below); app.js uses it for every page it is asked to open (the IME, tests,
+// links) and every goTo.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -30,7 +35,40 @@
   var PINYIN = window.ZhiyiPinyin || {};
   var MAX_RESULTS = 12;
 
-  var tables = null;    // {"zh-CN": {...}, "en-US": {...}} from the host
+  // Old page ids, and old "page#anchor" places whose row moved (an old anchor not listed keeps its
+  // name on the new page: fuzzy#fuzzy-region -> input#fuzzy-region).
+  var PAGE_ALIASES = { fuzzy: "input" };
+  var ALIASES = {
+    "general#input-style": "input#languages",
+    "general#english-input": "input#languages",
+    "general#shuangpin-scheme": "input#shuangpin-scheme",
+    "general#aux-code": "input#aux-code",
+    "general#aux-scheme": "input#aux-scheme",
+    "general#english-correction": "input#english-correction",
+    "general#auto-space": "input#auto-space",
+    "general#english-mixed": "input#english-mixed",
+    "advanced#aux-key": "input#aux-key",
+    "advanced#aux-match": "input#aux-match",
+    "advanced#aux-show": "input#aux-show",
+    "advanced#aux-user": "input#aux-user",
+    "advanced#punctuation": "input#punctuation",
+    "advanced#auto-pair": "general#auto-pair",
+  };
+  function resolve(page, anchor) {
+    var to = anchor ? ALIASES[page + "#" + anchor] : null;
+    if (to) return { page: to.split("#")[0], anchor: to.split("#")[1] };
+    return { page: PAGE_ALIASES[page] || page, anchor: anchor || "" };
+  }
+  // Every old place, for the self-test (app.js): [{from: "page#anchor", page, anchor}].
+  function aliases() {
+    var out = Object.keys(ALIASES).map(function (k) { var a = k.split("#"); return { from: k, to: resolve(a[0], a[1]) }; });
+    ["fuzzy-enable", "fuzzy-region", "fuzzy-initials", "fuzzy-finals"].forEach(function (a) {
+      out.push({ from: "fuzzy#" + a, to: resolve("fuzzy", a) });
+    });
+    return out;
+  }
+
+  var tables = null;    // {"zh-CN": {...}, "zh-TW": {...}, "en-US": {...}} from the host
   var loading = null;
   var index = null;     // built on first use; dropped when the language or the tables change
   var indexKey = "";
@@ -50,15 +88,21 @@
     var s = table && table[key];
     return typeof s === "string" ? clean(s) : "";
   }
-  // The text of `key` in the interface language, then zh-CN and en-US (no repeats).
+  // The text of `key` in the interface language, then zh-CN, zh-TW and en-US (no repeats).
   function variants(key) {
     var out = [];
-    [clean(U.label(key)), textIn("zh-CN", key), textIn("en-US", key)].forEach(function (s) {
+    [clean(U.label(key)), textIn("zh-CN", key), textIn("zh-TW", key), textIn("en-US", key)].forEach(function (s) {
       if (s && out.indexOf(s) < 0) out.push(s);
     });
     return out;
   }
-  function chineseTitle(key) { return textIn("zh-CN", key) || clean(U.label(key)); }
+  // The Chinese title the pinyin is read from: the shown one under a Chinese interface (so the
+  // characters marked are the shown ones, Simplified or Traditional), else the zh-CN one.
+  function chineseTitle(key) {
+    var shown = clean(U.label(key));
+    if ((document.documentElement.lang || "").indexOf("zh") === 0) return shown;
+    return textIn("zh-CN", key) || shown;
+  }
 
   // The pinyin spellings of a Chinese text: up to 8 combinations of the characters' readings, each
   // with the character every letter came from (for highlighting).
@@ -105,13 +149,22 @@
         if (e.keywords) others.push({ kind: "keywords", text: e.keywords });
         if (e.desc) variants(e.desc).forEach(function (s) { others.push({ kind: "desc", text: s }); });
         if (e.path) others.push({ kind: "path", text: e.path });
-        out.push({ page: p.id, anchor: e.id, path: e.path || "", pageName: pageName, isPage: false, title: clean(U.label(e.title)),
+        out.push({ page: p.id, anchor: e.id, path: e.path || "", need: e.need, pageName: pageName, isPage: false, title: clean(U.label(e.title)),
           titles: variants(e.title), pinyin: pinyinOf(chineseTitle(e.title)), others: others });
       });
     });
     index = out;
     indexKey = key;
     return out;
+  }
+
+  // An entry with `need` (a Traditional method: "zhuyin", "jyutping"; "" = Traditional itself) is left
+  // out while Traditional, or that method, is not installed (view.input.hantReady / hantMissing).
+  function shown(entry) {
+    if (entry.need === undefined) return true;
+    var v = window.ZhiyiApp ? window.ZhiyiApp.view() : null;
+    var input = (v && v.input) || {};
+    return !!input.hantReady && (input.hantMissing || []).indexOf(entry.need) < 0;
   }
 
   var KIND_SCORE = { keywords: 50, options: 45, desc: 30, path: 25 };
@@ -167,6 +220,7 @@
     if (!terms.length) return [];
     var results = [];
     build().forEach(function (entry, order) {
+      if (!shown(entry)) return;
       var total = 0, marks = [], snippet = null, pinyinChars = null;
       for (var i = 0; i < terms.length; i++) {
         var m = matchTerm(entry, terms[i]);
@@ -309,8 +363,10 @@
     // Every entry as {page, anchor, title, path} (the --live check of check_settings_web.py, the
     // self-test of app.js).
     entries: function () {
-      return build().map(function (e) { return { page: e.page, anchor: e.anchor, title: e.title, isPage: e.isPage, path: e.path || "" }; });
+      return build().filter(shown).map(function (e) { return { page: e.page, anchor: e.anchor, title: e.title, isPage: e.isPage, path: e.path || "" }; });
     },
     pinyinOf: pinyinOf,
+    resolve: resolve,      // {page, anchor} of an old page id / place (ALIASES above)
+    aliases: aliases,
   };
 })();

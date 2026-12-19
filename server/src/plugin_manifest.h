@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// User model plugins (experimental): programs under <user data>\plugins\<id> that the server runs
+// User model plugins (off by default): programs under <user data>\plugins\<id> that the server runs
 // to suggest next words, to choose among candidates or to compose sentences. This part reads a plugin's manifest
 // (plugin.json) and the consent given on this machine (<local data>\plugin_consent.json). The
 // consent covers the plugin's whole folder (cxxime/plugin_package_digest.h): any file added, removed

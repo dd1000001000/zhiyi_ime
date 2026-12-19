@@ -19,6 +19,7 @@
 #include <cxxime/expanded_panel.h>
 #include <cxxime/output_options.h>
 #include <cxxime/translation_result.h>
+#include <cxxime/zhuyin_input.h>
 
 namespace cxxime {
 
@@ -194,6 +195,10 @@ public:
     const std::optional<CompositionOrigin>& composition_origin() const {
         return composition_origin_;
     }
+    // PR #88: the composition is English begun by Shift+letter with nothing typed (Chinese mode,
+    // "start English"). Cleared by every start_composition / enter_inline_ascii.
+    void mark_shift_english() { shift_english_ = true; }
+    bool shift_english() const { return shift_english_; }
 
     void set_commit_source(CommitSource source) { commit_source_ = source; }
     CommitSource commit_source() const { return commit_source_; }
@@ -201,6 +206,9 @@ public:
     // reading only part of the input confirms that part and the rest as typed. The expanded panel
     // closes.
     std::pair<std::string, CommitSource> commit_with_source(const CandidateEntry* chosen = nullptr);
+
+    // Issue #62 Z4: the zhuyin syllables of the composition (zhuyin_input.h); empty in other methods.
+    ZhuyinComposition zhuyin;
 
     std::unordered_map<std::string, bool> pair_open;
     std::unordered_map<std::string, int> alt_index;
@@ -240,6 +248,7 @@ private:
     PagingState paging_state_;
     ExpandedPanelState expanded_panel_;
     std::optional<CompositionOrigin> composition_origin_;
+    bool shift_english_ = false;
     WordSpacing word_spacing_;
     // Issue #64: the input of the last page that showed a typo correction (pinyin_typo.h). Kept while
     // the page goes (the temporary English mode clears it before the letters are committed).

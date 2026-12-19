@@ -35,6 +35,7 @@ struct WriteRequest {
     unsigned long error_code = ERROR_OPERATION_ABORTED;
     std::string config_json;
     bool snapshot = false;
+    std::function<void()> after_writes;  // run_after_writes: runs instead of a write
 };
 
 void complete_request(const std::shared_ptr<WriteRequest>& request, bool succeeded,
@@ -120,6 +121,14 @@ public:
         return request && enqueue(request);
     }
 
+    bool run_after_writes(std::function<void()> task) {
+        if (!task) return false;
+        auto request = std::make_shared<WriteRequest>();
+        request->after_writes = std::move(task);
+        request->enqueued_at = std::chrono::steady_clock::now();
+        return enqueue(request);
+    }
+
     bool snapshot_user_config(std::string* user_config_json, unsigned long* error_code) {
         if (!user_config_json) {
             if (error_code) {
@@ -174,10 +183,14 @@ private:
         return true;
     }
 
+    static bool is_barrier(const WriteRequest& request) {
+        return request.snapshot || request.after_writes ||
+               request.kind == cxxime::UserConfigMutationKind::kReplace;
+    }
+
     bool ordering_barrier_is_waiting() const {
         for (const auto& request : queue_) {
-            if (request->snapshot ||
-                request->kind == cxxime::UserConfigMutationKind::kReplace) {
+            if (is_barrier(*request)) {
                 return true;
             }
         }
@@ -186,8 +199,7 @@ private:
 
     std::vector<std::shared_ptr<WriteRequest>> take_batch(std::unique_lock<std::mutex>* lock) {
         std::vector<std::shared_ptr<WriteRequest>> batch;
-        if (queue_.front()->snapshot ||
-            queue_.front()->kind == cxxime::UserConfigMutationKind::kReplace) {
+        if (is_barrier(*queue_.front())) {
             batch.push_back(queue_.front());
             queue_.pop_front();
             return batch;
@@ -198,8 +210,7 @@ private:
                std::chrono::steady_clock::now() < deadline) {
             queue_event_.wait_until(*lock, deadline);
         }
-        while (!queue_.empty() && !queue_.front()->snapshot &&
-               queue_.front()->kind == cxxime::UserConfigMutationKind::kMergePatch) {
+        while (!queue_.empty() && !is_barrier(*queue_.front())) {
             batch.push_back(queue_.front());
             queue_.pop_front();
         }
@@ -218,6 +229,10 @@ private:
                 requests = take_batch(&lock);
             }
 
+            if (requests.front()->after_writes) {
+                requests.front()->after_writes();
+                continue;
+            }
             if (requests.front()->snapshot) {
                 complete_request(requests.front(), true, ERROR_SUCCESS,
                                  store_->user_config_json());
@@ -295,6 +310,10 @@ bool ConfigWriteCoordinator::submit(cxxime::UserConfigMutationKind kind, const s
 
 bool ConfigWriteCoordinator::enqueue_patch(const std::string& merge_patch_json) {
     return impl_->enqueue_patch(merge_patch_json);
+}
+
+bool ConfigWriteCoordinator::run_after_writes(std::function<void()> task) {
+    return impl_->run_after_writes(std::move(task));
 }
 
 bool ConfigWriteCoordinator::snapshot_user_config(std::string* user_config_json,

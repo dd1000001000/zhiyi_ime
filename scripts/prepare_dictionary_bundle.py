@@ -26,6 +26,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_TOOLS = os.path.join(ROOT, "data", "tools")
@@ -35,15 +36,24 @@ WUBI_RANKING_BASELINE = os.path.join(
 WUBI_RANKING_OVERRIDES = os.path.join(ROOT, "data", "wubi_ranking_overrides.json")
 SCHEMAS = os.path.join(ROOT, "data", "schemas")
 SCHEME_PACKS = os.path.join(ROOT, "data", "schemes", "shuangpin")
+# The built-in shape tables' sources (scripts/fetch_deps.py, group hant), one folder per repository.
+DEFAULT_TABLE_SOURCES = os.path.join(ROOT, "tools-cache", "tables")
 SCRIPTS = os.path.join(ROOT, "scripts")
 sys.path.insert(0, DATA_TOOLS)
 
 from dictionary_bundle_layout import (
     MANIFEST_FILES,
+    OPTIONAL_MANIFEST_FILES,
     REQUIRED_MANIFEST_ROLES,
     SHUANGPIN_SCHEME_NAMES,
 )
-from dict_builder import build_reverse_index
+from build_builtin_tables import TABLES as BUILTIN_TABLES, build_table as build_builtin_table
+from build_hant_wubi import build as build_hant_wubi
+from build_zhuyin_tones import decode as decode_zhuyin_tones
+from dict_builder.jyutping_spellings import write_spellings_table as write_jyutping_spellings
+from dict_builder import (
+    build_reverse_index, build_runtime_dictionary, build_wubi_prefix_index, copy_source_database,
+)
 from filter_dictionary_symbols import prepare_filtered_sources
 from generate_symbols import generate as generate_symbols
 from letter_units import is_letter_unit, is_letter_word_text, letter_word_units_ok
@@ -137,10 +147,10 @@ def run_build_pinyin_topn(db_path: str, output_path: str) -> None:
     )
 
 
-def finalize_topn_index(output_dir: str, topn_builder: str) -> str:
+def finalize_topn_index(output_dir: str, topn_builder: str, prefix: str = "pinyin") -> str:
     """Convert the Top-N intermediate to the shared-candidate runtime format."""
-    topn_path = os.path.join(output_dir, "pinyin.topn.bin")
-    dictionary_path = os.path.join(output_dir, "pinyin.dict.bin")
+    topn_path = os.path.join(output_dir, f"{prefix}.topn.bin")
+    dictionary_path = os.path.join(output_dir, f"{prefix}.dict.bin")
     if not os.path.isfile(topn_path):
         raise RuntimeError(f"Top-N intermediate not found: {topn_path}")
     if not os.path.isfile(dictionary_path):
@@ -151,7 +161,7 @@ def finalize_topn_index(output_dir: str, topn_builder: str) -> str:
     with open(topn_path, "rb") as f:
         header = f.read(20)
     if len(header) < 20:
-        raise RuntimeError("pinyin.topn.bin is too small")
+        raise RuntimeError(f"{prefix}.topn.bin is too small")
 
     magic = header[:8]
     if magic == b"CXTOPN\x02\x00":
@@ -174,11 +184,11 @@ def finalize_topn_index(output_dir: str, topn_builder: str) -> str:
         magic = header[:8]
 
     if magic != b"CXTOPN\x04\x00" or len(header) < 16:
-        raise RuntimeError("pinyin.topn.bin is not a CXTOPN v4 file")
+        raise RuntimeError(f"{prefix}.topn.bin is not a CXTOPN v4 file")
     version, header_size = struct.unpack_from("<II", header, 8)
     if version != 4 or header_size != TOPN_RUNTIME_HEADER_SIZE:
         raise RuntimeError(
-            "pinyin.topn.bin has an unsupported runtime layout "
+            f"{prefix}.topn.bin has an unsupported runtime layout "
             f"(version={version}, header={header_size})"
         )
     return topn_path
@@ -202,7 +212,8 @@ def manifest_generation() -> str:
 def write_dictionary_manifest(output_dir: str) -> str:
     """Write dictionary_manifest.json last, after all large files are stable."""
     files = []
-    for role, filename in MANIFEST_FILES:
+    optional = set(OPTIONAL_MANIFEST_FILES)
+    for role, filename in (*MANIFEST_FILES, *OPTIONAL_MANIFEST_FILES):
         path = os.path.join(output_dir, filename)
         if not os.path.isfile(path):
             continue
@@ -211,7 +222,7 @@ def write_dictionary_manifest(output_dir: str) -> str:
             "path": filename,
             "size": os.path.getsize(path),
             "sha256": sha256_file(path),
-            "required": True,
+            "required": (role, filename) not in optional,
         })
 
     roles = {item["role"] for item in files}
@@ -238,13 +249,13 @@ def write_dictionary_manifest(output_dir: str) -> str:
     return path
 
 
-def prepare_pinyin_dictionary(db_path: str, output_dir: str) -> list[str]:
-    """Prepare pinyin binary dictionary files."""
-    print("--- Pinyin dictionary ---")
+def prepare_pinyin_dictionary(db_path: str, output_dir: str, prefix: str = "pinyin") -> list[str]:
+    """Prepare pinyin binary dictionary files (<prefix>.dict.bin and the rest)."""
+    print(f"--- Pinyin dictionary ({prefix}) ---")
     generated = []
     run_pinyin_spelling_generation(db_path, "pinyin.full-pinyin.schema.json")
 
-    output_prefix = os.path.join(output_dir, "pinyin")
+    output_prefix = os.path.join(output_dir, prefix)
     run_build_runtime_dictionary(db_path, output_prefix)
     reverse_index_path = output_prefix + ".reverse.idx"
     build_reverse_index(output_prefix + ".dict.bin", reverse_index_path)
@@ -255,10 +266,47 @@ def prepare_pinyin_dictionary(db_path: str, output_dir: str) -> list[str]:
         reverse_index_path,
     ])
 
-    topn_path = os.path.join(output_dir, "pinyin.topn.bin")
+    topn_path = os.path.join(output_dir, f"{prefix}.topn.bin")
     run_build_pinyin_topn(db_path, topn_path)
     generated.append(topn_path)
 
+    return generated
+
+
+def prepare_hant_pinyin_dictionary(data_dir: str, output_dir: str, topn_builder: str | None) -> list[str]:
+    """The Traditional Chinese dictionary's runtime files, pinyin-hant.*, for the Traditional data
+    (issue #62, in the installer since P19) from data/pinyin-hant.dict.db.zip, which
+    data/tools/build_hant_pinyin_dictionary.py made from the prepared Simplified source (so no
+    additions, repair or trim here). output_dir must hold the Simplified pinyin.spellings.bin: the
+    Traditional spelling table has to be byte-identical (same syllables), so the full pinyin and
+    shuangpin tables are shared and it is not kept; nor is a reverse index (no manifest role, the
+    engine reads none). The 台灣 / 香港 wording weights, data/pinyin-hant.regions.tsv (made with the
+    dictionary), are copied as they are. Without topn_builder the Top-N index stays the intermediate
+    and the caller converts it (finalize_topn_index with prefix pinyin-hant), as for pinyin.topn.bin."""
+    source = find_source(data_dir, "pinyin-hant")
+    if source is None:
+        raise RuntimeError("pinyin-hant.dict.db(.zip) not found; run data/tools/build_hant_pinyin_dictionary.py")
+    shared = os.path.join(output_dir, "pinyin.spellings.bin")
+    if not os.path.isfile(shared):
+        raise RuntimeError(f"Simplified spelling table not found: {shared}")
+    with tempfile.TemporaryDirectory(prefix="zhiyi_hant_prep_") as tmpdir:
+        db = os.path.join(tmpdir, "pinyin-hant.dict.db")
+        copy_source_database(source, db)
+        generated = prepare_pinyin_dictionary(db, output_dir, prefix="pinyin-hant")
+    if topn_builder:
+        finalize_topn_index(output_dir, os.path.abspath(topn_builder), prefix="pinyin-hant")
+    spellings = os.path.join(output_dir, "pinyin-hant.spellings.bin")
+    with open(spellings, "rb") as ours, open(shared, "rb") as theirs:
+        if ours.read() != theirs.read():
+            raise RuntimeError("pinyin-hant.spellings.bin differs from pinyin.spellings.bin (syllables drifted)")
+    for unused in (spellings, os.path.join(output_dir, "pinyin-hant.reverse.idx")):
+        os.remove(unused)
+        generated.remove(unused)
+    regions = os.path.join(data_dir, "pinyin-hant.regions.tsv")
+    if not os.path.isfile(regions):
+        raise RuntimeError(f"{regions} not found; run data/tools/build_hant_pinyin_dictionary.py")
+    shutil.copyfile(regions, os.path.join(output_dir, "pinyin-hant.regions.tsv"))
+    generated.append(os.path.join(output_dir, "pinyin-hant.regions.tsv"))
     return generated
 
 
@@ -315,6 +363,128 @@ def prepare_wubi_dictionary(
         output_prefix + ".dict.idx",
         reverse_index_path,
     ]
+
+
+def prepare_hant_wubi_dictionary(data_dir: str, output_dir: str) -> list[str]:
+    """The Traditional Wubi 86 table's runtime files, wubi86-hant.dict.bin / .dict.idx, for the
+    Traditional data (issue #62, in the installer since P19): data/tools/build_hant_wubi.py derives
+    the table from wubi86.dict.db.zip and pinyin-hant.dict.db.zip, and the Traditional pinyin
+    dictionary is the corpus of the candidate order. There is no reviewed source order (no
+    baseline or overrides), so the ranking audit is only printed: on the long derived words its
+    rule of promoting completions of up to three characters puts 扶貧 over 提示信息 (rfw). No reverse
+    index: the engine does not read one."""
+    sources = [find_source(data_dir, name) for name in ("wubi86", "pinyin", "pinyin-hant")]
+    if None in sources:
+        raise RuntimeError("wubi86, pinyin and pinyin-hant source dictionaries are required")
+    print("--- Wubi86 dictionary (wubi86-hant) ---")
+    output_prefix = os.path.join(output_dir, "wubi86-hant")
+    with tempfile.TemporaryDirectory(prefix="zhiyi_hant_wubi_prep_") as tmpdir:
+        db = os.path.join(tmpdir, "wubi86-hant.dict.db")
+        print("Traditional Wubi 86 table: " + json.dumps(build_hant_wubi(*sources, db), ensure_ascii=False))
+        corpus = os.path.join(tmpdir, "pinyin-hant.dict.db")
+        copy_source_database(sources[2], corpus)
+        build_runtime_dictionary(db, output_prefix + ".dict.bin")
+        build_wubi_prefix_index(output_prefix + ".dict.bin", output_prefix + ".dict.idx", corpus,
+                                audit_report_only=True)
+    return [output_prefix + ".dict.bin", output_prefix + ".dict.idx"]
+
+
+def prepare_table_dictionary(table_id: str, data_dir: str, output_dir: str,
+                             sources_dir: str = DEFAULT_TABLE_SOURCES) -> list[str]:
+    """A built-in Traditional shape table (issue #76, S10: cangjie5, cangjie3, quick3, array30):
+    tables/<id>.dict.bin / .dict.idx / .json from the sources scripts/fetch_deps.py (group hant) puts
+    in sources_dir (data/tools/build_builtin_tables.py). The Traditional pinyin dictionary,
+    pinyin-hant.dict.db.zip, gives the candidate order of 倉頡 / 速成."""
+    pinyin_hant = find_source(data_dir, "pinyin-hant")
+    if pinyin_hant is None:
+        raise RuntimeError("pinyin-hant.dict.db(.zip) not found; run data/tools/build_hant_pinyin_dictionary.py")
+    print(f"--- Shape table ({table_id}) ---")
+    table = BUILTIN_TABLES[table_id]
+    build_builtin_table(table_id, Path(sources_dir) / table["repository"], Path(output_dir),
+                        pinyin_hant=Path(pinyin_hant))
+    prefix = os.path.join(output_dir, "tables", table_id)
+    return [prefix + ".dict.bin", prefix + ".dict.idx", prefix + ".json"]
+
+
+def prepare_zhuyin_tones(data_dir: str, output_dir: str) -> list[str]:
+    """注音's tone table (#62 Z2), data/zhuyin-tones.bin (data/tools/build_zhuyin_tones.py), copied
+    after a format check."""
+    source = os.path.join(data_dir, "zhuyin-tones.bin")
+    if not os.path.isfile(source):
+        raise RuntimeError(f"{source} not found; run data/tools/build_zhuyin_tones.py")
+    with open(source, "rb") as stream:
+        decode_zhuyin_tones(stream.read())
+    output = os.path.join(output_dir, "zhuyin-tones.bin")
+    shutil.copyfile(source, output)
+    return [output]
+
+
+def prepare_jyutping_dictionary(data_dir: str, output_dir: str, topn_builder: str | None) -> list[str]:
+    """粵拼's runtime files (#62 J1), jyutping.dict.bin / .dict.idx / .spellings.bin / .topn.bin, from
+    data/jyutping.dict.db.zip (data/tools/build_jyutping_dictionary.py) with its own spellings
+    (data/jyutping.schema.json: initials and the seven 懶音 pairs as fuzzy groups), and the colloquial
+    list data/yue_colloquial.txt copied as is. The Top-N index uses Jyutping's initials (ng, gw, kw)
+    and no letter units (build_pinyin_topn.py --scheme jyutping); without topn_builder it stays the
+    intermediate for the caller to convert (finalize_topn_index with prefix jyutping)."""
+    source = find_source(data_dir, "jyutping")
+    colloquial = os.path.join(data_dir, "yue_colloquial.txt")
+    if source is None or not os.path.isfile(colloquial):
+        raise RuntimeError("jyutping.dict.db(.zip) or yue_colloquial.txt not found; "
+                           "run data/tools/build_jyutping_dictionary.py")
+    print("--- Jyutping dictionary (jyutping) ---")
+    output_prefix = os.path.join(output_dir, "jyutping")
+    with tempfile.TemporaryDirectory(prefix="zhiyi_jyutping_prep_") as tmpdir:
+        db = os.path.join(tmpdir, "jyutping.dict.db")
+        copy_source_database(source, db)
+        print(f"  Jyutping spellings: {write_jyutping_spellings(db)}")
+        run_build_runtime_dictionary(db, output_prefix)
+        print("  Building Top-N index intermediate...")
+        subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS, "build_pinyin_topn.py"), "--input", db,
+             "--output", output_prefix + ".topn.bin", "--scheme", "jyutping", "--no-verify",
+             "--min-word-frequency", str(PINYIN_MIN_INDEXED_WORD_FREQUENCY)],
+            check=True, capture_output=False)
+    if topn_builder:
+        finalize_topn_index(output_dir, os.path.abspath(topn_builder), prefix="jyutping")
+    shutil.copyfile(colloquial, os.path.join(output_dir, "yue_colloquial.txt"))
+    return [output_prefix + suffix for suffix in (".dict.bin", ".dict.idx", ".spellings.bin", ".topn.bin")] + [
+        os.path.join(output_dir, "yue_colloquial.txt")]
+
+
+def missing_hant_sources(data_dir: str, sources_dir: str = DEFAULT_TABLE_SOURCES) -> list[str]:
+    """What the Traditional data needs and does not find: the Traditional pinyin dictionary and its
+    wording weights (in data/) and the shape tables' sources (scripts/fetch_deps.py). [] = all there."""
+    missing = []
+    if find_source(data_dir, "pinyin-hant") is None:
+        missing.append(os.path.join(data_dir, "pinyin-hant.dict.db.zip"))
+    regions = os.path.join(data_dir, "pinyin-hant.regions.tsv")
+    if not os.path.isfile(regions):
+        missing.append(regions)
+    if find_source(data_dir, "jyutping") is None:
+        missing.append(os.path.join(data_dir, "jyutping.dict.db.zip"))
+    missing.extend(path for path in (os.path.join(data_dir, name) for name in ("yue_colloquial.txt", "zhuyin-tones.bin"))
+                   if not os.path.isfile(path))
+    for table in BUILTIN_TABLES.values():
+        names = set(table["files"]) | ({table["encoder_file"]} if table.get("encoder_file") else set())
+        missing.extend(path for path in (os.path.join(sources_dir, table["repository"], name)
+                                         for name in sorted(names)) if not os.path.isfile(path))
+    return missing
+
+
+def prepare_hant_data(data_dir: str, output_dir: str, topn_builder: str | None = None,
+                      sources_dir: str = DEFAULT_TABLE_SOURCES) -> list[str]:
+    """All of the Traditional Chinese data the installer carries (P19, owner plan A 2026-12-17): the
+    pinyin dictionary with its wording weights, 五笔 86（繁體）, the four built-in shape tables,
+    注音's tone table and 粵拼's dictionary with its colloquial list (#62 Z2, J1).
+    output_dir must already hold the Simplified bundle's pinyin.spellings.bin. Without topn_builder,
+    pinyin-hant.topn.bin and jyutping.topn.bin are left for the caller to convert."""
+    generated = prepare_hant_pinyin_dictionary(data_dir, output_dir, topn_builder)
+    generated.extend(prepare_hant_wubi_dictionary(data_dir, output_dir))
+    for table_id in BUILTIN_TABLES:
+        generated.extend(prepare_table_dictionary(table_id, data_dir, output_dir, sources_dir))
+    generated.extend(prepare_zhuyin_tones(data_dir, output_dir))
+    generated.extend(prepare_jyutping_dictionary(data_dir, output_dir, topn_builder))
+    return generated
 
 
 # Zhiyi IME ships every single character plus the words at or above rime-ice's default weight of
@@ -435,6 +605,26 @@ def apply_pinyin_additions(db_path: str, additions_path: str) -> dict:
     return stats
 
 
+def prepare_source_databases(data_dir: str, pinyin_db: str, wubi_db: str) -> None:
+    """The pinyin and wubi86 sources as the bundle builds from them: symbols filtered, then the
+    pinyin words added, repaired and trimmed (also the trunk of the Traditional dictionary,
+    data/tools/build_hant_pinyin_dictionary.py)."""
+    pinyin_source = find_source(data_dir, "pinyin")
+    wubi_source = find_source(data_dir, "wubi86")
+    if pinyin_source is None or wubi_source is None:
+        raise RuntimeError("pinyin and wubi86 source dictionaries are required")
+    stats = prepare_filtered_sources(
+        wubi_source, pinyin_source, wubi_db, pinyin_db,
+    )
+    print("Dictionary symbol filtering: " + json.dumps(stats))
+    for name in (PINYIN_ADDITIONS, PINYIN_LETTER_WORDS):
+        additions = apply_pinyin_additions(pinyin_db, os.path.join(data_dir, name))
+        print(f"Pinyin dictionary {name}: " + json.dumps(additions))
+    print("Pinyin dictionary repair: " + json.dumps(repair_pinyin_dictionary(pinyin_db)))
+    print("Pinyin dictionary trimming: " + json.dumps(trim_pinyin_dictionary(pinyin_db)))
+    check_letter_units(pinyin_db)
+
+
 def prepare_dictionary_bundle(
     data_dir: str,
     output_dir: str,
@@ -442,9 +632,12 @@ def prepare_dictionary_bundle(
     topn_builder: str | None = None,
     defer_topn_conversion: bool = False,
     scheme_tool: str | None = None,
+    with_hant: bool = False,
+    table_sources: str = DEFAULT_TABLE_SOURCES,
 ) -> list[str]:
     """Run dictionary preparation, using separate workers for pinyin and wubi86.
 
+    with_hant adds the Traditional Chinese data (prepare_hant_data; the installer's, P19).
     With defer_topn_conversion the steps that need the build's tools (topn_builder, zhiyi-scheme)
     and the manifest are left to the caller (package.py runs them after the build).
     """
@@ -461,16 +654,7 @@ def prepare_dictionary_bundle(
         symbols = os.path.join(tmpdir, "symbols.json")
         generate_symbols(os.path.join(data_dir, "symbol_catalog.json"), symbols)
         verify_generated_text_file(symbols, os.path.join(data_dir, "symbols.json"))
-        stats = prepare_filtered_sources(
-            wubi_source, pinyin_source, wubi_db, pinyin_db,
-        )
-        print("Dictionary symbol filtering: " + json.dumps(stats))
-        for name in (PINYIN_ADDITIONS, PINYIN_LETTER_WORDS):
-            additions = apply_pinyin_additions(pinyin_db, os.path.join(data_dir, name))
-            print(f"Pinyin dictionary {name}: " + json.dumps(additions))
-        print("Pinyin dictionary repair: " + json.dumps(repair_pinyin_dictionary(pinyin_db)))
-        print("Pinyin dictionary trimming: " + json.dumps(trim_pinyin_dictionary(pinyin_db)))
-        check_letter_units(pinyin_db)
+        prepare_source_databases(data_dir, pinyin_db, wubi_db)
         tasks = [
             (prepare_pinyin_dictionary, (pinyin_db, output_dir)),
             (prepare_wubi_dictionary, (wubi_db, output_dir, pinyin_source)),
@@ -486,6 +670,9 @@ def prepare_dictionary_bundle(
         symbols_output = os.path.join(output_dir, "symbols.json")
         shutil.copy2(symbols, symbols_output)
         generated.append(symbols_output)
+    if with_hant:
+        generated.extend(prepare_hant_data(
+            data_dir, output_dir, None if defer_topn_conversion else topn_builder, table_sources))
 
     if defer_topn_conversion:
         return generated
@@ -526,6 +713,15 @@ def main():
         "--scheme-tool", required=True,
         help="Path to zhiyi-scheme.exe (compiles the shuangpin tables from data/schemes)",
     )
+    parser.add_argument(
+        "--with-hant", action="store_true",
+        help="Also prepare the Traditional Chinese data (pinyin-hant, wubi86-hant, tables/; "
+             "needs scripts/fetch_deps.py's hant group)",
+    )
+    parser.add_argument(
+        "--table-sources", default=DEFAULT_TABLE_SOURCES,
+        help="The built-in shape tables' sources (default: tools-cache/tables)",
+    )
     args = parser.parse_args()
 
     data_dir = os.path.abspath(args.data_dir)
@@ -549,6 +745,8 @@ def main():
             workers=args.workers,
             topn_builder=args.topn_builder,
             scheme_tool=args.scheme_tool,
+            with_hant=args.with_hant,
+            table_sources=os.path.abspath(args.table_sources),
         )
     except subprocess.CalledProcessError as e:
         print(f"ERROR: subprocess failed: {e}", file=sys.stderr)

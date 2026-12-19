@@ -7,8 +7,6 @@
 
 #include <windows.h>
 
-#include "aux_code_data.h"
-
 namespace cxxime {
 namespace settings {
 namespace basic {
@@ -34,15 +32,54 @@ std::string page_key_value(char key, const char* const (&values)[4]) {
 
 // The bool settings by path (const for a const config).
 template <typename ConfigT>
-auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.fuzzy_pinyin) {
-    if (path == "engine.fuzzy_pinyin") return &config.fuzzy_pinyin;
+auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.advanced.u_mode) {
     if (path == "advanced.u_mode") return &config.advanced.u_mode;
     if (path == "advanced.v_mode") return &config.advanced.v_mode;
-    if (path == "advanced.aux_code_show") return &config.advanced.aux_code_show;
     if (path == "punctuation.auto_pair") return &config.punctuation_auto_pair;
     if (path == "privacy.experience_program") return &config.experience_program;
+    if (path == "profile.enabled") return &config.profile.enabled;
     if (path == "update.notify") return &config.update_notify;
     return nullptr;
+}
+
+// The tapped modifiers' entries of ascii_composer.switch_key (switch_keys.cc kTapKeys).
+constexpr const char* kTapKeyNames[] = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R"};
+// What the language switch key does with the letters typed so far, as the Keys page offers it.
+constexpr const char* kTapActions[] = {"code", "clear", "candidate"};
+// Caps Lock: clear what is typed and type capitals, or only switch the letters' case.
+constexpr const char* kCapsActions[] = {"clear", "noop"};
+
+// An action of the language switch: any but noop and the other switches' toggle_* (switch_keys.cc).
+bool switches_language(const std::string& action) {
+    return action != "noop" && action.rfind("toggle_", 0) != 0;
+}
+
+// The tapped keys that switch the language (Shift by default), by their switch_key names.
+std::vector<std::string> language_tap_keys(const Config& config) {
+    std::vector<std::string> keys;
+    for (const char* key : kTapKeyNames) {
+        const auto found = config.ascii_switch_key.find(key);
+        if (found != config.ascii_switch_key.end() && switches_language(found->second)) keys.push_back(key);
+    }
+    return keys;
+}
+
+// ascii_composer.shift_action: the action of the language switch's tapped keys when it is one the
+// page offers (both sides the same), else "custom" (written in the file, e.g. set_ascii_mode).
+std::string tap_action(const Config& config) {
+    const std::vector<std::string> keys = language_tap_keys(config);
+    if (keys.empty()) return kTapActions[0];
+    const std::string action = config.ascii_switch_key.at(keys.front());
+    for (const std::string& key : keys) {
+        if (config.ascii_switch_key.at(key) != action) return "custom";
+    }
+    return one_of(kTapActions, action) ? action : "custom";
+}
+
+std::string caps_action(const Config& config) {
+    const auto found = config.ascii_switch_key.find("Caps_Lock");
+    if (found == config.ascii_switch_key.end()) return "noop";  // not bound: the engine does nothing
+    return one_of(kCapsActions, found->second) ? found->second : "custom";
 }
 
 // The whole list [{name, groups}]: every entry must be valid (config.h add_fuzzy_preset).
@@ -70,18 +107,17 @@ general::SetError set_fuzzy_presets(Config& config, const nlohmann::json& value)
 
 const std::vector<std::string>& paths() {
     static const std::vector<std::string> list = {
-        "engine.fuzzy_pinyin",     "engine.fuzzy_groups",        "voice.key_mode",
-        "shortcuts.page_up",       "shortcuts.page_down",        "advanced.u_mode",
-        "advanced.v_mode",         "advanced.aux_code_key",      "advanced.aux_code_match",
-        "advanced.aux_code_show",  "privacy.experience_program", "privacy.collect_input",
-        "update.notify",           "punctuation.auto_pair",      "engine.fuzzy_presets",
+        "voice.key_mode",          "shortcuts.page_up",          "shortcuts.page_down",
+        "advanced.u_mode",         "advanced.v_mode",            "privacy.experience_program",
+        "privacy.collect_input",   "update.notify",              "punctuation.auto_pair",
+        "engine.fuzzy_presets",    "ascii_composer.shift_action", "ascii_composer.caps_action",
+        "profile.enabled",
     };
     return list;
 }
 
 nlohmann::json value(const Config& config, const std::string& path) {
     if (const bool* member = bool_member(config, path)) return *member;
-    if (path == "engine.fuzzy_groups") return static_cast<int>(config.fuzzy_groups & kFuzzyMask);
     if (path == "engine.fuzzy_presets") {
         nlohmann::json list = nlohmann::json::array();
         for (const FuzzyPreset& preset : config.fuzzy_presets) {
@@ -92,22 +128,16 @@ nlohmann::json value(const Config& config, const std::string& path) {
     if (path == "voice.key_mode") return config.voice_key_mode == "hold" ? "hold" : "tap";
     if (path == "shortcuts.page_up") return page_key_value(config.page_up_key, kPageUpValues);
     if (path == "shortcuts.page_down") return page_key_value(config.page_down_key, kPageDownValues);
-    if (path == "advanced.aux_code_key") {
-        return aux_data::value_at(aux_data::kKeyValues,
-                                  aux_data::index_of(aux_data::kKeyValues, config.advanced.aux_code_key));
-    }
-    if (path == "advanced.aux_code_match") {
-        return aux_data::value_at(aux_data::kMatchValues,
-                                  aux_data::index_of(aux_data::kMatchValues, config.advanced.aux_code_match));
-    }
+    if (path == "ascii_composer.shift_action") return tap_action(config);
+    if (path == "ascii_composer.caps_action") return caps_action(config);
     // Shown off while the program is off (the Win32 page: experience_program && collect_input).
     if (path == "privacy.collect_input") return config.experience_program && config.collect_input;
     return nullptr;
 }
 
 bool enabled(const Config& config, const std::string& path) {
-    if (path == "engine.fuzzy_groups" || path == "engine.fuzzy_presets") return config.fuzzy_pinyin;
-    if (path == "advanced.aux_code_show") return config.advanced.aux_code;  // F8 §5.1
+    // Issue #62: only while a tapped key switches the language (not a combination or none).
+    if (path == "ascii_composer.shift_action") return !language_tap_keys(config).empty();
     return std::find(paths().begin(), paths().end(), path) != paths().end();
 }
 
@@ -126,14 +156,6 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         if (config.collect_input) config.experience_program = true;  // needs the program
         return general::SetError::kNone;
     }
-    if (path == "engine.fuzzy_groups") {
-        if (!value.is_number_integer()) return general::SetError::kWrongType;
-        const auto mask = value.get<long long>();
-        // An empty preset (no pair chosen) is no preset.
-        if (mask <= 0 || mask > kFuzzyMask) return general::SetError::kBadValue;
-        config.fuzzy_groups = static_cast<std::uint16_t>(mask);
-        return general::SetError::kNone;
-    }
     if (path == "engine.fuzzy_presets") return set_fuzzy_presets(config, value);
     if (!value.is_string()) return general::SetError::kWrongType;
     const std::string text = value.get<std::string>();
@@ -144,12 +166,13 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         const bool up = path == "shortcuts.page_up";
         if (!(up ? one_of(kPageUpValues, text) : one_of(kPageDownValues, text))) return general::SetError::kBadValue;
         (up ? config.page_up_key : config.page_down_key) = text.empty() ? 0 : text[0];
-    } else if (path == "advanced.aux_code_key") {
-        if (!one_of(aux_data::kKeyValues, text)) return general::SetError::kBadValue;
-        config.advanced.aux_code_key = text;
-    } else if (path == "advanced.aux_code_match") {
-        if (!one_of(aux_data::kMatchValues, text)) return general::SetError::kBadValue;
-        config.advanced.aux_code_match = text;
+    } else if (path == "ascii_composer.shift_action") {
+        // "custom" is not chosen here: the page shows it, the file keeps it.
+        if (!one_of(kTapActions, text)) return general::SetError::kBadValue;
+        for (const std::string& key : language_tap_keys(config)) config.ascii_switch_key[key] = text;
+    } else if (path == "ascii_composer.caps_action") {
+        if (!one_of(kCapsActions, text)) return general::SetError::kBadValue;
+        config.ascii_switch_key["Caps_Lock"] = text;
     } else {
         return general::SetError::kUnknownPath;
     }

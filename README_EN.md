@@ -1,6 +1,6 @@
 # Zhiyi IME (知意输入法)
 
-**English** | [中文](README.md)
+**English** | [中文](README.md) | [Website](https://dd1000001000.github.io/zhiyi_ime/)
 
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
@@ -41,7 +41,17 @@
 - **Full pinyin, Wubi, shuangpin**: full pinyin accepts initials (`zgr` → 中国人) and mixed input
   (`wsyige` → 我是一个). Shuangpin supports Microsoft, Xiaohe, Ziranma, Sogou, Smart ABC and Shoudao.
   It shares the dictionary and learning records with full pinyin. The style switch key (Ctrl+Space by default)
-  cycles through all three while typing. The input box always shows the keys as typed.
+  cycles through the ticked styles while typing. The input box always shows the keys as typed.
+- **Traditional Chinese**: a native Traditional dictionary (Taiwan, Hong Kong or general glyphs) with pinyin,
+  shuangpin, [Zhuyin](docs/zhuyin.md) (Dachen, ETen and four more keyboards), [Jyutping](docs/jyutping.md),
+  Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick and Array 30. Tick the languages you use on the
+  "Languages & input" page in Settings; a tapped Shift cycles through them (with only Chinese and English
+  ticked it works as before).
+- **Shape-code tables**: import your own table (Rime `.dict.yaml`, `.cin` or plain text). Each table has its own
+  code length, selection keys, push-out and other settings; typing single characters in a row makes new words,
+  and words can be added by hand ([details](docs/shape-tables.md)).
+- **Settings per input style**: full pinyin, shuangpin, Zhuyin, Jyutping and every table have their own panel,
+  and "Copy from…" takes the settings of another one.
 - **Fuzzy pinyin**: choose one of five regional presets, customize the pairs individually (the
   default) or save your own choices as named presets.
   Supported pairs include z=zh, c=ch, s=sh, n=l, l=r, f=h, an=ang, en=eng, in=ing and wang=huang.
@@ -49,7 +59,7 @@
 - **English input**: word completion or letter by letter; misspelled words get their correct spelling
   as a candidate, never replaced automatically.
 - **Mixed input**: a complete English word typed in Chinese mode is offered among the candidates.
-- **Your own switch keys** for Chinese/English, input style, punctuation, full/half width and voice input,
+- **Your own switch keys** for the language cycle, input style, punctuation, full/half width and voice input,
   including a tapped Shift, Ctrl or Alt (left, right or either), with warnings about conflicts with Windows
   or other programs.
 - **Custom phrases**: a code brings up a prepared phrase at a chosen place (`dh` for a phone number), in
@@ -58,10 +68,10 @@
 - **U mode and V mode**, as in Microsoft Pinyin: `v` first types numbers in Chinese, amounts in capitals,
   dates (with the lunar date), times and formulas; `u` first finds a character by its strokes or the readings
   of its parts ([details](docs/uv-mode.md)).
-- **Custom punctuation**: a table, as in Sogou Pinyin, of what each symbol key types with Chinese punctuation,
-  at half and full width, pairs included ([details](docs/punctuation.md)).
-- **Taskbar menu**: right-click the 中/英 indicator to switch Chinese/English, full pinyin /
-  Wubi / shuangpin, punctuation, full width and more, or to exit the background service (it starts again when you
+- **Custom punctuation**: a table, as in Sogou Pinyin, of what each symbol key types,
+  at half and full width, pairs included; one table each for Simplified, Traditional (「」『』 by default) and English
+  ([details](docs/punctuation.md)).
+- **Taskbar menu**: right-click the 中/英 indicator to switch the language, the input style, punctuation, full width and more, or to exit the background service (it starts again when you
   switch to Zhiyi IME).
 - **Candidate window**: vertical (default) or horizontal, light and dark themes, three font sizes;
   Chinese and English interface.

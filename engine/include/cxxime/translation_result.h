@@ -50,6 +50,12 @@ struct AuxConstraint {
 struct TranslationRequest {
     CompositionScheme scheme = CompositionScheme::kPinyin;
     std::string input;
+    // Issue #62 Z4 (zhuyin): the tone typed with each syllable of `input` (0 = any, kSpaceTone = the
+    // first tone from Space, zhuyin_input.h), empty when none; the pinyin translator keeps the characters that take
+    // them (filter_zhuyin_tones, zhuyin_input.h).
+    std::vector<uint8_t> tones;
+    bool tone_relax = true;     // zhuyin.tone_relax
+    int space_tone_demote = 0;  // zhuyin.space_tone_demote
     int page_index = 0;
     int page_offset = 0;
     int page_size = 9;

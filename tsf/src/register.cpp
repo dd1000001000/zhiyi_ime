@@ -210,8 +210,11 @@ HRESULT create_legacy_ime_hkl_manually(LANGID langid, HKL* hkl) {
         wchar_t resource_dll[MAX_PATH] = {};
         if (set_result == ERROR_SUCCESS &&
             cxxime_tsf::get_resource_dll_path(resource_dll, ARRAYSIZE(resource_dll))) {
-            const std::wstring display_name = std::wstring(L"@") + resource_dll + L",-" +
-                                              std::to_wstring(IDS_DISPLAY_NAME);
+            const UINT name_id = cxxime::is_traditional_chinese_language(langid)
+                                     ? IDS_DISPLAY_NAME_HANT
+                                     : IDS_DISPLAY_NAME;
+            const std::wstring display_name =
+                std::wstring(L"@") + resource_dll + L",-" + std::to_wstring(name_id);
             set_result = set_string(L"Layout Display Name", display_name.c_str());
         }
 
@@ -241,9 +244,13 @@ HRESULT ensure_legacy_ime_hkl(LANGID langid, HKL* hkl) {
         return S_OK;
     }
 
-    HRESULT hr = install_legacy_ime_hkl(langid, hkl);
-    if (SUCCEEDED(hr) && *hkl) {
-        return S_OK;
+    // ImmInstallIME takes the language from zhiyi.ime itself (zh-CN), so the other
+    // Chinese languages (issue #62) get their layout keys written directly.
+    if (langid == TEXTSERVICE_LANGID_HANS) {
+        HRESULT hr = install_legacy_ime_hkl(langid, hkl);
+        if (SUCCEEDED(hr) && *hkl) {
+            return S_OK;
+        }
     }
     return create_legacy_ime_hkl_manually(langid, hkl);
 }
@@ -386,6 +393,58 @@ HRESULT unregister_server() {
 
 // Profile registration (Windows 8+ API).
 
+namespace {
+
+// One language profile, bound to the IMM layout of the same language. The name in the
+// Windows input list comes from the resource DLL, so it follows the display language
+// (TEXTSERVICE_DESC is the fallback); Traditional Chinese profiles use the Traditional name.
+HRESULT register_language_profile(ITfInputProcessorProfileMgr* profile_mgr, LANGID langid,
+                                  const WCHAR* icon_file, ULONG cch_icon_file) {
+    HKL legacy_hkl = nullptr;
+    HRESULT hr = ensure_legacy_ime_hkl(langid, &legacy_hkl);
+    if (FAILED(hr)) {
+        // The main profile needs its IMM layout (as before issue #62); the other languages
+        // still register, just without the IMM binding.
+        if (langid == TEXTSERVICE_LANGID_HANS) {
+            return hr;
+        }
+        legacy_hkl = nullptr;
+    }
+
+    // Bind TSF and IMM as one input identity; remove with legacy installation for TSF-only.
+    hr = profile_mgr->RegisterProfile(
+        c_clsidTextService,
+        langid,
+        c_guidProfile,
+        TEXTSERVICE_DESC,
+        (ULONG)wcslen(TEXTSERVICE_DESC),
+        icon_file,
+        cch_icon_file,
+        TEXTSERVICE_ICON_INDEX,
+        legacy_hkl,
+        0,        // flags
+        TRUE,     // enable
+        0);
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    ITfInputProcessorProfilesEx* pProfiles = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_ITfInputProcessorProfilesEx,
+                                   reinterpret_cast<void**>(&pProfiles)))) {
+        const ULONG name_id = cxxime::is_traditional_chinese_language(langid)
+                                  ? IDS_DISPLAY_NAME_HANT
+                                  : IDS_DISPLAY_NAME;
+        pProfiles->SetLanguageProfileDisplayName(c_clsidTextService, langid, c_guidProfile,
+                                                 icon_file, cch_icon_file, name_id);
+        pProfiles->Release();
+    }
+    return hr;
+}
+
+}  // namespace
+
 HRESULT register_profiles() {
     WCHAR achIconFile[MAX_PATH] = {};
     if (!cxxime_tsf::get_resource_dll_path(achIconFile, ARRAYSIZE(achIconFile))) {
@@ -399,43 +458,19 @@ HRESULT register_profiles() {
     if (FAILED(hr))
         return hr;
 
-    HKL legacy_hkl = nullptr;
-    hr = ensure_legacy_ime_hkl(TEXTSERVICE_LANGID_HANS, &legacy_hkl);
-    if (FAILED(hr)) {
-        pProfileMgr->Release();
-        return hr;
+    // Issue #62: every Chinese language of Windows. Registering again over an older install
+    // (zh-CN only) adds the missing ones. Only the main profile is required (as before); another
+    // language that fails is left out instead of failing the whole install, the same rule as
+    // unregister_profiles.
+    for (LANGID langid : cxxime::kTextServiceLanguageIds) {
+        const HRESULT profile_hr =
+            register_language_profile(pProfileMgr, langid, achIconFile, cchIconFile);
+        if (langid == TEXTSERVICE_LANGID_HANS && FAILED(profile_hr)) {
+            hr = profile_hr;
+            break;
+        }
     }
-
-    // Bind TSF and IMM as one input identity; remove with legacy installation for TSF-only.
-    hr = pProfileMgr->RegisterProfile(
-        c_clsidTextService,
-        TEXTSERVICE_LANGID_HANS,
-        c_guidProfile,
-        TEXTSERVICE_DESC,
-        (ULONG)wcslen(TEXTSERVICE_DESC),
-        achIconFile,
-        cchIconFile,
-        TEXTSERVICE_ICON_INDEX,
-        legacy_hkl,
-        0,        // flags
-        TRUE,     // enable
-        0);
     pProfileMgr->Release();
-    if (FAILED(hr)) {
-        return hr;
-    }
-
-    // The name in the Windows input list comes from the resource DLL, so it follows the
-    // display language (the description above is the fallback).
-    ITfInputProcessorProfilesEx* pProfiles = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                   IID_ITfInputProcessorProfilesEx,
-                                   reinterpret_cast<void**>(&pProfiles)))) {
-        pProfiles->SetLanguageProfileDisplayName(c_clsidTextService, TEXTSERVICE_LANGID_HANS,
-                                                 c_guidProfile, achIconFile, cchIconFile,
-                                                 IDS_DISPLAY_NAME);
-        pProfiles->Release();
-    }
     return hr;
 }
 
@@ -451,10 +486,17 @@ HRESULT unregister_profiles() {
     pProfileMgr->ReleaseInputProcessor(c_clsidTextService,
                                        TF_RIP_FLAG_FREEUNUSEDLIBRARIES);
 
-    hr = pProfileMgr->UnregisterProfile(c_clsidTextService, TEXTSERVICE_LANGID_HANS,
-                                        c_guidProfile, 0);
+    // Remove every language, also ones an older version never registered. Only the main
+    // profile's result counts: the others may simply not be there.
+    for (LANGID langid : cxxime::kTextServiceLanguageIds) {
+        const HRESULT profile_hr =
+            pProfileMgr->UnregisterProfile(c_clsidTextService, langid, c_guidProfile, 0);
+        if (langid == TEXTSERVICE_LANGID_HANS) {
+            hr = profile_hr;
+        }
+        unregister_legacy_ime_hkl(langid);
+    }
     pProfileMgr->Release();
-    unregister_legacy_ime_hkl(TEXTSERVICE_LANGID_HANS);
     return hr;
 }
 

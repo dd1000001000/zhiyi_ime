@@ -71,6 +71,12 @@ private:
     bool dirty_ = false;  // counts not yet written
 };
 
+struct PinyinQueryPolicy;  // pinyin_resource.h
+
+// What each group costs under `policy`: the learned picks', or the policy's fixed units (jyutping's
+// lazy pairs, issue #62 J2).
+FuzzyGroupUnits fuzzy_group_units(const PinyinQueryPolicy& policy, const FuzzyPicks& picks);
+
 // One reading of a typed syllable: the syllable read, the groups its spelling needs and its cost.
 struct FuzzyReading {
     std::string syllable;

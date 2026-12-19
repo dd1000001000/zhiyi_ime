@@ -10,14 +10,12 @@
 //   app.ready           the page has drawn itself: the window may be shown
 //   app.setSidebar      {collapsed}            remembered with the window's size
 //   app.openUrl         {url}                  only the allowed sites (allowed_url)
-//   app.openLegacy      {page}                 the old Win32 window on that page (this one closes)
 //   app.close           closes without saving (= Cancel)
 //   config.view         -> view
 //   config.set          {path, value} -> {view[, lang, strings]}; checked in C++
 //   config.apply        -> {view}; config.ok: the same, then the window closes
 //   config.cancel       closes without saving
-//   scheme.import / scheme.manage {kind: "shuangpin"|"aux"} -> {view} (native dialogs for now)
-//   app.searchStrings   -> {"zh-CN": {...}, "en-US": {...}}  both tables, for the settings search
+//   app.searchStrings   -> {"zh-CN": {...}, "zh-TW": {...}, "en-US": {...}}  for the settings search
 //   job.cancel          {job}                  a long task started by a page handler (start_job)
 //   app.selftest        {report}               only in the hidden self-test (web_host.h)
 //   events: config.changed {view}, app.navigate {page}, app.system {...}, app.active {active},
@@ -69,11 +67,6 @@ public:
     virtual std::vector<schemes::Choice> scheme_choices(SchemeKind kind, const std::string& configured) = 0;
     // The aux scheme's data line as {key, args} (args may nest the same form).
     virtual nlohmann::json aux_status(const std::string& scheme) = 0;
-    // Import (manage = false) or Manage (true): modal native dialogs; they change `draft` themselves.
-    // Run later from the window procedure (a nested message loop inside a WebView2 event is not
-    // allowed), then `done`.
-    virtual void run_scheme_dialog(bool manage, SchemeKind kind, SettingsDraft& draft,
-                                   std::function<void()> done) = 0;
 
     // ---- The window
     virtual nlohmann::json init_info() = 0;  // version, page, sidebar, platform
@@ -82,7 +75,6 @@ public:
     virtual void language_changed() = 0;  // the window title
     virtual void set_sidebar_collapsed(bool collapsed) = 0;
     virtual bool open_url(const std::string& url) = 0;
-    virtual bool open_legacy(const std::string& page) = 0;
     virtual void close_window() = 0;
 
     // ---- For the page groups (web_api_pages.h); the defaults are what a test without a window gets.
@@ -114,7 +106,7 @@ public:
         (void)request;
         done(false, {});
     }
-    // data/ui.<code>.json over ui.en-US.json, whatever language is in use (the search matches both).
+    // data/ui.<code>.json over ui.en-US.json, whatever language is in use (the search matches all).
     virtual nlohmann::json strings_for(const std::string& code) {
         (void)code;
         return strings();
@@ -125,17 +117,24 @@ public:
 // first. A path belongs to one table.
 struct SettingsTable {
     std::vector<std::string> paths;
+    // When set, the paths for a config (the draft's), for paths that come and go with the settings
+    // (issue #76: an imported table's); `paths` is then unused by WebApi.
+    std::function<std::vector<std::string>(const Config&)> paths_for;
+    std::vector<std::string> paths_of(const Config& config) const { return paths_for ? paths_for(config) : paths; }
     std::function<nlohmann::json(const Config&, const std::string&)> value;
     std::function<bool(const Config&, const std::string&)> enabled;  // empty: always enabled
     // Sets the draft when the value is good; else leaves it and says why.
     std::function<general::SetError(Config&, const std::string&, const nlohmann::json&)> set;
 };
 
+// A scheme dropdown's items for the page: [{v, key? | name?, imported?, missing?}].
+nlohmann::json scheme_choices_json(const std::vector<schemes::Choice>& choices);
+
 // The sites the page may open in the browser (DESIGN §4.4): the project on GitHub, ModelScope, and
 // Microsoft's WebView2 page. Only https, no user info, no other host.
 bool allowed_url(const std::string& url);
 
-// The pages the WebView2 window has; the others show a card that opens the Win32 window there.
+// The pages of the settings window (settings_pages.h kWebPageIds; app.init "ported").
 const std::vector<std::string>& ported_pages();
 
 class WebApi {
@@ -152,6 +151,10 @@ public:
     // The window came back to the front (another program may have changed the settings) or the IME
     // asked for a page: the files are read again, page edits kept, and the page told.
     void refresh_from_disk();
+    // Issue #62: zhiyi-server switched the language or a method (kSettingsInputStateMessage): the
+    // files are read again as above, then the event input.now {language, method} (view.input.now)
+    // tells the Languages & input page which panel to show.
+    void input_state_changed();
     void navigate(const std::string& page);
     bool saving() const { return saving_; }
 
@@ -161,6 +164,8 @@ public:
     // A message of the page (the type is "<group>.<action>", DESIGN §5.2).
     void on(const std::string& type, WebBridge::Handler handler) { bridge_.on(type, std::move(handler)); }
     void add_table(SettingsTable table);
+    // Sets `path` in the draft through its table, as config.set does (kUnknownPath: no table has it).
+    general::SetError set(const std::string& path, const nlohmann::json& value);
     // Adds to each view: view["options"][path] for list items, or a key of the group's own
     // ("skin": {...}). Runs on every view(), so keep it cheap (cache what reads the disk).
     void add_view_part(std::function<void(nlohmann::json& view)> part);
@@ -192,7 +197,6 @@ private:
     std::map<std::string, std::function<void()>> jobs_;  // running job -> cancel
     int next_job_ = 1;
     bool saving_ = false;
-    bool dialog_open_ = false;  // a native scheme dialog
 };
 
 }  // namespace settings

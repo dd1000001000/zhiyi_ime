@@ -56,6 +56,19 @@ bool action_of_slot(const std::string& action, int slot) {
     return action == kTapActions[slot];
 }
 
+// What the language switch's tap does with the letters typed so far: the first tapped key that
+// switches the language (the Keys page's "when a key is tapped alone", or a value written in the
+// file, issue #62); "code" (commit them as letters, then switch) when none does.
+std::string language_tap_action(const Config& config) {
+    for (const TapKeys& keys : kTapKeys) {
+        for (const char* key : {keys.left, keys.right}) {
+            const std::string action = tap_key_action(config, key);
+            if (action_of_slot(action, 0)) return action;
+        }
+    }
+    return kTapActions[0];
+}
+
 }  // namespace
 
 uint32_t tap_family(uint32_t vk) {
@@ -110,6 +123,7 @@ void apply_switch_key_choices(Config& config, const KeyChoice (&choices)[kSwitch
     KeyboardShortcut* combos[] = {&config.ascii_toggle_shortcut, &config.english_style_shortcut,
                                   &config.punct_toggle_shortcut, &config.shape_toggle_shortcut,
                                   &config.voice_input_shortcut};
+    const std::string language_action = language_tap_action(config);
     for (const TapKeys& keys : kTapKeys) {
         config.ascii_switch_key[keys.left] = "noop";
         config.ascii_switch_key[keys.right] = "noop";
@@ -120,9 +134,8 @@ void apply_switch_key_choices(Config& config, const KeyChoice (&choices)[kSwitch
         if (choice.kind != KeyChoice::Kind::kTap) continue;
         const TapKeys* keys = tap_keys_of(choice.tap_key);
         if (!keys) continue;
-        // "code" for the Chinese/English switch: the keys typed so far are committed as letters,
-        // then the mode switches.
-        const char* action = kTapActions[slot];
+        // The language switch keeps its action (language_tap_action); the others their toggle_*.
+        const std::string action = slot == 0 ? language_action : kTapActions[slot];
         const TapSide side = tap_side(choice.tap_key);
         if (side != TapSide::kRight) config.ascii_switch_key[keys->left] = action;
         if (side != TapSide::kLeft) config.ascii_switch_key[keys->right] = action;

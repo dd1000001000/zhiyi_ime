@@ -30,6 +30,11 @@ enum class CandidateOrigin {
     kComposed,
 };
 
+// Who set a candidate's recommendation (✦), for the profile page's counts (issue #78): the built-in
+// model's word choice or composition, a rank or compose plugin, or a rule (an English correction, a
+// learned pick), which counts for no model.
+enum class RecommendedBy : std::uint8_t { kNone, kLayaWord, kLayaSentence, kPluginRank, kPluginCompose, kRule };
+
 struct Candidate {
     std::string text;
     std::string comment;
@@ -48,6 +53,10 @@ struct Candidate {
     bool recommended = false;
     // The recommendation is a rank plugin's (plugin_rank.h), not the built-in model's.
     bool plugin_ranked = false;
+    // Issue #78: who set `recommended`, and whether that moved the candidate into the first slot of
+    // those compared (it was not first before). Engine and server only: never sent over IPC.
+    RecommendedBy recommended_by = RecommendedBy::kNone;
+    bool promoted = false;
     bool learned = false;  // from the user's own selections (self-learning)
     // Put in its place by the user's manual order (Settings): nothing goes above it, not the
     // context model's pick, not a longer word, and no filter removes it.
@@ -65,6 +74,13 @@ struct Candidate {
     // what the model reads; its learning key (the variants') is its syllables. The shuangpin reading
     // gate (shuangpin_source.cc) does not check it. Engine and server only: never sent over IPC.
     bool shuangpin_bridge = false;
+    // Issue #62: a word of the Traditional dictionary (HantForms::apply): its rare characters are
+    // the ones outside the Traditional common list (candidate_tiers.h). Engine and server only:
+    // never sent over IPC.
+    bool traditional = false;
+    // Issue #62 zhuyin: its characters do not take the first tone a Space typed (filter_zhuyin_tones);
+    // the model's word choice takes zhuyin.space_tone_penalty off it. Engine only: never sent over IPC.
+    bool off_space_tone = false;
     // Learning mode: the translation shown after the candidate (encoded senses,
     // candidate_presentation.h); set for the candidate window only.
     std::string gloss;

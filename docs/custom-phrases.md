@@ -68,6 +68,8 @@ rq,1=#$year年$month月$day日 星期$weekday_cn
   第一种放在第 2 位（第 1 位还是拼音原来的第一个候选，如“时间”），其余依次在后面。自己写了同编码的短语（比如 `sj`）就只出自己的。
 - `/` 菜单最后三类是日期（`/rq`）、时间（`/sj`）、星期（`/xq`），始终都在，不受上面开关影响。
 - 同一次输入里，日期时间只取一次，翻页时不会变。
+- 繁體中文（#62）：用简体写的短语按词转成繁體、再按“字形”换成台灣 / 香港写法（头发 → 頭髮）；用繁體写的（或简繁混写的）
+  照原样出现，不改字形。内置日期、时间、星期和 `/` 菜单里的这三类也转成繁體（礼拜六 → 禮拜六）。
 
 ## 隐私
 
@@ -85,5 +87,5 @@ rq,1=#$year年$month月$day日 星期$weekday_cn
 - `engine/include/cxxime/custom_phrases.h`：格式解析（搜狗、Rime）、日期变量、内置日期时间、共享的短语表。
 - `engine/src/engine.cc`（`phrase_requests`）：按输入找短语，作为置位请求交给 `candidate_placement.h`。
 - `server/src/phrase_service.cc`：启动时读文件，监视文件夹，文件一变就重新读；备份的导出和合并。
-- `settings/editor_phrase_panel.cc`：设置页，直接读写短语文件。
+- `settings/web_api_lists.cc`、`settings/web/pages/phrases.js`：设置的“快捷短语”页，直接读写短语文件。
 - 候选来源 `CandidateSource::kPhrase`：学习、上文、翻译、输入收集各处都据此排除。

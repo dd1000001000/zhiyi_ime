@@ -300,11 +300,26 @@ bool TextService::_apply_switch_key(int slot) {
     if (slot != 0 && slot != 2 && slot != 3) return false;
     cxxime::IPCResponse response = {};
     if (!_ensure_ipc_session()) return false;
-    const bool sent = slot == 0 ? _client.set_chinese_mode(_sessionId, !_chinese_mode, response)
+    // Slot 0 (the language switch shortcut): the next ticked language, chosen by the server.
+    const bool sent = slot == 0 ? _client.set_language(_sessionId, cxxime::LanguageCommand::kNext,
+                                                       response)
                       : slot == 2 ? _client.toggle_punct(_sessionId, response)
                                   : _client.toggle_shape(_sessionId, response);
     if (!sent || response.status != cxxime::IPCStatus::OK) return false;
     if (slot == 0) {
+        // One language ticked (issue #62): nothing changed; not applied, so the key goes on to
+        // the engine, which leaves it to the program.
+        const uint32_t language_flags =
+            cxxime::ime_status_flag(cxxime::ImeStatusFlag::CHINESE_MODE) |
+            cxxime::ime_status_flag(cxxime::ImeStatusFlag::TRADITIONAL);
+        {
+            std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
+            if (_has_synced_ime_status() && response.commit_text[0] == 0 &&
+                (response.ime_status.flags & language_flags) ==
+                    (_lastImeStatus.flags & language_flags)) {
+                return false;
+            }
+        }
         // Like a status change from outside: an open composition is committed as typed.
         ITfContext* context = _current_edit_context_for_composition();
         BOOL eaten = FALSE;

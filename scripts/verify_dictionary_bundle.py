@@ -9,8 +9,10 @@
 #   3. pinyin.topn.bin contains required Top-N keys
 #   4. Dictionary binaries use the current runtime formats
 #   5. dictionary_manifest.json describes the complete pinyin and wubi bundle
+#   6. The Traditional Chinese data (P19): its files' headers where they are; every one of them
+#      with --require-hant (a release package, plan A: all Traditional data in the installer)
 #
-# Usage: python verify_dictionary_bundle.py --data-dir <dir>
+# Usage: python verify_dictionary_bundle.py --data-dir <dir> [--require-hant]
 #
 # Exit codes:
 #   0 = all checks passed
@@ -24,12 +26,17 @@ import struct
 import sys
 
 from dictionary_bundle_layout import (
+    BUILTIN_TABLE_IDS,
+    OPTIONAL_MANIFEST_FILES,
     PINYIN_SPELLING_FILES,
     REQUIRED_BUNDLE_FILES,
     REQUIRED_MANIFEST_ROLES,
 )
 from install_payload import AUX_CODE_SCHEME_IDS
 from package_checks.reverse_index import check_reverse_index
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tools"))
+from build_zhuyin_tones import decode as decode_zhuyin_tones  # noqa: E402
 
 REQUIRED_FILES = REQUIRED_BUNDLE_FILES
 
@@ -645,7 +652,99 @@ def check_aux_code_packs(data_dir, errors):
             errors.append(f"auxcode/{scheme_id}.LICENSE.txt: file not found")
 
 
-def verify(data_dir):
+def dict_entry_count(path):
+    """The entry count of a dict.bin (its header), None when the header is not one."""
+    with open(path, "rb") as source:
+        header = source.read(DICT_HEADER_SIZE)
+    if len(header) < DICT_HEADER_SIZE or header[:8] != DICT_MAGIC_V2:
+        return None
+    return struct.unpack_from("<I", header, 12)[0]
+
+
+def check_prefix_index_header(data_dir, filename, dict_filename, errors):
+    """A shape table's prefix index (v1 Wubi 86 / v2 other code keys, wubi_prefix_index.py):
+    magic, version, its own size, and the entry count of the dictionary it indexes."""
+    path = os.path.join(data_dir, filename)
+    with open(path, "rb") as source:
+        header = source.read(WUBI_INDEX_HEADER_SIZE)
+    if len(header) < WUBI_INDEX_HEADER_SIZE:
+        errors.append(f"{filename}: file too small for header")
+        return False
+    magic, version, header_size, file_size, entry_count = struct.unpack_from("<8s4I", header)
+    if (magic != WUBI_INDEX_MAGIC or version not in (1, 2) or header_size != WUBI_INDEX_HEADER_SIZE
+            or file_size != os.path.getsize(path)):
+        errors.append(f"{filename}: invalid header")
+        return False
+    if entry_count != dict_entry_count(os.path.join(data_dir, dict_filename)):
+        errors.append(f"{filename}: dictionary entry count mismatch with {dict_filename}")
+        return False
+    return True
+
+
+def check_bound_topn(data_dir, prefix, errors):
+    """<prefix>.topn.bin is a converted CXTOPN v4 index bound to <prefix>.dict.bin."""
+    topn_path = os.path.join(data_dir, f"{prefix}.topn.bin")
+    with open(topn_path, "rb") as source:
+        topn = source.read(TOPN_HEADER_SIZE)
+    if len(topn) < TOPN_HEADER_SIZE or topn[:8] != TOPN_MAGIC:
+        errors.append(f"{prefix}.topn.bin: not a CXTOPN v4 file (topn_builder did not convert it)")
+        return False
+    (_, version, header_size, file_size, _, _, _, _, entry_count, _, _, _, _,
+     reserved) = struct.unpack(TOPN_HEADER_FORMAT, topn)
+    if (version != TOPN_VERSION or header_size != TOPN_HEADER_SIZE or reserved != 0
+            or file_size != os.path.getsize(topn_path)
+            or entry_count != dict_entry_count(os.path.join(data_dir, f"{prefix}.dict.bin"))):
+        errors.append(f"{prefix}.topn.bin: invalid header or not bound to {prefix}.dict.bin")
+        return False
+    return True
+
+
+def check_hant_data(data_dir, errors, require):
+    """The Traditional Chinese data (#62 P19, #76 S10). With require every file must be there (the
+    release installer carries all of it); without, only the files present are checked, and only
+    as a whole: a part of it is an error (the runtime would offer Traditional with pieces missing)."""
+    names = [filename for _, filename in OPTIONAL_MANIFEST_FILES]
+    present = [name for name in names if os.path.isfile(os.path.join(data_dir, name))]
+    if not present and not require:
+        return True
+    ok = True
+    for name in names:
+        ok = check_file_exists(data_dir, name, errors) and ok
+    if not ok:
+        return False
+    for name in ("pinyin-hant.dict.bin", "wubi86-hant.dict.bin", "jyutping.dict.bin",
+                 *(f"tables/{table_id}.dict.bin" for table_id in BUILTIN_TABLE_IDS)):
+        ok = check_dict_bin(data_dir, name, errors) and ok
+    ok = check_dict_idx(data_dir, "pinyin-hant.dict.idx", errors) and ok
+    ok = check_prefix_index_header(data_dir, "wubi86-hant.dict.idx", "wubi86-hant.dict.bin", errors) and ok
+    for prefix in ("pinyin-hant", "jyutping"):
+        ok = check_bound_topn(data_dir, prefix, errors) and ok
+    # 粵拼 (#62 J1): its own syllable index and spellings; 注音's tone table (Z2).
+    ok = check_dict_idx(data_dir, "jyutping.dict.idx", errors) and ok
+    ok = check_spellings_bin(data_dir, "jyutping.spellings.bin", errors) and ok
+    try:
+        with open(os.path.join(data_dir, "zhuyin-tones.bin"), "rb") as source:
+            decode_zhuyin_tones(source.read())
+    except (OSError, ValueError) as error:
+        errors.append(f"zhuyin-tones.bin: {error}")
+        ok = False
+    for table_id in BUILTIN_TABLE_IDS:
+        ok = check_prefix_index_header(data_dir, f"tables/{table_id}.dict.idx",
+                                       f"tables/{table_id}.dict.bin", errors) and ok
+        try:
+            with open(os.path.join(data_dir, "tables", f"{table_id}.json"), encoding="utf-8") as source:
+                meta = json.load(source)
+        except (OSError, ValueError) as error:
+            errors.append(f"tables/{table_id}.json: {error}")
+            ok = False
+            continue
+        if not isinstance(meta, dict) or meta.get("id") != table_id or meta.get("lang") != "zh_hant":
+            errors.append(f"tables/{table_id}.json: not the {table_id} table's metadata")
+            ok = False
+    return ok
+
+
+def verify(data_dir, require_hant=False):
     """Run all checks. Return list of error strings (empty = pass)."""
     errors = []
 
@@ -675,6 +774,7 @@ def verify(data_dir):
     check_symbols_json(data_dir, errors)
     check_scheme_packs(data_dir, errors)
     check_aux_code_packs(data_dir, errors)
+    check_hant_data(data_dir, errors, require_hant)
 
     return errors
 
@@ -682,13 +782,15 @@ def verify(data_dir):
 def main():
     parser = argparse.ArgumentParser(description="Verify data file integrity")
     parser.add_argument("--data-dir", required=True, help="Data directory to verify")
+    parser.add_argument("--require-hant", action="store_true",
+                        help="Every Traditional Chinese data file must be there (release packages)")
     args = parser.parse_args()
 
     if not os.path.isdir(args.data_dir):
         print(f"ERROR: Data directory not found: {args.data_dir}", file=sys.stderr)
         return 1
 
-    errors = verify(args.data_dir)
+    errors = verify(args.data_dir, require_hant=args.require_hant)
     if errors:
         print(f"FAILED: {len(errors)} error(s):", file=sys.stderr)
         for err in errors:

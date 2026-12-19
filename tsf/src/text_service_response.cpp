@@ -173,10 +173,13 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         std::string popup_preedit;
         // Without candidates (English typed inline, a code nothing matches) the window still
         // shows what is being typed, so typing always has the input method's window; with
-        // style.pinyin_in_candidates in Chinese mode always (issue #61).
+        // style.pinyin_in_candidates in Chinese mode always (issue #61). Not English begun by
+        // Shift+letter while the document shows it (PR #88): no window at all then.
         if (cxxime_tsf::popup_shows_preedit(ui_element_only, decision.show_preedit_in_popup,
                                             has_candidates, _config.pinyin_in_candidates,
-                                            response.ime_status.chinese_mode())) {
+                                            response.ime_status.chinese_mode()) &&
+            !cxxime_tsf::composition_only_hides_window(decoded.composition_only, ui_element_only,
+                                                       decision)) {
             popup_preedit = response.preedit;
         }
         const std::size_t popup_converted_prefix =

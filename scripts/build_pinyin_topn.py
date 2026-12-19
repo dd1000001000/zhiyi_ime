@@ -18,6 +18,12 @@ from collections import defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tools"))
 from letter_units import has_letter_unit, is_letter_unit  # noqa: E402
 
+# The initials a syllable is abbreviated to besides its first letter, and whether single letters are
+# letter units (U盘's u). --scheme jyutping (粵拼, issue #62 J1): ng, gw, kw, and no letter units (唔 m).
+TWO_LETTER_INITIALS = ("zh", "ch", "sh")
+LETTER_UNITS = True
+SCHEMES = {"pinyin": (("zh", "ch", "sh"), True), "jyutping": (("ng", "gw", "kw"), False)}
+
 # Binary format constants (must match short_code_cache_format.h)
 TOPN_MAGIC = b"CXTOPN\x02\x00"
 HEADER_FMT = "<8sIIIIIII"  # 36 bytes
@@ -115,12 +121,12 @@ def key_quality(key, syllables, erhua=False):
                 continue
             s = syllables[i]
             steps = []
-            if is_letter_unit(s):
+            if LETTER_UNITS and is_letter_unit(s):
                 if key[p] == s:
                     steps.append((p + 1, ABBREVIATION_CREDIBILITY, False))
             elif key.startswith(s, p):
                 steps.append((p + len(s), 0.0, False))
-            initials = [s[:2]] if s[:2] in ("zh", "ch", "sh") else []
+            initials = [s[:2]] if s[:2] in TWO_LETTER_INITIALS else []
             initials.append(s[0])
             for ini in initials:
                 if len(ini) < len(s) and key.startswith(ini, p):
@@ -202,7 +208,7 @@ def generate_keys(syllable_ids, text, frequency, key_is_syllables=lambda key: Fa
     complete_keys = [(exact, SHORT_KEY_EXACT)]
     # A letter word (U盘 u:pan) only under its full key: no initials, no prefixes (the engine's
     # rule, engine/include/cxxime/letter_units.h: "u", "up", "upa" list no U盘, "wssb" no 维生素B).
-    if has_letter_unit(syllable_ids):
+    if LETTER_UNITS and has_letter_unit(syllable_ids):
         offer(exact, SHORT_KEY_EXACT, has_complete_match=True)
         return [(key, score, flags, has_complete_match)
                 for key, (score, flags, has_complete_match) in results.items()]
@@ -263,7 +269,7 @@ def _generate_mixed(syllables):
     # For zh/ch/sh syllables, use two-letter initial; otherwise first letter only.
     enhanced = ""
     for s in syllables:
-        if len(s) >= 2 and s[:2] in ("zh", "ch", "sh"):
+        if len(s) >= 2 and s[:2] in TWO_LETTER_INITIALS:
             enhanced += s[:2]
         else:
             enhanced += s[0]
@@ -461,7 +467,11 @@ def main():
     parser.add_argument("--no-verify", action="store_true", help="Skip required keys verification")
     parser.add_argument("--min-word-frequency", type=int, default=-1,
                         help="Leave words (2+ characters) at or below this frequency out of the index")
+    parser.add_argument("--scheme", choices=sorted(SCHEMES), default="pinyin",
+                        help="pinyin (default) or jyutping: the two-letter initials and letter units")
     args = parser.parse_args()
+    global TWO_LETTER_INITIALS, LETTER_UNITS
+    TWO_LETTER_INITIALS, LETTER_UNITS = SCHEMES[args.scheme]
 
     db_path = resolve_input(args.input)
     if not os.path.isfile(db_path):

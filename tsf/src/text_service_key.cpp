@@ -435,7 +435,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     // English word (or after one). From the text just read for the model when it was (no second read), else
     // read alone; nothing from a password box or an IMM document (no space then).
     const bool letter = wParam >= 'A' && wParam <= 'Z';
-    if (!caret.readable && starts_new_composition && letter && !_voicePolling && _config.english_spaced()) {
+    if (!caret.readable && starts_new_composition && letter && !_voicePolling && _config.mixed_spaced()) {
         caret = caret_before_for_spacing(pic, _clientId, context_read, context_text);
     }
 

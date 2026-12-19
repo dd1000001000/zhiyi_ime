@@ -4,9 +4,12 @@
 //
 // Pages (one file each: pages/<id>.js + pages/<id>.css; app.js loads every id of PAGES):
 //   ZhiyiPages.register({id, render(p) -> html, options(path, view) -> items, update(view),
-//                        mount(pageEl), unmount(), search: [...]})
-//   Without render the page shows the "open in the old window" card (placeholder.js); search
-//   entries work either way (format: search.js). Config rows: data-path + data-kind (sw, seg, sel)
+//                        mount(pageEl), unmount(), search: [...], panels(), reveal(idOrAnchor), key(e), home()})
+//   A page with sub-pages (Languages & input) lists them (panels() -> ids) and opens one by its id or
+//   by a search anchor in it (reveal; app.js goTo and the self-test); key(e) -> true: the page took a
+//   key app.js would otherwise see (Esc / Alt+← back to the list).
+//   home(): its sidebar entry clicked while it is open (back to the list).
+//   Search entries: format in search.js. Config rows: data-path + data-kind (sw, seg, sel)
 //   are synced from the view by app.js; other controls are the page's own (mount/update).
 //
 // Texts          t(key, args...)  msg({key, args})  label(key) (no trailing colon)  esc(text)  fill()
@@ -35,6 +38,11 @@
 //                {tap: "ShiftLeft"|"ShiftRight"|"ControlLeft"|"ControlRight"|"AltLeft"|"AltRight"}
 //                (KeyboardEvent.code; the browser accelerators are off, DESIGN §4.4). keyText(spec).
 //                Esc cancels, Delete / Backspace / right click clear; checks are in C++ (keys.check).
+// Reorder        sortable(root, {onMove(grip, to), onPreview(grip, to), onCancel(grip)}) -> {destroy()}: rows ([data-drow])
+//                move within their parent by a handle ([data-grip]) inside them, dragged (Pointer
+//                Events) or Alt+↑/↓ (↑/↓ alone on the handle). onMove(grip, to): the row's new index
+//                among its list's rows (the page saves it and draws the list again); onPreview while
+//                dragging (to = null: dropped or cancelled). sortableKey(e): Esc cancels a drag.
 // Progress       progressRow({id, title, cancel}) -> html;  trackJob(job, rowEl, {onProgress(data),
 //                onDone(ok, resultOrError)}) -> {cancel()}; the host's job.progress {done, total, text}
 //                / job.done events (WebApi::start_job). The row's cancel button sends job.cancel.
@@ -71,9 +79,9 @@
   }
 
   var ICON = {
+    input: '<path d="M3.5 6.5h9M8 4.5v2M5.2 6.5c.9 3.6 3.4 6.4 6.6 7.6M10.8 6.5c-.9 3.6-3.4 6.4-6.6 7.6"/><path d="M13.5 20l3.4-8.5 3.4 8.5M14.7 17.2h4.4"/>',
     general: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     skin: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1 0 1.5-.7 1.5-1.5 0-.8-.6-1.2-.6-2 0-.9.7-1.5 1.5-1.5h2.1a4 4 0 0 0 4-4C20.5 7 16.7 3.5 12 3.5z"/><path d="M7.5 11.5h0M10 7.8h0M14.5 7.8h0" stroke-width="2.6"/>',
-    fuzzy: '<path d="M3.5 12h1.5M7.5 8.5v7M11 5.5v13M14.5 9v6M18 7v10M21 11.5v1"/>',
     keys: '<rect x="3" y="6.5" width="18" height="11" rx="2.2"/><path d="M7 10.5h0M10.3 10.5h0M13.7 10.5h0M17 10.5h0" stroke-width="2.2"/><path d="M8 14.3h8"/>',
     dictionary: '<path d="M5.5 18.5V5.2c0-.9.7-1.7 1.7-1.7H18.5v13.2H7.2c-.9 0-1.7.8-1.7 1.8s.8 1.9 1.7 1.9h11.3"/><path d="M9.5 8h5"/>',
     wordlists: '<path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M5 6.5h0M5 12h0M5 17.5h0" stroke-width="2.6"/>',
@@ -82,6 +90,7 @@
     learning: '<path d="M2.5 9.2 12 4.5l9.5 4.7L12 14z"/><path d="M6.5 11.2v4.6c0 1.4 2.5 2.9 5.5 2.9s5.5-1.5 5.5-2.9v-4.6M21.5 9.2v5"/>',
     models: '<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
     advanced: '<path d="M14.6 6.2a3.9 3.9 0 0 0-5.2 4.9l-5 5a1.6 1.6 0 0 0 2.3 2.3l5-5a3.9 3.9 0 0 0 4.9-5.2l-2.4 2.4-2.1-.5-.5-2.1z"/>',
+    profile: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.8 20c.9-3.7 3.7-5.8 7.2-5.8s6.3 2.1 7.2 5.8"/>',
     privacy: '<path d="M12 3.2 19 6v5.2c0 4.6-3.1 8-7 9.6-3.9-1.6-7-5-7-9.6V6z"/><path d="m9 12 2.1 2.1L15.2 10"/>',
     update: '<path d="M19.5 11A7.5 7.5 0 0 0 6 6.6M4.5 3.8v3.4h3.4M4.5 13A7.5 7.5 0 0 0 18 17.4M19.5 20.2v-3.4h-3.4"/>',
     about: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2"/><path d="M12 7.8h0" stroke-width="2.4"/>',
@@ -94,12 +103,12 @@
   };
   function svg(paths, vb) { return '<svg viewBox="' + (vb || "0 0 24 24") + '" aria-hidden="true">' + paths + "</svg>"; }
 
-  // The 14 pages (settings_pages.h kWebPageIds: the Win32 window's 13 plus Voice, 2026-12-10); `sep` draws a
-  // line after one.
+  // The 15 pages (settings_pages.h kWebPageIds: Languages & input first (issue #62; it took the Fuzzy page's
+  // place), Voice since 2026-12-10, Profile since issue #78); `sep` draws a line after one.
   var PAGES = [
+    { id: "input", key: "nav.input" },
     { id: "general", key: "nav.general" },
     { id: "skin", key: "nav.skin" },
-    { id: "fuzzy", key: "nav.fuzzy" },
     { id: "keys", key: "nav.keys", sep: true },
     { id: "dictionary", key: "nav.dictionary" },
     { id: "wordlists", key: "nav.wordlists" },
@@ -108,6 +117,7 @@
     { id: "learning", key: "nav.learning", sep: true },
     { id: "models", key: "nav.models" },
     { id: "advanced", key: "nav.advanced", sep: true },
+    { id: "profile", key: "nav.profile" },
     { id: "privacy", key: "nav.privacy" },
     { id: "update", key: "nav.update" },
     { id: "about", key: "nav.about" },
@@ -571,6 +581,113 @@
     return { cancel: cancel };
   }
 
+  // ---- drag to reorder (issue #62, settings/DESIGN.zh-CN.md §3.2; the mockup's code). A press on a
+  // handle lifts its row after 4 px; the other rows make room, a dashed slot shows where it lands
+  // (by the rows' middles); letting go saves, Esc or pointercancel puts it back.
+  var dragging = null;
+  function sortable(root, o) {
+    function rowsOf(list) {
+      return Array.prototype.filter.call(list.children, function (c) { return c.hasAttribute("data-drow"); });
+    }
+    function lift(d) {
+      d.list = d.row.parentElement;
+      d.rows = rowsOf(d.list);
+      d.from = d.rows.indexOf(d.row);
+      d.tops = d.rows.map(function (r) { return r.offsetTop; });
+      d.heights = d.rows.map(function (r) { return r.offsetHeight; });
+      d.h = d.heights[d.from];
+      d.to = d.from;
+      d.slot = document.createElement("div");
+      d.slot.className = "drop-slot";
+      d.slot.style.top = d.tops[d.from] + "px";
+      d.slot.style.height = d.h + "px";
+      d.list.insertBefore(d.slot, d.list.firstChild);
+      d.list.classList.add("dragging");
+      d.row.classList.add("lifted");
+      document.body.classList.add("grabbing");
+      d.started = true;
+    }
+    function move(d, y) {
+      var last = d.rows.length - 1;
+      var minDy = -d.tops[d.from], maxDy = d.tops[last] + d.heights[last] - d.h - d.tops[d.from];
+      var dy = Math.max(minDy - 8, Math.min(maxDy + 8, y - d.y0));
+      d.row.style.transform = "translateY(" + dy + "px)";
+      // Up: above every row whose middle the row's top passed; down: below every row whose middle its
+      // bottom passed (rows of different heights: a tall row still passes a short one).
+      var top = d.tops[d.from] + dy, bottom = top + d.h, to = d.from;
+      d.rows.forEach(function (r, i) {
+        var middle = d.tops[i] + d.heights[i] / 2;
+        if (i < d.from && top < middle && to === d.from) to = i;
+        if (i > d.from && bottom > middle) to = i;
+      });
+      if (to === d.to) return;
+      d.to = to;
+      d.rows.forEach(function (r, i) {
+        if (i === d.from) return;
+        var shift = d.from < to && i > d.from && i <= to ? -d.h : d.from > to && i >= to && i < d.from ? d.h : 0;
+        r.style.transform = shift ? "translateY(" + shift + "px)" : "";
+      });
+      d.slot.style.top = (to <= d.from ? d.tops[to] : d.tops[to] + d.heights[to] - d.h) + "px";
+      if (o.onPreview) o.onPreview(d.grip, to);
+    }
+    function end(d, commit) {
+      dragging = null;
+      d.grip.removeEventListener("pointermove", d.onMove);
+      d.grip.removeEventListener("pointerup", d.onUp);
+      d.grip.removeEventListener("pointercancel", d.onCancel);
+      document.body.classList.remove("grabbing");
+      if (!d.started) return;
+      d.slot.remove();
+      d.list.classList.remove("dragging");
+      d.row.classList.remove("lifted");
+      d.rows.forEach(function (r) { r.style.transform = ""; });
+      if (o.onPreview) o.onPreview(d.grip, null);
+      if (commit && d.to !== d.from) o.onMove(d.grip, d.to);
+      else if (o.onCancel) o.onCancel(d.grip);
+    }
+    function onDown(e) {
+      var grip = e.target.closest && e.target.closest("[data-grip]");
+      if (!grip || e.button !== 0 || !root.contains(grip)) return;
+      e.preventDefault();  // no text selection, and the page's click handling never sees a drag
+      grip.focus();
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is gone already */ }
+      var d = { grip: grip, row: grip.closest("[data-drow]"), y0: e.clientY, started: false };
+      d.onMove = function (ev) { if (!d.started && Math.abs(ev.clientY - d.y0) < 4) return; if (!d.started) lift(d); move(d, ev.clientY); };
+      d.onUp = function () { end(d, true); };
+      d.onCancel = function () { end(d, false); };
+      d.end = function (commit) { end(d, commit); };
+      grip.addEventListener("pointermove", d.onMove);
+      grip.addEventListener("pointerup", d.onUp);
+      grip.addEventListener("pointercancel", d.onCancel);
+      dragging = d;
+    }
+    // Alt+↑/↓ anywhere on the handle, or ↑/↓ alone: one place up or down.
+    function onKey(e) {
+      var grip = e.target.closest && e.target.closest("[data-grip]");
+      if (!grip || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      if (dragging) return;
+      var row = grip.closest("[data-drow]");
+      var rows = rowsOf(row.parentElement);
+      var to = rows.indexOf(row) + (e.key === "ArrowUp" ? -1 : 1);
+      if (to >= 0 && to < rows.length) o.onMove(grip, to);
+    }
+    root.addEventListener("pointerdown", onDown);
+    root.addEventListener("keydown", onKey);
+    return {
+      destroy: function () {
+        if (dragging) dragging.end(false);
+        root.removeEventListener("pointerdown", onDown);
+        root.removeEventListener("keydown", onKey);
+      },
+    };
+  }
+  function sortableKey(e) {
+    if (!dragging || e.key !== "Escape") return false;
+    dragging.end(false);
+    return true;
+  }
+
   // ---- page modules (pages/<id>.js)
   var pageDefs = {};
   window.ZhiyiPages = {
@@ -600,6 +717,6 @@
     sheet: sheet, sheetKey: sheetKey, sheetIsOpen: sheetIsOpen, confirm: confirm, toast: toast,
     drawer: drawer, closeDrawer: closeDrawer, drawerKey: drawerKey, drawerIsOpen: drawerIsOpen,
     list: list, bindList: bindList, keyField: keyField, bindKeyField: bindKeyField, keyText: keyText,
-    progressRow: progressRow, trackJob: trackJob,
+    progressRow: progressRow, trackJob: trackJob, sortable: sortable, sortableKey: sortableKey,
   };
 })();

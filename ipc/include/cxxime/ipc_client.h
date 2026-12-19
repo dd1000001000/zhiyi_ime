@@ -66,6 +66,8 @@ public:
 
     bool toggle_chinese(uint32_t session_id, IPCResponse& response);
     bool set_chinese_mode(uint32_t session_id, bool chinese_mode, IPCResponse& response);
+    // Issue #62: SET_LANGUAGE (a language, or LanguageCommand::kNext the next ticked one).
+    bool set_language(uint32_t session_id, LanguageCommand language, IPCResponse& response);
     bool toggle_shape(uint32_t session_id, IPCResponse& response);
     bool toggle_punct(uint32_t session_id, IPCResponse& response);
     bool switch_input_mode(uint32_t session_id, InputMode mode, IPCResponse& response);
@@ -73,6 +75,10 @@ public:
     // (english_style true: word completion on/off).
     // Pinyin style: full pinyin, initials or shuangpin (SET_INPUT_STYLE bits 1 and 2).
     bool set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResponse& response);
+    // Issue #62: Traditional's zhuyin (else its 粵拼), SET_INPUT_STYLE bit 3 / bit 4.
+    bool set_traditional_method(uint32_t session_id, bool zhuyin, IPCResponse& response);
+    // Issue #76 S11: Traditional's table method kStatusTableMethods[table], SET_INPUT_STYLE bit 5.
+    bool set_traditional_table(uint32_t session_id, uint32_t table, IPCResponse& response);
     bool set_input_style(uint32_t session_id, bool english_style, bool value,
                          IPCResponse& response);
     bool get_status(uint32_t session_id, IPCResponse& response);

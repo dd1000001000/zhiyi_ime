@@ -36,6 +36,41 @@ MethodTraits shuangpin() {
     return traits;
 }
 
+// Traditional full pinyin's reading of the keys (the same dictionary and user words), without what reads
+// pinyin letters (dates, English words, letter words), U / V mode or erhua (ZHUYIN_JYUTPING_DESIGN §6).
+MethodTraits zhuyin() {
+    MethodTraits traits;
+    traits.page_frame = true;
+    traits.pinyin_readings = true;
+    traits.model_reading = ModelReading::kKeys;
+    traits.plugin_scheme = "pinyin";
+    traits.keys_spell_pinyin = true;
+    traits.emoji_followers = true;
+    traits.uv_modes = false;
+    traits.erhua = false;
+    traits.typed_text = false;
+    return traits;
+}
+
+// Cantonese jyutping (issue #62 J2): typed as full pinyin is (whole syllables, initials, the lazy pairs as
+// fuzzy groups), without any Mandarin pinyin rule: no 日期 / 时间 / 星期 keys, English words, letter words,
+// erhua or U / V mode (u starts syllables: 屋 uk). The built-in model reads its keys as jyutping units (package
+// M, LayaTyped); the model plugins are told Mandarin pinyin and stay off.
+MethodTraits jyutping() {
+    MethodTraits traits;
+    traits.page_frame = true;
+    traits.pinyin_readings = true;
+    traits.model_reading = ModelReading::kKeys;
+    traits.plugin_scheme = "jyutping";
+    traits.keys_spell_pinyin = true;
+    traits.emoji_followers = true;
+    traits.uv_modes = false;
+    traits.erhua = false;
+    traits.model_plugins = false;
+    traits.spelled_first = true;
+    return traits;
+}
+
 MethodTraits wubi() {
     MethodTraits traits;
     traits.page_frame = true;
@@ -46,12 +81,18 @@ MethodTraits wubi() {
 
 }  // namespace
 
-InputMethod input_method(CompositionScheme scheme, bool shuangpin) {
+InputMethod input_method(CompositionScheme scheme, bool shuangpin, bool zhuyin, bool jyutping) {
     switch (scheme) {
     case CompositionScheme::kPinyin:
+        if (zhuyin) return InputMethod::kZhuyin;
+        if (jyutping) return InputMethod::kJyutping;
         return shuangpin ? InputMethod::kShuangpin : InputMethod::kFullPinyin;
     case CompositionScheme::kWubi:
         return InputMethod::kWubi;
+    case CompositionScheme::kTablePinyin:
+        // A table's temporary pinyin is a lookup, as U mode: its own plain list (no model, no
+        // phrases, emoji or English word, nothing learned; Engine::table_pinyin_entries).
+        return InputMethod::kNone;
     default:
         return InputMethod::kNone;
     }
@@ -62,6 +103,8 @@ const MethodTraits& method_traits(InputMethod method) {
     static const MethodTraits kFullPinyin = full_pinyin();
     static const MethodTraits kShuangpin = shuangpin();
     static const MethodTraits kWubi = wubi();
+    static const MethodTraits kZhuyin = zhuyin();
+    static const MethodTraits kJyutping = jyutping();
     switch (method) {
     case InputMethod::kFullPinyin:
         return kFullPinyin;
@@ -69,6 +112,10 @@ const MethodTraits& method_traits(InputMethod method) {
         return kShuangpin;
     case InputMethod::kWubi:
         return kWubi;
+    case InputMethod::kZhuyin:
+        return kZhuyin;
+    case InputMethod::kJyutping:
+        return kJyutping;
     case InputMethod::kNone:
         break;
     }

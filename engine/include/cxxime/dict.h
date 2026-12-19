@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -20,6 +21,7 @@
 #include <cxxime/short_code_cache.h>
 #include <cxxime/user_dict.h>
 #include <cxxime/user_data_merge.h>
+#include <cxxime/word_list.h>  // ExtensionWord
 
 namespace cxxime {
 
@@ -35,6 +37,7 @@ class FuzzyPicks;
 class TypoSuppressions;
 struct ExtensionWord;
 class ManualCandidateOrder;
+class TableWords;
 class UserLexicon;
 class WubiPrefixIndex;
 
@@ -64,6 +67,8 @@ struct UserLookupStats {
     bool scan_budget_truncated = false;
     bool deadline_exceeded = false;
 };
+
+class HantForms;
 
 class Dict {
 public:
@@ -171,6 +176,16 @@ public:
     FuzzyPicks& fuzzy_picks() const { return *fuzzy_picks_; }
     // Issue #64: the inputs not to correct again (typo_suppressions.h), kept with the learning above.
     TypoSuppressions& typo_suppressions() const { return *typo_suppressions_; }
+    // Issue #62: the Traditional dictionary keeps its fuzzy pinyin picks and typo suppressions in
+    // the Simplified one's (learning_fuzzy.txt, learning_typo.txt: one for every script). Before
+    // the dictionary is used.
+    void share_fuzzy_and_typo_learning(const Dict& simplified);
+    // Issue #62 P16: the Traditional dictionary's 字形 (hant_forms.h): every word it gives (its
+    // Top-N index's too) gets the region's weight and forms, and is marked traditional. Set once
+    // after opening, and again when the user picks another 字形; null for any other dictionary.
+    // Safe while other threads query.
+    void set_hant_forms(std::shared_ptr<const HantForms> forms);
+    std::shared_ptr<const HantForms> hant_forms() const;
     bool load_manual_candidate_order(const std::string& path);
     bool merge_manual_candidate_order_contents(const std::string& imported,
                                                UserDataMergeResult* result);
@@ -213,6 +228,10 @@ public:
     bool has_short_cache() const { return short_cache_.is_loaded(); }
     CandidateStoreView candidate_store() const;
     bool has_wubi_prefix_index() const;
+    // A code table's code keys and longest code, from its prefix index (v1 / Wubi 86: a-z and 4;
+    // also when no index is loaded).
+    std::string_view alphabet() const;
+    int max_code_length() const;
 
     // User word lists (word_list.h): the words of the enabled lists, queried beside the system
     // dictionary and ranked as its words of the same frequency (pinyin: codes are syllables;
@@ -220,6 +239,12 @@ public:
     // Safe while other threads query.
     void set_extension(std::vector<ExtensionWord> words, std::vector<std::string> withheld = {});
     std::shared_ptr<const ExtensionLexicon> extension() const;
+    // 造词 (table_words.h): a table's own words, queried with the word lists above (Wubi codes).
+    void set_own_words(std::vector<ExtensionWord> words);
+    // The words file of a table dictionary (zhiyi-server sets it when it opens the table); null
+    // for any other dictionary.
+    void set_table_words(std::shared_ptr<TableWords> words);
+    std::shared_ptr<TableWords> table_words() const;
     // The short-input fast path's share of the extension (as the Top-N index answers `key`).
     std::vector<Candidate> lookup_extension_key(const std::string& key, int limit,
                                                 int min_score = INT_MIN) const;
@@ -257,10 +282,13 @@ private:
                             bool derive_aux_paths,
                             bool use_wubi_prefix_index = false);
     void build_syllabary();
+    void rebuild_table_extension();  // extension_words_mutex_ held
     void build_id_index();
     void unload_id_index();
     void fill_system_candidate(uint32_t entry_index, Candidate& candidate,
                                int frequency_boost) const;
+    // A system word's text (standard forms) is `text` as shown: the same, or in the 字形's forms.
+    bool shown_text_is(std::string_view stored, std::string_view text) const;
     bool preference_candidate_available(const Candidate& candidate,
                                         CandidateSource source) const;
     bool resolve_manual_candidate(const ManualCandidateOrderEntry& entry,
@@ -296,12 +324,20 @@ private:
     std::unique_ptr<CandidatePreference> candidate_preference_;
     std::unique_ptr<ManualCandidateOrder> manual_candidate_order_;
     std::unique_ptr<DisabledSystemLexicon> disabled_system_lexicon_;
-    std::unique_ptr<FuzzyPicks> fuzzy_picks_;
-    std::unique_ptr<TypoSuppressions> typo_suppressions_;
+    // Shared with the Traditional dictionary (share_fuzzy_and_typo_learning).
+    std::shared_ptr<FuzzyPicks> fuzzy_picks_;
+    std::shared_ptr<TypoSuppressions> typo_suppressions_;
+    std::shared_ptr<const HantForms> hant_forms_;  // std::atomic_load / atomic_store
 
     // Read with std::atomic_load, replaced with std::atomic_store (set_extension).
     std::shared_ptr<const ExtensionLexicon> extension_;
     std::atomic<uint64_t> extension_generation_{0};
+    // A code table's word lists and own words, kept to build extension_ from both (WUBI only).
+    std::mutex extension_words_mutex_;
+    std::vector<ExtensionWord> list_words_;
+    std::vector<std::string> list_withheld_;
+    std::vector<ExtensionWord> own_words_;
+    std::shared_ptr<TableWords> table_words_;  // std::atomic_load / atomic_store
 };
 
 } // namespace cxxime

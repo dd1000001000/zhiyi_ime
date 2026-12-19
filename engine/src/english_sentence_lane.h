@@ -44,7 +44,7 @@ struct EnglishLaneOptions {
     std::size_t max_sentences = 4;   // english.sentence_max_paths
     unsigned deadline_ms = 8;        // english.sentence_deadline_ms (0: none)
     bool shuangpin = false;          // the scheme is shuangpin (pairs; no ' separator)
-    // engine.auto_space (Config::english_spaced, word_gap.h): a space between an English word and the word
+    // The method's mixed_space (Config::mixed_spaced, word_gap.h): a space between an English word and the word
     // next to it (我用 python 写代码, python java), a user's spaced word keeps its spaces (New York).
     bool spaced = false;
 };

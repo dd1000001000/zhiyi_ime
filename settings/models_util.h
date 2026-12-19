@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The parts of the Custom models page (editor_models_panel.cc) that need no window: the plugin id
+// The parts of the Models page (web_api_models.cc, models_services.cc) that need no window: the plugin id
 // made from a folder or archive name, which scenarios a plugin is chosen for, the derived
 // plugins.enable, what a failed delete puts back, the order in which a deleted plugin's folder (and
 // then its data folder) reaches the Recycle Bin, what a plugin's status line says (A1), whether a

@@ -29,17 +29,15 @@ float syllable_log_share(std::string_view syllable) {
     return -25.0f;
 }
 
-// An initial span: one letter, or one of the two-letter initials zh/ch/sh.
-bool is_initial_span(std::string_view input, size_t length) {
-    if (length == 1) {
-        return true;
-    }
-    return length == 2 && input[1] == 'h' &&
-           (input[0] == 'z' || input[0] == 'c' || input[0] == 's');
+// The syllable's two-letter initial typed at input_pos (zh, or jyutping's ng).
+bool two_letter_initial_at(std::string_view input, size_t input_pos, std::string_view syllable,
+                           PinyinSchemeKind scheme) {
+    return syllable.size() >= 2 && is_initial_span(syllable, 2, scheme) && input_pos + 1 < input.size() &&
+           input[input_pos + 1] == syllable[1];
 }
 
 bool match_initials(std::string_view input, const std::vector<std::string_view>& syllables,
-                    size_t input_pos, size_t syllable_index) {
+                    size_t input_pos, size_t syllable_index, PinyinSchemeKind scheme) {
     if (syllable_index == syllables.size()) {
         return input_pos == input.size();
     }
@@ -47,16 +45,15 @@ bool match_initials(std::string_view input, const std::vector<std::string_view>&
     if (input_pos >= input.size() || syllable.empty() || input[input_pos] != syllable[0]) {
         return false;
     }
-    if (match_initials(input, syllables, input_pos + 1, syllable_index + 1)) {
+    if (match_initials(input, syllables, input_pos + 1, syllable_index + 1, scheme)) {
         return true;
     }
-    return syllable.size() >= 2 && syllable[1] == 'h' && input_pos + 1 < input.size() &&
-           input[input_pos + 1] == 'h' && is_initial_span(syllable, 2) &&
-           match_initials(input, syllables, input_pos + 2, syllable_index + 1);
+    return two_letter_initial_at(input, input_pos, syllable, scheme) &&
+           match_initials(input, syllables, input_pos + 2, syllable_index + 1, scheme);
 }
 
 bool match_mixed(std::string_view input, const std::vector<std::string_view>& syllables,
-                 size_t input_pos, size_t syllable_index) {
+                 size_t input_pos, size_t syllable_index, PinyinSchemeKind scheme) {
     if (syllable_index == syllables.size()) {
         return input_pos == input.size();
     }
@@ -66,16 +63,15 @@ bool match_mixed(std::string_view input, const std::vector<std::string_view>& sy
     }
     // The whole syllable typed.
     if (input.substr(input_pos, syllable.size()) == syllable &&
-        match_mixed(input, syllables, input_pos + syllable.size(), syllable_index + 1)) {
+        match_mixed(input, syllables, input_pos + syllable.size(), syllable_index + 1, scheme)) {
         return true;
     }
-    // Its initial: one letter, or zh/ch/sh.
-    if (match_mixed(input, syllables, input_pos + 1, syllable_index + 1)) {
+    // Its initial: one letter, or a two-letter initial (zh/ch/sh; jyutping ng/gw/kw).
+    if (match_mixed(input, syllables, input_pos + 1, syllable_index + 1, scheme)) {
         return true;
     }
-    return syllable.size() >= 2 && syllable[1] == 'h' && input_pos + 1 < input.size() &&
-           input[input_pos + 1] == 'h' && is_initial_span(syllable, 2) &&
-           match_mixed(input, syllables, input_pos + 2, syllable_index + 1);
+    return two_letter_initial_at(input, input_pos, syllable, scheme) &&
+           match_mixed(input, syllables, input_pos + 2, syllable_index + 1, scheme);
 }
 
 std::vector<std::string_view> split_syllables(std::string_view syllables) {
@@ -94,20 +90,28 @@ std::vector<std::string_view> split_syllables(std::string_view syllables) {
 
 }  // namespace
 
-bool pinyin_matches_mixed(std::string_view input, std::string_view syllables) {
-    if (input.empty() || syllables.empty()) {
-        return false;
-    }
-    const std::vector<std::string_view> parts = split_syllables(syllables);
-    return parts.size() <= input.size() && match_mixed(input, parts, 0, 0);
+bool is_initial_span(std::string_view syllable, size_t length, PinyinSchemeKind scheme) {
+    if (length == 1) return !syllable.empty();
+    if (length != 2 || syllable.size() < 2) return false;
+    const std::string_view two = syllable.substr(0, 2);
+    if (scheme == PinyinSchemeKind::kJyutping) return two == "ng" || two == "gw" || two == "kw";
+    return two == "zh" || two == "ch" || two == "sh";
 }
 
-bool pinyin_matches_initials(std::string_view input, std::string_view syllables) {
+bool pinyin_matches_mixed(std::string_view input, std::string_view syllables, PinyinSchemeKind scheme) {
     if (input.empty() || syllables.empty()) {
         return false;
     }
     const std::vector<std::string_view> parts = split_syllables(syllables);
-    return parts.size() <= input.size() && match_initials(input, parts, 0, 0);
+    return parts.size() <= input.size() && match_mixed(input, parts, 0, 0, scheme);
+}
+
+bool pinyin_matches_initials(std::string_view input, std::string_view syllables, PinyinSchemeKind scheme) {
+    if (input.empty() || syllables.empty()) {
+        return false;
+    }
+    const std::vector<std::string_view> parts = split_syllables(syllables);
+    return parts.size() <= input.size() && match_initials(input, parts, 0, 0, scheme);
 }
 
 constexpr float kErhuaCredibility = 0.0f;
@@ -143,6 +147,15 @@ static bool follows_full_syllable(const SyllableGraph& graph, size_t pos) {
 Syllabifier::Syllabifier(const SpellingsIndex& spellings)
     : spellings_(spellings) {}
 
+bool Syllabifier::letter_unit(std::string_view syllable) const {
+    return scheme_ != PinyinSchemeKind::kJyutping && is_letter_unit(syllable);
+}
+
+// The Mandarin syllables' shares order Mandarin paths; jyutping's paths are all alike here.
+float Syllabifier::syllable_weight(std::string_view syllable) const {
+    return scheme_ == PinyinSchemeKind::kJyutping ? 0.0f : syllable_log_share(syllable);
+}
+
 SyllableGraph Syllabifier::build_graph(const std::string& input,
                                        const SyllabifierOptions& options) const {
     SyllableGraph graph;
@@ -170,6 +183,7 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
             spellings_.prefix_search(remaining, options.enable_fuzzy, options.fuzzy_groups);
 
         for (auto& m : matches) {
+            if (!options.abbreviations && m.type == kAbbreviation) continue;
             // The trie key is the raw input span. The canonical syllable may have a
             // different length for fuzzy spellings and Shuangpin zero initials.
             if (m.input_key_len == 0 || m.input_key_len > remaining.size()) {
@@ -182,7 +196,7 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
 
             // Add edge
             graph[pos][end_pos].push_back(
-                {m.syllable, m.type, m.credibility, syllable_log_share(m.syllable)});
+                {m.syllable, m.type, m.credibility, syllable_weight(m.syllable)});
 
             // Enqueue end vertex with worst type along path
             int worst_type = std::max(vertex_type, m.type);
@@ -199,7 +213,7 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
             (after_separators(input, pos + 1) == input.size() || follows_full_syllable(graph, pos))) {
             const size_t end_pos = after_separators(input, pos + 1);
             graph[pos][end_pos].push_back(
-                {"er", kNormalSpelling, kErhuaCredibility, syllable_log_share("er")});
+                {"er", kNormalSpelling, kErhuaCredibility, syllable_weight("er")});
             if (end_pos < visited.size() && !visited[end_pos]) {
                 queue.push({end_pos, vertex_type});
             }
@@ -229,7 +243,7 @@ SyllableGraph Syllabifier::build_graph(const std::string& input,
                 if (!duplicate) {
                     edges.push_back({completion.syllable, kCompletionSpelling,
                                      completion.credibility + kCompletionPenalty,
-                                     syllable_log_share(completion.syllable)});
+                                     syllable_weight(completion.syllable)});
                 }
             }
             if (edges.empty()) {
@@ -352,7 +366,7 @@ bool Syllabifier::enumerate_paths(const SyllableGraph& graph, size_t end_pos,
                 // Letter words are read only in full (letter_units.h): a letter unit never shares a
                 // reading with an initial or a completion ("wssb" is no w:s:s:b with the letter b,
                 // "hi" no h + i).
-                const bool letter = node.letter || is_letter_unit(edge.syllable);
+                const bool letter = node.letter || letter_unit(edge.syllable);
                 const bool partial = node.partial || !(spelling_types_unit_in_full(edge.type, edge.syllable) ||
                                                        edge.type == kFuzzySpelling);
                 if (letter && partial) continue;
@@ -451,7 +465,7 @@ SegmentResult Syllabifier::segment(const std::string& input, const QueryDeadline
     for (const auto& [start, groups] : graph) {
         for (const auto& [end, edges] : groups) {
             for (const SyllableEdge& edge : edges) {
-                if (!is_letter_unit(edge.syllable)) plain[start][end].push_back(edge);
+                if (!letter_unit(edge.syllable)) plain[start][end].push_back(edge);
             }
         }
     }

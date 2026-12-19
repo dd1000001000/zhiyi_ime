@@ -2,17 +2,20 @@
 
 #include <cxxime/wubi_input_policy.h>
 
-#include <cxxime/input_limits.h>
+#include <cxxime/table_keys.h>
 
 namespace cxxime {
 
 namespace {
 
-bool is_plain_letter(uint32_t keycode) { return keycode >= 'A' && keycode <= 'Z'; }
-
 bool first_candidate_is_wubi(const TranslationResult& result) {
     return !result.entries.empty() &&
            result.entries.front().candidate.source == CandidateSource::kWubi;
+}
+
+bool no_candidates(const TranslationResult& result) {
+    return result.entries.empty() && result.extent.known_count == 0 &&
+           result.extent.state == CandidateExtentState::kExhausted;
 }
 
 } // namespace
@@ -22,39 +25,46 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
                                                      std::size_t cursor,
                                                      const TranslationResult& result,
                                                      const Config& config,
-                                                     uint32_t keycode) {
-    if (!is_plain_letter(keycode) || active_input.size() != kMaxWubiCodeLength ||
+                                                     char code_key) {
+    if (code_key == 0 || active_input.size() != full_code_length(config) ||
         cursor != active_input.size()) {
         return WubiFifthKeyAction::kNone;
     }
     const bool wubi_mode = scheme == CompositionScheme::kWubi;
     const bool multiple_candidates = result.extent.known_count > 1 ||
                                      result.extent.state != CandidateExtentState::kExhausted;
-    if (config.wubi_commit_first_on_fifth_key && wubi_mode &&
+    if (config.table.commit_on_overflow && wubi_mode &&
         multiple_candidates && first_candidate_is_wubi(result)) {
         return WubiFifthKeyAction::kCommitFirstAndRestart;
     }
-    if (config.wubi_restart_on_fifth_after_miss && wubi_mode && result.entries.empty() &&
-        result.extent.known_count == 0 &&
-        result.extent.state == CandidateExtentState::kExhausted) {
+    // empty_code "hint" (and "clear", whose code is gone before): the key starts a new code;
+    // "keep": it is added to the code.
+    if (config.table.empty_code != "keep" && wubi_mode && no_candidates(result)) {
         return WubiFifthKeyAction::kRestartAfterMiss;
     }
     return WubiFifthKeyAction::kNone;
 }
 
-// A unique four-key code commits itself: only the code's one Wubi candidate on the page. A custom
-// phrase (快捷短语) the user gave the same code is a second entry, so that code does not commit and
+// A unique full code (four keys in Wubi 86) commits itself: only the code's one Wubi candidate on
+// the page. A custom phrase (快捷短语) the user gave the same code is a second entry, so that code does not commit and
 // shows both (2 candidates): the phrase must stay reachable, and committing the word would hide
 // the phrase the user defined for that very code (decided 2026-12-12, D6).
 bool WubiInputPolicy::should_auto_commit(CompositionScheme scheme,
                                          const std::string& active_input,
                                          const TranslationResult& result,
                                          const Config& config) {
-    return config.wubi_auto_commit && scheme == CompositionScheme::kWubi &&
-           active_input.size() == kMaxWubiCodeLength && result.entries.size() == 1 &&
+    return config.table.auto_commit_unique && scheme == CompositionScheme::kWubi &&
+           active_input.size() == full_code_length(config) && result.entries.size() == 1 &&
            result.extent.known_count == 1 &&
            result.extent.state == CandidateExtentState::kExhausted &&
            first_candidate_is_wubi(result);
+}
+
+bool WubiInputPolicy::should_clear_empty_code(CompositionScheme scheme,
+                                              const TranslationResult& result,
+                                              const Config& config) {
+    return config.table.empty_code == "clear" && scheme == CompositionScheme::kWubi &&
+           no_candidates(result);
 }
 
 } // namespace cxxime

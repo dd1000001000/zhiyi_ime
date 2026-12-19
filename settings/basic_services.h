@@ -56,7 +56,7 @@ public:
     virtual bool hotkey_taken_by_other_program(const KeyboardShortcut&) { return false; }
     virtual SystemHotkey system_ime_hotkey(const KeyboardShortcut&) { return SystemHotkey::kNone; }
     // While a key box captures: a low-level keyboard hook takes the keys before other programs'
-    // global hotkeys and input methods (the Win32 box's key_capture.cc). `on_key(vk, modifiers)`
+    // global hotkeys and input methods (as the old Win32 key box did). `on_key(vk, modifiers)`
     // gets every key but the modifiers, on the window thread; `on_tap(family vk)` a modifier
     // pressed and let go alone. False: no hook (the page reads the keys itself).
     virtual bool start_key_hook(void* window, std::function<void(std::uint32_t vk, std::uint32_t modifiers)> on_key,
@@ -73,6 +73,9 @@ public:
     virtual wchar_t typed_character(unsigned int vk) { (void)vk; return 0; }
     // data/punctuation.json (an empty table when it cannot be read).
     virtual PunctMapping punctuation_defaults() { return {}; }
+    // Traditional Chinese's data is installed (hant_ready of the dictionary manifest): its own
+    // punctuation table is shown (#62).
+    virtual bool traditional_ready() { return false; }
     // The user's aux-code tables (aux_code_data.h read_user_tables of aux_code_directory()).
     struct AuxUserTables {
         bool present = false;
@@ -89,6 +92,9 @@ public:
 
     // ---- Privacy: every log of both tiers (ExperienceLog::delete_all_logs).
     virtual void delete_experience_logs() {}
+    // The Profile page's counts (issue #78, profile_stats.h): zhiyi-server clears them; with no
+    // server running the file is deleted here. False when it stays.
+    virtual bool clear_profile_stats() { return true; }
 
     // ---- Updates (update.h). check and download block: run them with run_worker.
     virtual UpdateInfo check_update(const std::string& current_version) {

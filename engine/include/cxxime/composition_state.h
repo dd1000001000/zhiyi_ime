@@ -41,6 +41,8 @@ public:
     uint64_t revision() const { return revision_; }
 
     bool is_composing() const;
+    // Part of the input is converted already (a candidate for its beginning was picked).
+    bool has_converted_segments() const { return !converted_segments_.empty(); }
     std::size_t raw_input_size() const;
     bool set_scheme(CompositionScheme scheme);
     bool set_active_input(std::string input, std::size_t cursor);

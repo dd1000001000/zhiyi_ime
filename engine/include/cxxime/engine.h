@@ -33,6 +33,8 @@
 #include <cxxime/query_scratch.h>
 #include <cxxime/query_trace.h>
 #include <cxxime/symbol_processor.h>
+#include <cxxime/table_keys.h>
+#include <cxxime/table_reverse.h>
 #include <cxxime/uv_mode_processor.h>
 #include <cxxime/translator.h>
 
@@ -52,6 +54,12 @@ struct CandidatePick {
     bool recommended = false;          // the Laya recommendation was picked
     bool had_recommendation = false;   // the list had a recommendation
     bool plugin = false;               // the list's recommendation was a rank or compose plugin's
+    // Issue #78 (the profile page): the composition's first choice, and the recommendation its first page
+    // showed, whatever page or panel row the pick is on: who set it (kNone: none, or not the first choice),
+    // whether that moved it into the first slot, and whether the pick is it.
+    RecommendedBy query_by = RecommendedBy::kNone;
+    bool query_promoted = false;
+    bool query_picked = false;
 };
 
 class Engine {
@@ -90,6 +98,13 @@ public:
     // (the server) and the expanded panel's cells (its spans too) both take them from here.
     std::vector<std::string> shown_hints(const std::vector<CandidateEntry>& entries) const;
     bool select_candidate(int index);
+    // PR #88: the composition has nothing to offer but itself: English begun by Shift+letter
+    // with nothing typed, no candidates. The client shows it in the document and no candidate
+    // window (PreeditPresentationFlag::CompositionOnly).
+    bool composition_only() const;
+    // Issue #62 Z4: the zhuyin processor types (rebuild_pipeline: the method zhuyin with its layout).
+    bool zhuyin_input() const { return zhuyin_; }
+    bool jyutping_input() const { return jyutping_; }
     // Issue #69 (dev/design/issue69/contract.md), the expanded candidate panel:
     // Whether the window this session's keys answer draws the panel (the server's window with a
     // visible count; not a program's own candidate list or the client's local window). The
@@ -238,6 +253,9 @@ public:
     }
     std::string get_commit_text();
     std::pair<std::string, CommitSource> take_commit_text_with_source();
+    // The last text taken by the take/commit calls here was a custom phrase (or the built-in date
+    // and time): the Profile page does not count it (issue #78).
+    bool last_commit_phrase() const { return last_commit_phrase_; }
     std::pair<std::string, CommitSource> commit_composition_with_source();
     std::string commit_raw_composition();
     void clear();
@@ -291,6 +309,13 @@ public:
     // English mode style: word completion (true) or letter-by-letter input (false).
     void set_english_word_mode(bool enabled) { english_word_mode_ = enabled; }
     bool english_word_mode() const { return english_word_mode_; }
+    // Issue #62: whether the style key (Ctrl+Space, or a tapped key set to it) has another method
+    // to go to in Chinese input and in English input. Without one the key is not used: it reaches
+    // the program. The server sets it from the ticked methods (both on until then).
+    void set_style_key_targets(bool chinese, bool english) {
+        chinese_style_choice_ = chinese;
+        english_style_choice_ = english;
+    }
     // Pinyin style: full pinyin or shuangpin. In pinyin mode the keys typed so
     // far are read again in the new style (the composition shows them as typed).
     void set_pinyin_style(PinyinStyle style);
@@ -324,7 +349,28 @@ private:
     // Pinyin mode's (full pinyin or shuangpin, as set): for the parts only pinyin pages use.
     const MethodTraits& pinyin_method() const;
     bool symbol_input_enabled(const OutputOptions& opts) const;
+    // Issue #76: in a table method typing Chinese, the key is one of the table's code keys (it
+    // types the code, before select keys, page keys, symbol input and punctuation).
+    bool table_code_key(const KeyEvent& event, const OutputOptions& opts) const;
+    // The style key has another method to go to in the language `opts` types.
+    bool style_key_has_target(const OutputOptions& opts) const;
     TranslationResult translate_current_composition(const QueryDeadline& deadline);
+    // Issue #62 Z5 (zhuyin, zhuyin_input.h). After a key: the sentence of the syllables composed again
+    // (the words picked kept, cut at the breaks), and while the window is open the words at the caret
+    // listed and its page shown; when it closes, the whole input's candidates come back.
+    void refresh_zhuyin(bool input_changed, const QueryDeadline& deadline);
+    // The candidates of `count` syllables from `first`, with `before` (the sentence's text before them) as
+    // the model's context and their tones.
+    TranslationResult translate_zhuyin_span(std::size_t first, std::size_t count, const std::string& before,
+                                            const QueryDeadline& deadline, int paging = 0);
+    // The free syllables [first, last) as pieces of the sentence: each the first candidate reading from
+    // where the last one ended (`head`: the first one's list when the caller has it already), a syllable
+    // nothing reads shown in symbols.
+    std::vector<ZhuyinComposition::Piece> compose_zhuyin_run(std::size_t first, std::size_t last, std::string before,
+                                                             const QueryDeadline& deadline,
+                                                             const TranslationResult* head);
+    // The words at the caret (zhuyin.select_from), longest first, and the entries the window shows for them.
+    void list_zhuyin_picks(const QueryDeadline& deadline);
     TranslationResult translate_composition(const CompositionState& state,
                                             int page_index,
                                             int page_offset,
@@ -389,11 +435,13 @@ private:
     void fill_short_long_pinyin_page(const CompositionState& state, const QueryDeadline& deadline,
                                      const std::unordered_set<std::string>& trailing, TranslationResult& result);
     bool dispatch_candidate_selection(int index, const QueryDeadline& deadline);
+    void fill_query_recommendation(CandidatePick& pick, const Candidate& chosen) const;
     bool finalize_selection(const CandidateEntry& entry);
     // Commits `entry` (or takes the part it reads) as picking it from a page would; `pick`: what
     // the pick tells the experience log (dispatch_candidate_selection, select_global).
     bool dispatch_entry_selection(const CandidateEntry& entry, const CandidatePick& pick,
                                   const QueryDeadline& deadline);
+    bool select_entry(const CandidateEntry& entry, const QueryDeadline& deadline);  // its work, without the pick
     // Issue #69, the expanded panel (engine.cc, next to translate_later_page):
     // style.expand_on_down, the horizontal layout and a window that draws the panel.
     bool expand_allowed() const;
@@ -448,6 +496,19 @@ private:
         bool armed = false;  // the next key decides: Backspace undoes, anything else keeps
     };
     CommitLearningSession last_learning_;
+    // 造词 by typing (table_words.h): the single characters committed one after another from the
+    // table in use. A run ends with any other commit or a key the program gets (a word is made of
+    // it then), or Backspace / Delete, a new input box, a private box (nothing is made).
+    struct TableWordRun {
+        Dict* dict = nullptr;  // the table the characters came from
+        std::string text;
+        int chars = 0;
+        std::string pick;      // the character the last commit's learning picked, until it is committed
+    };
+    TableWordRun table_run_;
+    void note_table_pick(const CommitLearningPlan& plan);
+    void note_table_commit(const std::string& text);
+    void end_table_run(bool make_word);
     static CompositionScheme scheme_for_mode(InputMode mode);
 
     // Laya reranking: committed text of this session (context for the model) and the text
@@ -513,10 +574,22 @@ private:
     // typed letters, as slot requests.
     std::vector<SlotRequest> phrase_requests(const std::string& input, bool builtin_dates);
     std::vector<SymbolCategory> time_symbol_categories(const std::string& input);
+    // Issue #62 P18: text written for Simplified that has no Traditional data of its own (built-in
+    // dates, V mode numbers) as the language types it: in Traditional converted, in the user's
+    // 字形; in Simplified as it is (the converter is never read then).
+    std::string script_text(std::string text) const;
+    // A custom phrase the same way, but only when it reads as Simplified: one the user wrote in
+    // Traditional (or mixed) stays as written.
+    std::string phrase_script_text(std::string text) const;
     // U mode and V mode (uv_mode.h).
     std::optional<char> uv_mode_trigger(const KeyEvent& event, const OutputOptions& opts) const;
     TranslationResult translate_uv_mode(const std::string& input, int page_index, int page_offset);
     const std::vector<CandidateEntry>& uv_mode_entries(const std::string& input);
+    // Issue #76: a table's temporary pinyin (the lead key with nothing typed, then pinyin; each
+    // candidate shows its code in the table). The trigger is the lead key in a table method.
+    bool table_pinyin_trigger(const KeyEvent& event, const OutputOptions& opts) const;
+    TranslationResult translate_table_pinyin(const std::string& input, int page_index, int page_offset);
+    const std::vector<CandidateEntry>& table_pinyin_entries(const std::string& input);
     // The letter words `input` spells in full, each unit typed out (U盘 for "upan", V站 for "vzhan";
     // letter_units.h), the most used first, at most `limit`: pinyin candidates of the whole input.
     // Full pinyin only (U / V mode is a shifted key in shuangpin and Wubi).
@@ -525,6 +598,7 @@ private:
     std::string phrase_time_input_;
     std::tm phrase_time_{};
     bool phrase_committed_ = false;  // the commit is a custom phrase: not the model's context
+    bool last_commit_phrase_ = false;  // last_commit_phrase()
     std::string laya_context(const CompositionState& state) const;
     std::string continuation_key(const CompositionState& state) const;
     std::string laya_history_;  // the model's context: the input box's text, or earlier commits
@@ -572,6 +646,8 @@ private:
     std::vector<std::string> english_corrections_shown_;  // corrections in english_entries_
     bool english_composing_ = false;
     bool english_word_mode_ = true;
+    bool chinese_style_choice_ = true;  // set_style_key_targets
+    bool english_style_choice_ = true;
     bool expand_supported_ = false;  // issue #69: set_expand_supported
     PinyinStyle pinyin_style_ = PinyinStyle::kFull;
     KeyboardShortcut english_style_shortcut_;
@@ -587,8 +663,8 @@ private:
     // " " after an English-mode word committed with a number, the mouse or Enter
     // (engine.auto_space, English among learning.space_languages), else "" (issue #28).
     std::string english_auto_space() const;
-    // engine.auto_space between an English word and its neighbours in Chinese input (word_gap.h): the
-    // switch, not in English mode.
+    // The method's mixed_space (Config::mixed_spaced) between an English word and its neighbours in
+    // Chinese input (word_gap.h): the switch, not in English mode.
     bool words_spaced() const;
 
     std::shared_ptr<const EngineRuntimeState> runtime_;
@@ -603,9 +679,27 @@ private:
     // The last U / V mode query: its candidates, all pages.
     std::string uv_input_;
     std::vector<CandidateEntry> uv_entries_;
+    // Temporary pinyin (issue #76): full pinyin on the pinyin dictionary, no sentences, nothing
+    // learned (rebuild_pipeline, in a table method with the lead key on); the table's codes by text;
+    // the last query's candidates, all pages.
+    std::unique_ptr<PinyinTranslator> lookup_translator_;
+    TableReverse table_reverse_;
+    std::string table_pinyin_input_;
+    std::vector<CandidateEntry> table_pinyin_entries_;
 
     // Input mode
     InputMode mode_ = InputMode::PINYIN;
+    TableKeys table_keys_;  // the table method's keys (rebuild_pipeline), used in InputMode::WUBI
+    bool zhuyin_ = false;   // the zhuyin processor (rebuild_pipeline)
+    bool jyutping_ = false;  // pinyin mode reads jyutping (issue #62 J2, rebuild_pipeline)
+    // Z5: the window's entries for ZhuyinComposition::picks (same order); whether the context's list is
+    // their page, and from which pick; the tones and the symbols (the model's, issue #62 M) translate_zhuyin_span
+    // gives translate_composition.
+    std::vector<CandidateEntry> zhuyin_pick_entries_;
+    bool zhuyin_picks_shown_ = false;
+    std::size_t zhuyin_shown_first_ = 0;
+    const std::vector<uint8_t>* zhuyin_span_tones_ = nullptr;
+    const std::string* zhuyin_span_text_ = nullptr;
     TranslationPolicy translation_policy_;
     uint32_t handled_shortcut_key_ = 0;
     // Backspace or Delete whose press emptied the composition (issue #64): until the key is

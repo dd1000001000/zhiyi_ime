@@ -39,6 +39,43 @@ void normalize_loaded(Config& config) {
     config.settings_theme = stored_settings_theme(config.settings_theme);
 }
 
+bool same_input_methods(const InputMethodsConfig& left, const InputMethodsConfig& right) {
+    // Compared as written (write_input_methods), so a new field is compared without a list here.
+    const auto written = [](const InputMethodsConfig& methods) {
+        Config config;
+        config.input_methods = methods;
+        config.input_methods.in_user_file = true;
+        nlohmann::json j = nlohmann::json::object();
+        write_input_methods(config, j);
+        return j;
+    };
+    return written(left) == written(right);
+}
+
+void flat_from_input_methods(Config& config) {
+    InputMethodsConfig& m = config.input_methods;
+    const PinyinMethodSettings& p = m.hans_pinyin["full"];
+    config.fuzzy_pinyin = p.fuzzy_pinyin;
+    config.fuzzy_groups = p.fuzzy_groups;
+    config.advanced.aux_code = p.aux_code;
+    config.advanced.aux_code_scheme = p.aux_code_scheme;
+    config.advanced.aux_code_key = p.aux_code_key;
+    config.advanced.aux_code_match = p.aux_code_match;
+    config.advanced.aux_code_show = p.aux_code_show;
+    config.english.mixed_in_chinese = p.mixed_in_chinese;
+    config.english.mixed_in_sentence = p.mixed_in_sentence;
+    config.mixed_space = p.mixed_space;
+    config.shuangpin_scheme = m.hans_pinyin["shuangpin"].shuangpin_scheme;
+    config.wubi_auto_commit = m.hans_wubi.auto_commit_unique;
+    config.wubi_commit_first_on_fifth_key = m.hans_wubi.commit_on_overflow;
+    config.wubi_restart_on_fifth_after_miss = m.hans_wubi.empty_code != "keep";  // "clear" restarts too
+    config.wubi_code_hint = m.hans_wubi.code_hint;
+    config.wubi_pinyin_lookup = m.hans_wubi.pinyin_lookup;
+    config.table = m.hans_wubi;
+    config.english.correction = m.en_words.correction;
+    config.auto_space = m.en_words.auto_space;
+}
+
 Config merge_page_edits(const Config& disk, const Config& page, const Config& before) {
     // Start from the files; a value changed on a page since the last load stays.
     Config merged = disk;
@@ -74,6 +111,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(candidate_learning);
     KEEP_PAGE_EDIT(experience_program);
     KEEP_PAGE_EDIT(collect_input);
+    KEEP_PAGE_EDIT(profile.enabled);
     KEEP_PAGE_EDIT(update_notify);
     KEEP_PAGE_EDIT(autostart);
     KEEP_PAGE_EDIT(laya.enable);
@@ -102,6 +140,8 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(advanced.aux_code_match);
     KEEP_PAGE_EDIT(advanced.aux_code_show);
     KEEP_PAGE_EDIT(punctuation);
+    KEEP_PAGE_EDIT(punctuation_hant);  // #62: each language its own table
+    KEEP_PAGE_EDIT(punctuation_en);
     KEEP_PAGE_EDIT(punctuation_auto_pair);
     KEEP_PAGE_EDIT(plugins.enable);
     KEEP_PAGE_EDIT(plugins.next);
@@ -118,6 +158,17 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(context.translate);
 #undef KEEP_PAGE_EDIT
     normalize_context(merged);  // the derived members follow the merged numbers
+    // Issue #62: the languages and methods as one (a list's rules span its members); the flat
+    // fields follow them, as after a read.
+    if (!same_input_methods(ui.input_methods, before.input_methods) ||
+        ui.input_methods.in_user_file != before.input_methods.in_user_file) {
+        merged.input_methods = ui.input_methods;
+        // Traditional's method in use is the switch key's, as engine.input_style beside it.
+        if (ui.input_methods.hant_input_style == before.input_methods.hant_input_style) {
+            merged.input_methods.hant_input_style = disk.input_methods.hant_input_style;
+        }
+        flat_from_input_methods(merged);
+    }
     // The switch keys move together, so a merge never repeats a key.
     if (!(ui.ascii_switch_key == before.ascii_switch_key) ||
         ui.ascii_toggle_shortcut != before.ascii_toggle_shortcut ||
@@ -155,7 +206,7 @@ bool SettingsDraft::dirty() const {
 namespace general {
 namespace {
 
-enum class Kind { kBool, kEnum, kScheme, kLanguage };
+enum class Kind { kBool, kEnum, kLanguage };
 
 struct Field {
     const char* path;
@@ -165,14 +216,6 @@ struct Field {
 
 const std::vector<Field>& fields() {
     static const std::vector<Field> table = {
-        {"engine.input_style", Kind::kEnum, {"full", "wubi", "shuangpin"}},
-        {"engine.shuangpin_scheme", Kind::kScheme, {}},
-        {"advanced.aux_code", Kind::kBool, {}},
-        {"advanced.aux_code_scheme", Kind::kScheme, {}},
-        {"english.word_mode", Kind::kBool, {}},
-        {"english.correction", Kind::kBool, {}},
-        {"engine.auto_space", Kind::kBool, {}},
-        {"english.mixed_in_sentence", Kind::kBool, {}},
         {"engine.emoji_candidates", Kind::kBool, {}},
         {"engine.slash_symbols", Kind::kBool, {}},
         {"laya.enable", Kind::kBool, {}},
@@ -195,11 +238,6 @@ const Field* find_field(const std::string& path) {
 // The member behind a bool path (const for a const config).
 template <typename ConfigT>
 auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.autostart) {
-    if (path == "advanced.aux_code") return &config.advanced.aux_code;
-    if (path == "english.word_mode") return &config.english.word_mode;
-    if (path == "english.correction") return &config.english.correction;
-    if (path == "engine.auto_space") return &config.auto_space;
-    if (path == "english.mixed_in_sentence") return &config.english.mixed_in_sentence;
     if (path == "engine.emoji_candidates") return &config.emoji_candidates;
     if (path == "engine.slash_symbols") return &config.slash_symbols;
     if (path == "laya.enable") return &config.laya.enable;
@@ -222,9 +260,6 @@ const std::vector<std::string>& paths() {
 
 nlohmann::json value(const Config& config, const std::string& path) {
     if (const bool* member = bool_member(config, path)) return *member;
-    if (path == "engine.input_style") return input_style_of(config);
-    if (path == "engine.shuangpin_scheme") return config.shuangpin_scheme;
-    if (path == "advanced.aux_code_scheme") return config.advanced.aux_code_scheme;
     if (path == "ui.settings_theme") return stored_settings_theme(config.settings_theme);
     if (path == "ui.language") return config.ui_language;
     return nullptr;
@@ -271,19 +306,7 @@ SetError set(Config& config, const std::string& path, const nlohmann::json& valu
         if (std::find(field->choices.begin(), field->choices.end(), text) == field->choices.end()) {
             return SetError::kBadValue;
         }
-        if (path == "engine.input_style") {
-            set_input_style(config, text);
-        } else {
-            config.settings_theme = text;
-        }
-        return SetError::kNone;
-    }
-    case Kind::kScheme: {
-        if (!value.is_string()) return SetError::kWrongType;
-        const std::string text = value.get<std::string>();
-        const SchemeKind kind = path == "engine.shuangpin_scheme" ? SchemeKind::kShuangpin : SchemeKind::kAuxCode;
-        if (text.empty() || !context.scheme_ok || !context.scheme_ok(kind, text)) return SetError::kBadValue;
-        (kind == SchemeKind::kShuangpin ? config.shuangpin_scheme : config.advanced.aux_code_scheme) = text;
+        config.settings_theme = text;  // ui.settings_theme, the one enum here
         return SetError::kNone;
     }
     case Kind::kLanguage: {

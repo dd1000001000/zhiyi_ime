@@ -3,6 +3,7 @@
 #include "globals.h"
 
 #include "class_factory.h"
+#include "menu_owner.h"
 #include "register.h"
 #include "text_service.h"
 #include "tsf_log_writer.h"
@@ -12,7 +13,7 @@
 // Forward declarations for DllRegisterServer/DllUnregisterServer
 STDAPI DllUnregisterServer();
 
-BOOL WINAPI DllMain(HINSTANCE hInst, DWORD dwReason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE hInst, DWORD dwReason, LPVOID reserved) {
     switch (dwReason) {
     case DLL_PROCESS_ATTACH:
         g_hInst = hInst;
@@ -24,6 +25,8 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD dwReason, LPVOID) {
         // Normal teardown joins outside the loader lock when the last service unsubscribes.
         cxxime_tsf::request_tsf_log_writer_stop();
         cxxime::remove_all_thread_key_hooks();  // normally removed at deactivation
+        // Unloaded (not process exit): the menu owners went at deactivation, so the class can go.
+        if (!reserved) cxxime_tsf::unregister_menu_owner_class();
         DeleteCriticalSection(&g_cs);
         break;
     }

@@ -99,9 +99,10 @@ bool read_characters(const SyllableGraph& graph, const CharReads& char_reads, co
                     }
                 }
             }
-            // Erhua: the last character 儿 (after at least one other) typed as the final "r" (in
-            // shuangpin the scheme's r key).
-            if (last && total >= 2 && characters[k] == "\xE5\x84\xBF" && erhua_key != 0 && typed[p] == erhua_key &&
+            // Erhua: the last character 儿 (Traditional 兒; after at least one other) typed as the
+            // final "r" (in shuangpin the scheme's r key).
+            const bool er = characters[k] == "\xE5\x84\xBF" || characters[k] == "\xE5\x85\x92";
+            if (last && total >= 2 && er && erhua_key != 0 && typed[p] == erhua_key &&
                 typed.find_first_not_of('\'', p + 1) == std::string::npos) {
                 relax(k, p, width, kNormalSpelling, "er");  // apostrophes after the r belong to it
             }

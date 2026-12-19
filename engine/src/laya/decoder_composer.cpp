@@ -68,13 +68,15 @@ ComposeTokens compose_tokens(const std::string& tokenizer_json, const UnifiedVoc
 }
 
 std::vector<std::vector<uint8_t>> slot_masks(const UnifiedVocab& vocab, const std::vector<Unit>& units,
-                                             uint32_t erhua) {
+                                             uint32_t erhua, bool traditional) {
   std::vector<std::vector<uint8_t>> out;
   const int er = vocab.char_index("儿");
+  const int er_hant = traditional ? vocab.char_index("兒") : -1;  // issue #62: Traditional's 儿
   for (size_t i = 0; i < units.size(); ++i) {
     if (i < 32 && (erhua & (1u << i))) {
       out.emplace_back(vocab.char_count(), 0);
       if (er >= 0) out.back()[static_cast<size_t>(er)] = 1;
+      if (er_hant >= 0) out.back()[static_cast<size_t>(er_hant)] = 1;
     } else if (!units[i].syllables.empty()) {  // a set slot: the characters of any of its syllables
       std::vector<uint8_t> m(vocab.char_count(), 0);
       for (const auto& syllable : units[i].syllables) {
@@ -332,18 +334,20 @@ DecoderComposer::DecoderComposer(const Reranker& model, const std::string& model
   tokens_ = compose_tokens(model_dir + "/tokenizer.json", vocab, tok.sep_id());
   prefix_ids_ = tok.encode(vocab.context_prefix());
   hant_tag_ = tok.encode("<zh-Hant>");
-  // Traditional: ml.pinyin's readings, without the Simplified-only characters and the continuation mark.
+  // Traditional: ml.pinyin's readings (ml.jyutping's for jyutping units), without the Simplified-only characters
+  // and the continuation mark.
   std::ifstream in(utf8_to_wide(model_dir + "/unified_vocab.json"));
   if (!in) throw std::runtime_error("cannot read " + model_dir + "/unified_vocab.json");
   const auto j = nlohmann::json::parse(in);
   hant_ok_.assign(vocab.char_count(), 1);
   if (j.contains("ml")) {
     const auto& ml = j["ml"];
-    if (ml.contains("pinyin")) {
-      for (const auto& [c, readings] : ml["pinyin"].items()) {
+    for (const auto& [name, table] : {std::pair{"pinyin", &hant_readings_}, std::pair{"jyutping", &jyutping_readings_}}) {
+      if (!ml.contains(name)) continue;
+      for (const auto& [c, readings] : ml[name].items()) {
         const int k = vocab.char_index(c);
         if (k < 0) continue;
-        for (const auto& r : readings) hant_readings_[r.get<std::string>()].push_back(k);
+        for (const auto& r : readings) (*table)[r.get<std::string>()].push_back(k);
       }
     }
     if (ml.contains("simp_only")) {
@@ -392,15 +396,26 @@ ComposeInput DecoderComposer::sequence(const std::string& context, const std::ve
 std::vector<std::vector<uint8_t>> DecoderComposer::masks(const ComposeInput& in) const {
   const UnifiedVocab& vocab = *model_.vocab();
   if (in.lang == ComposeLang::kSimplified) return slot_masks(vocab, in.units, in.erhua);
-  std::vector<std::vector<uint8_t>> out = slot_masks(vocab, in.units, in.erhua);  // 儿化 rows kept as they are
+  // 儿化 rows kept as they are (儿 or 兒)
+  std::vector<std::vector<uint8_t>> out = slot_masks(vocab, in.units, in.erhua, in.lang == ComposeLang::kTraditional);
   for (size_t i = 0; i < in.units.size(); ++i) {
     if (i < 32 && (in.erhua & (1u << i))) continue;
     const Unit& u = in.units[i];
     std::vector<uint8_t> m(vocab.char_count(), 0);
-    if (vocab.unit_id(u) > 0 && (u.kind == 'f' || u.kind == 'p')) {
-      for (const auto& [syl, chars] : hant_readings_) {
-        if (u.kind == 'f' ? syl != u.text : syl.compare(0, u.text.size(), u.text) != 0) continue;
-        for (int k : chars) m[static_cast<size_t>(k)] = hant_ok_[static_cast<size_t>(k)];
+    const bool full = u.kind == 'f' || u.kind == 'F';
+    const auto& table = is_jyutping_kind(u.kind) ? jyutping_readings_ : hant_readings_;
+    auto allow = [&](const std::vector<int>& chars) {
+      for (int k : chars) m[static_cast<size_t>(k)] = hant_ok_[static_cast<size_t>(k)];
+    };
+    if (!u.syllables.empty()) {  // a set slot (fuzzy readings): the characters of any of its syllables
+      for (const auto& syllable : u.syllables) {
+        const auto it = table.find(syllable);
+        if (it != table.end()) allow(it->second);
+      }
+    } else if (vocab.unit_id(u) > 0 && (full || u.kind == 'p' || u.kind == 'P')) {
+      for (const auto& [syl, chars] : table) {
+        if (full ? syl != u.text : syl.compare(0, u.text.size(), u.text) != 0) continue;
+        allow(chars);
       }
     }
     out[i] = std::move(m);

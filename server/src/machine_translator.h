@@ -41,6 +41,7 @@ public:
         int idle_seconds = 60;  // the model: unloaded after this long without a page
         std::string plugin;     // not empty: this plugin (plugins.translate), never the model
         int timeout_ms = 0;     // the plugin: 0 = its manifest's translate.timeout_ms
+        bool profile = false;   // the model's time counts for the Profile page (issue #78; not a private box's)
     };
 
     // text -> translation, for the candidates just translated.

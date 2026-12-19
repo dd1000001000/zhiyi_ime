@@ -30,6 +30,9 @@ enum class LexiconOperation {
     kQueryCandidateOrder,
     kSetCandidateOrder,
     kClearCandidateOrder,
+    // Issue #78: the server forgets the Profile page's counts and deletes profile_stats.json
+    // (it is that file's only writer, so Settings does not delete it while the server runs).
+    kClearProfileStats,
 };
 
 // JSON is encoded by name; append future optional members and accept absent or unknown fields.
@@ -113,6 +116,7 @@ public:
     bool replace_entry(UserDictKind kind, const std::string& old_text, const std::string& old_code,
                        const std::string& new_text, const std::string& new_code,
                        LexiconControlResult* result, const std::string& syllables) const;
+    bool clear_profile_stats(LexiconControlResult* result) const;
 
 private:
     bool execute(const LexiconControlRequest& request, LexiconControlResult* result,

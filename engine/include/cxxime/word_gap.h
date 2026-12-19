@@ -46,8 +46,8 @@ bool word_gap(TextEdge left, TextEdge right);
 // sentence (Candidate::literal_letters). F2's sentences say it for each end themselves.
 bool english_candidate_text(const Candidate& candidate);
 
-// What a commit needs (Context::word_spacing): whether the rule is on (engine.auto_space with English among
-// learning.space_languages, not English mode) and the character before the composition.
+// What a commit needs (Context::word_spacing): whether the rule is on (the method's mixed_space, from
+// engine.auto_space, with English among learning.space_languages, not English mode) and the character before the composition.
 struct WordSpacing {
     bool on = false;
     TextEdge left;

@@ -55,7 +55,9 @@ std::wstring default_state_path() {
 }  // namespace
 
 std::string Manifest::notes_for(const std::string& language) const {
-    for (const std::string& key : {language, std::string("en-US")}) {
+    // Release notes come in zh-CN and en-US: other Chinese (zh-TW) reads the Chinese ones.
+    const std::string chinese = language.rfind("zh", 0) == 0 ? "zh-CN" : language;
+    for (const std::string& key : {language, chinese, std::string("en-US")}) {
         const auto found = notes.find(key);
         if (found != notes.end() && !found->second.empty()) return found->second;
     }

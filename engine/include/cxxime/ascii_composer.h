@@ -34,7 +34,9 @@ enum class InlineAsciiResult {
     kNotHandled,
     kAccepted,
     kResumeOrigin,
-    kCommitted,  // Space: the text as typed and a space (Context::committed_text)
+    // Space: the text as typed and a space; or, with type_capital, the Shift+letter itself
+    // (Context::committed_text)
+    kCommitted,
 };
 
 class AsciiComposer {
@@ -45,8 +47,10 @@ public:
     // Returns true when a configured modifier binding is applied on key-up.
     // caps_lock is accepted for existing call sites; mode switching is based on key events.
     bool process_key(uint32_t key_code, bool is_key_up, Context& ctx, bool caps_lock = false);
+    // Shift+letter with nothing typed in Chinese mode (PR #88, Config::shift_letter): starts the
+    // English composition (Context::mark_shift_english), or with type_capital commits the letter.
     InlineAsciiResult process_inline_ascii_composition(const KeyEvent& event, Context& ctx,
-                                                       bool chinese_mode);
+                                                       bool chinese_mode, bool type_capital = false);
 
     bool is_ascii_mode() const { return ascii_mode_; }
     void set_ascii_mode(bool mode) {
@@ -62,6 +66,18 @@ public:
     void sync_caps_lock(bool caps_lock, Context& ctx) { apply_caps_lock_overlay(caps_lock, ctx); }
 
     AsciiModeSwitchStyle get_binding(uint32_t key_code) const;
+    // Issue #62: whether a switch key (a tapped modifier, the switch shortcut) goes to another
+    // language. Off (one language ticked): the keys do nothing at all, the letters typed stay. The
+    // server sets it from the ticked languages; on until then.
+    void set_language_switch(bool enabled) { language_switch_ = enabled; }
+    bool language_switch() const { return language_switch_; }
+    // Issue #62: the mode was flipped by a switch key (not Caps Lock, not a held Shift), once:
+    // the server then goes to the next ticked language, which may be another Chinese one.
+    bool take_language_step() {
+        const bool step = language_step_;
+        language_step_ = false;
+        return step;
+    }
     // A tap of a modifier bound to TOGGLE_STYLE / TOGGLE_PUNCT / TOGGLE_SHAPE / TOGGLE_VOICE, once (NOOP when
     // none since the last call).
     AsciiModeSwitchStyle take_tap_toggle() {
@@ -73,6 +89,8 @@ public:
 private:
     void toggle_mode(uint32_t key_code, Context& ctx);
     void set_ascii_mode_from_switch(bool mode);
+    // A switch key's flip: Chinese <-> English here, the next language on the server.
+    void step_language();
     void apply_caps_lock_overlay(bool caps_lock, Context& ctx);
     static void commit_raw_composition(Context& ctx);
     static void commit_candidate_or_raw(Context& ctx);
@@ -88,6 +106,8 @@ private:
     bool win_pressed_ = false;
     uint32_t tap_key_ = 0;  // the modifier that set the flag above; only its key-up is a tap
     AsciiModeSwitchStyle tap_toggle_ = AsciiModeSwitchStyle::NOOP;
+    bool language_switch_ = true;
+    bool language_step_ = false;
 
 };
 

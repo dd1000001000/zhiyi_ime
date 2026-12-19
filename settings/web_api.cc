@@ -17,15 +17,25 @@ namespace {
 // DESIGN §4.4: the project's pages, the offline packages, Microsoft's WebView2 page.
 constexpr const char* kAllowedUrlPrefixes[] = {
     "https://github.com/dd1000001000/",
+    "https://dd1000001000.github.io/zhiyi_ime/",  // About: the official website
     "https://modelscope.cn/",
     "https://www.modelscope.cn/",
     "https://developer.microsoft.com/microsoft-edge/webview2/",
     "https://developer.microsoft.com/en-us/microsoft-edge/webview2/",
     "https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/",
     "https://github.com/deanxyuan/cxx-ime",  // About: the upstream project (CxxIME)
+    // The Traditional data's sources (Zhuyin / Jyutping panels, About; ZHUYIN_JYUTPING_DESIGN §10).
+    "https://github.com/chewing/libchewing-data/",
+    "https://github.com/rime/rime-cantonese/",
+    "https://words.hk/faiman/analysis/",
+    // Their licences (About).
+    "https://creativecommons.org/licenses/by/4.0/",
+    "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
 };
 
-nlohmann::json choices_json(const std::vector<schemes::Choice>& choices) {
+}  // namespace
+
+nlohmann::json scheme_choices_json(const std::vector<schemes::Choice>& choices) {
     nlohmann::json out = nlohmann::json::array();
     for (const schemes::Choice& choice : choices) {
         nlohmann::json item = {{"v", choice.ref}};
@@ -38,20 +48,6 @@ nlohmann::json choices_json(const std::vector<schemes::Choice>& choices) {
     return out;
 }
 
-bool scheme_kind_of(const nlohmann::json& args, SchemeKind* kind) {
-    if (!args.contains("kind") || !args["kind"].is_string()) return false;
-    const std::string text = args["kind"].get<std::string>();
-    if (text == "shuangpin") {
-        *kind = SchemeKind::kShuangpin;
-    } else if (text == "aux") {
-        *kind = SchemeKind::kAuxCode;
-    } else {
-        return false;
-    }
-    return true;
-}
-
-}  // namespace
 
 bool allowed_url(const std::string& url) {
     // No spaces, quotes or control characters (the shell gets it), and no "user@" part.
@@ -70,11 +66,10 @@ bool allowed_url(const std::string& url) {
 }
 
 const std::vector<std::string>& ported_pages() {
-    // All 14 (settings_pages.h kWebPageIds order: the Voice page is the WebView2 window's own); the Win32
-    // window stays for --legacy until the user switches.
-    static const std::vector<std::string> pages = {"general",  "skin",     "fuzzy",   "keys",    "dictionary",
+    // All 15, in settings_pages.h kWebPageIds order.
+    static const std::vector<std::string> pages = {"input",    "general",  "skin",    "keys",    "dictionary",
                                                    "wordlists", "phrases", "voice",   "learning", "models",
-                                                   "advanced", "privacy",  "update",  "about"};
+                                                   "advanced", "profile",  "privacy", "update",  "about"};
     return pages;
 }
 
@@ -85,10 +80,18 @@ WebApi::WebApi(WebBridge& bridge, WebApiHost& host) : bridge_(bridge), host_(hos
     register_lists_handlers(*this);
     register_data_handlers(*this);
     register_models_handlers(*this);
+    register_input_handlers(*this);  // after basic: it reuses the aux lead key's items
+    register_tables_handlers(*this);  // issue #76: the shape-code tables of the same page
+    register_profile_handlers(*this);  // issue #78
 }
 
 void WebApi::add_table(SettingsTable table) {
     tables_.push_back(std::move(table));
+}
+
+general::SetError WebApi::set(const std::string& path, const nlohmann::json& value) {
+    const SettingsTable* table = table_of(path);
+    return table ? table->set(draft_.draft(), path, value) : general::SetError::kUnknownPath;
 }
 
 void WebApi::add_view_part(std::function<void(nlohmann::json& view)> part) {
@@ -97,7 +100,8 @@ void WebApi::add_view_part(std::function<void(nlohmann::json& view)> part) {
 
 const SettingsTable* WebApi::table_of(const std::string& path) const {
     for (const SettingsTable& table : tables_) {
-        if (std::find(table.paths.begin(), table.paths.end(), path) != table.paths.end()) return &table;
+        const std::vector<std::string> paths = table.paths_of(draft_.draft());
+        if (std::find(paths.begin(), paths.end(), path) != paths.end()) return &table;
     }
     return nullptr;
 }
@@ -140,12 +144,6 @@ general::SetContext WebApi::set_context() {
         }
         return false;
     };
-    context.scheme_ok = [this](SchemeKind kind, const std::string& value) {
-        const Config& draft = draft_.draft();
-        const std::string& configured =
-            kind == SchemeKind::kShuangpin ? draft.shuangpin_scheme : draft.advanced.aux_code_scheme;
-        return schemes::index_of(host_.scheme_choices(kind, configured), value) >= 0;
-    };
     return context;
 }
 
@@ -156,7 +154,7 @@ nlohmann::json WebApi::view() {
     nlohmann::json enabled = nlohmann::json::object();
     nlohmann::json dirty = nlohmann::json::array();
     for (const SettingsTable& table : tables_) {
-        for (const std::string& path : table.paths) {
+        for (const std::string& path : table.paths_of(draft)) {
             nlohmann::json value = table.value(draft, path);
             if (value != table.value(loaded, path)) dirty.push_back(path);
             values[path] = std::move(value);
@@ -186,8 +184,15 @@ void WebApi::refresh_from_disk() {
     bridge_.emit("config.changed", view());
 }
 
+void WebApi::input_state_changed() {
+    if (saving_) return;  // the save answers with a view that has the new state
+    refresh_from_disk();
+    const nlohmann::json now = view();
+    if (now.contains("input")) bridge_.emit("input.now", now["input"]["now"]);
+}
+
 void WebApi::navigate(const std::string& page) {
-    bridge_.emit("app.navigate", {{"page", web_page_index(page) >= 0 ? page : std::string(web_page_id(0))}});
+    bridge_.emit("app.navigate", {{"page", std::string(web_page_id(web_page_index(page)))}});
 }
 
 std::string WebApi::save_error_text(const SaveResult& result) {
@@ -237,18 +242,11 @@ void WebApi::register_handlers() {
     };
     add_table(std::move(general_table));
     add_view_part([this](nlohmann::json& view) {
-        const Config& draft = draft_.draft();
         nlohmann::json languages = nlohmann::json::array({{{"v", "auto"}}});
         for (const auto& language : host_.languages()) {
             languages.push_back({{"v", language.first}, {"name", language.second}});
         }
-        nlohmann::json& options = view["options"];
-        options["engine.shuangpin_scheme"] =
-            choices_json(host_.scheme_choices(SchemeKind::kShuangpin, draft.shuangpin_scheme));
-        options["advanced.aux_code_scheme"] =
-            choices_json(host_.scheme_choices(SchemeKind::kAuxCode, draft.advanced.aux_code_scheme));
-        options["ui.language"] = languages;
-        view["auxStatus"] = host_.aux_status(draft.advanced.aux_code_scheme);
+        view["options"]["ui.language"] = languages;
     });
 
     bridge_.on("app.init", [this](const nlohmann::json&, const WebBridge::Reply& reply) {
@@ -275,14 +273,6 @@ void WebApi::register_handlers() {
         if (!host_.open_url(url)) return reply.fail("failed", host_.text("web.open_failed"));
         reply.ok();
     });
-    bridge_.on("app.openLegacy", [this](const nlohmann::json& args, const WebBridge::Reply& reply) {
-        // A WebView2 page id; the Win32 window has no Voice page: its Models page has the voice row.
-        const std::string page = legacy_page_for(args.value("page", std::string()));
-        if (page.empty()) return reply.fail("bad_request");
-        if (saving_) return reply.fail("busy");
-        if (!host_.open_legacy(page)) return reply.fail("failed", host_.text("web.legacy_failed"));
-        reply.ok();
-    });
     const auto close = [this](const nlohmann::json&, const WebBridge::Reply& reply) {
         if (saving_) return reply.fail("busy");
         reply.ok();
@@ -297,16 +287,14 @@ void WebApi::register_handlers() {
             return reply.fail("bad_request");
         }
         const std::string path = args["path"].get<std::string>();
-        const SettingsTable* table = table_of(path);
-        const general::SetError error =
-            table ? table->set(draft_.draft(), path, args["value"]) : general::SetError::kUnknownPath;
+        const general::SetError error = set(path, args["value"]);
         if (error != general::SetError::kNone) {
             return reply.fail(general::error_code(error), host_.text("web.invalid_value"));
         }
         nlohmann::json result = nlohmann::json::object();
         if (path == "ui.settings_theme") host_.theme_changed(stored_settings_theme(draft_.draft().settings_theme));
         if (path == "ui.language") {
-            // Like the Win32 page: the window speaks the new language at once; saved with Apply.
+            // The window speaks the new language at once; saved with Apply.
             const std::string code = host_.resolve_language(draft_.draft().ui_language);
             if (code != host_.language()) {
                 host_.load_language(code);
@@ -327,22 +315,10 @@ void WebApi::register_handlers() {
         }
         apply(reply, true);
     });
-    const auto scheme_dialog = [this](bool manage) {
-        return [this, manage](const nlohmann::json& args, const WebBridge::Reply& reply) {
-            SchemeKind kind = SchemeKind::kShuangpin;
-            if (!scheme_kind_of(args, &kind)) return reply.fail("bad_request");
-            if (saving_ || dialog_open_) return reply.fail("busy");
-            dialog_open_ = true;
-            host_.run_scheme_dialog(manage, kind, draft_, [this, reply] {
-                dialog_open_ = false;
-                reply.ok({{"view", view()}});
-            });
-        };
-    };
-    bridge_.on("scheme.import", scheme_dialog(false));
-    bridge_.on("scheme.manage", scheme_dialog(true));
     bridge_.on("app.searchStrings", [this](const nlohmann::json&, const WebBridge::Reply& reply) {
-        reply.ok({{"zh-CN", host_.strings_for("zh-CN")}, {"en-US", host_.strings_for("en-US")}});
+        reply.ok({{"zh-CN", host_.strings_for("zh-CN")},
+                  {"zh-TW", host_.strings_for("zh-TW")},
+                  {"en-US", host_.strings_for("en-US")}});
     });
     bridge_.on("job.cancel", [this](const nlohmann::json& args, const WebBridge::Reply& reply) {
         const std::string job = args.value("job", std::string());

@@ -23,6 +23,7 @@
 
 #include <json.hpp>
 
+#include <cxxime/table_keys.h>
 #include <cxxime/aux_code.h>
 #include <cxxime/data_path.h>
 #include <cxxime/candidate_preference.h>
@@ -33,9 +34,11 @@
 #include <cxxime/english_learning.h>
 #include <cxxime/experience_log.h>
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/table_words.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/glossary.h>
+#include <cxxime/hant_forms.h>
 #include <cxxime/input_limits.h>
 #include <cxxime/laya_rerank.h>
 #include <cxxime/logging.h>
@@ -44,14 +47,18 @@
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/problem_log.h>
+#include <cxxime/profile_stats.h>
 #include <cxxime/punctuation.h>
 #include <cxxime/query_trace.h>
+#include <cxxime/script_convert.h>
 #include <cxxime/shuangpin_pack.h>
 #include <cxxime/translator.h>
 #include <cxxime/user_data_merge.h>
 #include <cxxime/user_lexicon.h>
 #include <cxxime/word_gap.h>
 #include <cxxime/wubi_translator.h>
+#include <cxxime/yue_colloquial.h>
+#include <cxxime/zhuyin_input.h>
 
 namespace {
 
@@ -105,37 +112,49 @@ struct DictionaryResources {
     std::string manifest_path;
 };
 
-std::string user_dict_path_for(cxxime::UserDictKind kind) {
-    return cxxime::user_data_path(kind == cxxime::UserDictKind::WUBI
-                                  ? "user_wubi.tsv"
-                                  : "user_pinyin.tsv");
+// The user files of a dictionary: user_pinyin.tsv ...; Traditional's (issue #62) end in _hant
+// (user_pinyin_hant.tsv; its Wubi 86's are the table's, table_files.h).
+std::string user_file_name(const char* stem, cxxime::UserDictKind kind, cxxime::Language script) {
+    std::string name = std::string(stem) + (kind == cxxime::UserDictKind::WUBI ? "_wubi" : "_pinyin");
+    if (script == cxxime::Language::kHant) name += "_hant";
+    return name + ".tsv";
 }
 
-std::string candidate_preference_path_for(cxxime::UserDictKind kind) {
-    return cxxime::user_data_path(kind == cxxime::UserDictKind::WUBI
-                                  ? "learning_wubi.tsv"
-                                  : "learning_pinyin.tsv");
+// Issue #62 J4: 粵拼's own user files: user_jyutping.tsv, learning_jyutping.tsv,
+// candidate_order_jyutping.tsv, disabled_jyutping.tsv (zhuyin shares Traditional pinyin's).
+std::string jyutping_file_path(const char* stem) {
+    return cxxime::user_data_path((std::string(stem) + "_jyutping.tsv").c_str());
 }
 
-std::string manual_candidate_order_path_for(cxxime::UserDictKind kind) {
-    return cxxime::user_data_path(kind == cxxime::UserDictKind::WUBI
-                                      ? "candidate_order_wubi.tsv"
-                                      : "candidate_order_pinyin.tsv");
+std::string user_dict_path_for(cxxime::UserDictKind kind,
+                               cxxime::Language script = cxxime::Language::kHans) {
+    return cxxime::user_data_path(user_file_name("user", kind, script).c_str());
 }
 
-std::string disabled_system_lexicon_path_for(cxxime::UserDictKind kind) {
-    return cxxime::user_data_path(kind == cxxime::UserDictKind::WUBI
-                                      ? "disabled_wubi.tsv"
-                                      : "disabled_pinyin.tsv");
+std::string candidate_preference_path_for(cxxime::UserDictKind kind,
+                                          cxxime::Language script = cxxime::Language::kHans) {
+    return cxxime::user_data_path(user_file_name("learning", kind, script).c_str());
+}
+
+std::string manual_candidate_order_path_for(cxxime::UserDictKind kind,
+                                            cxxime::Language script = cxxime::Language::kHans) {
+    return cxxime::user_data_path(user_file_name("candidate_order", kind, script).c_str());
+}
+
+std::string disabled_system_lexicon_path_for(cxxime::UserDictKind kind,
+                                             cxxime::Language script = cxxime::Language::kHans) {
+    return cxxime::user_data_path(user_file_name("disabled", kind, script).c_str());
 }
 
 struct LexiconDataFile {
     const char* name;
     cxxime::LexiconResource resource;
     cxxime::UserDictKind kind;
+    cxxime::Language script = cxxime::Language::kHans;
+    bool jyutping = false;  // 粵拼's dictionary (issue #62 J4), a Traditional method of its own
 };
 
-constexpr std::array<LexiconDataFile, 8> kLexiconDataFiles = {{
+constexpr std::array<LexiconDataFile, 16> kLexiconDataFiles = {{
     {"user_pinyin.tsv", cxxime::LexiconResource::kUserLexicon, cxxime::UserDictKind::PINYIN},
     {"user_wubi.tsv", cxxime::LexiconResource::kUserLexicon, cxxime::UserDictKind::WUBI},
     {"candidate_order_pinyin.tsv", cxxime::LexiconResource::kManualCandidateOrder,
@@ -150,6 +169,24 @@ constexpr std::array<LexiconDataFile, 8> kLexiconDataFiles = {{
      cxxime::UserDictKind::PINYIN},
     {"disabled_wubi.tsv", cxxime::LexiconResource::kDisabledSystemLexicon,
      cxxime::UserDictKind::WUBI},
+    // Issue #62: the Traditional pinyin dictionary's.
+    {"user_pinyin_hant.tsv", cxxime::LexiconResource::kUserLexicon, cxxime::UserDictKind::PINYIN,
+     cxxime::Language::kHant},
+    {"candidate_order_pinyin_hant.tsv", cxxime::LexiconResource::kManualCandidateOrder,
+     cxxime::UserDictKind::PINYIN, cxxime::Language::kHant},
+    {"learning_pinyin_hant.tsv", cxxime::LexiconResource::kCandidatePreference,
+     cxxime::UserDictKind::PINYIN, cxxime::Language::kHant},
+    {"disabled_pinyin_hant.tsv", cxxime::LexiconResource::kDisabledSystemLexicon,
+     cxxime::UserDictKind::PINYIN, cxxime::Language::kHant},
+    // Issue #62 J4: 粵拼's dictionary's.
+    {"user_jyutping.tsv", cxxime::LexiconResource::kUserLexicon, cxxime::UserDictKind::PINYIN,
+     cxxime::Language::kHant, true},
+    {"candidate_order_jyutping.tsv", cxxime::LexiconResource::kManualCandidateOrder,
+     cxxime::UserDictKind::PINYIN, cxxime::Language::kHant, true},
+    {"learning_jyutping.tsv", cxxime::LexiconResource::kCandidatePreference,
+     cxxime::UserDictKind::PINYIN, cxxime::Language::kHant, true},
+    {"disabled_jyutping.tsv", cxxime::LexiconResource::kDisabledSystemLexicon,
+     cxxime::UserDictKind::PINYIN, cxxime::Language::kHant, true},
 }};
 
 const LexiconDataFile* find_lexicon_data_file(const std::string& name) {
@@ -340,8 +377,10 @@ bool translator_enabled(const cxxime::Config& config) {
     return cxxime::translate_plugin_chosen(config) || (config.mt_enable && !config.mt_device.empty());
 }
 
-MachineTranslator::Provider translator_provider(const cxxime::Config& config) {
+// `private_input`: the box's; its pages are translated, but not timed for the Profile page (issue #78).
+MachineTranslator::Provider translator_provider(const cxxime::Config& config, bool private_input) {
     MachineTranslator::Provider provider;
+    provider.profile = !private_input;
     provider.device = config.mt_device;
     provider.idle_seconds = config.mt_idle_seconds;
     provider.plugin = translate_plugin(config);
@@ -363,6 +402,17 @@ const std::string& gloss_target(const cxxime::Config& config, const cxxime::Cand
                                                          : config.chinese_gloss_target;
 }
 
+// Issue #62 P18: the word a Chinese candidate is looked up by in the language pack, whose words
+// are Simplified: a Traditional one as Simplified (說話 -> 说话). Simplified never reads the
+// converter. The offline model gets the candidate as shown (its late translations are matched
+// by the text shown, UiPresentationController::add_glosses).
+std::string language_pack_word(const cxxime::Config& config, const cxxime::Candidate& candidate) {
+    if (config.script != cxxime::Language::kHant || cxxime::candidate_reads_as_english(candidate)) {
+        return candidate.text;
+    }
+    return cxxime::ScriptConverter::shared()->convert(candidate.text, cxxime::ConvertDirection::kToSimplified);
+}
+
 // The translation the candidate window shows for `candidate`: from the language pack, or else
 // one the offline translation model (machine_translator.h) has made for it after `context`, with
 // the part of speech its head found. `asked` tells whether the model was asked already (it may
@@ -375,7 +425,7 @@ std::string shown_gloss(const cxxime::Config& config, const cxxime::Candidate& c
         return {};
     }
     std::string gloss = cxxime::candidate_gloss(
-        config.chinese_gloss_target, config.english_gloss_target, candidate.text,
+        config.chinese_gloss_target, config.english_gloss_target, language_pack_word(config, candidate),
         candidate.syllables, cxxime::candidate_reads_as_english(candidate));
     const std::string& target = gloss_target(config, candidate);
     if (gloss.empty() && translator_enabled(config) && !target.empty() &&
@@ -416,8 +466,8 @@ void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& p
     // those (add_expanded_glosses): one page for the translator, the one shown.
     if (!missing.empty() && !entry.engine->expanded_panel_open() &&
         may_ask_translator(config, entry.context_reported, entry.private_input)) {
-        MachineTranslator::instance().request(std::move(missing), context, translator_provider(config),
-                                              pos_labels(config));
+        MachineTranslator::instance().request(std::move(missing), context,
+                                              translator_provider(config, entry.private_input), pos_labels(config));
     }
 }
 
@@ -456,8 +506,8 @@ void add_expanded_glosses(SessionEntry& entry, cxxime::ExpandedCandidateView& vi
         return;
     }
     entry.expanded_gloss_revision = view.revision;
-    MachineTranslator::instance().request(std::move(missing), context, translator_provider(config),
-                                          pos_labels(config));
+    MachineTranslator::instance().request(std::move(missing), context,
+                                          translator_provider(config, entry.private_input), pos_labels(config));
 }
 
 // Next words: a word of the page as a candidate (its translation: learning mode's Chinese or
@@ -516,8 +566,8 @@ void fill_next_words_presentation(const SessionEntry& entry, ProcessKeyResult& r
         }
     }
     if (!missing.empty() && may_ask_translator(*config, entry.context_reported, entry.private_input)) {
-        MachineTranslator::instance().request(std::move(missing), context, translator_provider(*config),
-                                              pos_labels(*config));
+        MachineTranslator::instance().request(std::move(missing), context,
+                                              translator_provider(*config, entry.private_input), pos_labels(*config));
     }
 }
 
@@ -645,7 +695,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         }
     }
     const cxxime::PinyinResourceSet* pinyin_resources = entry.engine->active_pinyin_resources();
-    const cxxime::CompositionPresentation composition = cxxime::derive_composition_presentation(
+    cxxime::CompositionPresentation composition = cxxime::derive_composition_presentation(
         context.composition(), pinyin_resources, focused_input_bytes, decorate_pinyin_preedit,
         preferred_syllables,
         pinyin_resources && pinyin_resources->kind() == cxxime::PinyinSchemeKind::kShuangpin,
@@ -655,6 +705,16 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         word_boundaries,
         // F1: uppercase aux letters (shiR) are the aux suffix like `r (user 2026-12-09).
         entry.engine->typed_aux_input_bytes(), corrected_keys, context.word_spacing().on);
+    // Issue #76: a table with key names shows its code by them (倉頡 ab as 日月).
+    if (context.composition_scheme() == cxxime::CompositionScheme::kWubi && entry.resources.runtime) {
+        cxxime::show_table_key_names(composition, context.composition(),
+                                     cxxime::table_keys(entry.resources.runtime->config()));
+    }
+    // Issue #62 Z4: zhuyin shows its symbols and the sentence, not the pinyin it types.
+    if (entry.engine->zhuyin_input()) {
+        decorate_pinyin_preedit = false;
+        cxxime::show_zhuyin(composition, context);
+    }
     result.preedit = composition.display_preedit;
     result.preedit_cursor = composition.display_cursor_bytes;
     result.converted_prefix_bytes = composition.display_converted_prefix_bytes;
@@ -669,6 +729,12 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     if (context.translation().letter_labels) {
         result.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels);
+    }
+    // PR #88: English begun by Shift+letter has no candidate window (an older DLL: as before).
+    if (entry.engine->composition_only() &&
+        (entry.client_capabilities & cxxime::kClientCapabilityCompositionOnly) != 0) {
+        result.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::CompositionOnly);
     }
     // Aux codes: an older TSF DLL rejects flags it does not know; it sees the suffix as text.
     // The lead key's suffix and the uppercase aux letters alike: AuxError greys the list and draws
@@ -708,6 +774,32 @@ uint32_t loaded_shuangpin_index(const cxxime::EngineRuntimeState* runtime) {
     const auto& resources = runtime->shuangpin_resources_ptr();
     return cxxime::shuangpin_scheme_index(resources ? resources->scheme_id()
                                                     : runtime->config().shuangpin_scheme);
+}
+
+// Issue #62: the method id of a Chinese input mode and pinyin style ("full", "shuangpin", "wubi").
+std::string chinese_method_id(cxxime::InputMode mode, cxxime::PinyinStyle style) {
+    if (mode == cxxime::InputMode::WUBI) return "wubi";
+    return style == cxxime::PinyinStyle::kShuangpin ? "shuangpin" : "full";
+}
+
+// Issue #76: a table method with its own dictionary (every table method but Simplified Wubi 86).
+bool opens_own_table(cxxime::Language chinese, const std::string& method) {
+    return cxxime::is_table_method(method) && !(chinese == cxxime::Language::kHans && method == "wubi");
+}
+
+// Saves what a dictionary keeps of the user (words, picks, removed entries).
+bool save_dict_user_data(cxxime::Dict& dict) {
+    const bool words = dict.save_user_dict();
+    const bool picks = dict.save_candidate_preferences();
+    const bool disabled = dict.save_disabled_system_entries();
+    return words && picks && disabled;
+}
+
+// The method after `now` among `methods` (around to the first); `now` not among them: the first.
+std::string next_method(const std::vector<std::string>& methods, const std::string& now) {
+    const auto it = std::find(methods.begin(), methods.end(), now);
+    if (it == methods.end() || it + 1 == methods.end()) return methods.front();
+    return *(it + 1);
 }
 
 cxxime::InputMode next_input_mode(cxxime::InputMode mode) {
@@ -847,6 +939,14 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
     CXXIME_LOG(L"SharedResources: wubi dict loaded");
     // The user's enabled word lists (word_list_service.h).
     apply_word_lists(loaded_dict.get(), loaded_wubi_dict.get());
+    // Wubi 86's own words (造词, table_words.h).
+    {
+        auto words = std::make_shared<cxxime::TableWords>(
+            cxxime::user_data_path(cxxime::table_user_files(cxxime::Language::kHans, "wubi").words.c_str()),
+            cxxime::table_words_encoder("wubi", nlohmann::json::object()));
+        words->refresh(*loaded_wubi_dict);
+        loaded_wubi_dict->set_table_words(std::move(words));
+    }
 
     out.dict = std::move(loaded_dict);
     out.wubi_dict = std::move(loaded_wubi_dict);
@@ -858,12 +958,81 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
     return true;
 }
 
+// Issue #62 P16: the Traditional pinyin dictionary (pinyin-hant.*) with its user files (_hant),
+// sharing the fuzzy pinyin and typo learning of `simplified`; null when it cannot be opened.
+// Its 字形 is set by the caller (Dict::set_hant_forms).
+std::shared_ptr<cxxime::Dict> load_hant_pinyin_dict(const cxxime::DictionaryManifest& manifest,
+                                                   const cxxime::Dict& simplified) {
+    constexpr auto kHant = cxxime::Language::kHant;
+    constexpr auto kPinyin = cxxime::UserDictKind::PINYIN;
+    auto dict = std::make_shared<cxxime::Dict>(kPinyin);
+    dict->share_fuzzy_and_typo_learning(simplified);
+    if (!dict->open_bundle(manifest_role_path(manifest, "pinyin_hant_dict"), user_dict_path_for(kPinyin, kHant),
+                           manifest_role_path(manifest, "pinyin_hant_idx"),
+                           manifest_role_path(manifest, "pinyin_hant_topn")) ||
+        !dict->load_candidate_preferences(candidate_preference_path_for(kPinyin, kHant)) ||
+        !dict->load_manual_candidate_order(manual_candidate_order_path_for(kPinyin, kHant)) ||
+        !dict->load_disabled_system_entries(disabled_system_lexicon_path_for(kPinyin, kHant))) {
+        cxxime::log_problem("dictionary", "the Traditional pinyin dictionary cannot be opened");
+        return nullptr;
+    }
+    CXXIME_LOG(L"%s", L"SharedResources: Traditional pinyin dictionary loaded");
+    return dict;
+}
+
+// Issue #62 J4: 粵拼's dictionary (jyutping_dict / _idx / _topn) with its user files (_jyutping);
+// null when it cannot be opened. Its fuzzy pinyin and typo learning are its own (none is learned:
+// the lazy pairs cost jyutping.lazy_penalty). Its 字形 is set by the caller.
+std::shared_ptr<cxxime::Dict> load_jyutping_dict(const cxxime::DictionaryManifest& manifest) {
+    auto dict = std::make_shared<cxxime::Dict>(cxxime::UserDictKind::PINYIN);
+    if (!dict->open_bundle(manifest_role_path(manifest, "jyutping_dict"), jyutping_file_path("user"),
+                           manifest_role_path(manifest, "jyutping_idx"),
+                           manifest_role_path(manifest, "jyutping_topn")) ||
+        !dict->load_candidate_preferences(jyutping_file_path("learning")) ||
+        !dict->load_manual_candidate_order(jyutping_file_path("candidate_order")) ||
+        !dict->load_disabled_system_entries(jyutping_file_path("disabled"))) {
+        cxxime::log_problem("dictionary", "the jyutping dictionary cannot be opened");
+        return nullptr;
+    }
+    CXXIME_LOG(L"%s", L"SharedResources: jyutping dictionary loaded");
+    return dict;
+}
+
+bool has_method(const std::vector<std::string>& methods, const char* method) {
+    return std::find(methods.begin(), methods.end(), method) != methods.end();
+}
+
+// The 字形 of `variant_id` (languages.zh_hant.variant) with the manifest's regional weights.
+std::shared_ptr<const cxxime::HantForms> load_hant_forms(const cxxime::DictionaryManifest& manifest,
+                                                         const std::string& variant_id) {
+    const cxxime::Variant variant = cxxime::parse_variant(variant_id).value_or(cxxime::Variant::kGeneric);
+    return cxxime::HantForms::load(variant, manifest_role_path(manifest, "pinyin_hant_regions"),
+                                   variant == cxxime::Variant::kGeneric ? nullptr
+                                                                        : cxxime::ScriptConverter::shared());
+}
+
 // The punctuation table with Settings' custom punctuation (issue #43); none without the table.
 std::shared_ptr<const cxxime::PunctMapping> custom_punctuation(
     const std::shared_ptr<const cxxime::PunctMapping>& table, const cxxime::Config& config) {
     if (!table) return nullptr;
     return std::make_shared<cxxime::PunctMapping>(
         cxxime::apply_punctuation_config(*table, config.punctuation));
+}
+
+// Issue #62: Traditional's own table (「」『』 by default) with the user's Traditional keys.
+std::shared_ptr<const cxxime::PunctMapping> custom_hant_punctuation(
+    const std::shared_ptr<const cxxime::PunctMapping>& table, const cxxime::Config& config) {
+    if (!table) return nullptr;
+    return std::make_shared<cxxime::PunctMapping>(
+        cxxime::language_punctuation(*table, config, cxxime::Language::kHant));
+}
+
+// English's own table (every key itself by default) with the user's English keys.
+std::shared_ptr<const cxxime::PunctMapping> custom_english_punctuation(
+    const std::shared_ptr<const cxxime::PunctMapping>& table, const cxxime::Config& config) {
+    if (!table) return nullptr;
+    return std::make_shared<cxxime::PunctMapping>(
+        cxxime::language_punctuation(*table, config, cxxime::Language::kEnglish));
 }
 
 std::shared_ptr<const cxxime::SymbolTable> load_symbol_table(const std::string& path) {
@@ -904,17 +1073,29 @@ bool SharedResources::load(const std::string& dict_path,
     if (!loaded_runtime) {
         return false;
     }
+    auto loaded_manifest = std::make_shared<cxxime::DictionaryManifest>();
+    cxxime::load_dictionary_manifest(dictionaries.manifest_path, *loaded_manifest);  // read just now
 
     {
         std::lock_guard<std::mutex> lock(mutex);
+        manifest = std::move(loaded_manifest);
+        tables.clear();
+        hant_dict.reset();
+        hant_failed = false;
+        jyutping_dict.reset();
+        jyutping_resources.reset();
+        jyutping_failed = false;
         this->dict_path = std::move(dictionaries.dict_path);
         wubi_dict_path = std::move(dictionaries.wubi_dict_path);
         this->manifest_path = std::move(dictionaries.manifest_path);
         runtime = std::move(loaded_runtime);
         punct_mapping = custom_punctuation(loaded_punct_table, *loaded_config);
+        punct_mapping_hant = custom_hant_punctuation(loaded_punct_table, *loaded_config);
+        punct_mapping_en = custom_english_punctuation(loaded_punct_table, *loaded_config);
         punct_table = std::move(loaded_punct_table);
         punct_path = punct_table ? std::move(loaded_punct_path) : std::string{};
         pending_runtime.reset();
+        method_runtimes.clear();
         ++generation;
     }
 
@@ -926,12 +1107,212 @@ SharedResourceSnapshot SharedResources::snapshot() const {
     SharedResourceSnapshot s;
     s.runtime = runtime;
     s.punct_mapping = punct_mapping;
+    s.punct_mapping_en = punct_mapping_en;
+    return s;
+}
+
+SharedResourceSnapshot SharedResources::snapshot_for(cxxime::Language chinese,
+                                                     const std::string& method) {
+    // A table method types with its own dictionary and the table's keys (opened before the lock).
+    const std::shared_ptr<const cxxime::LoadedTable> table =
+        opens_own_table(chinese, method) ? table_for(chinese, method) : nullptr;
+    // Traditional pinyin (and zhuyin, Z7) types with the Traditional dictionary in that method's 字形,
+    // 粵拼 with its own dictionary and spellings (J4); both opened before the lock too.
+    const bool jyutping = chinese == cxxime::Language::kHant && method == "jyutping";
+    const bool hant_pinyin = chinese == cxxime::Language::kHant && !opens_own_table(chinese, method) && !jyutping;
+    const std::shared_ptr<cxxime::Dict> hant = hant_pinyin ? hant_pinyin_dict(method) : nullptr;
+    const std::shared_ptr<cxxime::Dict> jyutping_words = jyutping ? jyutping_pinyin_dict() : nullptr;
+    std::lock_guard<std::mutex> lock(mutex);
+    SharedResourceSnapshot s;
+    s.runtime = runtime;
+    // Traditional's punctuation is its own table (issue #62).
+    s.punct_mapping = chinese == cxxime::Language::kHant ? punct_mapping_hant : punct_mapping;
+    s.punct_mapping_en = punct_mapping_en;
+    // The loaded runtime is Simplified full pinyin's when its saved style is full pinyin too (else
+    // its own style would end a composition kept across the switch).
+    const bool loaded_is_full = runtime && runtime->config().input_mode == 0 &&
+                                runtime->config().pinyin_style == cxxime::PinyinStyle::kFull;
+    if (!runtime || (chinese == cxxime::Language::kHans && method == "full" && loaded_is_full)) return s;
+    if (opens_own_table(chinese, method) && !table) return s;  // not usable: never switched to
+    if (hant_pinyin && !hant) return s;  // Traditional not usable: never switched to
+    if (jyutping && (!jyutping_words || !jyutping_resources)) return s;  // as above
+    const std::shared_ptr<cxxime::Dict> words = jyutping ? jyutping_words : hant;
+    std::shared_ptr<const cxxime::EngineRuntimeState>& made =
+        method_runtimes[std::string(cxxime::language_id(chinese)) + "/" + method];
+    if (made && table && made->wubi_dict_ptr() != table->dict) made.reset();  // the table was opened again
+    if (made && words && made->pinyin_dict_ptr() != words) made.reset();  // the dictionary was opened again
+    if (!made) {
+        made = cxxime::EngineRuntimeState::create(
+            table ? cxxime::table_method_config(runtime->config(), chinese, method, *table)
+                  : cxxime::method_config(runtime->config(), chinese, method),
+            words ? words : runtime->pinyin_dict_ptr(), table ? table->dict : runtime->wubi_dict_ptr(),
+            jyutping ? jyutping_resources : runtime->pinyin_resources_ptr(), runtime->symbol_table_ptr(),
+            runtime->shuangpin_resources_ptr());
+    }
+    if (made) s.runtime = made;  // else (never expected) the loaded settings
     return s;
 }
 
 std::shared_ptr<cxxime::Dict> SharedResources::dict_for_kind(cxxime::UserDictKind kind) const {
     std::lock_guard<std::mutex> lock(mutex);
     return dict_for_kind_locked(kind);
+}
+
+std::shared_ptr<cxxime::Dict> SharedResources::dict_for(cxxime::UserDictKind kind, cxxime::Language script) {
+    if (script != cxxime::Language::kHant) return dict_for_kind(kind);
+    if (kind == cxxime::UserDictKind::PINYIN) return hant_pinyin_dict();
+    const auto table = table_for(script, "wubi");
+    return table ? table->dict : nullptr;
+}
+
+std::shared_ptr<cxxime::Dict> SharedResources::hant_pinyin_dict(const std::string& method) {
+    std::lock_guard<std::mutex> load_lock(hant_load_mutex);
+    if (!method.empty()) hant_forms_method = method;
+    std::shared_ptr<const cxxime::EngineRuntimeState> current;
+    std::shared_ptr<const cxxime::DictionaryManifest> current_manifest;
+    std::shared_ptr<cxxime::Dict> dict;
+    std::string variant;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        current = runtime;
+        current_manifest = manifest;
+        dict = hant_dict;
+        variant = hant_variant;
+        if (!dict && hant_failed) return nullptr;
+    }
+    if (!current || !current_manifest) return nullptr;
+    const std::vector<cxxime::Language>& ticked = current->config().input_methods.language_cycle;
+    if (std::find(ticked.begin(), ticked.end(), cxxime::Language::kHant) == ticked.end() ||
+        !cxxime::hant_ready(*current_manifest)) {
+        return nullptr;
+    }
+    if (!dict) {
+        dict = load_hant_pinyin_dict(*current_manifest, current->pinyin_dict());
+    }
+    // Zhuyin's tone table (issue #62 Z2, optional role), read once per manifest and only while zhuyin is
+    // ticked (impl_zhuyin_jyutping §5): without it tones filter nothing.
+    const std::vector<std::string>& hant_methods = current->config().input_methods.hant.methods;
+    const bool zhuyin = dict && std::find(hant_methods.begin(), hant_methods.end(), "zhuyin") != hant_methods.end();
+    if (!zhuyin) {
+        zhuyin_tones_manifest.reset();
+        cxxime::ZhuyinTones::set_shared(nullptr);
+    } else if (zhuyin_tones_manifest != current_manifest) {
+        zhuyin_tones_manifest = current_manifest;
+        cxxime::ZhuyinTones::set_shared(
+            cxxime::ZhuyinTones::load(manifest_role_path(*current_manifest, "zhuyin_tones")));
+    }
+    // The 字形 of the method typed with (zhuyin's "auto" is 台灣, the pinyin methods' the Windows one).
+    const std::string wanted = cxxime::hant_variant_for(current->config().input_methods, hant_forms_method);
+    if (dict && (!dict->hant_forms() || variant != wanted)) {
+        dict->set_hant_forms(load_hant_forms(*current_manifest, wanted));
+        variant = wanted;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    if (manifest != current_manifest) return nullptr;  // reloaded meanwhile: opened anew next time
+    hant_dict = dict;
+    hant_variant = variant;
+    hant_failed = !dict;
+    return dict;
+}
+
+std::shared_ptr<cxxime::Dict> SharedResources::open_language_dict(bool jyutping) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return jyutping ? jyutping_dict : hant_dict;
+}
+
+std::shared_ptr<cxxime::Dict> SharedResources::jyutping_pinyin_dict() {
+    std::lock_guard<std::mutex> load_lock(hant_load_mutex);
+    std::shared_ptr<const cxxime::EngineRuntimeState> current;
+    std::shared_ptr<const cxxime::DictionaryManifest> current_manifest;
+    std::shared_ptr<cxxime::Dict> dict;
+    std::shared_ptr<const cxxime::PinyinResourceSet> spellings;
+    std::string variant;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        current = runtime;
+        current_manifest = manifest;
+        dict = jyutping_dict;
+        spellings = jyutping_resources;
+        variant = jyutping_variant;
+        if (!dict && jyutping_failed) return nullptr;
+    }
+    if (!current || !current_manifest) return nullptr;
+    // Ticked with Traditional (which needs its own data, as for hant_pinyin_dict), and in the bundle.
+    const cxxime::InputMethodsConfig& methods = current->config().input_methods;
+    const std::vector<cxxime::Language>& languages = methods.language_cycle;
+    if (std::find(languages.begin(), languages.end(), cxxime::Language::kHant) == languages.end() ||
+        !has_method(methods.hant.methods, "jyutping") || !cxxime::hant_ready(*current_manifest) ||
+        !cxxime::jyutping_data_installed(*current_manifest)) {
+        return nullptr;
+    }
+    if (!dict) {
+        const cxxime::PinyinSchemeDescriptor* scheme = cxxime::find_pinyin_scheme("jyutping");
+        spellings = scheme ? cxxime::PinyinResourceSet::create(
+                                 scheme->id, scheme->kind, manifest_role_path(*current_manifest, scheme->manifest_role),
+                                 cxxime::PinyinSpellingRequirement::kRequired)
+                           : nullptr;
+        dict = spellings ? load_jyutping_dict(*current_manifest) : nullptr;
+        if (!spellings) cxxime::log_problem("dictionary", "the jyutping spellings cannot be loaded");
+        // 粵語口語優先's table (none: nothing is boosted).
+        if (dict) {
+            cxxime::YueColloquial::set_shared(
+                cxxime::YueColloquial::load(manifest_role_path(*current_manifest, "yue_colloquial")));
+        }
+    }
+    const std::string wanted = cxxime::hant_variant_for(methods, "jyutping");
+    if (dict && (!dict->hant_forms() || variant != wanted)) {
+        dict->set_hant_forms(load_hant_forms(*current_manifest, wanted));
+        variant = wanted;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    if (manifest != current_manifest) return nullptr;  // reloaded meanwhile: opened anew next time
+    jyutping_dict = dict;
+    jyutping_resources = dict ? spellings : nullptr;
+    jyutping_variant = variant;
+    jyutping_failed = !dict;
+    return dict;
+}
+
+std::shared_ptr<const cxxime::LoadedTable> SharedResources::table_for(cxxime::Language chinese,
+                                                                      const std::string& method) {
+    if (!opens_own_table(chinese, method)) return nullptr;
+    std::lock_guard<std::mutex> load_lock(table_load_mutex);
+    const std::string name = std::string(cxxime::language_id(chinese)) + "/" + method;
+    std::shared_ptr<const cxxime::EngineRuntimeState> current;
+    std::shared_ptr<const cxxime::DictionaryManifest> current_manifest;
+    std::shared_ptr<const cxxime::LoadedTable> old;
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        current = runtime;
+        current_manifest = manifest ? manifest : std::make_shared<cxxime::DictionaryManifest>();
+        if (!current) return nullptr;
+        key = cxxime::table_source_key(current->config(), *current_manifest, chinese, method);
+        const auto it = tables.find(name);
+        if (it != tables.end() && it->second.source_key == key) return it->second.table;
+        if (it != tables.end()) old = it->second.table;
+    }
+    // Opened from other files now (a table imported again, short_code_first changed): what the
+    // old one learned is saved first, so the new one reads it.
+    if (old && !save_dict_user_data(*old->dict)) {
+        cxxime::log_problem("tables", "cannot save the user files of " + name);
+    }
+    std::shared_ptr<cxxime::LoadedTable> loaded;
+    if (!key.empty()) {
+        auto table = std::make_shared<cxxime::LoadedTable>();
+        std::string error;
+        if (cxxime::load_table(current->config(), *current_manifest, chinese, method, table.get(), &error)) {
+            loaded = std::move(table);
+            CXXIME_LOG(L"SharedResources: table %S opened", name.c_str());
+        } else {
+            cxxime::log_problem("tables", name + " cannot be used: " + error);
+        }
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    // The dictionaries were loaded again meanwhile (`tables` emptied): this one, opened from the
+    // old manifest and user files, is not kept; the next ask opens the table anew.
+    if (manifest == current_manifest) tables[name] = TableSlot{key, loaded};
+    return loaded;
 }
 
 std::shared_ptr<cxxime::Dict>
@@ -953,6 +1334,8 @@ bool SharedResources::load_punctuation(const std::string& path) {
     {
         std::lock_guard<std::mutex> lock(mutex);
         punct_mapping = runtime ? custom_punctuation(table, runtime->config()) : table;
+        punct_mapping_hant = custom_hant_punctuation(table, runtime ? runtime->config() : cxxime::Config{});
+        punct_mapping_en = custom_english_punctuation(table, runtime ? runtime->config() : cxxime::Config{});
         punct_table = std::move(table);
         punct_path = path;
     }
@@ -965,8 +1348,13 @@ bool SharedResources::reload_dictionaries() {
     std::uint64_t base_generation = 0;
     std::shared_ptr<cxxime::Dict> old_dict;
     std::shared_ptr<cxxime::Dict> old_wubi_dict;
+    std::vector<std::shared_ptr<const cxxime::LoadedTable>> old_tables;
+    std::shared_ptr<cxxime::Dict> old_hant_dict;
+    std::shared_ptr<cxxime::Dict> old_jyutping_dict;
     {
         std::lock_guard<std::mutex> lock(mutex);
+        old_hant_dict = hant_dict;
+        old_jyutping_dict = jyutping_dict;
         current_manifest_path = manifest_path;
         current_runtime = runtime;
         base_generation = generation;
@@ -974,10 +1362,29 @@ bool SharedResources::reload_dictionaries() {
             old_dict = current_runtime->pinyin_dict_ptr();
             old_wubi_dict = current_runtime->wubi_dict_ptr();
         }
+        for (const auto& [name, slot] : tables) {
+            if (slot.table) old_tables.push_back(slot.table);
+        }
     }
     if (current_manifest_path.empty() || !current_runtime)
         return false;
+    // The tables are opened again when next asked for (their user files read anew).
+    for (const auto& table : old_tables) {
+        if (!save_dict_user_data(*table->dict)) {
+            CXXIME_LOG(L"%s", L"SharedResources: table user data flush before reload FAILED");
+            return false;
+        }
+    }
 
+    // The Traditional dictionary is opened again when next asked for (its user files read anew).
+    if (old_hant_dict && !save_dict_user_data(*old_hant_dict)) {
+        CXXIME_LOG(L"%s", L"SharedResources: Traditional user data flush before reload FAILED");
+        return false;
+    }
+    if (old_jyutping_dict && !save_dict_user_data(*old_jyutping_dict)) {
+        CXXIME_LOG(L"%s", L"SharedResources: jyutping user data flush before reload FAILED");
+        return false;
+    }
     if ((old_dict && (!old_dict->save_user_dict() ||
                       !old_dict->save_candidate_preferences() ||
                       !old_dict->save_disabled_system_entries())) ||
@@ -1000,6 +1407,8 @@ bool SharedResources::reload_dictionaries() {
     if (!next_runtime) {
         return false;
     }
+    auto next_manifest = std::make_shared<cxxime::DictionaryManifest>();
+    cxxime::load_dictionary_manifest(dictionaries.manifest_path, *next_manifest);
 
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -1010,7 +1419,15 @@ bool SharedResources::reload_dictionaries() {
         dict_path = std::move(dictionaries.dict_path);
         wubi_dict_path = std::move(dictionaries.wubi_dict_path);
         manifest_path = std::move(dictionaries.manifest_path);
+        manifest = std::move(next_manifest);
+        tables.clear();
+        hant_dict.reset();
+        hant_failed = false;
+        jyutping_dict.reset();
+        jyutping_resources.reset();
+        jyutping_failed = false;
         pending_runtime.reset();
+        method_runtimes.clear();
         ++generation;
     }
 
@@ -1027,6 +1444,7 @@ bool SessionManager::initialize(const std::string& dict_path,
     cxxime::QueryTrace::set_enabled(config->diagnostics.trace_mode !=
                                     cxxime::DiagnosticTraceMode::kOff);
     cxxime::ExperienceLog::instance().configure(*config);
+    cxxime::ProfileStats::instance().configure(*config);
     reset_global_state(shared_.snapshot());
     return true;
 }
@@ -1038,6 +1456,8 @@ void SessionManager::reset_global_state(const SharedResourceSnapshot& resources)
             static_cast<cxxime::InputMode>(resources.runtime->config().input_mode);
         state.english_words = resources.runtime->config().english.word_mode;
         state.pinyin_style = resources.runtime->config().pinyin_style;
+        state.hant_method = resources.runtime->config().input_methods.hant_input_style;
+        state.hans_table = resources.runtime->config().input_methods.hans_table_style;
         // Not saved yet: what an older version's initial_state chose (else the defaults).
         state.full_shape = resources.runtime->config().initial_full_shape;
         state.chinese_punct = resources.runtime->config().initial_chinese_punct;
@@ -1050,7 +1470,22 @@ void SessionManager::reset_global_state(const SharedResourceSnapshot& resources)
             auto read = [&j](const char* key, bool& value) {
                 if (j.contains(key) && j[key].is_boolean()) value = j[key].get<bool>();
             };
-            read("chinese_mode", state.chinese_mode);
+            auto read_language = [&j](const char* key) -> std::optional<cxxime::Language> {
+                if (!j.contains(key) || !j[key].is_string()) return std::nullopt;
+                return cxxime::parse_language_id(j[key].get<std::string>());
+            };
+            // Issue #62: "language"; a file from before it has only "chinese_mode" (Chinese was
+            // Simplified then). A language no longer ticked: align_session_to_global.
+            bool chinese_mode = true;
+            read("chinese_mode", chinese_mode);
+            state.language = read_language("language").value_or(
+                chinese_mode ? cxxime::Language::kHans : cxxime::Language::kEnglish);
+            const auto last_chinese = read_language("last_chinese");
+            if (state.chinese()) {
+                state.last_chinese = state.language;
+            } else if (last_chinese && *last_chinese != cxxime::Language::kEnglish) {
+                state.last_chinese = *last_chinese;
+            }
             read("chinese_punct", state.chinese_punct);
             read("full_shape", state.full_shape);
             saved = true;
@@ -1070,7 +1505,8 @@ SessionManager::GlobalVisibleState SessionManager::snapshot_global_state() {
 
 void SessionManager::commit_global_state(GlobalVisibleState next) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (next.chinese_mode != global_state_.chinese_mode ||
+    if (next.language != global_state_.language ||
+        next.last_chinese != global_state_.last_chinese ||
         next.chinese_punct != global_state_.chinese_punct ||
         next.full_shape != global_state_.full_shape) {
         input_state_dirty_ = true;
@@ -1079,6 +1515,9 @@ void SessionManager::commit_global_state(GlobalVisibleState next) {
 }
 
 bool SessionManager::save_input_state() {
+    // One save at a time (the timer and an open settings window): the later one writes the
+    // newest state instead of failing on the other's .tmp file.
+    std::lock_guard<std::mutex> save_lock(save_mutex_);
     GlobalVisibleState state;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1087,7 +1526,9 @@ bool SessionManager::save_input_state() {
         state = global_state_;
     }
     nlohmann::json j;
-    j["chinese_mode"] = state.chinese_mode;
+    j["language"] = std::string(cxxime::language_id(state.language));
+    j["last_chinese"] = std::string(cxxime::language_id(state.last_chinese));
+    j["chinese_mode"] = state.chinese();  // as older versions read it
     j["chinese_punct"] = state.chinese_punct;
     j["full_shape"] = state.full_shape;
     const std::wstring path = utf8_path_to_wide(input_state_path());
@@ -1127,24 +1568,90 @@ void SessionManager::drop_legacy_initial_state() {
 void SessionManager::align_session_to_global(SessionEntry& entry) {
     GlobalVisibleState state = snapshot_global_state();
     const cxxime::ImeStatus previous = entry.ime_status;
+    const SharedResourceSnapshot loaded = shared_.snapshot();
+
+    // Issue #62: a language no longer ticked (or Traditional without its data) gives way to the
+    // first ticked one; one language ticked: the switch keys do nothing.
+    const std::vector<cxxime::Language> languages = switch_languages(loaded.runtime.get());
+    bool state_changed = false;
+    if (std::find(languages.begin(), languages.end(), state.language) == languages.end()) {
+        state.language = languages.front();
+        state_changed = true;
+    }
+    // English goes back to a ticked Chinese language (none ticked: Simplified, never switched to).
+    if (std::find(languages.begin(), languages.end(), state.last_chinese) == languages.end()) {
+        const auto ticked = std::find_if(languages.begin(), languages.end(),
+                                         [](cxxime::Language l) { return l != cxxime::Language::kEnglish; });
+        const cxxime::Language last = ticked != languages.end() ? *ticked : cxxime::Language::kHans;
+        state_changed = state_changed || last != state.last_chinese;
+        state.last_chinese = last;
+    }
+    if (state.chinese() && state.last_chinese != state.language) {
+        state.last_chinese = state.language;
+        state_changed = true;
+    }
+    entry.engine->ascii_composer().set_language_switch(languages.size() > 1);
+
+    // The runtime of the method typed with (its own settings). A method no longer ticked (or not
+    // usable) gives way to the first ticked one; the settings file is not changed.
+    const cxxime::Language chinese = state.chinese_language();
+    const std::vector<std::string> methods = usable_methods(loaded.runtime.get(), chinese);
+    if (std::find(methods.begin(), methods.end(), chinese_method(state)) == methods.end()) {
+        set_chinese_method(state, methods.front());
+        state_changed = true;
+    }
+    const std::vector<std::string>* english =
+        loaded.runtime ? &loaded.runtime->config().input_methods.en.methods : nullptr;
+    if (english && english->size() == 1 && state.english_words != (english->front() == "words")) {
+        state.english_words = english->front() == "words";
+        state_changed = true;
+    }
+    if (state_changed) commit_global_state(state);
+    entry.engine->set_style_key_targets(methods.size() > 1, !english || english->size() > 1);
+
+    // The engine's mode and pinyin style of that method (Simplified's are the state's own).
+    const std::string method = chinese_method(state);
+    const cxxime::InputMode mode =
+        cxxime::is_table_method(method) ? cxxime::InputMode::WUBI : cxxime::InputMode::PINYIN;
+    // Zhuyin and 粵拼 type on full pinyin's pipeline (issue #62 Z7 / J4).
+    const bool pinyin_spelled = method == "full" || method == "zhuyin" || method == "jyutping";
+    const cxxime::PinyinStyle pinyin_style =
+        method == "shuangpin" ? cxxime::PinyinStyle::kShuangpin
+        : pinyin_spelled      ? cxxime::PinyinStyle::kFull
+                              : state.pinyin_style;  // kept while in Wubi
 
     // The style first: entering pinyin mode then builds the pinyin pipeline once.
-    entry.engine->set_pinyin_style(state.pinyin_style);
-    if (entry.ime_status.input_mode != state.input_mode) {
-        entry.engine->switch_mode(state.input_mode);
+    entry.engine->set_pinyin_style(pinyin_style);
+    if (entry.ime_status.input_mode != mode) {
+        entry.engine->switch_mode(mode);
     }
+    // Then the method's runtime: a composition kept across it is typed again with its settings.
+    // The runtime's own pinyin style (Wubi's is the loaded one's) does not change the state's.
+    const SharedResourceSnapshot resources = shared_.snapshot_for(chinese, method);
+    // Words of the table added or deleted in Settings meanwhile (造词, table_words.h).
+    if (cxxime::is_table_method(method) && resources.runtime && resources.runtime->wubi_dict()) {
+        if (const auto words = resources.runtime->wubi_dict()->table_words()) {
+            words->refresh(*resources.runtime->wubi_dict());
+        }
+    }
+    apply_resource_snapshot(entry, resources);
+    entry.engine->set_pinyin_style(pinyin_style);
     auto& ascii_composer = entry.engine->ascii_composer();
-    if (!ascii_composer.is_temporary_ascii() || !state.chinese_mode) {
-        ascii_composer.set_ascii_mode(!state.chinese_mode);
+    if (!ascii_composer.is_temporary_ascii() || !state.chinese()) {
+        ascii_composer.set_ascii_mode(!state.chinese());
     }
     entry.engine->ascii_composer().sync_caps_lock(state.caps_lock,
                                                   entry.engine->context());
     entry.engine->set_english_word_mode(state.english_words);
     entry.ime_status.set_english_words(state.english_words);
-    entry.ime_status.set_pinyin_style(state.pinyin_style);
+    entry.ime_status.set_pinyin_style(pinyin_style);
     // The scheme actually loaded (F8 §4.4: an imported one that failed shows as Xiaohe).
     entry.ime_status.set_shuangpin_scheme(loaded_shuangpin_index(entry.resources.runtime.get()));
-    entry.ime_status.set_chinese_mode(state.caps_lock ? false : state.chinese_mode);
+    entry.ime_status.set_chinese_mode(state.caps_lock ? false : state.chinese());
+    entry.ime_status.set_traditional(!state.caps_lock && state.language == cxxime::Language::kHant);
+    entry.ime_status.set_hant_method(chinese == cxxime::Language::kHant && method == "zhuyin",
+                                     chinese == cxxime::Language::kHant && method == "jyutping");
+    entry.ime_status.set_table(cxxime::is_table_method(method) ? cxxime::status_table_number(method) : 0);
     entry.ime_status.set_caps_lock(state.caps_lock);
     entry.ime_status.set_full_shape(state.full_shape);
     entry.ime_status.set_chinese_punct(state.chinese_punct);
@@ -1152,7 +1659,8 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
     entry.ime_status.revision = same_visible_status(previous, entry.ime_status)
         ? previous.revision
         : previous.revision + 1;
-    if (entry.ime_status.input_mode != state.input_mode) {
+    // A mode the engine could not enter (Simplified's; Traditional's method stays as set).
+    if (chinese == cxxime::Language::kHans && entry.ime_status.input_mode != state.input_mode) {
         state.input_mode = entry.ime_status.input_mode;
         commit_global_state(state);
     }
@@ -1184,7 +1692,8 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityAuxCode |
                                cxxime::kClientCapabilityLongContext |
                                cxxime::kClientCapabilityExpandedPanel |
-                               cxxime::kClientCapabilityNextWordKeys);
+                               cxxime::kClientCapabilityNextWordKeys |
+                               cxxime::kClientCapabilityCompositionOnly);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
     const bool segmented_selection =
@@ -1357,6 +1866,8 @@ bool SharedResources::prepare_config(const std::shared_ptr<const cxxime::Config>
     }
     pending_runtime = PendingRuntime{std::move(next_runtime), next_config,
                                      custom_punctuation(punct_table, *next_config),
+                                     custom_hant_punctuation(punct_table, *next_config),
+                                     custom_english_punctuation(punct_table, *next_config),
                                      base_generation};
     return true;
 }
@@ -1371,7 +1882,10 @@ bool SharedResources::commit_prepared_config(
     }
     runtime = std::move(pending_runtime->runtime);
     punct_mapping = std::move(pending_runtime->punct_mapping);
+    punct_mapping_hant = std::move(pending_runtime->punct_mapping_hant);
+    punct_mapping_en = std::move(pending_runtime->punct_mapping_en);
     pending_runtime.reset();
+    method_runtimes.clear();
     ++generation;
     return true;
 }
@@ -1391,6 +1905,7 @@ void apply_resource_snapshot(SessionEntry& entry, const SharedResourceSnapshot& 
             entry.ime_status.revision++;
     }
     entry.resources.punct_mapping = resources.punct_mapping;
+    entry.resources.punct_mapping_en = resources.punct_mapping_en;
 }
 
 cxxime::IPCStatus SharedResources::add_user_entry(cxxime::UserDictKind kind,
@@ -1721,23 +2236,41 @@ cxxime::IPCStatus SharedResources::save_user_dict(cxxime::UserDictKind kind) {
 }
 
 bool SharedResources::save_candidate_preferences(bool force) {
-    std::shared_ptr<cxxime::Dict> pinyin;
-    std::shared_ptr<cxxime::Dict> wubi;
+    std::vector<std::shared_ptr<cxxime::Dict>> dicts;  // pinyin, Wubi 86 and the opened tables
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (runtime) {
-            pinyin = runtime->pinyin_dict_ptr();
-            wubi = runtime->wubi_dict_ptr();
+            dicts.push_back(runtime->pinyin_dict_ptr());
+            dicts.push_back(runtime->wubi_dict_ptr());
         }
+        for (const auto& [name, slot] : tables) {
+            if (slot.table) dicts.push_back(slot.table->dict);
+        }
+        if (hant_dict) dicts.push_back(hant_dict);
+        if (jyutping_dict) dicts.push_back(jyutping_dict);
     }
     constexpr auto kSaveDelay = std::chrono::milliseconds(1500);
-    const bool pinyin_saved = !pinyin || (force ? pinyin->save_candidate_preferences()
-                                                : pinyin->save_candidate_preferences_if_due(
-                                                      kSaveDelay));
-    const bool wubi_saved = !wubi || (force ? wubi->save_candidate_preferences()
-                                            : wubi->save_candidate_preferences_if_due(
-                                                  kSaveDelay));
-    return pinyin_saved && wubi_saved;
+    bool saved = true;
+    for (const auto& dict : dicts) {
+        if (dict && !(force ? dict->save_candidate_preferences()
+                            : dict->save_candidate_preferences_if_due(kSaveDelay))) {
+            saved = false;
+        }
+    }
+    return saved;
+}
+
+void SharedResources::freeze_candidate_preferences() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (runtime) {
+        runtime->pinyin_dict().freeze_candidate_preferences();
+        if (runtime->wubi_dict()) runtime->wubi_dict()->freeze_candidate_preferences();
+    }
+    for (const auto& [name, slot] : tables) {
+        if (slot.table) slot.table->dict->freeze_candidate_preferences();
+    }
+    if (hant_dict) hant_dict->freeze_candidate_preferences();
+    if (jyutping_dict) jyutping_dict->freeze_candidate_preferences();
 }
 
 bool SharedResources::close_english_learning() { return cxxime::EnglishLearning::close_shared(); }
@@ -1781,6 +2314,14 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
     const bool english_words_changed = !previous_resources.runtime ||
                                        previous_resources.runtime->config().english.word_mode !=
                                            config->english.word_mode;
+    // Traditional's method (languages.zh_hant.input_style), like the input style above.
+    const bool hant_method_changed = !previous_resources.runtime ||
+                                     previous_resources.runtime->config().input_methods.hant_input_style !=
+                                         config->input_methods.hant_input_style;
+    // Simplified's table (engine.input_style "wubi" / "table:<id>"), the same way.
+    const bool hans_table_changed = !previous_resources.runtime ||
+                                    previous_resources.runtime->config().input_methods.hans_table_style !=
+                                        config->input_methods.hans_table_style;
     if (!shared_.commit_prepared_config(config) &&
         (!shared_.prepare_config(config) || !shared_.commit_prepared_config(config))) {
         CXXIME_LOG(L"%s", L"SessionManager: config apply rejected because scheme load failed");
@@ -1791,6 +2332,7 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
     cxxime::QueryTrace::set_enabled(config->diagnostics.trace_mode !=
                                     cxxime::DiagnosticTraceMode::kOff);
     cxxime::ExperienceLog::instance().configure(*config);
+    cxxime::ProfileStats::instance().configure(*config);
     // The built-in model works only for the scenarios no plugin serves (cxxime::laya_needs): unloaded
     // when none needs it, loaded again (in the background) when one does. Before the sessions get the
     // new settings, so none of them asks for a model that is about to go.
@@ -1811,7 +2353,8 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
 
     // Sync input_mode from config to all active sessions
     if (resources.runtime) {
-        if (input_mode_changed || pinyin_style_changed || english_words_changed) {
+        if (input_mode_changed || pinyin_style_changed || english_words_changed ||
+            hant_method_changed || hans_table_changed) {
             GlobalVisibleState state = snapshot_global_state();
             if (input_mode_changed) {
                 state.input_mode =
@@ -1823,14 +2366,19 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
             if (english_words_changed) {
                 state.english_words = resources.runtime->config().english.word_mode;
             }
+            if (hant_method_changed) {
+                state.hant_method = resources.runtime->config().input_methods.hant_input_style;
+            }
+            if (hans_table_changed) {
+                state.hans_table = resources.runtime->config().input_methods.hans_table_style;
+            }
             commit_global_state(state);
         }
         for (auto& entry : entries) {
             std::lock_guard<std::mutex> lock(entry->mutex);
             const CandidateStateToken candidate_state_before =
                 candidate_state_token(*entry->engine);
-            apply_resource_snapshot(*entry, resources);
-            align_session_to_global(*entry);
+            align_session_to_global(*entry);  // the new runtime of the session's method
             if (next_words_changed) {
                 // The generation moves on: an answer still on its way is for the old provider (next_words_done).
                 ++entry->next_generation;
@@ -1848,6 +2396,14 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
 
 void SessionManager::set_config_patch_handler(ConfigPatchHandler handler) {
     config_patch_handler_ = std::move(handler);
+}
+
+void SessionManager::set_input_switch_handler(InputSwitchHandler handler) {
+    input_switch_handler_ = std::move(handler);
+}
+
+void SessionManager::tell_input_switched() {
+    if (input_switch_handler_) input_switch_handler_();
 }
 
 cxxime::IPCStatus SessionManager::reload_dictionaries() {
@@ -1871,11 +2427,9 @@ cxxime::IPCStatus SessionManager::reload_dictionaries() {
     if (!shared_.reload_dictionaries())
         return cxxime::IPCStatus::ERR_ENGINE_NOT_INITIALIZED;
 
-    auto resources = shared_.snapshot();
     for (auto& entry : entries) {
         const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
-        apply_resource_snapshot(*entry, resources);
-        align_session_to_global(*entry);
+        align_session_to_global(*entry);  // the new runtime of the session's method
         advance_candidate_revision(*entry, candidate_state_before, true);
     }
 
@@ -1920,14 +2474,33 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_chinese(u
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
     GlobalVisibleState state = snapshot_global_state();
-    state.chinese_mode = !state.chinese_mode;
+    const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
+    const bool changed =
+        switch_language(state, cxxime::next_language(languages, state.language), languages);
     commit_global_state(state);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
+    if (changed) tell_input_switched();
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
 
 ProcessKeyResult SessionManager::set_chinese_mode(uint32_t id, bool chinese_mode) {
+    return change_language(id, chinese_mode ? snapshot_global_state().last_chinese
+                                            : cxxime::Language::kEnglish);
+}
+
+ProcessKeyResult SessionManager::set_language(uint32_t id, cxxime::LanguageCommand language) {
+    switch (language) {
+    case cxxime::LanguageCommand::kSimplified: return change_language(id, cxxime::Language::kHans);
+    case cxxime::LanguageCommand::kEnglish: return change_language(id, cxxime::Language::kEnglish);
+    case cxxime::LanguageCommand::kTraditional: return change_language(id, cxxime::Language::kHant);
+    case cxxime::LanguageCommand::kNext: return change_language(id, std::nullopt);
+    }
+    // An unknown value (a newer client): no change.
+    return change_language(id, snapshot_global_state().language);
+}
+
+ProcessKeyResult SessionManager::change_language(uint32_t id, std::optional<cxxime::Language> to) {
     auto entry = lookup_session(id);
     if (!entry) {
         ProcessKeyResult error;
@@ -1942,19 +2515,22 @@ ProcessKeyResult SessionManager::set_chinese_mode(uint32_t id, bool chinese_mode
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
 
     GlobalVisibleState state = snapshot_global_state();
-    const bool mode_changed = state.chinese_mode != chinese_mode;
-    if (mode_changed && entry->engine->context().is_composing()) {
+    const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
+    const bool changed = switch_language(
+        state, to.value_or(cxxime::next_language(languages, state.language)), languages);
+    if (changed && entry->engine->context().is_composing()) {
         result.commit_text = entry->engine->commit_raw_composition();
         result.result = cxxime::ProcessResult::COMMITTED;
+        // Not counted in 个人主页: these are unfinished letters, not words the user typed.
     }
     // The answer carries no next words (the client hides the page): none may stay behind it.
     drop_next_words(*entry);
 
-    state.chinese_mode = chinese_mode;
     commit_global_state(state);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     fill_session_presentation(*entry, result);
+    if (changed) tell_input_switched();
     return result;
 }
 
@@ -1989,6 +2565,14 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_punct(uin
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
 SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode) {
+    // Simplified's mode: in Traditional nothing changes (its methods are set with
+    // set_traditional_method, the menu's 五笔 too, issue #76 S11).
+    if (snapshot_global_state().language == cxxime::Language::kHant) {
+        auto entry = lookup_session(id);
+        if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        return {cxxime::IPCStatus::OK, entry->ime_status};
+    }
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
@@ -2001,6 +2585,7 @@ SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode) {
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     persist_input_style();
+    tell_input_switched();
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
 
@@ -2011,13 +2596,14 @@ SessionManager::set_english_style(uint32_t id, bool value) {
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
     GlobalVisibleState state = snapshot_global_state();
-    const bool changed = state.english_words != value;
+    const bool before = state.english_words;
     state.english_words = value;
     commit_global_state(state);
-    align_session_to_global(*entry);
+    align_session_to_global(*entry);  // an English method not ticked gives way (issue #62)
     advance_candidate_revision(*entry, candidate_state_before);
-    if (changed) {
-        persist_english_word_mode(value);
+    if (entry->ime_status.english_words() != before) {
+        persist_english_word_mode(entry->ime_status.english_words());
+        tell_input_switched();
     }
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
@@ -2026,6 +2612,10 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
 SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style) {
     // Older clients can still send the retired initials flag.
     if (style == cxxime::PinyinStyle::kInitials) style = cxxime::PinyinStyle::kFull;
+    // In Traditional the menu's 全拼 / 雙拼 are Traditional's methods (issue #62 Z7).
+    if (snapshot_global_state().language == cxxime::Language::kHant) {
+        return set_traditional_method(id, style == cxxime::PinyinStyle::kShuangpin ? "shuangpin" : "full");
+    }
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
@@ -2038,29 +2628,91 @@ SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style) {
     advance_candidate_revision(*entry, candidate_state_before);
     if (changed) {
         persist_input_style();
+        tell_input_switched();
     }
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
 
-void SessionManager::cycle_input_style(const cxxime::EngineRuntimeState* runtime,
-                                       GlobalVisibleState& state) {
-    enum Step { kFull, kWubi, kShuangpin, kSteps };
-    int step = state.input_mode == cxxime::InputMode::WUBI         ? kWubi
-               : state.pinyin_style == cxxime::PinyinStyle::kShuangpin ? kShuangpin
-                                                                      : kFull;
-    for (int tries = 0; tries < kSteps; ++tries) {
-        step = (step + 1) % kSteps;
-        if (step == kWubi && !(runtime && runtime->wubi_dict())) continue;
-        if (step == kShuangpin && !(runtime && runtime->shuangpin_resources_ptr())) continue;
-        break;
+std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
+SessionManager::set_traditional_method(uint32_t id, const std::string& method) {
+    auto entry = lookup_session(id);
+    if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
+    GlobalVisibleState state = snapshot_global_state();
+    const std::string before = state.hant_method;
+    state.hant_method = method;
+    commit_global_state(state);
+    align_session_to_global(*entry);  // a method not ticked (or not usable) gives way
+    advance_candidate_revision(*entry, candidate_state_before);
+    if (snapshot_global_state().hant_method != before) {
+        persist_hant_input_style();
+        tell_input_switched();
     }
-    if (step == kWubi) {
+    return {cxxime::IPCStatus::OK, entry->ime_status};
+}
+
+std::vector<cxxime::Language> SessionManager::switch_languages(
+    const cxxime::EngineRuntimeState* runtime) {
+    if (!runtime) return {cxxime::Language::kHans, cxxime::Language::kEnglish};
+    // Traditional only when its dictionary can be used (ticked, data installed, opened).
+    return cxxime::usable_cycle(runtime->config(), shared_.hant_pinyin_dict() != nullptr);
+}
+
+bool SessionManager::switch_language(GlobalVisibleState& state, cxxime::Language to,
+                                     const std::vector<cxxime::Language>& usable) {
+    if (to == state.language || std::find(usable.begin(), usable.end(), to) == usable.end()) {
+        return false;
+    }
+    state.language = to;
+    if (state.chinese()) state.last_chinese = to;
+    return true;
+}
+
+std::string SessionManager::chinese_method(const GlobalVisibleState& state) {
+    if (state.chinese_language() == cxxime::Language::kHant) return state.hant_method;
+    if (state.input_mode == cxxime::InputMode::WUBI) return state.hans_table;
+    return chinese_method_id(state.input_mode, state.pinyin_style);
+}
+
+void SessionManager::set_chinese_method(GlobalVisibleState& state, const std::string& method) {
+    if (state.chinese_language() == cxxime::Language::kHant) {
+        state.hant_method = method;
+        return;
+    }
+    if (cxxime::is_table_method(method)) {
         state.input_mode = cxxime::InputMode::WUBI;  // the pinyin style stays for later
+        state.hans_table = method;
         return;
     }
     state.input_mode = cxxime::InputMode::PINYIN;
-    state.pinyin_style = step == kShuangpin ? cxxime::PinyinStyle::kShuangpin
-                                              : cxxime::PinyinStyle::kFull;
+    state.pinyin_style = method == "shuangpin" ? cxxime::PinyinStyle::kShuangpin
+                                               : cxxime::PinyinStyle::kFull;
+}
+
+std::vector<std::string> SessionManager::usable_methods(const cxxime::EngineRuntimeState* runtime,
+                                                        cxxime::Language chinese) {
+    std::vector<std::string> usable;
+    if (runtime) {
+        const cxxime::InputMethodsConfig& methods = runtime->config().input_methods;
+        for (const std::string& method :
+             (chinese == cxxime::Language::kHant ? methods.hant : methods.hans).methods) {
+            if (method == "wubi" && chinese == cxxime::Language::kHans && !runtime->wubi_dict()) continue;
+            if (method == "shuangpin" && !runtime->shuangpin_resources_ptr()) continue;
+            if (opens_own_table(chinese, method) && !shared_.table_for(chinese, method)) continue;
+            // 粵拼 without its dictionary (an older bundle) is skipped like such a table (issue #62 J4).
+            if (method == "jyutping" && !shared_.jyutping_pinyin_dict()) continue;
+            usable.push_back(method);
+        }
+    }
+    if (usable.empty()) usable.push_back("full");
+    return usable;
+}
+
+void SessionManager::cycle_input_style(const cxxime::EngineRuntimeState* runtime,
+                                       GlobalVisibleState& state) {
+    set_chinese_method(state, next_method(usable_methods(runtime, state.chinese_language()),
+                                          chinese_method(state)));
 }
 
 cxxime::IPCStatus SessionManager::sync_ascii_mode(uint32_t id, bool ascii_mode) {
@@ -2069,11 +2721,16 @@ cxxime::IPCStatus SessionManager::sync_ascii_mode(uint32_t id, bool ascii_mode) 
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
     GlobalVisibleState state = snapshot_global_state();
-    if (state.chinese_mode != !ascii_mode) drop_next_words(*entry);
-    state.chinese_mode = !ascii_mode;
+    const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
+    const bool changed =
+        state.chinese() == ascii_mode &&
+        switch_language(state, ascii_mode ? cxxime::Language::kEnglish : state.last_chinese,
+                        languages);
+    if (changed) drop_next_words(*entry);
     commit_global_state(state);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
+    if (changed) tell_input_switched();
     return cxxime::IPCStatus::OK;
 }
 
@@ -2279,8 +2936,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     auto& s = *entry;
     auto& engine = *s.engine;
     const CandidateStateToken candidate_state_before = candidate_state_token(engine);
+    // The loaded settings; the session's own runtime (its method's) is set by align_session_to_global.
     auto resources = shared_.snapshot();
-    apply_resource_snapshot(s, resources);
     bool trace_enabled = false;
     if (resources.runtime) {
         trace_enabled =
@@ -2304,7 +2961,15 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
 
     // 2. derive OutputOptions
     auto opts = cxxime::OutputOptions::from(s.ime_status);
-    opts.punct_mapping = resources.punct_mapping.get();
+    // The language's table (issue #62; align_session_to_global set them): English's in English, else
+    // the Chinese language's, which Chinese punctuation (Ctrl+.) turns on and off.
+    opts.english_punct = !snapshot_global_state().chinese();
+    if (opts.english_punct) {
+        opts.punct_mapping = s.resources.punct_mapping_en ? s.resources.punct_mapping_en.get()
+                                                          : resources.punct_mapping_en.get();
+    } else {
+        opts.punct_mapping = s.resources.punct_mapping ? s.resources.punct_mapping.get() : resources.punct_mapping.get();
+    }
     // Issue #63: symbols typed in pairs, where the client read the text around the caret.
     opts.auto_pair = resources.runtime && resources.runtime->config().punctuation_auto_pair;
     opts.caret = caret;
@@ -2384,6 +3049,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // the key-down set, or the panel would close right after every key (issue #69).
     if (!event.is_key_up) engine.set_expand_supported(expand_supported && expanded_panel_client(s));
     auto result = engine.process_key(event, opts, static_cast<int>(visible_candidate_count));
+    const bool typed_translation = result == cxxime::ProcessResult::COMMIT_TRANSLATION;
+    std::string translated_by;  // issue #78: the translation came from this model, not the language pack
     if (result == cxxime::ProcessResult::COMMIT_TRANSLATION) {
         // Ctrl+1..9 in learning mode: the first sense of the translation the window shows. The
         // candidate by its global index: the bar's, or a later one in the expanded panel's
@@ -2401,8 +3068,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
                 translator_enabled(config)
                     ? engine.laya_context(translation_context_chars(config))
                     : std::string();
-            const auto senses = cxxime::decode_candidate_gloss(shown_gloss(config, *candidate, context));
+            bool asked = false;
+            const auto senses = cxxime::decode_candidate_gloss(shown_gloss(config, *candidate, context, &asked));
             if (!senses.empty()) translation = senses.front().text;
+            if (asked && !translation.empty()) translated_by = translator_provider_key(config);
             const auto& languages = config.translation_space_languages;
             spaced = std::find(languages.begin(), languages.end(),
                                gloss_target(config, *candidate)) != languages.end();
@@ -2418,19 +3087,32 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
                 .count()));
         if (pick) experience.record_pick(*pick);
     }
+    count_model_pick(s, pick);
 
     // 5. Publish shared mode changes, the language mode among them.
     const bool temporary_ascii = engine.ascii_composer().is_temporary_ascii();
     bool new_ascii = engine.ascii_composer().is_ascii_mode();
     GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState typed_state = state;  // what the key was typed in (issue #78)
+    const cxxime::Language language_before = state.language;
     bool shared_state_changed = false;
     if (is_caps_lock_key && !event.is_key_up) {
         state.caps_lock = event.is_caps_lock();
         shared_state_changed = true;
     }
-    if (!state.caps_lock && !temporary_ascii && state.chinese_mode == new_ascii) {
-        state.chinese_mode = !new_ascii;
-        shared_state_changed = true;
+    // Issue #62: a switch key goes to the next ticked language (the engine only flipped Chinese
+    // and English: align_session_to_global sets its mode for the language); Caps Lock and a held
+    // Shift change no language. A language not ticked is not switched to.
+    const std::vector<cxxime::Language> languages = switch_languages(resources.runtime.get());
+    const bool language_step = engine.ascii_composer().take_language_step();
+    if (!state.caps_lock && !temporary_ascii) {
+        if (language_step) {
+            shared_state_changed |= switch_language(
+                state, cxxime::next_language(languages, state.language), languages);
+        } else if (state.chinese() == new_ascii) {
+            shared_state_changed |= switch_language(
+                state, new_ascii ? cxxime::Language::kEnglish : state.last_chinese, languages);
+        }
     }
 
     // 6. Populate the return value. A Wubi fifth-key commit can start the next
@@ -2450,8 +3132,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         shared_state_changed = true;
     } else if (result == cxxime::ProcessResult::TOGGLE_PUNCT) {
         // In English mode, the punctuation switch also switches to Chinese mode
-        if (!state.caps_lock && !state.chinese_mode) {
-            state.chinese_mode = true;
+        if (!state.caps_lock && !state.chinese() &&
+            switch_language(state, state.last_chinese, languages)) {
             engine.ascii_composer().set_ascii_mode(false);
         }
         state.chinese_punct = !state.chinese_punct;
@@ -2473,17 +3155,30 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     }
     align_session_to_global(s);
     ret.ime_status = s.ime_status;
-    if (result == cxxime::ProcessResult::SWITCH_INPUT_MODE ||
-        result == cxxime::ProcessResult::CYCLE_INPUT_STYLE) {
+    if (result == cxxime::ProcessResult::CYCLE_INPUT_STYLE &&
+        state.chinese_language() == cxxime::Language::kHant) {
+        persist_hant_input_style();
+    } else if (result == cxxime::ProcessResult::SWITCH_INPUT_MODE ||
+               result == cxxime::ProcessResult::CYCLE_INPUT_STYLE) {
         persist_input_style();
     } else if (result == cxxime::ProcessResult::TOGGLE_ENGLISH_STYLE) {
         persist_english_word_mode(ret.ime_status.english_words());
+    }
+    if (state.language != language_before ||
+        result == cxxime::ProcessResult::SWITCH_INPUT_MODE ||
+        result == cxxime::ProcessResult::CYCLE_INPUT_STYLE ||
+        result == cxxime::ProcessResult::TOGGLE_ENGLISH_STYLE) {
+        tell_input_switched();
     }
 
     std::string next_lang;  // a word committed: next words in this language
     if (result == cxxime::ProcessResult::COMMITTED) {
         auto [raw, source] = engine.take_commit_text_with_source();
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
+        count_typing(s, typed_state, typed_translation ? "translate" : nullptr, ret.commit_text);
+        if (!translated_by.empty() && !ret.commit_text.empty() && !s.private_input) {
+            cxxime::ProfileStats::instance().count_translation(translated_by);
+        }
         ret.composing = engine.context().is_composing();
         const bool chinese = s.ime_status.chinese_mode();
         // No next words with the caret inside a pair just typed (they would follow its closing half).
@@ -2549,7 +3244,102 @@ bool SessionManager::voice_plugin_allowed(uint32_t id) {
     return !entry->closing && entry->context_reported && !entry->private_input;
 }
 
-std::shared_ptr<const cxxime::PunctMapping> SessionManager::punctuation_table() const {
+void SessionManager::count_typing(const SessionEntry& entry, const GlobalVisibleState& typed, const char* method,
+                                  const std::string& text) {
+    if (text.empty() || entry.private_input || !entry.engine) return;
+    // A commit the engine just gave (no method named): a custom phrase is not counted.
+    if (!method && entry.engine->last_commit_phrase()) return;
+    std::string name;
+    if (method) {
+        name = method;
+    } else if (typed.language == cxxime::Language::kEnglish) {
+        name = "english";
+    } else if (typed.language == cxxime::Language::kHant) {
+        name = typed.hant_method;  // full, shuangpin, zhuyin, jyutping, wubi or table:<id>
+    } else {
+        name = typed.input_mode == cxxime::InputMode::WUBI ? typed.hans_table  // wubi or table:<id>
+                                                           : cxxime::input_style_name(0, typed.pinyin_style);
+    }
+    cxxime::ProfileStats::instance().count_commit(typed.language, name, text);
+}
+
+void SessionManager::count_voice_commit(uint32_t id, const std::string& text, const std::string& provider,
+                                        const std::string& name, std::optional<std::uint32_t> model_ms) {
+    std::shared_ptr<SessionEntry> entry = lookup_session(id);
+    if (!entry) return;
+    const GlobalVisibleState typed = snapshot_global_state();
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (entry->closing) return;
+    count_typing(*entry, typed, "voice", text);
+    if (entry->private_input || provider.empty() || text.empty()) return;
+    cxxime::ProfileStats& stats = cxxime::ProfileStats::instance();
+    stats.note_name(provider, name);
+    stats.count_voice(provider, text);
+    if (model_ms) stats.count_latency(provider, cxxime::ProfileStats::Scene::kVoice, *model_ms);
+}
+
+std::string SessionManager::model_provider_key(const cxxime::Config& config, cxxime::ModelScenario scenario) {
+    cxxime::ProfileStats& stats = cxxime::ProfileStats::instance();
+    const cxxime::ModelProviderInfo provider = cxxime::configured_provider(scenario, config);
+    if (provider.builtin) {
+        const std::string model = cxxime::LayaRerank::instance().stats().model_name;
+        return model.empty() ? std::string() : cxxime::ProfileStats::provider_key(false, model);
+    }
+    const std::string key = cxxime::ProfileStats::provider_key(true, provider.id);
+    if (plugin_host_) {
+        const cxxime::plugin::Capability capability =
+            scenario == cxxime::ModelScenario::kNext      ? cxxime::plugin::Capability::kNext
+            : scenario == cxxime::ModelScenario::kCompose ? cxxime::plugin::Capability::kCompose
+                                                          : cxxime::plugin::Capability::kRank;
+        stats.note_name(key, plugin_host_->plugin_name(capability));
+    }
+    return key;
+}
+
+std::string SessionManager::translator_provider_key(const cxxime::Config& config) {
+    if (!cxxime::translate_plugin_chosen(config)) return cxxime::ProfileStats::provider_key(false, "translator");
+    const std::string key = cxxime::ProfileStats::provider_key(true, config.plugins.translate);
+    if (plugin_host_) {
+        cxxime::ProfileStats::instance().note_name(key,
+                                                   plugin_host_->plugin_name(cxxime::plugin::Capability::kTranslate));
+    }
+    return key;
+}
+
+void SessionManager::count_model_pick(const SessionEntry& entry, const std::optional<cxxime::CandidatePick>& pick) {
+    if (!pick || entry.private_input || !entry.resources.runtime) return;
+    using cxxime::RecommendedBy;
+    const RecommendedBy by = pick->query_by;
+    if (by == RecommendedBy::kNone || by == RecommendedBy::kRule) return;
+    const bool sentence = by == RecommendedBy::kLayaSentence || by == RecommendedBy::kPluginCompose;
+    const bool plugin = by == RecommendedBy::kPluginRank || by == RecommendedBy::kPluginCompose;
+    const cxxime::Config& config = entry.resources.runtime->config();
+    std::string provider;
+    if (plugin) {
+        const cxxime::ModelScenario scenario = sentence ? cxxime::ModelScenario::kCompose : cxxime::ModelScenario::kRank;
+        if (cxxime::plugin_chosen(config, scenario)) provider = model_provider_key(config, scenario);
+    } else {
+        const std::string model = cxxime::LayaRerank::instance().stats().model_name;
+        if (!model.empty()) provider = cxxime::ProfileStats::provider_key(false, model);
+    }
+    if (provider.empty()) return;
+    cxxime::ProfileStats::instance().count_pick(
+        provider, sentence ? cxxime::ProfileStats::Scene::kSentence : cxxime::ProfileStats::Scene::kWord,
+        pick->query_picked, pick->query_picked && pick->query_promoted);
+}
+
+bool SessionManager::typing_english() { return !snapshot_global_state().chinese(); }
+
+std::shared_ptr<const cxxime::PunctMapping> SessionManager::punctuation_table(uint32_t id) {
+    if (typing_english()) {
+        const SharedResourceSnapshot loaded = shared_.snapshot();
+        if (!loaded.runtime) return nullptr;
+        return std::make_shared<cxxime::PunctMapping>(cxxime::voice_english_punctuation(loaded.runtime->config()));
+    }
+    if (std::shared_ptr<SessionEntry> entry = lookup_session(id)) {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        if (!entry->closing && entry->resources.punct_mapping) return entry->resources.punct_mapping;
+    }
     return shared_.snapshot().punct_mapping;
 }
 
@@ -2684,12 +3474,14 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     if (global ? s.engine->select_global(index) : s.engine->select_candidate(index)) {
         pick = s.engine->take_candidate_pick();
         if (pick) cxxime::ExperienceLog::instance().record_pick(*pick);
+        count_model_pick(s, pick);
         if (s.engine->context().is_composing()) {
             ret.result = cxxime::ProcessResult::ACCEPTED;
         } else {
             auto [raw, source] = s.engine->take_commit_text_with_source();
             ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
             ret.result = cxxime::ProcessResult::COMMITTED;
+            count_typing(s, snapshot_global_state(), nullptr, ret.commit_text);
         }
     } else {
         ret.status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
@@ -2717,8 +3509,8 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
     refresh_notifier_ = std::move(notifier);
     continuation_worker_ = std::make_unique<ContinuationWorker>(
         [](const cxxime::ContinuationWork& work, const cxxime::EngineRuntimeState& runtime,
-           const ContinuationWorker::Stale& stale) {
-            return cxxime::LayaRerank::instance().compute_continuation(runtime.config(), work, stale);
+           const ContinuationWorker::Stale& stale, bool profile) {
+            return cxxime::LayaRerank::instance().compute_continuation(runtime.config(), work, stale, profile);
         },
         [this](uint32_t id, const std::string& key) { continuation_done(id, key); });
     cxxime::LayaRerank::instance().set_continuation_in_background(true);
@@ -2746,7 +3538,16 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
             std::vector<cxxime::NextWordsProvider*> chain;
             if (request.plugin) chain.push_back(&plugin);
             if (request.builtin) chain.push_back(&builtin);
+            const auto started = std::chrono::steady_clock::now();
             auto words = cxxime::next_words_from_chain(chain, ask);
+            if (words && !words->empty() && !request.profile_provider.empty()) {  // issue #78: the model's time
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - started)
+                                    .count();
+                cxxime::ProfileStats::instance().count_latency(request.profile_provider,
+                                                               cxxime::ProfileStats::Scene::kNext,
+                                                               static_cast<std::uint32_t>(ms));
+            }
             return words ? std::move(*words) : std::vector<std::string>();
         },
         [this](uint32_t id, uint64_t generation, std::vector<std::string> words) {
@@ -2798,7 +3599,8 @@ void SessionManager::schedule_continuation(uint32_t id, SessionEntry& entry) {
     const std::chrono::milliseconds delay(runtime->config().laya.continuation_delay_ms);
     std::lock_guard<std::mutex> lock(continuation_mutex_);
     if (!continuation_worker_) return;
-    continuation_worker_->submit(id, std::move(key), std::move(work), std::move(runtime), delay);
+    continuation_worker_->submit(id, std::move(key), std::move(work), std::move(runtime), delay,
+                                 !entry.private_input);
 }
 
 bool SessionManager::schedule_plugin_rank(uint32_t id, SessionEntry& entry) {
@@ -2929,6 +3731,7 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
         }
     }
     entry.next_lang = lang;
+    entry.next_provider = model_provider_key(config, cxxime::ModelScenario::kNext);
     NextWordsWorker::Request request;
     request.generation = entry.next_generation;
     // F4: the "next words" number. A plugin gets exactly that many characters. The built-in model gets the
@@ -2958,6 +3761,7 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     request.lang = lang;
     request.plugin = plugin;
     request.builtin = builtin;
+    if (!plugin && !entry.private_input) request.profile_provider = entry.next_provider;
     request.count = static_cast<size_t>((std::max)(1, (std::min)(config.page_size, 10)));
     // Punctuation marks in the list (user 2026-12-12) as the punctuation keys would type them: full-width with
     // Chinese punctuation, half-width with English punctuation or in English mode. Switching the punctuation closes
@@ -2990,6 +3794,9 @@ void SessionManager::next_words_done(uint32_t id, uint64_t generation, std::vect
         entry->next_words = std::move(words);
         entry->next_highlight = -1;  // a new page: no highlight until an arrow key
         ++entry->candidate_revision;
+        if (!entry->private_input && !entry->next_provider.empty()) {
+            cxxime::ProfileStats::instance().count_next_shown(entry->next_provider);
+        }
     }
     notify();
 }
@@ -3002,6 +3809,7 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     const cxxime::Config* config = s.resources.runtime ? &s.resources.runtime->config() : nullptr;
     const std::string word = s.next_words[index];
     std::string text = word;
+    bool asked = false;  // issue #78: the translation is the model's (not the language pack's)
     if (translation) {
         // Learning mode: the first sense of the translation the window shows.
         std::string gloss;
@@ -3012,7 +3820,7 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
                 translator_enabled(*config)
                     ? s.engine->laya_context(translation_context_chars(*config))
                     : std::string();
-            const auto senses = cxxime::decode_candidate_gloss(shown_gloss(*config, candidate, context));
+            const auto senses = cxxime::decode_candidate_gloss(shown_gloss(*config, candidate, context, &asked));
             if (!senses.empty()) gloss = senses.front().text;
             const auto& languages = config->translation_space_languages;
             spaced = std::find(languages.begin(), languages.end(), gloss_target(*config, candidate)) !=
@@ -3040,6 +3848,12 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     ret.commit_text = cxxime::OutputComposer::transform(text, opts, cxxime::CommitSource::kCandidate);
     ret.result = cxxime::ProcessResult::COMMITTED;
     ret.key_handled = true;
+    count_typing(s, snapshot_global_state(), translation ? "translate" : "next", ret.commit_text);
+    if (!s.private_input) {
+        cxxime::ProfileStats& stats = cxxime::ProfileStats::instance();
+        if (!s.next_provider.empty()) stats.count_next_taken(s.next_provider, index == 0);
+        if (translation && asked && config) stats.count_translation(translator_provider_key(*config));
+    }
     s.engine->note_committed_text(text);
     ++s.candidate_revision;
     schedule_next_words(id, s, s.next_lang, text);  // the next page follows, after the word or its translation
@@ -3157,6 +3971,7 @@ ProcessKeyResult SessionManager::commit_composition(uint32_t id) {
     if (!raw.empty()) {
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
         ret.result = cxxime::ProcessResult::COMMITTED;
+        count_typing(s, snapshot_global_state(), nullptr, ret.commit_text);
     } else {
         ret.result = cxxime::ProcessResult::ACCEPTED;
     }
@@ -3345,11 +4160,13 @@ bool SessionManager::snapshot_user_data(const std::vector<std::string>& file_nam
         const bool english = name == kEnglishLearningFile;
         const bool fuzzy = name == kFuzzyLearningFile;
         const bool typo = name == kTypoLearningFile;
-        const auto dict = !resources.runtime
-                              ? nullptr
-                              : file && file->kind == cxxime::UserDictKind::WUBI
-                                    ? resources.runtime->wubi_dict_ptr()
-                                    : resources.runtime->pinyin_dict_ptr();
+        const auto dict = !resources.runtime ? nullptr
+                          : file && file->jyutping ? shared_.jyutping_pinyin_dict()  // null: not in use
+                          : file && file->script == cxxime::Language::kHant
+                              ? shared_.dict_for(file->kind, file->script)  // null: not in use
+                          : file && file->kind == cxxime::UserDictKind::WUBI
+                              ? resources.runtime->wubi_dict_ptr()
+                              : resources.runtime->pinyin_dict_ptr();
         bool ready = english || fuzzy || typo || file;
         if (ready && english) {
             const auto learning = cxxime::EnglishLearning::shared();
@@ -3399,11 +4216,17 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
         std::lock_guard<std::mutex> reload_lock(reload_mutex_);
         const SharedResourceSnapshot resources = shared_.snapshot();
         const LexiconDataFile* file = find_lexicon_data_file(item.first);
-        const auto dict = !resources.runtime
-                              ? nullptr
-                              : file && file->kind == cxxime::UserDictKind::WUBI
-                                    ? resources.runtime->wubi_dict_ptr()
-                                    : resources.runtime->pinyin_dict_ptr();
+        // Traditional pinyin's and 粵拼's files go into the dictionary still open (a method unticked
+        // keeps it open until a reload, and it would write over the file then); null: not open.
+        const bool language_pinyin =
+            file && file->script == cxxime::Language::kHant && file->kind == cxxime::UserDictKind::PINYIN;
+        const auto dict = !resources.runtime ? nullptr
+                          : language_pinyin ? shared_.open_language_dict(file->jyutping)
+                          : file && file->script == cxxime::Language::kHant
+                              ? shared_.dict_for(file->kind, file->script)  // null: not in use
+                          : file && file->kind == cxxime::UserDictKind::WUBI
+                              ? resources.runtime->wubi_dict_ptr()
+                              : resources.runtime->pinyin_dict_ptr();
         cxxime::UserDataMergeResult merged;
         if (item.first == kEnglishLearningFile) {
             // Not a dictionary resource: engines read the shared store, nothing to refresh.
@@ -3471,11 +4294,10 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
                 entries.push_back(item.second);
             }
         }
-        const SharedResourceSnapshot refreshed = shared_.snapshot();
         for (const auto& entry : entries) {
             std::lock_guard<std::mutex> lock(entry->mutex);
             const CandidateStateToken before = candidate_state_token(*entry->engine);
-            apply_resource_snapshot(*entry, refreshed);
+            align_session_to_global(*entry);
             entry->engine->clear_query_cache();
             advance_candidate_revision(*entry, before, true);
         }
@@ -3490,14 +4312,23 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
 
 bool SessionManager::freeze_and_save_candidate_preferences() {
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
-    auto resources = shared_.snapshot();
-    if (resources.runtime) {
-        resources.runtime->pinyin_dict().freeze_candidate_preferences();
-    }
-    if (resources.runtime && resources.runtime->wubi_dict()) {
-        resources.runtime->wubi_dict()->freeze_candidate_preferences();
-    }
+    shared_.freeze_candidate_preferences();
     return shared_.save_candidate_preferences(true);
+}
+
+bool SessionManager::user_file_dictionary_open(const std::string& file_name) {
+    const LexiconDataFile* file = find_lexicon_data_file(file_name);
+    return file && file->script == cxxime::Language::kHant && file->kind == cxxime::UserDictKind::PINYIN &&
+           shared_.open_language_dict(file->jyutping) != nullptr;
+}
+
+bool SessionManager::save_language_user_data() {
+    std::lock_guard<std::mutex> reload_lock(reload_mutex_);
+    bool saved = true;
+    for (const bool jyutping : {false, true}) {
+        if (const auto dict = shared_.open_language_dict(jyutping)) saved = save_dict_user_data(*dict) && saved;
+    }
+    return saved;
 }
 
 bool SessionManager::close_english_learning() {
@@ -3513,12 +4344,22 @@ void SessionManager::persist_english_word_mode(bool enabled) {
     }
 }
 
+void SessionManager::persist_hant_input_style() {
+    if (config_patch_handler_) {
+        nlohmann::json patch;
+        patch["languages"]["zh_hant"]["input_style"] = snapshot_global_state().hant_method;
+        config_patch_handler_(patch.dump());
+    }
+}
+
 void SessionManager::persist_input_style() {
     if (config_patch_handler_) {
         const GlobalVisibleState state = snapshot_global_state();
         nlohmann::json patch;
-        patch["engine"]["input_style"] = cxxime::input_style_name(
-            state.input_mode == cxxime::InputMode::WUBI ? 1 : 0, state.pinyin_style);
+        patch["engine"]["input_style"] =
+            state.input_mode == cxxime::InputMode::WUBI
+                ? state.hans_table  // "wubi" or "table:<id>"
+                : std::string(cxxime::input_style_name(0, state.pinyin_style));
         // A merge patch removes the keys older versions wrote.
         patch["engine"]["input_mode"] = nullptr;
         patch["engine"]["pinyin_initials"] = nullptr;

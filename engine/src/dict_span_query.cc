@@ -6,6 +6,7 @@
 #include <climits>
 
 #include <cxxime/extension_lexicon.h>
+#include <cxxime/hant_forms.h>
 #include <cxxime/query_budget.h>
 
 namespace cxxime {
@@ -133,6 +134,8 @@ bool Dict::lookup_exact_span(const std::vector<uint32_t>& ids, size_t start, siz
     // ORDER BY syllable_ids, frequency DESC and the index keeps that order). Once the bounded list
     // is full, the rest cannot enter it: stop instead of scanning every homophone (several hundred
     // for "yi" or "shi"), which spent the scan budget of a long sentence before its last syllable.
+    // A region's weights (Traditional 台灣 / 香港, hant_forms.h) can raise a later homophone: read them all.
+    const auto region_forms = std::atomic_load(&hant_forms_);
     bool descending = true;
     int previous_frequency = INT_MAX;
     for (size_t position = low; system_prefix && position < id_index_.size() &&
@@ -154,7 +157,8 @@ bool Dict::lookup_exact_span(const std::vector<uint32_t>& ids, size_t start, siz
         fill_system_candidate(id_index_[position].index, candidate, 0);
         candidate.source_frequency = candidate.frequency;
         const int frequency = candidate.frequency;
-        descending = descending && frequency <= previous_frequency;
+        descending = descending && frequency <= previous_frequency &&
+                     !(region_forms && region_forms->weights_syllables(candidate.syllables));
         previous_frequency = frequency;
         offer_bounded(candidates, std::move(candidate), limits.max_candidates_per_range);
         // The rest are no more frequent than this entry: none enters once the list is full

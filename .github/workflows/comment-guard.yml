@@ -1,0 +1,28 @@
+name: Comment guard
+
+# Hides comments that tell people to download and run something (see .github/scripts/comment_guard.py).
+on:
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch's own script, never code from a pull request.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Check the text
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/comment_guard.py "$GITHUB_EVENT_NAME" "$GITHUB_EVENT_PATH"

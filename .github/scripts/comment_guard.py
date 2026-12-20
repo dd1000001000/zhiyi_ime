@@ -56,8 +56,12 @@ ISSUE_WARNING = (
 )
 
 
+# The warning our own issue templates put at the top quotes such a command; it is not one.
+TEMPLATE_WARNING = re.compile(r"^>.*(知意不会|Zhiyi never asks|修复命令|fix\" commands|\[!WARNING\]).*$", re.MULTILINE)
+
+
 def suspicious(text):
-    text = text or ""
+    text = TEMPLATE_WARNING.sub(" ", text or "")
     for allowed in ALLOWED_LINKS:
         text = re.sub(allowed + r"\S*", " ", text, flags=re.IGNORECASE)
     return any(re.search(p, text, flags=re.IGNORECASE) for p in PATTERNS)

@@ -1412,7 +1412,7 @@ private:
 std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config& config, const std::string& context, char erhua_key,
                                                     const LayaTyped& typed) {
     const auto& lc = config.laya;
-    if (!lc.enable || !lc.continuation || !laya_needs(config).sentences) return nullptr;
+    if (!lc.continuation || !laya_needs(config).sentences) return nullptr;
     std::shared_ptr<laya::Reranker> model = get_model(config);
     if (!model || !model->has_slots() || !model->has_continuation()) return nullptr;
     // F4: the composition's own number (context.compose, at most 640 characters: normalize_context).
@@ -1452,7 +1452,7 @@ std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config& config, const 
 bool LayaRerank::prepare_sentences(const Config& config, const std::string& input, const std::string& model_pinyin,
                                    const TranslationResult& result, SpanScorer& scorer, const FuzzyPinyin* fuzzy) {
     auto* composed = dynamic_cast<ComposeScorer*>(&scorer);
-    if (!composed || !config.laya.enable || !laya_needs(config).sentences) return false;
+    if (!composed || !laya_needs(config).sentences) return false;
     composed->read_paths(input, model_pinyin, result, fuzzy);
     return true;
 }
@@ -1535,10 +1535,13 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                        TranslationResult& result, const std::string& model_pinyin,
                        const LayaApplyOptions& options) {
     const auto& lc = config.laya;
-    if (!lc.enable || result.entries.size() < 2 || (!options.score_words && !options.score_sentences)) return false;
+    // Each kind only with its switch (issue #95: laya.rank, laya.compose).
+    const bool score_words = options.score_words && lc.rank;
+    const bool score_sentences = options.score_sentences && lc.compose;
+    if (result.entries.size() < 2 || (!score_words && !score_sentences)) return false;
     // Both kinds (the default) is the one pass over the page as it always was. One kind: the model
     // compares only the covering candidates of that kind, and only on a page that kind leads.
-    const bool both_kinds = options.score_words && options.score_sentences;
+    const bool both_kinds = score_words && score_sentences;
     // The word n-gram, for pinyin (options.slots; Wubi was not measured with it): with it the
     // choice also runs with nothing before the caret (laya.ngram_without_context). Traditional's under Traditional.
     const bool hant = traditional(config);
@@ -1563,7 +1566,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     auto in_group = [&](size_t i) {
         if (both_kinds) return true;
         const bool composed = result.entries[i].candidate.origin == CandidateOrigin::kComposed;
-        return options.score_sentences ? composed : !composed;
+        return score_sentences ? composed : !composed;
     };
     if (!both_kinds) {
         // Only the leading kind: the first candidate covering the input must be of the kind we judge.
@@ -1586,7 +1589,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     // than the lattice), unless laya.continuation_rerank. A leading dictionary word is left to
     // the word choice as before (bench: forcing the sentence over it lost 4 points), and so is
     // a sentence that does not spell the input exactly when another candidate does.
-    if (options.score_sentences && options.lattice_scored && !lc.continuation_rerank) {
+    if (score_sentences && options.lattice_scored && !lc.continuation_rerank) {
         size_t start = 0;  // the first slot the model may fill: after the user's order
         while (start < result.entries.size() && result.entries[start].candidate.pinned) ++start;
         for (size_t i = start; i < result.entries.size(); ++i) {
@@ -1643,7 +1646,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                       (sentences ? std::to_string(lc.sentence_score_weight) : std::string()) + '' +
                       (ngram ? std::to_string(ngram_weight) : std::string());
     // One kind only: its own cache entries (the default key stays as it always was).
-    if (!both_kinds) key += std::string("\x1d") + (options.score_sentences ? "S" : "W");
+    if (!both_kinds) key += std::string("\x1d") + (score_sentences ? "S" : "W");
     if (hant) key += "\x1dzh-Hant";  // the model reads the tag and the typed letters: another order
     if (hant && !options.typed.text.empty()) key += "\x1d" + options.typed.text;  // zhuyin: the symbols and tones
     for (size_t k = 0; k < idx.size(); ++k) {
@@ -1761,9 +1764,9 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         for (size_t k = 0; k < texts.size(); ++k) options.scores->emplace_back(texts[k], order_scores[k]);
     }
 
-    // 3. The model's pick moves to the group's first slot (marked as recommended); every other
-    //    entry, partial-input ones included, keeps its order behind it. With an exact spelling
-    //    among them, the pick is the model's best of those.
+    // 3. The model's pick moves to the group's first slot (marked as recommended), or a word to the
+    //    second with laya.promote_position 2 (place_word_pick); every other entry, partial-input ones
+    //    included, keeps its order. With an exact spelling among them, the pick is the model's best of those.
     size_t top = order.front();
     for (size_t k : order) {
         if (!any_exact || exact(idx[k])) {
@@ -1771,15 +1774,13 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             break;
         }
     }
+    size_t at = idx[0];
     if (top != 0) {
-        CandidateEntry pick = std::move(result.entries[idx[top]]);
-        result.entries.erase(result.entries.begin() + static_cast<std::ptrdiff_t>(idx[top]));
-        result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(idx[0]),
-                              std::move(pick));
+        at = place_word_pick(config, result.entries, idx[0], idx[top], any_exact ? options.spells_exactly : nullptr);
         std::lock_guard<std::mutex> lk(s.mu);
         ++s.stats.reordered;
     }
-    Candidate& recommended = result.entries[idx[0]].candidate;
+    Candidate& recommended = result.entries[at].candidate;
     recommended.recommended = true;
     recommended.recommended_by =
         recommended.origin == CandidateOrigin::kComposed ? RecommendedBy::kLayaSentence : RecommendedBy::kLayaWord;
@@ -1801,7 +1802,7 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
     auto* composed = head ? nullptr : dynamic_cast<ComposeScorer*>(&scorer);
     const std::vector<PathSentences>* paths =
         head ? &head->model_sentences() : composed ? &composed->model_sentences() : nullptr;
-    if (!lc.enable || lc.model_sentences <= 0 || !paths || paths->empty() || !laya_needs(config).sentences) {
+    if (lc.model_sentences <= 0 || !paths || paths->empty() || !laya_needs(config).sentences) {
         return false;
     }
     const std::string& context = head ? head->context() : composed->context();
@@ -1814,7 +1815,17 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
     while (first < result.entries.size() && result.entries[first].candidate.pinned) ++first;
     while (first < result.entries.size() && !covers_input(result.entries[first])) ++first;
     if (first == result.entries.size()) return false;
-    const Candidate& lead = result.entries[first].candidate;
+    // The sentence competes with the model's word pick, wherever laya.promote_position put it (second
+    // under 2), so a sentence wins or loses the same way at either position.
+    size_t lead_at = first;
+    for (size_t i = first; i < result.entries.size(); ++i) {
+        const Candidate& c = result.entries[i].candidate;
+        if (c.recommended_by == RecommendedBy::kLayaWord && covers_input(result.entries[i])) {
+            lead_at = i;
+            break;
+        }
+    }
+    const Candidate& lead = result.entries[lead_at].candidate;
 
     // Every path's rows, a text once (its best ln P), and the lead: one n-gram call.
     std::vector<std::string> texts;
@@ -1897,9 +1908,14 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
         return false;
     }
 
-    result.entries[first].candidate.recommended = false;
-    result.entries[first].candidate.recommended_by = RecommendedBy::kNone;
-    result.entries[first].candidate.promoted = false;
+    // The lead loses its star, and so does the word the model put second (laya.promote_position 2).
+    for (size_t i = first; i < result.entries.size(); ++i) {
+        Candidate& c = result.entries[i].candidate;
+        if (i != first && c.recommended_by != RecommendedBy::kLayaWord) continue;
+        c.recommended = false;
+        c.recommended_by = RecommendedBy::kNone;
+        c.promoted = false;
+    }
     auto same = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& e) {
         return covers_input(e) && e.candidate.text == pick.text;
     });
@@ -1920,7 +1936,7 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
 bool LayaRerank::apply_english(const Config& config, const std::string& context,
                                const std::string& typed, std::vector<EnglishWord>& words, bool profile) {
     const auto& lc = config.laya;
-    if (!lc.enable || !lc.english || words.size() < 2 || typed.empty() || !has_context(context) ||
+    if (!lc.english || words.size() < 2 || typed.empty() || !has_context(context) ||
         !laya_needs(config).words) {
         return false;
     }

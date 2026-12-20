@@ -2132,8 +2132,10 @@ ModelProviderInfo Engine::stage_info(ModelScenario scenario, bool plugin) const 
 bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme scheme) const {
     if (!runtime_ || scenario == ModelScenario::kNext) return false;
     const Config& config = runtime_->config();
-    // The built-in model: laya.enable, and no plugin chosen for the scenario (a chosen plugin replaces the
-    // model, even while it cannot answer).
+    // The scenario's switch (issue #95: laya.rank, laya.compose) holds the built-in model and the plugin alike.
+    if (!(scenario == ModelScenario::kRank ? config.laya.rank : config.laya.compose)) return false;
+    // The built-in model: no plugin chosen for the scenario (a chosen plugin replaces the model, even while
+    // it cannot answer).
     // Neither for a method the models cannot read (MethodTraits::models); the plugins read Mandarin pinyin
     // (MethodTraits::model_plugins: not jyutping).
     if (!method_traits_for(scheme).models) return false;
@@ -2144,8 +2146,7 @@ bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme
         if (scheme == CompositionScheme::kWubi && types_traditional(config)) return false;
         // Jyutping: the plugins are off, so the model stays on with one chosen.
         // Issue #93: the direct aux reading is the built-in model's, a plugin chosen or not.
-        return config.laya.enable && (!plugin_chosen(config, scenario) || !method_traits_for(scheme).model_plugins ||
-                                      direct_aux_pass_);
+        return !plugin_chosen(config, scenario) || !method_traits_for(scheme).model_plugins || direct_aux_pass_;
     }
     if (!method_traits_for(scheme).model_plugins || direct_aux_pass_) return false;
     // A plugin: chosen by the settings, then usable by the host, not in a private box. Compose: pinyin
@@ -2459,7 +2460,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // come from the paging pool (translate_later_page).
     const bool first_page = method.page_frame && page_index == 0 && page_offset == 0 && !paging_pool;
     // Who serves each scenario (the two are independent, stage_active): the built-in model judges words
-    // when no rank plugin is chosen, sentences when no compose plugin is chosen; both only with laya.enable.
+    // when no rank plugin is chosen, sentences when no compose plugin is chosen; each only with its switch
+    // (laya.rank, laya.compose).
     const bool builtin_rank = stage_active(ModelScenario::kRank, /*plugin=*/false, request.scheme);
     const bool builtin_compose = stage_active(ModelScenario::kCompose, /*plugin=*/false, request.scheme);
     // A rank plugin (plugin_rank.h) compares as many, with or without the model; so does a compose
@@ -2490,7 +2492,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     request.include_sentence_parts = first_page && pinyin_page && !aux_on;
     // Long pinyin: the model's continuation head scores the composer's lattice (laya.continuation);
     // only when the model composes. With a compose plugin chosen the translator composes as with
-    // laya.enable off: the plugin gets those sentences as its hints.
+    // laya.compose off: the plugin gets those sentences as its hints.
     // Issue #62 M: what the model reads of zhuyin's and jyutping's keys (zhuyin: the tones and the symbols).
     LayaTyped typed;
     if (zhuyin_) {
@@ -2863,7 +2865,7 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
             if (!previous.empty() && result.entries[i].candidate.text == previous) {
                 rank_plugin_.shown_key = key;
                 rank_plugin_.shown = {previous};
-                put_plugin_pick_first(result, compared, i, RecommendedBy::kPluginRank);
+                put_plugin_pick_first(config, result, compared, i, RecommendedBy::kPluginRank, spells_exactly);
                 break;
             }
         }
@@ -2878,7 +2880,7 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
     if (!pick) return;
     rank_plugin_.shown_key = key;
     rank_plugin_.shown = {result.entries[compared[*pick]].candidate.text};
-    put_plugin_pick_first(result, compared, compared[*pick], RecommendedBy::kPluginRank);
+    put_plugin_pick_first(config, result, compared, compared[*pick], RecommendedBy::kPluginRank, spells_exactly);
 }
 
 std::shared_ptr<PluginRankQuery> Engine::make_plugin_query(const CompositionState& state,

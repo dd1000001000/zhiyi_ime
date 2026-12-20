@@ -528,7 +528,14 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
 
     if (j.contains("laya") && j["laya"].is_object()) {
         auto& l = j["laya"];
-        load_bool(l, "enable", config.laya.enable);
+        // Issue #95: the old master switch laya.enable (before 1.9.1) is read as both rank and compose;
+        // the new keys, when the layer has them, win. next_words keeps its own key.
+        load_bool(l, "enable", config.laya.rank);
+        load_bool(l, "enable", config.laya.compose);
+        load_bool(l, "rank", config.laya.rank);
+        load_bool(l, "compose", config.laya.compose);
+        load_int(l, "promote_position", config.laya.promote_position);
+        if (config.laya.promote_position != 2) config.laya.promote_position = 1;
         load_string(l, "model_dir", config.laya.model_dir);
         load_string(l, "onnx", config.laya.onnx);
         load_int(l, "min_candidates", config.laya.min_candidates);
@@ -1175,7 +1182,9 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["engine"]["unfinished_prefix_sentence"] = config.unfinished_prefix_sentence;
     j["engine"]["max_pinyin_length"] = kMaxInputCodeLength;
 
-    j["laya"]["enable"] = config.laya.enable;
+    j["laya"]["rank"] = config.laya.rank;
+    j["laya"]["compose"] = config.laya.compose;
+    j["laya"]["promote_position"] = config.laya.promote_position;
     j["laya"]["model_dir"] = config.laya.model_dir;
     j["laya"]["onnx"] = config.laya.onnx;
     j["laya"]["min_candidates"] = config.laya.min_candidates;

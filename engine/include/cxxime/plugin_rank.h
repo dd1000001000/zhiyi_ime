@@ -18,6 +18,7 @@
 #define CXXIME_PLUGIN_RANK_H_
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@
 
 namespace cxxime {
 
+struct Config;
 struct TranslationResult;
 
 struct PluginRankCandidate {
@@ -136,11 +138,13 @@ std::vector<std::size_t> plugin_order_by_texts(const TranslationResult& result,
 void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>& compared,
                       const std::vector<std::size_t>& order, RecommendedBy by);
 
-// Moves entry `from` (one of `compared`) to the first compared slot, makes it the only
-// recommended one and marks the recommendation as the plugin's (`by`; promoted when `from` was not
+// Moves entry `from` (one of `compared`) to the first compared slot, or to the one after it with
+// laya.promote_position 2 (place_word_pick, laya_rerank.h: the same rule as the built-in model's), makes it
+// the only recommended one and marks the recommendation as the plugin's (`by`; promoted when `from` was not
 // the first slot); the others keep their order.
-void put_plugin_pick_first(TranslationResult& result, const std::vector<std::size_t>& compared,
-                           std::size_t from, RecommendedBy by);
+void put_plugin_pick_first(const Config& config, TranslationResult& result, const std::vector<std::size_t>& compared,
+                           std::size_t from, RecommendedBy by,
+                           const std::function<bool(const Candidate&)>& spells_exactly);
 
 }  // namespace cxxime
 

@@ -55,7 +55,7 @@ public:
     virtual std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) = 0;
 };
 
-// The built-in model: laya.enable and no next-words plugin chosen. It is not run for a scenario a
+// The built-in model: no next-words plugin chosen (laya.next_words, the switch of both, is checked by the caller). It is not run for a scenario a
 // plugin serves.
 class BuiltinNextWords : public NextWordsProvider {
 public:
@@ -64,7 +64,7 @@ public:
 
     ModelProviderInfo info(const Config&) const override { return builtin_provider_info(ModelScenario::kNext); }
     bool available(bool, const Config& config) const override {
-        return config.laya.enable && !plugin_chosen(config, ModelScenario::kNext);
+        return !plugin_chosen(config, ModelScenario::kNext);
     }
     std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) override {
         if (source_) return source_(ask);

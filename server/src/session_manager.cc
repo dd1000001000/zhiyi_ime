@@ -357,7 +357,7 @@ void advance_candidate_revision(SessionEntry& entry, const CandidateStateToken& 
 // Whether a settings change can change which next words are offered or by whom (the scenario's provider,
 // its switches, how many words a page holds): words computed before it are for the old settings.
 bool next_words_settings_differ(const cxxime::Config& before, const cxxime::Config& after) {
-    return before.laya.enable != after.laya.enable || before.laya.next_words != after.laya.next_words ||
+    return before.laya.next_words != after.laya.next_words ||
            before.plugins.enable != after.plugins.enable || before.plugins.next != after.plugins.next ||
            before.page_size != after.page_size;
 }
@@ -3709,7 +3709,8 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     if (!runtime) return note("no runtime");
     const cxxime::Config& config = runtime->config();
     // The one provider of the scenario (model_providers.h): the next-words plugin when the settings choose
-    // one, else the built-in model (laya.enable). laya.next_words is the switch for both.
+    // one, else the built-in model. laya.next_words is the switch for both (issue #95: on its own, not under
+    // laya.rank / laya.compose).
     const bool external_allowed = external_provider_allowed(entry);
     const bool plugin = next_words_plugin_->available(external_allowed, config);
     const bool builtin = next_words_builtin_->available(external_allowed, config);

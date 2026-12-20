@@ -8,8 +8,8 @@
 //
 // A plugin REPLACES the built-in model for its scenario: nothing falls back to the model. A chosen
 // plugin that cannot answer (no consent, crashed, a private box, a timeout, no answer yet) leaves the
-// non-model default: the translator's own order (dictionary / frequency order, as with laya.enable
-// off) for rank and compose, an empty list for next. The built-in model only does the work of the
+// non-model default: the translator's own order (dictionary / frequency order, as with laya.rank /
+// laya.compose off) for rank and compose, an empty list for next. The built-in model only does the work of the
 // scenarios that use it (laya_needs, laya_rerank.h), and is not even loaded when none does.
 //
 // Word choice also covers the completions of an English word being typed (English mode): with a rank

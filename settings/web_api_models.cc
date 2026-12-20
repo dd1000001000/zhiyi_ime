@@ -129,6 +129,20 @@ const char* const kLanguages[] = {"auto", "zh", "en", "yue"};
 
 bool two_part(int row) { return row == models::kTranslateRow || row == models::kVoiceRow; }
 
+// Issue #95: the General page's switch of a word row (rank, compose, next), which holds the built-in model and
+// the row's plugin alike. The translation and voice rows have their own (models::feature_on).
+bool word_row_on(const Config& config, int row) {
+    if (row == 0) return config.laya.rank;
+    if (row == 1) return config.laya.compose;
+    return config.laya.next_words;
+}
+// A row is switched off: a word row by its General page switch, translation / voice by theirs.
+bool row_off(const Config& config, int row) {
+    return two_part(row) ? !models::feature_on(config, row == models::kTranslateRow ? models::Feature::kTranslate
+                                                                                    : models::Feature::kVoice)
+                         : !word_row_on(config, row);
+}
+
 std::wstring widen(const std::string& text) {
     if (text.empty()) return {};
     const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -288,9 +302,9 @@ private:
         const std::string value = row_value(config, row);
         return two_part(row) ? models::row_plugin(value) : value;
     }
-    // The plugin that serves the row now: none while translation / voice is switched off.
+    // The plugin that serves the row now: none while the row is switched off (row_off).
     std::string serving_plugin(const Config& config, int row) const {
-        if (two_part(row) && !models::feature_on(config, feature_of(row))) return std::string();
+        if (row_off(config, row)) return std::string();
         return row_plugin(config, row);
     }
     // A plugin the row can use: valid, offering the row's capability, a voice mode this host runs.
@@ -524,9 +538,7 @@ private:
     // off say so ("Translation (off)").
     json used_for(const Config& config, const std::string& id) {
         json keys = json::array();
-        const bool running = config.laya.enable;
         for (int i = 0; i < models::kScenarioRows; ++i) {
-            if (id.empty() && i < models::kTranslateRow && !running) continue;
             const std::string value = row_value(config, i);
             bool uses = false;
             if (two_part(i)) {
@@ -536,7 +548,7 @@ private:
                 uses = value == id;
             }
             if (!uses) continue;
-            const bool off = two_part(i) && !models::feature_on(config, feature_of(i));
+            const bool off = row_off(config, i);
             keys.push_back(off ? fill(tr("models.used_off"), {tr(kRows[i].label)}) : tr(kRows[i].label));
         }
         return keys;
@@ -600,6 +612,15 @@ private:
         return line;
     }
 
+    // The built-in word model runs: one of the three General page switches is on for a row it serves (no plugin
+    // chosen there; issue #95), as the engine's laya_needs.
+    bool builtin_running(const Config& config) const {
+        for (int i = 0; i < models::kTranslateRow; ++i) {
+            if (row_plugin(config, i).empty() && word_row_on(config, i)) return true;
+        }
+        return false;
+    }
+
     json status_lines(const Config& config) {
         json lines = json::array();
         const Config::PluginsConfig chosen = chosen_plugins(config);
@@ -607,7 +628,7 @@ private:
         if (!selected_.empty() && selected_ != kBuiltinId && std::find(ids.begin(), ids.end(), selected_) == ids.end()) {
             ids.insert(ids.begin(), selected_);
         }
-        const bool idle_builtin = !config.laya.enable;
+        const bool idle_builtin = !builtin_running(config);
         if (selected_ == kBuiltinId) {
             std::string text = tr("models.status_builtin");
             if (idle_builtin) text += " " + tr("models.builtin_not_running");
@@ -620,7 +641,11 @@ private:
             bool builtin_serves = false;
             for (int i = 0; i < models::kTranslateRow; ++i) builtin_serves = builtin_serves || row_plugin(config, i).empty();
             if (idle_builtin && builtin_serves && selected_ != kBuiltinId) lines.push_back(tr("models.builtin_not_running"));
-            if (!row_plugin(config, 2).empty() && !config.laya.next_words) lines.push_back(tr("plugins.next_words_off"));
+            // A chosen plugin whose General page switch is off is not asked (issue #95).
+            static const char* const kOff[] = {"plugins.rank_off", "plugins.compose_off", "plugins.next_words_off"};
+            for (int i = 0; i < models::kTranslateRow; ++i) {
+                if (!row_plugin(config, i).empty() && !word_row_on(config, i)) lines.push_back(tr(kOff[i]));
+            }
         }
         return lines;
     }
@@ -839,7 +864,7 @@ private:
                              {"valid", true},
                              {"caps", {tr("models.rank"), tr("models.compose"), tr("models.next"), tr("models.translate"), tr("models.voice")}},
                              {"used", used_for(config, std::string())},
-                             {"usedNone", config.laya.enable ? "" : tr("models.used_not_running")}});
+                             {"usedNone", builtin_running(config) ? "" : tr("models.used_not_running")}});
         for (const PluginInfo& plugin : plugins_) {
             json caps = json::array();
             if (plugin.valid) {

@@ -171,7 +171,8 @@ public:
     // The model scenarios the engine serves (model_provider.h): word choice and sentence composition,
     // each by its built-in stage and by a plugin's. stage_info / stage_active describe one stage (the
     // plugin's `active` is what the settings, the host and the privacy rule say right now; the
-    // built-in's: laya.enable and no plugin chosen for the scenario); serving_provider is the one the
+    // built-in's: the scenario's switch, laya.rank / laya.compose, and no plugin chosen for it; the switch holds
+    // the plugin too); serving_provider is the one the
     // settings choose: the plugin when plugin_chosen (even while it cannot answer), else the built-in
     // model. Next words (kNext) are served by the server, not here: stage_info and serving_provider
     // answer with the built-in model for it, stage_active false.

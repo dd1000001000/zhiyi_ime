@@ -7,6 +7,7 @@
 #include <cxxime/config.h>
 #include <cxxime/laya_rerank.h>
 #include <cxxime/pinyin_composer.h>
+#include <cxxime/translation_result.h>
 
 namespace cxxime {
 
@@ -77,12 +78,12 @@ ModelProviderInfo configured_provider(ModelScenario scenario, const Config& conf
 
 LayaNeeds laya_needs(const Config& config) {
     LayaNeeds needs;
-    if (!config.laya.enable) return needs;
-    // A chosen plugin replaces the model, but not for jyutping: the plugins read Mandarin pinyin
-    // (MethodTraits::model_plugins), the model reads jyutping (issue #62 M).
+    // Each scenario has its own switch (issue #95). A chosen plugin replaces the model, but not for
+    // jyutping: the plugins read Mandarin pinyin (MethodTraits::model_plugins), the model reads jyutping
+    // (issue #62 M).
     const bool plugins = config.method != "jyutping";
-    needs.words = !(plugins && plugin_chosen(config, ModelScenario::kRank));
-    needs.sentences = !(plugins && plugin_chosen(config, ModelScenario::kCompose));
+    needs.words = config.laya.rank && !(plugins && plugin_chosen(config, ModelScenario::kRank));
+    needs.sentences = config.laya.compose && !(plugins && plugin_chosen(config, ModelScenario::kCompose));
     needs.next = config.laya.next_words && !plugin_chosen(config, ModelScenario::kNext);
     return needs;
 }
@@ -94,6 +95,20 @@ const char* model_scenario_name(ModelScenario scenario) {
         case ModelScenario::kNext: return "next";
     }
     return "rank";
+}
+
+std::size_t place_word_pick(const Config& config, std::vector<CandidateEntry>& entries, std::size_t slot,
+                            std::size_t from, const std::function<bool(const Candidate&)>& spells_exactly) {
+    if (from <= slot || from >= entries.size()) return from;
+    const Candidate& first = entries[slot].candidate;
+    const Candidate& pick = entries[from].candidate;
+    const bool first_yields = spells_exactly && !spells_exactly(first) && spells_exactly(pick);
+    const bool second = config.laya.promote_position == 2 && pick.origin != CandidateOrigin::kComposed &&
+                        pick.text != first.text && !first_yields;
+    const std::size_t to = second ? slot + 1 : slot;
+    std::rotate(entries.begin() + static_cast<std::ptrdiff_t>(to), entries.begin() + static_cast<std::ptrdiff_t>(from),
+                entries.begin() + static_cast<std::ptrdiff_t>(from) + 1);
+    return to;
 }
 
 }  // namespace cxxime

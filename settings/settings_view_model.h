@@ -67,8 +67,8 @@ private:
 // The General page (INVENTORY §3.1): its settings by the paths of default.json.
 namespace general {
 
-// engine.emoji_candidates, engine.slash_symbols, laya.enable, laya.exact_pinyin_first,
-// laya.next_words, ui.settings_theme, ui.language, startup.autostart. (The input methods and their
+// engine.emoji_candidates, engine.slash_symbols, laya.rank, laya.compose, laya.promote_position (1 / 2),
+// laya.exact_pinyin_first, laya.next_words, ui.settings_theme, ui.language, startup.autostart. (The input methods and their
 // settings -- shuangpin and aux-code schemes, English correction and spaces, mixed input -- are
 // input:: paths since #62, input_view_model.h.)
 const std::vector<std::string>& paths();
@@ -77,8 +77,8 @@ const std::vector<std::string>& paths();
 nlohmann::json value(const Config& config, const std::string& path);
 // {path: value} for every path.
 nlohmann::json values(const Config& config);
-// Grayed rows keep their value: laya.exact_pinyin_first needs the built-in model or a rank /
-// compose plugin, laya.next_words the built-in model or a next plugin.
+// Grayed rows keep their value: laya.exact_pinyin_first needs laya.rank or laya.compose,
+// laya.promote_position needs laya.rank. The three switches themselves never gray (issue #95: no master switch).
 bool enabled(const Config& config, const std::string& path);
 nlohmann::json enabled_map(const Config& config);
 

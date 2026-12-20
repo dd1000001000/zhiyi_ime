@@ -127,8 +127,10 @@ largest "Context" of the Models page's rows that is in use (256 at most by defau
 model reads at most 512 for word choice, 640 for sentences). The text is only
 used in memory: **nothing is sent over the network or written to a file**; only tier 2 writes it to
 `laya_context` as listed above. Password fields and fields marked private are never read. Turning
-the recommendation model off (`laya.enable`) stops the reading too (unless a model plugin is chosen, see below, or
-learning mode uses the built-in translation model).
+off all three of picking words by context, composing long input by context and next words on the General page
+(`laya.rank`, `laya.compose`, `laya.next_words`; the old `laya.enable` of 1.9.0 and before is read as the first two)
+stops the reading too (unless a translation or voice plugin is chosen, see below, or learning mode uses the built-in
+translation model).
 When a graphics card is chosen as the device on the General page, the model runs on it through
 Microsoft's DirectML component; the text is still only processed in this computer's memory and
 video memory. The IME turns off ONNX Runtime's own usage events; under its license terms DirectML

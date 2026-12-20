@@ -9,6 +9,7 @@
 #include <utility>
 #include <variant>
 
+#include <cxxime/laya_rerank.h>
 #include <cxxime/translation_result.h>
 
 namespace cxxime {
@@ -187,17 +188,13 @@ void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>&
     mark_plugin_pick(result, compared.front(), by, order.front() != 0);
 }
 
-void put_plugin_pick_first(TranslationResult& result, const std::vector<std::size_t>& compared,
-                           std::size_t from, RecommendedBy by) {
+void put_plugin_pick_first(const Config& config, TranslationResult& result, const std::vector<std::size_t>& compared,
+                           std::size_t from, RecommendedBy by,
+                           const std::function<bool(const Candidate&)>& spells_exactly) {
     if (compared.empty() || from >= result.entries.size() || from < compared.front()) return;
     const std::size_t slot = compared.front();
-    if (from != slot) {
-        CandidateEntry pick = std::move(result.entries[from]);
-        result.entries.erase(result.entries.begin() + static_cast<std::ptrdiff_t>(from));
-        result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(slot),
-                              std::move(pick));
-    }
-    mark_plugin_pick(result, slot, by, from != slot);
+    const std::size_t at = place_word_pick(config, result.entries, slot, from, spells_exactly);
+    mark_plugin_pick(result, at, by, from != slot);
 }
 
 }  // namespace cxxime

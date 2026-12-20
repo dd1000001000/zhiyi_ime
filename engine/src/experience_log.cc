@@ -97,7 +97,9 @@ nlohmann::json settings_of(const Config& c) {
     s["font_size"] = c.font_size;
     s["theme"] = c.theme;
     s["ui_language"] = c.ui_language;
-    s["laya"] = c.laya.enable;
+    s["laya_rank"] = c.laya.rank;  // issue #95: was one "laya" (laya.enable) before 1.9.1
+    s["laya_compose"] = c.laya.compose;
+    s["laya_next_words"] = c.laya.next_words;
     s["english_correction"] = c.english.correction;
     s["english_words"] = c.english.word_mode;
     s["render_backend"] = c.render_backend;

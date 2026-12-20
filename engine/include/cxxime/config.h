@@ -422,7 +422,20 @@ struct Config {
     // 1.6.5 the CPU only: laya.device and laya.min_gpu_memory_mb are gone, the installer ships
     // only the one graph below).
     struct LayaConfig {
-        bool enable = true;
+        // Issue #95: three independent switches (Settings > General), each for the built-in model and the
+        // plugin chosen for its scenario (model_provider.h): rank = pick words by the context (the star, the
+        // model's order; off: the table / dictionary / learned order), compose = the model's sentences for long
+        // input (off: the dictionary composer's alone), next_words (below) = next words after a commit. The
+        // model is loaded only when one of them needs it (laya_needs). Before 1.9.1 one switch laya.enable
+        // held rank and compose (and next_words with them); a config with it and without these keys is
+        // migrated on load (config.cc).
+        bool rank = true;
+        bool compose = true;
+        // Issue #95: where the word the model (or the rank plugin) picks by the context goes, the star:
+        // 1 = first (as always); 2 = second when it is not the engine's own first word, which then stays
+        // first (Space still commits it); a pick that is the engine's first stays first. Words only, not
+        // sentences or next words (place_word_pick, laya_rerank.h). Other values read as 1.
+        int promote_position = 1;
         std::string model_dir = "laya";        // relative to the server executable's directory
         std::string onnx = "laya.int8g.onnx";
         int min_candidates = 2;   // fewer comparable candidates: keep the translator's order

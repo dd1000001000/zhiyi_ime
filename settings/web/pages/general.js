@@ -21,6 +21,9 @@
       });
       return out;
     }
+    if (path === "laya.promote_position") {
+      return [{ v: 1, text: t("general.promote_first") }, { v: 2, text: t("general.promote_second") }];
+    }
     return [];
   }
 
@@ -31,9 +34,13 @@
       row({ anchor: "auto-pair", title: esc(label("punct.auto_pair")), desc: esc(t("punct.auto_pair_hint")), ctl: U.sw("punctuation.auto_pair") })
     );
     var recommend = U.card(
-      row({ anchor: "laya", title: esc(t("general.laya_enable")), desc: esc(t("general.laya_hint")), ctl: U.sw("laya.enable") }) +
+      // Issue #95: three independent switches, no master (each also holds the plugin chosen for it).
+      row({ anchor: "laya", title: esc(t("general.laya_rank")), desc: esc(t("general.laya_rank_hint")), ctl: U.sw("laya.rank") }) +
+      // Where the starred word goes (issue #95): first, or second after the engine's own first word.
+      row({ anchor: "promote-position", cls: "child", attrs: ' data-on="laya.promote_position"', title: esc(t("general.promote_position")), desc: esc(t("general.promote_position_hint")), ctl: U.sel("laya.promote_position") }) +
+      row({ anchor: "laya-compose", title: esc(t("general.laya_compose")), desc: esc(t("general.laya_compose_hint")), ctl: U.sw("laya.compose") }) +
       row({ anchor: "exact-pinyin", cls: "child", attrs: ' data-on="laya.exact_pinyin_first"', title: esc(t("general.exact_pinyin")), desc: esc(t("general.exact_pinyin_hint")), ctl: U.sw("laya.exact_pinyin_first") }) +
-      row({ anchor: "next-words", cls: "child", attrs: ' data-on="laya.next_words"', title: esc(t("general.next_words")), desc: esc(t("general.next_words_hint")), ctl: U.sw("laya.next_words") }) +
+      row({ anchor: "next-words", title: esc(t("general.next_words")), desc: esc(t("general.next_words_hint")), ctl: U.sw("laya.next_words") }) +
       // 2026-12-10 (dev/settings_models_pages/DESIGN.md 2.1): which model serves each, from the first view
       // (view.models; no models.state here: this is the start page).
       '<div class="card-foot gp-using" data-anchor="laya-using"><div class="mc-using"><span class="mc-using-text" id="gp-using"></span>' +
@@ -85,9 +92,12 @@
     { id: "emoji", title: "general.emoji_candidates", desc: "general.emoji_hint", path: "engine.emoji_candidates", keywords: "表情 符号 emoji symbol" },
     { id: "slash", title: "general.slash_symbols", desc: "general.slash_symbols_hint", path: "engine.slash_symbols", keywords: "斜杠 符号输入 表情 slash symbol" },
     { id: "auto-pair", title: "punct.auto_pair", desc: "punct.auto_pair_hint", path: "punctuation.auto_pair", keywords: "成对 括号 引号 书名号 自动补全 配对 光标 pair bracket quote" },
-    { id: "laya", title: "general.laya_enable", desc: "general.laya_hint", path: "laya.enable", keywords: "上文 推荐 模型 组句 整句 智能 model context ai" },
+    { id: "laya", title: "general.laya_rank", desc: "general.laya_rank_hint", path: "laya.rank", keywords: "上文 推荐 选词 星标 排序 模型 智能 model context rank star ai" },
+    { id: "promote-position", title: "general.promote_position", desc: "general.promote_position_hint", path: "laya.promote_position",
+      options: ["general.promote_first", "general.promote_second"], keywords: "星标 推荐 首位 第二位 首选 空格 位置 star pick first second position" },
+    { id: "laya-compose", title: "general.laya_compose", desc: "general.laya_compose_hint", path: "laya.compose", keywords: "上文 组句 整句 长句 长拼音 模型 智能 sentence compose long model context ai" },
     { id: "exact-pinyin", title: "general.exact_pinyin", desc: "general.exact_pinyin_hint", path: "laya.exact_pinyin_first", keywords: "首位 拼音 exact" },
-    { id: "next-words", title: "general.next_words", desc: "general.next_words_hint", path: "laya.next_words", keywords: "联想 续写 预测 next word prediction" },
+    { id: "next-words", title: "general.next_words", desc: "general.next_words_hint", path: "laya.next_words", keywords: "联想 续写 预测 上文 模型 next word prediction" },
     { id: "settings-theme", title: "general.settings_theme", desc: "general.settings_theme_hint", path: "ui.settings_theme",
       options: ["general.follow_system", "general.light", "general.dark"], keywords: "主题 外观 深色 浅色 暗色 夜间 theme dark light appearance" },
     { id: "language", title: "general.language", path: "ui.language", options: ["general.follow_system"], keywords: "语言 界面 English 中文 language interface" },

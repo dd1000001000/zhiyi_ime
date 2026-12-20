@@ -458,7 +458,7 @@
       return expect(B.call("config.set", { path: "no.such.key", value: 1 }), "unknown_path");
     }).then(function (pass) {
       check("unknown path refused", pass);
-      return expect(B.call("config.set", { path: "laya.enable", value: "yes" }), "wrong_type");
+      return expect(B.call("config.set", { path: "laya.rank", value: "yes" }), "wrong_type");
     }).then(function (pass) {
       check("wrong type refused", pass);
       return expect(B.call("config.set", { path: "engine.input_style", value: "cangjie" }), "bad_value");

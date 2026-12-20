@@ -49,8 +49,8 @@ bool translation_wants_context(const Config& config);
 // a chosen plugin of any role, translation and voice too (external_plugin_chosen; even with every number 0:
 // it must learn about a private box) or the translator.
 bool context_wanted(const Config& config);
-// How many UTF-16 units role `role` makes the TSF module read: 0 when nothing runs for it (a plugin chosen
-// for it, or the built-in model with its switch on; next words of either only with laya.next_words), else a
+// How many UTF-16 units role `role` makes the TSF module read: 0 when nothing runs for it (its switch, laya.rank /
+// laya.compose / laya.next_words, is off: it holds both the plugin chosen for it and the built-in model), else a
 // plugin its number (a translate plugin while learning mode shows translations), the built-in model
 // min(number, approx_builtin_cap) (word choice: English completion's 1.5 times too while laya.english is on).
 int role_read_units(const Config& config, ContextRole role);

@@ -8,6 +8,7 @@
 #ifndef CXXIME_LAYA_RERANK_H_
 #define CXXIME_LAYA_RERANK_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -20,6 +21,7 @@ namespace cxxime {
 struct Candidate;
 struct Config;
 struct TranslationResult;
+struct CandidateEntry;
 struct EnglishWord;
 class SpanScorer;
 class FuzzyPinyin;
@@ -29,14 +31,24 @@ struct ContinuationWork;
 // What the built-in model has to do, from the settings alone (the three scenarios are independent,
 // engine/include/cxxime/model_provider.h): a scenario a plugin serves needs nothing from the model.
 struct LayaNeeds {
-    bool words = false;      // laya.enable && no rank plugin chosen: word scoring (pinyin / Wubi), English ranking
-    bool sentences = false;  // laya.enable && no compose plugin chosen: sentence scoring in apply, the lattice
+    bool words = false;      // laya.rank && no rank plugin chosen: word scoring (pinyin / Wubi), English ranking
+    bool sentences = false;  // laya.compose && no compose plugin chosen: sentence scoring in apply, the lattice
                              // SpanScorer, promote_model_sentence, the continuation work
-    bool next = false;       // laya.enable && laya.next_words && no next plugin chosen: the next-word decoder
+    bool next = false;       // laya.next_words && no next plugin chosen: the next-word decoder
     bool any() const { return words || sentences || next; }
 };
 // Defined in model_provider.cc (compiled into the x86 build too).
 LayaNeeds laya_needs(const Config& config);
+
+// Issue #95, laya.promote_position: puts the word picked by the context (the built-in model's or the rank
+// plugin's star), entries[from], at `slot` (the first place it may take: after the user's pinned order), or
+// with position 2 right after it, so the engine's own first word (entries[slot], what Space commits) stays
+// first; the entries in between shift down one, their order kept. A pick already at `slot` stays first.
+// laya.exact_pinyin_first and the like (`spells_exactly`, may be empty): a first word that does not spell the
+// input exactly does not stay ahead of a pick that does. A sentence (CandidateOrigin::kComposed) always goes to
+// `slot`. Returns the pick's index. Defined in model_provider.cc.
+std::size_t place_word_pick(const Config& config, std::vector<CandidateEntry>& entries, std::size_t slot,
+                            std::size_t from, const std::function<bool(const Candidate&)>& spells_exactly);
 
 // Issue #62 M: what the model reads of keys that are not Mandarin full pinyin (the model card's "Inputs").
 struct LayaTyped {

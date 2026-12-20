@@ -565,11 +565,11 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 
 | 顺序 | 谁 | 什么时候跑 | 代码 |
 |---|---|---|---|
-| 1 | 内置模型选词（也给整句打分） | `laya.enable`，且选词或组句没有选插件 | `LayaRerank::apply` |
+| 1 | 内置模型选词（也给整句打分） | 选词：`laya.rank` 开且没有选选词插件；整句：`laya.compose` 开且没有选组句插件（1.9.1 以前两者都看 `laya.enable`） | `LayaRerank::apply` |
 | 2 | 内置组句：续写头自己的整句放到首位 | 开启内置组句且续写头可用 | `promote_model_sentence` |
-| 3 | 组句插件 | 选了组句插件，插件可用，不是隐私输入框，拼音 | `Engine::compose_with_plugin` |
+| 3 | 组句插件 | `laya.compose` 开，选了组句插件，插件可用，不是隐私输入框，拼音 | `Engine::compose_with_plugin` |
 | 4 | 同音整句后移（同读音 3 句、共 `engine.shown_sentences` 句；全拼最后一个音节没打完或长输入时 1–2 句，#89） | 普通输入。辅助码输入改在第 5 步后过滤，再分组 | `move_extra_sentences_back` |
-| 5 | 选词插件 | 选了选词插件，插件可用，不是隐私输入框 | `Engine::rank_with_plugin` |
+| 5 | 选词插件 | `laya.rank` 开，选了选词插件，插件可用，不是隐私输入框 | `Engine::rank_with_plugin` |
 
 谁在服务哪个场景只有一个函数判断：`Engine::stage_active`（`plugin` 参数分内置模型和插件）。
 “只让拼全的词排第一”（issue #34，`laya.exact_pinyin_first`；双拼两键也用）由 `Engine::exact_spelling`
@@ -587,6 +587,12 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
    五笔候选不带拼音，也不用 n-gram。
 4. **放到首位**：分数最高的候选挪到可比较候选的第一个位置（即手动固定的词之后），标上推荐（星标）；其余候选保持原顺序。
    勾选 `laya.exact_pinyin_first`（默认不勾，issue #34）时，候选里有每个音节都打全的词，就只在这些词里挑。
+   **放第几位**（“常规”页“推荐的词放在”，`laya.promote_position`，issue #95，只管选词，不管整句和联想）：设成第二位时，
+   挑中的词（M）和引擎原来的第一个候选（E，按词库、词频和学习记录排的）不同时，E 留在第一位（空格仍打出它），M 放在紧跟其后
+   的第二位、照样标星，原来的第二位及以后各往后挪一位、顺序不变；M 就是 E 时仍在第一位。挑中的是整句时照常放首位。
+   勾了 `exact_pinyin_first` 时先照旧挑 M；E 拼得不全而 M 拼全了，E 不能留在首位，M 照常放第一。
+   内置模型（`LayaRerank::apply`）和选词插件（`put_plugin_pick_first`）用同一个函数 `place_word_pick`（`model_provider.cc`）。
+   英文单词补全不受影响：那里第一位总是所打的字母本身，推荐的词本来就在它后面。
 5. **长拼音的整句**：续写头自己写出的句子（`laya.model_sentences`）在明显好过首选时放到首位（`promote_model_sentence`），
    同样在手动固定的词之后。
 6. **组句插件和同音整句**。组句插件排完后，按完整音节序列分组，长短句都适用。每种读音最多把前三句放在分段词前，**自动组句最多 5 个排在前面**。学过或手动固定的整句不因同音后移，也不占这五个名额。例如 `xianhenre` 的“先很热”和“现很热”同音，“西安很热”按另一种切分单独计数。没有模型时也会多取分段词来填补空位。

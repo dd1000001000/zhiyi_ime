@@ -66,17 +66,18 @@ bool translation_wants_context(const Config& config) {
 bool context_wanted(const Config& config) {
     // external_plugin_chosen: a translate or voice plugin alone (the built-in model off) must learn of the
     // box too, or the server never asks it (may_ask_translator, voice_plugin_allowed need a reported box).
-    return config.laya.enable || external_plugin_chosen(config) || translation_wants_context(config);
+    const auto& l = config.laya;
+    return l.rank || l.compose || l.next_words || external_plugin_chosen(config) || translation_wants_context(config);
 }
 
 int role_read_units(const Config& config, ContextRole role) {
-    const bool laya = config.laya.enable;
     const int chars = role_chars(config, role);
     const auto builtin = [&](bool runs) { return runs ? (std::min)(chars, approx_builtin_cap(role)) : 0; };
     switch (role) {
         case ContextRole::kRank: {  // word choice and English word completion
+            // laya.rank is the switch for both providers (issue #95), as compose and next_words below.
+            if (!config.laya.rank) return 0;
             if (plugin_chosen(config, ModelScenario::kRank)) return chars;
-            if (!laya) return 0;
             int units = builtin(true);
             if (config.laya.english) {
                 units = (std::max)(units, (std::min)(english_chars(chars), approx_builtin_cap(role, true)));
@@ -84,13 +85,14 @@ int role_read_units(const Config& config, ContextRole role) {
             return units;
         }
         case ContextRole::kCompose:
+            if (!config.laya.compose) return 0;
             if (plugin_chosen(config, ModelScenario::kCompose)) return chars;
-            return builtin(laya && config.laya.continuation);
+            return builtin(config.laya.continuation);
         case ContextRole::kNext:
             // laya.next_words is the switch for both providers (SessionManager::schedule_next_words).
             if (!config.laya.next_words) return 0;
             if (plugin_chosen(config, ModelScenario::kNext)) return chars;
-            return builtin(laya);
+            return builtin(true);
         case ContextRole::kTranslate:
             // A translate plugin takes its number as the other plugins do (only while learning mode asks
             // for translations); the built-in translator at most its cap.

@@ -202,7 +202,7 @@ composed sentence (that is `compose`'s job). Word choice only **reorders** dicti
 - `scores` has one entry per candidate, higher is better (logits or ln p); `null` means no opinion on
   that candidate. A `null` `result`, or a wrong length or type, means no opinion at all. **Only a
   candidate with a score can go first**; to keep the default order answer `"result": null`.
-- The scored candidate with the highest score goes first.
+- The scored candidate with the highest score goes first (with General > "Put the pick" set to Second, it goes second when it is not the default first candidate, which stays first; `laya.promote_position`).
 - Only the winner moves; the others keep their order, and ties keep the order they had. With "full
   pinyin first" on and candidates spelling the input in full, only those can win.
 - The default order is shown at once and refreshed when the plugin answers. If you typed on, paged

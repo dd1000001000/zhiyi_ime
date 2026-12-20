@@ -7,7 +7,6 @@
 
 #include <cxxime/context_budget.h>
 
-#include "models_util.h"
 #include "settings_theme.h"
 
 namespace cxxime {
@@ -116,7 +115,9 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(profile.enabled);
     KEEP_PAGE_EDIT(update_notify);
     KEEP_PAGE_EDIT(autostart);
-    KEEP_PAGE_EDIT(laya.enable);
+    KEEP_PAGE_EDIT(laya.rank);
+    KEEP_PAGE_EDIT(laya.compose);
+    KEEP_PAGE_EDIT(laya.promote_position);
     KEEP_PAGE_EDIT(laya.exact_pinyin_first);
     KEEP_PAGE_EDIT(laya.next_words);
     KEEP_PAGE_EDIT(fuzzy_pinyin);
@@ -210,7 +211,7 @@ bool SettingsDraft::dirty() const {
 namespace general {
 namespace {
 
-enum class Kind { kBool, kEnum, kLanguage };
+enum class Kind { kBool, kEnum, kLanguage, kPosition };
 
 struct Field {
     const char* path;
@@ -222,7 +223,9 @@ const std::vector<Field>& fields() {
     static const std::vector<Field> table = {
         {"engine.emoji_candidates", Kind::kBool, {}},
         {"engine.slash_symbols", Kind::kBool, {}},
-        {"laya.enable", Kind::kBool, {}},
+        {"laya.rank", Kind::kBool, {}},
+        {"laya.compose", Kind::kBool, {}},
+        {"laya.promote_position", Kind::kPosition, {}},  // 1 or 2 (issue #95)
         {"laya.exact_pinyin_first", Kind::kBool, {}},
         {"laya.next_words", Kind::kBool, {}},
         {"ui.settings_theme", Kind::kEnum, {"system", "light", "dark"}},
@@ -244,7 +247,8 @@ template <typename ConfigT>
 auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.autostart) {
     if (path == "engine.emoji_candidates") return &config.emoji_candidates;
     if (path == "engine.slash_symbols") return &config.slash_symbols;
-    if (path == "laya.enable") return &config.laya.enable;
+    if (path == "laya.rank") return &config.laya.rank;
+    if (path == "laya.compose") return &config.laya.compose;
     if (path == "laya.exact_pinyin_first") return &config.laya.exact_pinyin_first;
     if (path == "laya.next_words") return &config.laya.next_words;
     if (path == "startup.autostart") return &config.autostart;
@@ -264,6 +268,7 @@ const std::vector<std::string>& paths() {
 
 nlohmann::json value(const Config& config, const std::string& path) {
     if (const bool* member = bool_member(config, path)) return *member;
+    if (path == "laya.promote_position") return config.laya.promote_position == 2 ? 2 : 1;
     if (path == "ui.settings_theme") return stored_settings_theme(config.settings_theme);
     if (path == "ui.language") return config.ui_language;
     return nullptr;
@@ -276,16 +281,12 @@ nlohmann::json values(const Config& config) {
 }
 
 bool enabled(const Config& config, const std::string& path) {
-    // Plugins do not depend on laya.enable: "next words" also drives a next plugin, and "exact
-    // pinyin first" the word and sentence order a rank or compose plugin gives.
-    const Config::PluginsConfig& plugins = config.plugins;
-    if (path == "laya.exact_pinyin_first") {
-        return config.laya.enable || models::plugin_chosen_for(plugins, plugins.rank) ||
-               models::plugin_chosen_for(plugins, plugins.compose);
-    }
-    if (path == "laya.next_words") {
-        return config.laya.enable || models::plugin_chosen_for(plugins, plugins.next);
-    }
+    // Issue #95: laya.rank, laya.compose and laya.next_words are three independent switches (each for the
+    // built-in model and the plugin of its scenario). "Exact pinyin first" orders the words and sentences
+    // that the model or a plugin ranks: grayed while neither switch is on.
+    if (path == "laya.exact_pinyin_first") return config.laya.rank || config.laya.compose;
+    // Where the picked word goes: word choice only, grayed with it off.
+    if (path == "laya.promote_position") return config.laya.rank;
     return find_field(path) != nullptr;
 }
 
@@ -311,6 +312,13 @@ SetError set(Config& config, const std::string& path, const nlohmann::json& valu
             return SetError::kBadValue;
         }
         config.settings_theme = text;  // ui.settings_theme, the one enum here
+        return SetError::kNone;
+    }
+    case Kind::kPosition: {
+        if (!value.is_number_integer()) return SetError::kWrongType;
+        const int position = value.get<int>();
+        if (position != 1 && position != 2) return SetError::kBadValue;
+        config.laya.promote_position = position;
         return SetError::kNone;
     }
     case Kind::kLanguage: {

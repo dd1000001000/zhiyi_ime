@@ -12,6 +12,7 @@
 namespace cxxime {
 
 class Dict;
+struct QueryDeadline;
 
 bool path_consumes_entire_input(const std::string& input, const SegmentedPath& path);
 // Whether a reading has a letter unit (U盘's u, letter_units.h), in a letter word or not.
@@ -23,8 +24,11 @@ bool path_has_letter_unit(const SegmentedPath& path);
 // (U盘 in wo:yong:u:pan, TV版 in t:v:ban); when one is kept, the readings that end earlier go (TV版
 // for "tvban", not 他). The other readings with a letter go: the input reads as it did before letter
 // words (了 for "leu", 都 for "doi", 主机 / 珠海 for "zhuhi": no reading le:u, d:o:i, zhu:h:i).
-// Call it on every segmentation the dictionary is looked up with.
-void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths);
+// Call it on every segmentation the dictionary is looked up with. Long input with letters takes a few
+// milliseconds (every run of a reading looked up): past `deadline` it stops and returns false, the
+// readings left only partly filtered (the caller treats the segmentation as cut by the deadline).
+bool keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths,
+                               const QueryDeadline* deadline = nullptr);
 bool is_normal_composition_path(const std::string& input, const SegmentedPath& path);
 // Shuangpin composition: two or more whole syllables, every one a normal spelling. No letter unit
 // (U盘's u, letter_units.h), as in full pinyin's is_normal_composition_path: a letter takes one key

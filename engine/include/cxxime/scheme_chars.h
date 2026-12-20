@@ -6,6 +6,7 @@
 //   # comment lines start with #; blank lines are skipped
 //   # char<TAB>code1,code2[<TAB>hint]
 //   张	gz,gc	弓长
+//   # a line without a tab may also be char=code or char code (issue #91)
 //
 // UTF-8 (a BOM allowed), CRLF or LF. The first column is one Chinese character (CJK unified
 // ideographs and extensions A-J, and 〇 as the engine counts it); compatibility ideographs are

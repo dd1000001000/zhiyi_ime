@@ -251,6 +251,25 @@ struct Config {
     // than the same keys as typed by more than this (ln). Larger = fewer corrections; 0-100
     // (100: in practice none). No control in the settings program (maintainer 2026-12-11: 18).
     double typo_composer_weight = kTypoComposerWeight;
+    // How many whole-input sentences the composer wrote lead the first page of pinyin (issue #80,
+    // #89; Engine move_extra_sentences_back); the others go after the parts of the input. No control
+    // in the settings program.
+    // engine.shown_sentences: at most this many when the last syllable is typed in full and the
+    // input is shorter than long_input_syllables (and at most kSentencesPerReading of one reading); 1-12.
+    int shown_sentences = 5;
+    // engine.unfinished_sentence_gap: the last syllable not typed in full (the last letters only
+    // begin one or two, "womenquchifanb", "...zaitl"), or a long input (long_input_syllables): one sentence, and a second only when its
+    // composer score (ln) is at most this much below the first's (as librime's
+    // sentence_cutoff_threshold); 0 = never a second; the others open the second page. 0-20.
+    double unfinished_sentence_gap = 1.5;
+    // engine.long_input_syllables: an input typed in full of at least this many syllables (the fewest
+    // any reading has; "womenquchifan" 5) gets the same one or two sentences (owner 2026-12-19, #89);
+    // a shorter one keeps engine.shown_sentences. 0 = off; 0-30. Not for Wubi or English.
+    int long_input_syllables = 4;
+    // engine.unfinished_prefix_sentence: in that state, the sentence of the syllables typed in full
+    // right after the whole-input sentences: the first one's characters for them (我们去吃饭 of
+    // 我们去吃饭吧 for "womenquchifanb").
+    bool unfinished_prefix_sentence = true;
 
     // Older versions' "initial_state" (width and punctuation a new session started with). The
     // server now saves the current state in input_state.json and reads these only when that file
@@ -627,6 +646,20 @@ struct Config {
         std::string aux_code_key = "`";               // ` | /  (never ; ' or \)
         std::string aux_code_match = "last";          // last | any (which characters are looked at)
         bool aux_code_show = false;    // a single character's code after it in the list
+        // Issue #93 (docs/aux-code.md), shuangpin only. aux_direct: an odd key count also reads
+        // as the code and one aux letter at the end (vfj = zhen + j); its best candidates go in after
+        // the first. aux_gather_key ("/" or "`", never aux_code_key): typed after two aux
+        // letters it reads them as the last syllable's code (Xiaohe shape vfjb/). Off by default.
+        bool aux_direct = false;
+        std::string aux_gather_key = "/";
+        // How many candidates of that reading go in right after the first (0-3; not in Settings).
+        int aux_direct_slots = 2;
+        // The time that reading may take on a key (ms, 0-100; 0: the key's own deadline only); past
+        // it the key shows the usual page (not in Settings).
+        int aux_direct_budget_ms = 8;
+        // Not that reading past this many keys (0: no limit; not in Settings): on long input it rarely
+        // ends within its time and rarely changes the page.
+        int aux_direct_max_keys = 15;
         // Issue #57: long pinyin's pages after the first list the input's parts (words, the first
         // syllable's characters, the first sentence without its last word); not in Settings.
         bool later_page_segments = true;

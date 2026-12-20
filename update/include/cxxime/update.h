@@ -148,9 +148,13 @@ void clean_installed_downloads(const std::wstring& directory, const std::string&
 // Learning mode language packs (docs/learning-mode.md), in the release tagged "glossary" (not
 // marked latest):
 //   glossary.json      {"packs": [{"id", "source", "target", "version", "format", "min_app",
-//                                  "file", "size", "sha256", "entries"}, ...]}
+//                                  "min_app_mac" (optional), "file", "size", "sha256", "entries"}, ...]}
 //   glossary.json.sig  signed like latest.json
 //   <id>.v<version>.gloss
+// Each manifest below (packs here) may also carry "min_app_mac" (optional, a release version):
+// the oldest macOS app that can use it, for the macOS app, which shares these manifests. Absent =
+// the same as min_app. Windows programs check only min_app and drop a
+// value that is not a release version (the manifest still loads).
 inline constexpr char kGlossaryReleasePath[] = "glossary/";  // under kDownloadPrefix
 
 struct GlossaryPack {
@@ -160,6 +164,7 @@ struct GlossaryPack {
     std::uint32_t version = 0;
     std::uint32_t format = 0;
     std::string min_app;  // the oldest program version that reads it ("" = any)
+    std::string min_app_mac;  // for the macOS app only, never read here ("" = same as min_app)
     std::string file;
     std::string url;
     std::uint64_t size = 0;
@@ -190,7 +195,7 @@ Status download_glossary(const GlossaryPack& pack, const std::wstring& path,
 
 // The offline translation model (docs/learning-mode.md, translator_files.h), in the release
 // tagged "translator" (not marked latest):
-//   translator.json      {"version": N, "min_app": "1.2.0", "prompt": "zhiyi-mt-1" (optional),
+//   translator.json      {"version": N, "min_app": "1.2.0", "min_app_mac" (optional), "prompt": "zhiyi-mt-1" (optional),
 //                         "model": {"file", "size", "sha256"},
 //                         "runtime": {"file", "size", "sha256"}}
 //   translator.json.sig  signed like latest.json
@@ -210,6 +215,7 @@ struct TranslatorManifest {
     std::uint32_t version = 0;
     std::string name;     // the version as shown after "v" ("4-1026"); "" = `version`
     std::string min_app;  // the oldest program version that runs it ("" = any)
+    std::string min_app_mac;  // for the macOS app only, never read here ("" = same as min_app)
     std::string prompt;   // how the model is asked (machine_translation.h; "" = Hy-MT2's way)
     TranslatorFile model;    // .gguf
     TranslatorFile runtime;  // .zip
@@ -234,7 +240,7 @@ Status download_translator_file(const TranslatorFile& file, const std::wstring& 
 
 // Voice input's model (docs/voice-input.md, voice_files.h), in the release tagged "voice" (not
 // marked latest):
-//   voice.json      {"version": N, "min_app": "1.5.0",
+//   voice.json      {"version": N, "min_app": "1.5.0", "min_app_mac" (optional),
 //                    "files": [{"file", "size", "sha256"}, ...]}
 //   voice.json.sig  signed like latest.json
 //   the files: model.int8.onnx, tokens.txt, silero_vad.onnx (all three required) and the
@@ -250,6 +256,7 @@ inline constexpr char kQwenVoiceManifestFile[] = "voice-qwen3-asr.json";
 struct VoiceManifest {
     std::uint32_t version = 0;
     std::string min_app;  // the oldest program version that runs it ("" = any)
+    std::string min_app_mac;  // for the macOS app only, never read here ("" = same as min_app)
     std::vector<TranslatorFile> files;
 
     std::uint64_t total_size() const;
@@ -276,6 +283,7 @@ struct SourceCheck {
     Status status = Status::kNetwork;
     std::string url;      // the manifest's address
     std::string version;  // what it offers: a version, or "<id> v<N> ..." for language packs
+                          // (with min_app_mac when the manifest has one, so hosts compare it too)
     int milliseconds = 0;
 };
 SourceCheck check_source(Source source, ManifestKind kind);

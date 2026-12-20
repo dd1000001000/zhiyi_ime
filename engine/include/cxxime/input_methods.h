@@ -52,6 +52,8 @@ struct PinyinMethodSettings {
     std::string aux_code_key = "`";
     std::string aux_code_match = "last";
     bool aux_code_show = false;
+    bool aux_direct = false;          // issue #93: shuangpin only (Config::AdvancedConfig)
+    std::string aux_gather_key = "/";  // never aux_code_key (normalize_aux_gather_key)
     bool mixed_in_chinese = true;
     bool mixed_in_sentence = false;
     bool mixed_space = true;
@@ -273,6 +275,8 @@ const std::vector<std::string>& builtin_methods(Language language);
 uint16_t fuzzy_groups_of(const nlohmann::json& names);
 nlohmann::json fuzzy_group_names(uint16_t groups);
 void normalize_aux_code_values(std::string& scheme, std::string& key, std::string& match);
+// Issue #93: the gather key is "/" or "`" and never the lead key `key` (the other one then).
+void normalize_aux_gather_key(const std::string& key, std::string& gather);
 
 } // namespace cxxime
 

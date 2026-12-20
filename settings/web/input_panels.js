@@ -105,9 +105,17 @@
       row({ anchor: "aux-match", cls: "child", attrs: on("aux_code_match"), title: esc(label("advanced.aux_code_match")),
         desc: '<span data-scheme-suggest="' + esc(p) + '"></span>', descCls: "status-line", ctl: U.sel(p + ".aux_code_match", "wide") }) +
       row({ anchor: "aux-show", cls: "child", attrs: on("aux_code_show"), title: esc(label("advanced.aux_code_show")), ctl: U.sw(p + ".aux_code_show") }) +
+      // Issue #93: shuangpin's direct aux codes (one letter after the code; two, then the gather key).
+      (method === "shuangpin" ?
+        row({ anchor: "aux-direct", cls: "child", attrs: on("aux_direct"), title: esc(label("input.aux_direct")),
+          desc: esc(t("input.aux_direct_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct") }) +
+        row({ anchor: "aux-gather", cls: "child", attrs: on("aux_gather_key"), title: esc(label("input.aux_gather_key")),
+          desc: esc(t("input.aux_gather_key_hint")), ctl: U.sel(p + ".aux_gather_key", "wide") }) : "") +
       row({ anchor: "aux-user", cls: "child", attrs: on("aux_code_scheme"), title: esc(label("advanced.aux_code_user")),
         desc: '<span data-scheme-userfile="' + esc(p) + '"></span><span data-scheme-usershared="' + esc(p) + '">' +
-          esc(t("input.aux_user_hint")) + ' <span data-in-aux-user></span></span>', descCls: "status-line",
+          esc(t("input.aux_user_hint")) + ' <span data-in-aux-user></span></span>' +
+          '<span class="in-aux-format">' + esc(t("advanced.aux_code_user_format")) + ' <button type="button" class="link" data-act="in-aux-doc">' +
+          esc(t("advanced.aux_code_user_doc")) + "</button></span>", descCls: "status-line",
         ctl: U.btn(t("advanced.aux_code_user_open"), "in-aux-folder") }) +
       aux.foot();
     h += group("input.group_mixed") +
@@ -275,7 +283,7 @@
     var list = (view.options && view.options[path]) || [];
     if (/\.shuangpin_scheme$/.test(path)) return list.map(function (o) { return { v: o.v, text: schemeText(o, "shuangpin") }; });
     if (/\.aux_code_scheme$/.test(path)) return list.map(function (o) { return { v: o.v, text: schemeText(o, "aux") }; });
-    if (/\.aux_code_key$/.test(path)) {
+    if (/\.aux_(code|gather)_key$/.test(path)) {
       return list.map(function (o) { return { v: o.v, text: label(o.key) + (o.typed ? t("advanced.aux_code_key_layout", o.typed) : "") }; });
     }
     if (/^methods\.zh_hant\.zhuyin\.layout$/.test(path)) {

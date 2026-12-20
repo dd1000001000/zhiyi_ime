@@ -160,6 +160,7 @@ struct PendingImport {
     std::string setting;                       // schemes: the method's scheme path the import came from
     std::vector<std::string> boxes;            // my.import: the file's word lines, a box each
     std::size_t too_long = 0;                  // my.import: lines longer than a box
+    int column = -1;                           // schemes: the column of a CSV aux table (issue #91)
 };
 
 class Lists : public std::enable_shared_from_this<Lists> {
@@ -446,20 +447,33 @@ public:
     }
 
     void scheme_import(const std::wstring& path, schemes::Collision collision, const std::string& setting,
-                       const Reply& reply) {
+                       const Reply& reply, int column = -1) {
         const std::vector<std::string> spelled = spellings();
         const std::string root = schemes_root();
         const auto recycle = services->recycler();
+        const double max_bad_ratio = draft().tables_import_max_bad_ratio;
         background(
-            [path, collision, spelled, root, recycle] { return schemes::import_zip(path, root, spelled, collision, recycle); },
-            [path, collision, root, setting, reply](Lists& self, const schemes::ImportResult& got) {
+            [path, collision, spelled, root, recycle, column, max_bad_ratio] {
+                return schemes::import_zip(path, root, spelled, collision, recycle, column, max_bad_ratio);
+            },
+            [path, collision, root, setting, reply, column](Lists& self, const schemes::ImportResult& got) {
                 schemes::ImportResult result = got;
+                if (result.needs_column) {
+                    // A CSV of several aux schemes (rime-wanxiang aux_code.csv): which one.
+                    PendingImport item{path, result.kind, setting};
+                    return reply.ok({{"ask", "column"},
+                                     {"token", self.token(std::move(item))},
+                                     {"columns", result.columns},
+                                     {"text", self.text("aux_import.pick_column")}});
+                }
                 if (!result.ok && result.id_taken && collision == schemes::Collision::kFail) {
                     const std::string other = schemes::free_id(root, result.kind, result.id);
                     if (other.empty()) {
                         result.error_key = "scheme.err_id_taken";
                     } else {
-                        const std::string token = self.token({path, result.kind, setting});
+                        PendingImport item{path, result.kind, setting};
+                        item.column = column;
+                        const std::string token = self.token(std::move(item));
                         return reply.ok({{"ask", "exists"},
                                          {"token", token},
                                          {"id", result.id},
@@ -1322,10 +1336,17 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
         if (self->api->saving()) return reply.fail("busy");
         WebApiHost::FilePick pick;
         pick.kind = WebApiHost::FilePick::Kind::kOpen;
-        pick.title_key = "import.pick_zip";
-        pick.filters = {{"import.zip_type", L"*.zip"}};
-        pick.start_in_downloads = true;
         const std::string setting = args.value("path", std::string());
+        // An aux scheme also takes a plain table (issue #91); shuangpin only packs.
+        const std::string aux_suffix = ".aux_code_scheme";
+        const bool aux = setting.size() >= aux_suffix.size() &&
+                         setting.compare(setting.size() - aux_suffix.size(), aux_suffix.size(), aux_suffix) == 0;
+        pick.title_key = aux ? "scheme.pick_aux" : "import.pick_zip";
+        pick.filters = {{"import.zip_type", L"*.zip"}};
+        if (aux) {
+            pick.filters = {{"scheme.aux_file_type", L"*.zip;*.txt;*.tsv;*.csv;*.yaml"}, {"wordlists.filter_any", L"*.*"}};
+        }
+        pick.start_in_downloads = true;
         std::weak_ptr<Lists> weak = self;
         self->host().pick_file(pick, [weak, setting, reply](bool ok, const std::wstring& path) {
             auto lists = weak.lock();
@@ -1338,11 +1359,18 @@ void register_schemes(const std::shared_ptr<Lists>& self) {
     api.on("schemes.importResolve", [self](const Json& args, const Reply& reply) {
         const auto found = self->pending.find(args.value("token", std::string()));
         const std::string choice = args.value("choice", std::string());
-        if (found == self->pending.end() || (choice != "replace" && choice != "rename")) return reply.fail("bad_request");
+        if (found == self->pending.end() || (choice != "replace" && choice != "rename" && choice != "column")) {
+            return reply.fail("bad_request");
+        }
         const PendingImport item = found->second;
         self->pending.erase(found);
+        if (choice == "column") {
+            const int column = args.value("column", -1);
+            if (column < 0) return reply.fail("bad_request");
+            return self->scheme_import(item.path, schemes::Collision::kFail, item.setting, reply, column);
+        }
         self->scheme_import(item.path, choice == "replace" ? schemes::Collision::kReplace : schemes::Collision::kRename,
-                            item.setting, reply);
+                            item.setting, reply, item.column);
     });
 }
 

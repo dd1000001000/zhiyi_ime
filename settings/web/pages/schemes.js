@@ -33,6 +33,16 @@
       if (r.ask === "exists" && sameId && r.id === sameId) {
         return B.call("schemes.importResolve", { token: r.token, choice: "replace" }).then(finish, failed);
       }
+      if (r.ask === "column") {
+        // A table with several aux schemes (one a column): import which one.
+        var buttons = (r.columns || []).map(function (name, i) { return { id: "c" + i, text: name, primary: i === 0 }; });
+        buttons.push({ id: "cancel", text: t("button.cancel") });
+        U.sheet(t("scheme.import"), r.text, buttons).then(function (choice) {
+          if (!/^c\d+$/.test(choice)) return;
+          B.call("schemes.importResolve", { token: r.token, choice: "column", column: Number(choice.slice(1)) }).then(finish, failed);
+        });
+        return;
+      }
       if (r.ask === "exists") {
         U.sheet(t("scheme.import"), r.text, [
           { id: "replace", text: t("web.replace") },

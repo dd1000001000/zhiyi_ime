@@ -21,7 +21,11 @@
         "fuzzy_pinyin": true,
         "fuzzy_groups": [],
         "fuzzy_presets": [],
-        "typo_composer_weight": 18
+        "typo_composer_weight": 18,
+        "shown_sentences": 5,
+        "unfinished_sentence_gap": 1.5,
+        "long_input_syllables": 4,
+        "unfinished_prefix_sentence": true
     },
     "style": {
         "font_face": "Microsoft YaHei UI",
@@ -108,6 +112,11 @@
         "aux_code_key": "`",
         "aux_code_match": "last",
         "aux_code_show": false,
+        "aux_direct": false,
+        "aux_gather_key": "/",
+        "aux_direct_slots": 2,
+        "aux_direct_budget_ms": 8,
+        "aux_direct_max_keys": 15,
         "later_page_segments": true
     },
     "tables": {

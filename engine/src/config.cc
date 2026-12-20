@@ -240,6 +240,11 @@ void normalize_aux_code_values(std::string& scheme, std::string& key, std::strin
     if (match != "last" && match != "any") match = defaults.aux_code_match;
 }
 
+void normalize_aux_gather_key(const std::string& key, std::string& gather) {
+    if (gather != "`" && gather != "/") gather = Config::AdvancedConfig{}.aux_gather_key;
+    if (gather == key) gather = key == "/" ? "`" : "/";
+}
+
 std::string fuzzy_preset_name(const std::string& text) {
     // Spaces, tabs, line breaks and the ideographic space U+3000 (as JavaScript's trim()).
     const std::string space = "\xE3\x80\x80";
@@ -505,6 +510,13 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         }
         load_double(e, "typo_composer_weight", config.typo_composer_weight);
         config.typo_composer_weight = std::clamp(config.typo_composer_weight, 0.0, 100.0);
+        load_int(e, "shown_sentences", config.shown_sentences);
+        config.shown_sentences = std::clamp(config.shown_sentences, 1, 12);
+        load_double(e, "unfinished_sentence_gap", config.unfinished_sentence_gap);
+        config.unfinished_sentence_gap = std::clamp(config.unfinished_sentence_gap, 0.0, 20.0);
+        load_int(e, "long_input_syllables", config.long_input_syllables);
+        config.long_input_syllables = std::clamp(config.long_input_syllables, 0, 30);
+        load_bool(e, "unfinished_prefix_sentence", config.unfinished_prefix_sentence);
     }
 
     if (j.contains("initial_state") && j["initial_state"].is_object()) {
@@ -640,9 +652,18 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_string(adv, "aux_code_key", config.advanced.aux_code_key);
         load_string(adv, "aux_code_match", config.advanced.aux_code_match);
         load_bool(adv, "aux_code_show", config.advanced.aux_code_show);
+        load_bool(adv, "aux_direct", config.advanced.aux_direct);
+        load_string(adv, "aux_gather_key", config.advanced.aux_gather_key);
+        load_int(adv, "aux_direct_slots", config.advanced.aux_direct_slots);
+        load_int(adv, "aux_direct_budget_ms", config.advanced.aux_direct_budget_ms);
+        load_int(adv, "aux_direct_max_keys", config.advanced.aux_direct_max_keys);
         load_bool(adv, "later_page_segments", config.advanced.later_page_segments);
         normalize_aux_code_values(config.advanced.aux_code_scheme, config.advanced.aux_code_key,
                                   config.advanced.aux_code_match);
+        normalize_aux_gather_key(config.advanced.aux_code_key, config.advanced.aux_gather_key);
+        config.advanced.aux_direct_slots = std::clamp(config.advanced.aux_direct_slots, 0, 3);
+        config.advanced.aux_direct_budget_ms = std::clamp(config.advanced.aux_direct_budget_ms, 0, 100);
+        config.advanced.aux_direct_max_keys = (std::max)(config.advanced.aux_direct_max_keys, 0);
     }
 
     if (j.contains("punctuation") && j["punctuation"].is_object()) {
@@ -1148,6 +1169,10 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
             {{"name", preset.name}, {"groups", fuzzy_group_names(preset.groups)}});
     }
     j["engine"]["typo_composer_weight"] = config.typo_composer_weight;
+    j["engine"]["shown_sentences"] = config.shown_sentences;
+    j["engine"]["unfinished_sentence_gap"] = config.unfinished_sentence_gap;
+    j["engine"]["long_input_syllables"] = config.long_input_syllables;
+    j["engine"]["unfinished_prefix_sentence"] = config.unfinished_prefix_sentence;
     j["engine"]["max_pinyin_length"] = kMaxInputCodeLength;
 
     j["laya"]["enable"] = config.laya.enable;
@@ -1210,6 +1235,11 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["advanced"]["aux_code_key"] = config.advanced.aux_code_key;
     j["advanced"]["aux_code_match"] = config.advanced.aux_code_match;
     j["advanced"]["aux_code_show"] = config.advanced.aux_code_show;
+    j["advanced"]["aux_direct"] = config.advanced.aux_direct;
+    j["advanced"]["aux_gather_key"] = config.advanced.aux_gather_key;
+    j["advanced"]["aux_direct_slots"] = config.advanced.aux_direct_slots;
+    j["advanced"]["aux_direct_budget_ms"] = config.advanced.aux_direct_budget_ms;
+    j["advanced"]["aux_direct_max_keys"] = config.advanced.aux_direct_max_keys;
     j["advanced"]["later_page_segments"] = config.advanced.later_page_segments;
 
     j["punctuation"]["keys"] = punctuation_keys_json(config.punctuation);

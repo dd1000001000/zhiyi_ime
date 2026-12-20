@@ -13,7 +13,7 @@
 //     imported table: as its file gives them)
 //   input.zhuyinKeys {layout} -> {keys}   the Zhuyin panel's keyboard (input::zhuyin_keyboard, from
 //     data\zhuyin_layouts.json); {keys: {}} when it does not read
-// View: options["methods.<l>.<m>.shuangpin_scheme" | ".aux_code_scheme" | ".aux_code_key"],
+// View: options["methods.<l>.<m>.shuangpin_scheme" | ".aux_code_scheme" | ".aux_code_key" | ".aux_gather_key"],
 //   auxStatusBy {<aux scheme>: line} for the schemes the methods use,
 //   input {hantReady, hantMissing, tableImport, now: {language, method}} (hantReady: Traditional's data
 //   installed, or the self-test / test mode; hantMissing: Traditional's built-in methods whose files
@@ -138,6 +138,15 @@ void register_input_handlers(WebApi& api) {
                 options[prefix + "aux_code_scheme"] =
                     scheme_choices_json(self->host().scheme_choices(SchemeKind::kAuxCode, aux_scheme));
                 if (!lead_keys.is_null()) options[prefix + "aux_code_key"] = lead_keys;
+                // Issue #93 (shuangpin): the gather key's items are the lead keys but the one in use.
+                const nlohmann::json lead = input::value(draft, prefix + "aux_code_key", hant);
+                if (!lead_keys.is_null() && input::value(draft, prefix + "aux_gather_key", hant).is_string()) {
+                    nlohmann::json gather = nlohmann::json::array();
+                    for (const auto& item : lead_keys) {
+                        if (item.value("v", std::string()) != lead) gather.push_back(item);
+                    }
+                    options[prefix + "aux_gather_key"] = std::move(gather);
+                }
                 if (!aux_status.contains(aux_scheme)) aux_status[aux_scheme] = self->host().aux_status(aux_scheme);
             }
         }

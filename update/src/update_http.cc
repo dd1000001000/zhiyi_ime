@@ -754,6 +754,7 @@ SourceCheck check_source(Source source, ManifestKind kind) {
             if (!parse_translator_manifest(text, prefix, &manifest, bases.mirror_base)) return false;
             version = std::to_string(manifest.version);
             if (!manifest.name.empty()) version += " (" + manifest.name + ")";
+            if (!manifest.min_app_mac.empty()) version += " min_app_mac " + manifest.min_app_mac;
             return true;
         }
         case ManifestKind::kVoice:
@@ -764,6 +765,7 @@ SourceCheck check_source(Source source, ManifestKind kind) {
                 return false;
             }
             version = std::to_string(manifest.version);
+            if (!manifest.min_app_mac.empty()) version += " min_app_mac " + manifest.min_app_mac;
             return true;
         }
         case ManifestKind::kGlossary: {
@@ -773,6 +775,7 @@ SourceCheck check_source(Source source, ManifestKind kind) {
             for (const GlossaryPack& pack : packs) {
                 if (!version.empty()) version += " ";
                 version += pack.id + " v" + std::to_string(pack.version);
+                if (!pack.min_app_mac.empty()) version += " (min_app_mac " + pack.min_app_mac + ")";
             }
             return true;
         }

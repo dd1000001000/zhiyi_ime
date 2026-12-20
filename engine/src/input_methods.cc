@@ -87,7 +87,10 @@ void read_pinyin(const nlohmann::json& j, PinyinMethodSettings& p) {
     read_string(j, "aux_code_key", p.aux_code_key);
     read_string(j, "aux_code_match", p.aux_code_match);
     read_bool(j, "aux_code_show", p.aux_code_show);
+    read_bool(j, "aux_direct", p.aux_direct);
+    read_string(j, "aux_gather_key", p.aux_gather_key);
     normalize_aux_code_values(p.aux_code_scheme, p.aux_code_key, p.aux_code_match);
+    normalize_aux_gather_key(p.aux_code_key, p.aux_gather_key);
     read_bool(j, "mixed_in_chinese", p.mixed_in_chinese);
     read_bool(j, "mixed_in_sentence", p.mixed_in_sentence);
     read_bool(j, "mixed_space", p.mixed_space);
@@ -111,7 +114,11 @@ nlohmann::json pinyin_json(const PinyinMethodSettings& p, bool shuangpin) {
         {"mixed_space", p.mixed_space},
         {"shift_letter", p.shift_letter},
     };
-    if (shuangpin) j["shuangpin_scheme"] = normalize_shuangpin_scheme_ref(p.shuangpin_scheme);
+    if (shuangpin) {
+        j["shuangpin_scheme"] = normalize_shuangpin_scheme_ref(p.shuangpin_scheme);
+        j["aux_direct"] = p.aux_direct;  // issue #93: shuangpin only
+        j["aux_gather_key"] = p.aux_gather_key;
+    }
     return j;
 }
 
@@ -267,6 +274,8 @@ void copy_from_flat(Config& config) {
     p.aux_code_key = config.advanced.aux_code_key;
     p.aux_code_match = config.advanced.aux_code_match;
     p.aux_code_show = config.advanced.aux_code_show;
+    p.aux_direct = config.advanced.aux_direct;
+    p.aux_gather_key = config.advanced.aux_gather_key;
     p.mixed_in_chinese = config.english.mixed_in_chinese;
     p.mixed_in_sentence = config.english.mixed_in_sentence;
     p.mixed_space = config.auto_space;  // engine.auto_space did both before 1.9
@@ -293,6 +302,8 @@ void apply_pinyin(Config& c, const PinyinMethodSettings& p) {
     c.advanced.aux_code_key = p.aux_code_key;
     c.advanced.aux_code_match = p.aux_code_match;
     c.advanced.aux_code_show = p.aux_code_show;
+    c.advanced.aux_direct = p.aux_direct;
+    c.advanced.aux_gather_key = p.aux_gather_key;
     c.english.mixed_in_chinese = p.mixed_in_chinese;
     c.english.mixed_in_sentence = p.mixed_in_sentence;
     c.mixed_space = p.mixed_space;

@@ -189,7 +189,16 @@ bool read_aux_chars(std::string_view text, const AuxCodeSpec& spec, AuxCharsKind
         if (line.size() > limits.max_line_bytes) {
             skip(kTooLong);
         } else {
-            const std::vector<std::string_view> fields = split(line, '\t');
+            std::vector<std::string_view> fields = split(line, '\t');
+            if (fields.size() == 1) {
+                // No tab: "字=码" or "字 码" (issue #91: tables of rime-lua-aux-code dropped in as they are).
+                const std::string_view t = trim(line);
+                std::size_t n = 0;
+                char32_t c = 0;
+                if (!t.empty() && decode(t, &n, &c) && n < t.size() && (t[n] == '=' || t[n] == ' ')) {
+                    fields = {t.substr(0, n), t.substr(n + 1)};
+                }
+            }
             const std::string_view first = trim(fields[0]);
             std::size_t i = 0;
             char32_t character = 0;

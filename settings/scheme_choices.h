@@ -64,17 +64,29 @@ struct ImportResult {
     // A failure the report does not hold (the zip, the disk): a ui.*.json key and its arguments.
     std::string error_key;
     std::vector<std::string> error_args;
+    // A table file (not a zip) converted into a pack (issue #91, aux_table_import.h): how it read.
+    bool converted = false;
+    std::string format, encoding;
+    std::size_t chars = 0, skipped = 0;
+    std::vector<std::string> skipped_examples;
+    // A CSV with several schemes and no `column`: their names; nothing done, import again with one.
+    bool needs_column = false;
+    std::vector<std::string> columns;
     std::string ref() const { return "custom:" + id; }
 };
 
 // Imports the pack in `zip_path` (scheme.json [+ chars.tsv] [+ LICENSE.txt] at its root or in one
-// folder) into kind_folder(schemes_root, kind)\<id>. `syllabary`: the full pinyin syllables for
+// folder) into kind_folder(schemes_root, kind)\<id>. A file that is not a zip is read as a plain
+// aux-code table (convert_aux_table; `column`: a CSV's column, `max_bad_ratio`: the config's
+// tables.import_max_bad_ratio) and installed as the pack it makes.
+// `syllabary`: the full pinyin syllables for
 // compiling a shuangpin pack (empty: the compile is skipped). The zip is read with SafeZip into a
 // staging folder of our own under `schemes_root`, which is removed afterwards. A pack replaced
 // (kReplace) is handed to `remove_old` (empty: moved to the Recycle Bin, recycle_path).
 ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes_root,
                         const std::vector<std::string>& syllabary, Collision collision = Collision::kFail,
-                        const std::function<bool(const std::wstring&)>& remove_old = {});
+                        const std::function<bool(const std::wstring&)>& remove_old = {}, int column = -1,
+                        double max_bad_ratio = 0.05);
 
 // The first "<id>-2", "<id>-3"... (the id cut to fit 64 characters) with no imported pack of
 // `kind`; empty when none up to 99 is free.

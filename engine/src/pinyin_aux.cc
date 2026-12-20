@@ -303,10 +303,10 @@ PinyinTranslator::AuxRest PinyinTranslator::add_aux_homophones(const std::string
     options.collect_path_metadata = true;
     const QueryDeadline* segment_deadline = deadline.enabled ? &deadline : nullptr;
     SegmentResult typed = pinyin_resources_->segment(input, segment_deadline, options);
-    keep_letter_word_readings(*dict_, typed.paths);
+    if (!keep_letter_word_readings(*dict_, typed.paths, segment_deadline)) return AuxRest::kDeadline;
     options.enable_terminal_completion = true;
     SegmentResult completed = pinyin_resources_->segment(input, segment_deadline, options);
-    keep_letter_word_readings(*dict_, completed.paths);
+    if (!keep_letter_word_readings(*dict_, completed.paths, segment_deadline)) return AuxRest::kDeadline;
     if (typed.deadline_exceeded || completed.deadline_exceeded) return AuxRest::kDeadline;
     if (typed.paths.size() > kMaxPaths || completed.paths.size() > kMaxPaths) return AuxRest::kUncovered;
     const bool input_is_syllables = reads_as_syllables(input, typed.paths);

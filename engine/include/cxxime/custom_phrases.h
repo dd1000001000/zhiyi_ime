@@ -13,7 +13,8 @@
 //   (the lines up to the next "code,place=" belong to the phrase)
 //   rq,1=#$year年$month月$day日
 //
-// A phrase starting with # is filled with the date and time ($year ... $second_cn, as Sogou).
+// A phrase starting with # is filled with the date and time ($year ... $second_cn, as Sogou);
+// "#[+1]" / "#[-1]" first fills them for tomorrow / yesterday (#92, up to +/- 3650 days).
 // Pinyin read as 日期 / 时间 / 星期 (riqi, rq, shijian, shij, sj, xq ...) brings up the date, time
 // and weekday built in, unless the user has a phrase for the same letters; the / menu has them
 // too. Committing one learns nothing (CandidateSource::kPhrase).
@@ -33,6 +34,7 @@ inline constexpr int kMaxCustomPhrasePosition = 9;
 inline constexpr std::size_t kMaxCustomPhrases = 100000;
 inline constexpr std::size_t kMaxCustomPhraseBytes = 30000 * 3;  // 30,000 Chinese characters
 inline constexpr std::size_t kMaxCustomPhraseCodeBytes = 32;
+inline constexpr int kMaxCustomPhraseDayOffset = 3650;  // "#[+N]" / "#[-N]": N days, about 10 years
 
 struct CustomPhrase {
     std::string code;  // lowercase letters
@@ -59,6 +61,8 @@ std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phras
 bool is_valid_custom_phrase_code(std::string_view code);
 
 // `text` with the date and time filled in when it starts with # (the # dropped); else as it is.
+// "#[+N]" / "#[-N]" right after the # (N 0 .. kMaxCustomPhraseDayOffset) fills them for N days
+// later / earlier and is dropped too; a malformed or larger offset stays in the text as typed.
 std::string expand_custom_phrase(const std::string& text, const std::tm& now);
 // The built-in date, time and weekday.
 enum class BuiltinTime { kNone, kDate, kTime, kWeek };

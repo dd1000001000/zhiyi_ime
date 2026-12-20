@@ -1183,6 +1183,16 @@ std::string scheme_import_failed_text(const schemes::ImportResult& result, const
 
 std::string scheme_import_done_text(const schemes::ImportResult& result, bool chosen, const Text& text) {
     std::string out = fill(text(chosen ? "scheme.import_done" : "scheme.import_done_off"), {{"0", result.id}});
+    if (result.converted) {
+        // A table file made into a pack (issue #91): how it read, and a line it skipped.
+        out += kBullet + fill(text("aux_import.done"), {{"0", result.format},
+                                                         {"1", result.encoding},
+                                                         {"2", number(result.chars)},
+                                                         {"3", number(result.skipped)}});
+        if (!result.skipped_examples.empty()) {
+            out += kBullet + fill(text("aux_import.skipped_example"), {{"0", result.skipped_examples.front()}});
+        }
+    }
     std::size_t shown = 0;
     for (const SchemeIssue& issue : result.report.issues()) {
         if (issue.error || shown >= kImportWarningsShown) continue;

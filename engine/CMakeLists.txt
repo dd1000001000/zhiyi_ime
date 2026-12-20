@@ -70,6 +70,7 @@ add_library(cxxime-engine STATIC
     src/aux_code.cc
     src/scheme_package.cc
     src/scheme_chars.cc
+    src/aux_table_import.cc  # issue #91: plain aux-code tables as scheme packs
     src/shuangpin_compiler.cc
     src/shuangpin_pack.cc
     src/plugin_rank.cc

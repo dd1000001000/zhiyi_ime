@@ -35,6 +35,42 @@ ma`mz       马 (a single-part character: its initial m + its first stroke, turn
 
 While this is on, the lead key no longer commits `·` (backtick) or `/` while you type; outside of typing nothing changes.
 
+## Shuangpin direct aux codes
+
+Shuangpin only (#93), off by default. When on, aux codes work without the lead key. The examples below are Xiaohe shuangpin with the Xiaohe shape aux codes (the imported Xiaohe shape table: 镇 = jb, 针 = ju):
+
+```
+vfj        Xiaohe vf = zhen, the extra j is an aux code: the usual first candidate stays, 镇(j) and 针(j) come 2nd and 3rd
+vfjb/      two letters, then the gather key: vf + aux jb, only the matching characters first (镇)
+wovfjb/    after a sentence too: the last syllable takes the two letters (我镇)
+```
+
+- **One letter**: with an odd number of keys the last letter is also read as an aux code (the keys before it as shuangpin). The usual reading's first candidate stays first; the aux reading's best 1-2 candidates (characters or words) go 2nd and 3rd; the rest as before, so plain typing keeps its first candidate. Picking one of them takes all the keys. Only the last letter: for a syllable inside a sentence use the lead key or uppercase letters.
+- **Two letters + gather key**: the gather key is the slash `/` by default, the backtick `` ` `` when the lead key is `/`; the two are never the same. It needs two letters (the code) and at least two shuangpin keys before them; then it works as the lead key does: matches first, greyed and Space commits nothing when none match. Backspace puts the two letters back into the code, Enter commits what was typed (`vfjb/`), more letters are ignored. Anywhere else the key does what it did.
+- `;` is never an aux letter (a final in Microsoft and Sogou shuangpin); an input that already has the lead key or uppercase aux letters gets no direct reading.
+- The aux scheme chosen in Settings is used. Two-letter schemes (Xiaohe shape, Ziranma aux and others, added with "Import…") work best; the built-in components scheme works too; Wubi and strokes have codes of any length and are not recommended.
+- The extra reading on each odd key takes at most `advanced.aux_direct_budget_ms` ms (8); past it that key shows the usual page. Past `advanced.aux_direct_max_keys` keys (15) there is no extra reading (long sentences rarely finish it in time and rarely change the page).
+
+## Importing a code table
+
+"Import..." beside "Shape code" takes a scheme pack `.zip` and, since 1.9 (#91), a plain code table file too, such as the public Ziranma, Xiaohe, Moqi, Wubi-first-two or Cangjie aux tables. The format is found by itself:
+
+| Format | Example |
+|---|---|
+| `char=code` (one code a line; a character may have several lines) | `张=gi` |
+| `char<Tab>code`, several codes split by commas; a third column that is not a number is kept as the split hint | `张	gi	弓长` |
+| `char code` (a space between) | `张 gi` |
+| code first: `code=char`, `code<Tab>char`, `code char` | `gi	张` |
+| a Rime `.dict.yaml`: the header from `---` to `...` is skipped, then as above | |
+| a CSV with a header row, one scheme a column, cells `[split ]code`, several codes split by `｜` or by commas in quotes (such as Wanxiang's `aux_code.csv`); the import asks which column | `#,万象,墨奇,自然码` / `张,弓长 gi,弓长 gi,弓长gi` |
+
+- Encodings: UTF-8 (BOM or not), UTF-16, GBK / GB18030, Big5, found by themselves. Lines starting with `#` and blank lines are skipped.
+- A code is 1 to 24 letters a-z (upper case is lowered); a character's codes are merged in file order, 16 at most; a code that is the start of another code of the same character (`阿=e` beside `阿=ek`) is dropped, since typing its letters still matches the longer one.
+- Skipped lines: the first column is not one Chinese character (a word, a radical, broken text), or there is no valid code; the message after the import gives the characters read, the lines skipped and an example. A file with more skipped lines than the share in `tables.import_max_bad_ratio` (default 0.05), or with no code at all, is not imported, and the message lists the formats that are.
+- Sogou-style phrase tables (`code,position=text`, such as `weiehh,1=隈`) are refused: their codes carry the pinyin, so they are not aux-code tables.
+- The result is an ordinary aux-code scheme pack (`scheme.json` + `chars.tsv`) kept with the imported packs (`schemes\aux_code\<id>\`): its id and name come from the file name (an id `aux-` and a number when the name has no Latin letters or digits; a CSV adds the column number to the id and the column name to the name), and the scheme's block shows the original file and format as its source. A name already taken asks, as for a pack, to replace it or keep both. To change codes, use "Open folder" and edit `chars.tsv`, or export, edit and import again.
+- Zhiyi does not ship these tables; import only tables you have the right to use.
+
 ## Shape codes
 
 The switch and the scheme are in each pinyin method's panel on the Languages & input page of Settings (the "Aux codes" switch; once it is on, the "Shape code" row below it: the list and "Import..."; the chosen scheme opens its own block right below: code length, code keys, description and example, source and its manage buttons), with the lead key, which character, showing the code and my code table in that block too. Choose one under "Shape code":
@@ -45,6 +81,7 @@ The switch and the scheme are in each pinyin method's panel on the Languages & i
 | Wubi 86 | the full Wubi code; its first one, two or three keys work too | 张 = `xtay`; 章 = `ujj` |
 | Strokes | the first 8 strokes: h horizontal, s vertical, p left-falling, n dot, z turning | 张 = `zhzphzn` |
 | My code table | your own table `aux_user.tsv` (below) | |
+| Imported schemes | aux-code scheme packs or code table files added with "Import..." (`custom:<id>`; see "Importing a code table" below and the scheme pack docs, `schemes.md`, in Chinese) | |
 
 Rules of the parts scheme:
 
@@ -70,7 +107,7 @@ Put your own tables into the `auxcode` folder ("Open folder" on the card); they 
 | `aux_user.tsv` | A scheme of its own, "My code table": used alone when it is the chosen shape code |
 | `aux_user.components.tsv`, `aux_user.wubi.tsv`, `aux_user.strokes.tsv` | Codes added to that built-in scheme, after the built-in ones; `-code` takes this built-in code of the character away |
 
-Format: UTF-8 (with or without a BOM), one character a line, `char<TAB>code1,code2`; a code is 1 to 6 letters a-z; lines starting with `#` are comments:
+Format: UTF-8 (with or without a BOM), one character a line, `char<TAB>code1,code2` (a line without a tab may also be `char=code` or `char code`); a code is 1 to 6 letters a-z; lines starting with `#` are comments. The "My code table" row in Settings shows the file name, the format and an example; "Format" opens this section:
 
 ```
 # my table
@@ -89,11 +126,16 @@ Lines that do not parse are skipped; the card shows "N characters read, M lines 
 | Lead key | `advanced.aux_code_key`: `` ` `` or `/` | `` ` `` |
 | Which character | `advanced.aux_code_match`: `last` the last character, `any` any character | `last` |
 | Show the code after single-character candidates | `advanced.aux_code_show`: a character's first code after it, also without aux codes typed | off |
+| Direct aux codes (shuangpin only) | `advanced.aux_direct` | off |
+| Gather key (shuangpin only) | `advanced.aux_gather_key`: `/` or `` ` ``, never the lead key (the other one then) | `/` |
+| (not in Settings) candidates put in for one letter | `advanced.aux_direct_slots`: 0-3 | 2 |
+| (not in Settings) time of the one-letter reading per key | `advanced.aux_direct_budget_ms`: ms, 0-100, 0 = the key's own deadline only | 8 |
+| (not in Settings) most keys for the one-letter reading | `advanced.aux_direct_max_keys`: no reading past it, 0 = no limit | 15 |
 
 Since 1.9 the settings window writes each pinyin method's own copy: `methods.<language>.<method>.` plus the name above without `advanced.` (such as `methods.zh_hans.full.aux_code_key`). The `advanced.*` keys above are 1.8's: while the config file has no `methods`, every method reads them.
 
 - The lead key is a **physical key**: on German, French, Japanese and other keyboards it is the key where the US keyboard has the backtick or the slash; Settings shows the character it types on the current keyboard.
-- "Shuangpin: code right after the syllables" was dropped on 2026-12-08 in favour of the uppercase letters above; `advanced.aux_code_direct` in a settings file is ignored and not written back.
+- The 1.8 development builds' "Shuangpin: code right after the syllables" (`advanced.aux_code_direct`) is gone: ignored when read, not written back. Today's direct aux codes are "Shuangpin direct aux codes" above, key `aux_direct`.
 
 ## Uppercase letters
 

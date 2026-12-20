@@ -9,6 +9,7 @@
 
 #include <cxxime/dict.h>
 #include <cxxime/letter_units.h>
+#include <cxxime/query_budget.h>
 
 namespace cxxime {
 
@@ -40,8 +41,8 @@ bool path_has_letter_unit(const SegmentedPath& path) {
                        [](const std::string& syllable) { return is_letter_unit(syllable); });
 }
 
-void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths) {
-    if (std::none_of(paths.begin(), paths.end(), path_has_letter_unit)) return;
+bool keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths, const QueryDeadline* deadline) {
+    if (std::none_of(paths.begin(), paths.end(), path_has_letter_unit)) return true;
     // Whether syllables [begin, end) of a path are a letter word, by the run ("u:pan"), looked up once.
     std::unordered_map<std::string, bool> letter_words;
     const auto is_letter_word = [&](const SegmentedPath& path, std::size_t begin, std::size_t end) {
@@ -83,9 +84,12 @@ void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths) {
         return std::accumulate(path.input_lengths.begin(), path.input_lengths.end(), std::size_t{0});
     };
     std::size_t letter_word_reach = 0;  // how far the kept readings with a letter read
+    bool expired = false;
     paths.erase(std::remove_if(paths.begin(), paths.end(),
                                [&](const SegmentedPath& path) {
                                    if (!path_has_letter_unit(path)) return false;
+                                   expired = expired || (deadline && deadline->expired());
+                                   if (expired) return false;
                                    if (!letters_in_words(path)) return true;
                                    letter_word_reach = (std::max)(letter_word_reach, reach(path));
                                    return false;
@@ -94,6 +98,7 @@ void keep_letter_word_readings(Dict& dict, std::vector<SegmentedPath>& paths) {
     paths.erase(std::remove_if(paths.begin(), paths.end(),
                                [&](const SegmentedPath& path) { return reach(path) < letter_word_reach; }),
                 paths.end());
+    return !expired;
 }
 
 // The typed span is the syllable itself, or its ü written as v (jv / qv / xv / yv for ju / qu /

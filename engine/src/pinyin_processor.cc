@@ -18,8 +18,25 @@ char aux_lead_char(uint32_t lead_vk) {
     return lead_vk == VK_OEM_2 ? '/' : '`';
 }
 
+// Issue #93: the gather key takes two letters (a two-key code; one letter needs no key: vfj).
+constexpr std::size_t kGatheredLetters = 2;
+
 bool PinyinProcessor::aux_lead_starts(const KeyEvent& event, const Context& context) const {
-    if (!aux_enabled_ || aux_lead_vk_ == 0 || event.keycode != aux_lead_vk_ || event.is_key_up ||
+    return aux_key_usable(event, context, aux_lead_vk_);
+}
+
+bool PinyinProcessor::gather_starts(const KeyEvent& event, const Context& context) const {
+    if (!gather_enabled_ || !aux_key_usable(event, context, gather_vk_)) return false;
+    // Two keys of the code at least, a whole number of syllables (an even count), then the two letters
+    // (never ';', a shuangpin final in some schemes).
+    const std::string& input = context.active_input();
+    return input.size() >= kGatheredLetters + 2 && input.size() % 2 == 0 &&
+           context.preedit_cursor() == input.size() &&
+           std::all_of(input.end() - kGatheredLetters, input.end(), [](char ch) { return ch >= 'a' && ch <= 'z'; });
+}
+
+bool PinyinProcessor::aux_key_usable(const KeyEvent& event, const Context& context, uint32_t vk) const {
+    if (!aux_enabled_ || vk == 0 || event.keycode != vk || event.is_key_up ||
         event.is_shift() || event.is_ctrl() || event.is_alt() || !context.is_composing() ||
         context.aux_active() || context.composition_scheme() != CompositionScheme::kPinyin ||
         context.active_input().empty() ||
@@ -45,12 +62,13 @@ bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& con
     if (event.is_shift() || event.is_ctrl() || event.is_alt() || !context.is_composing()) {
         return false;
     }
-    // F1: in the aux state the lead key, ; and ' are eaten here; the lead key starts it.
+    // F1: in the aux state the lead key, ; and ' are eaten here (#93: and the gather key); the lead
+    // key starts it, the gather key gathers.
     if (context.aux_active()) {
         return event.keycode == aux_lead_vk_ || event.keycode == VK_OEM_1 ||
-               event.keycode == VK_OEM_7;
+               event.keycode == VK_OEM_7 || (gather_enabled_ && event.keycode == gather_vk_);
     }
-    if (aux_lead_starts(event, context)) {
+    if (aux_lead_starts(event, context) || gather_starts(event, context)) {
         return true;
     }
     return event.keycode == (shuangpin_enabled_ ? VK_OEM_1 : VK_OEM_7);
@@ -62,12 +80,16 @@ std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& ev
     if (event.is_ctrl() || event.is_alt()) {
         return std::nullopt;
     }
-    // Letters, Shift or not, are the code in lower case; past the scheme's length they are eaten.
+    // Letters, Shift or not, are the code in lower case; past the scheme's length they are eaten
+    // (#93: a gathered code is complete, so all of them).
     if (is_letter_key(vk)) {
-        context.append_aux(static_cast<char>(vk - 'A' + 'a'), aux_code_max_length(aux_scheme_));
+        if (!context.aux_gathered()) {
+            context.append_aux(static_cast<char>(vk - 'A' + 'a'), aux_code_max_length(aux_scheme_));
+        }
         return ProcessResult::ACCEPTED;
     }
-    if (!event.is_shift() && (vk == aux_lead_vk_ || vk == VK_OEM_1 || vk == VK_OEM_7)) {
+    if (!event.is_shift() &&
+        (vk == aux_lead_vk_ || vk == VK_OEM_1 || vk == VK_OEM_7 || (gather_enabled_ && vk == gather_vk_))) {
         return ProcessResult::ACCEPTED;  // not into the input
     }
     const bool error = context.aux_error();
@@ -114,6 +136,9 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
         }
     } else if (aux_lead_starts(event, context)) {
         context.enter_aux(aux_lead_char(aux_lead_vk_));
+        return ProcessResult::ACCEPTED;
+    } else if (gather_starts(event, context)) {
+        context.gather_aux(aux_lead_char(gather_vk_), kGatheredLetters);
         return ProcessResult::ACCEPTED;
     } else if (context.aux_error() && !event.is_ctrl() && !event.is_alt() &&
                (vk == VK_SPACE || is_digit_key(vk) || is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN) &&

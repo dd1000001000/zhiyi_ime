@@ -32,6 +32,9 @@ struct ActiveSegment {
     bool aux_active = false;
     char aux_lead = 0;
     std::string aux;
+    // Issue #93: the aux state came from the gather key (gather_aux): `aux_lead` is that key, typed
+    // after the letters (the suffix is "jz/"), and leaving the state puts the letters back.
+    bool aux_gathered = false;
 };
 
 class CompositionState {
@@ -78,11 +81,16 @@ public:
     // there is no room. append_aux: a letter a-z while there are fewer than `max_letters`.
     bool enter_aux(char lead);
     bool append_aux(char letter, std::size_t max_letters);
-    // Backspace: the last letter, else the lead key (the aux state ends). False when it is off.
+    // Issue #93, the gather key `key` (shuangpin): the last `letters` letters of the input (a-z, with
+    // at least one key before them) become the aux code; false otherwise or when it is on already.
+    bool gather_aux(char key, std::size_t letters);
+    // Backspace: the last letter, else the lead key (the aux state ends); a gathered state ends at
+    // once, its letters back in the input. False when it is off.
     bool erase_aux();
-    // Ends the aux state, dropping the lead key and letters; false (nothing changes) when it is off.
+    // Ends the aux state, dropping the lead key and letters (gathered: the letters go back into the
+    // input); false (nothing changes) when it is off.
     bool clear_aux();
-    // The lead key and the letters ("`gc"), empty when off.
+    // The lead key and the letters ("`gc"; gathered: the letters, then the key, "gc/"), empty when off.
     std::string aux_suffix() const;
     // Off, or the lead key and the letters fit into the input as text.
     bool aux_fits_as_text() const;

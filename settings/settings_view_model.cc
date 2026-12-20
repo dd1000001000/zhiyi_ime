@@ -62,6 +62,8 @@ void flat_from_input_methods(Config& config) {
     config.advanced.aux_code_key = p.aux_code_key;
     config.advanced.aux_code_match = p.aux_code_match;
     config.advanced.aux_code_show = p.aux_code_show;
+    config.advanced.aux_direct = p.aux_direct;
+    config.advanced.aux_gather_key = p.aux_gather_key;
     config.english.mixed_in_chinese = p.mixed_in_chinese;
     config.english.mixed_in_sentence = p.mixed_in_sentence;
     config.mixed_space = p.mixed_space;
@@ -139,6 +141,8 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(advanced.aux_code_key);
     KEEP_PAGE_EDIT(advanced.aux_code_match);
     KEEP_PAGE_EDIT(advanced.aux_code_show);
+    KEEP_PAGE_EDIT(advanced.aux_direct);
+    KEEP_PAGE_EDIT(advanced.aux_gather_key);
     KEEP_PAGE_EDIT(punctuation);
     KEEP_PAGE_EDIT(punctuation_hant);  // #62: each language its own table
     KEEP_PAGE_EDIT(punctuation_en);

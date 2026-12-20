@@ -66,6 +66,10 @@ const std::vector<Field>& fields_of(MethodKind kind) {
     static const std::vector<Field> shuangpin = [] {
         std::vector<Field> fields = {{"shuangpin_scheme", FieldKind::kScheme, {}}};
         fields.insert(fields.end(), pinyin_fields().begin(), pinyin_fields().end());
+        // Issue #93: direct aux codes and the gather key (never the lead key: set_method_path).
+        fields.push_back({"aux_direct", FieldKind::kBool, {}});
+        fields.push_back({"aux_gather_key", FieldKind::kEnum, {std::begin(aux_data::kKeyValues),
+                                                                     std::end(aux_data::kKeyValues)}});
         return fields;
     }();
     // A shape-code table's 13 options (issue #76, docs/settings-guide.md "码表"; mix_pinyin comes
@@ -203,6 +207,8 @@ nlohmann::json method_values(const InputMethodsConfig& m, Language language, con
                 {"aux_code_match", aux_data::value_at(aux_data::kMatchValues,
                                                       aux_data::index_of(aux_data::kMatchValues, p.aux_code_match))},
                 {"aux_code_show", p.aux_code_show},
+                {"aux_direct", p.aux_direct},
+                {"aux_gather_key", p.aux_gather_key},
                 {"mixed_in_chinese", p.mixed_in_chinese},
                 {"mixed_in_sentence", p.mixed_in_sentence},
                 {"mixed_space", p.mixed_space},
@@ -256,6 +262,7 @@ void set_method_field(InputMethodsConfig& m, Language language, const std::strin
             if (field == "fuzzy_pinyin") p->fuzzy_pinyin = on;
             if (field == "aux_code") p->aux_code = on;
             if (field == "aux_code_show") p->aux_code_show = on;
+            if (field == "aux_direct") p->aux_direct = on;
             if (field == "mixed_in_chinese") p->mixed_in_chinese = on;
             if (field == "mixed_in_sentence") p->mixed_in_sentence = on;
             if (field == "mixed_space") p->mixed_space = on;
@@ -264,6 +271,9 @@ void set_method_field(InputMethodsConfig& m, Language language, const std::strin
             if (field == "shuangpin_scheme") p->shuangpin_scheme = text;
             if (field == "aux_code_scheme") p->aux_code_scheme = text;
             if (field == "aux_code_key") p->aux_code_key = text;
+            if (field == "aux_gather_key") p->aux_gather_key = text;
+            // Issue #93: a lead key the gather key had moves the gather key to the other key.
+            normalize_aux_gather_key(p->aux_code_key, p->aux_gather_key);
             if (field == "aux_code_match") p->aux_code_match = text;
             if (field == "shift_letter") p->shift_letter = text;
         }
@@ -513,6 +523,9 @@ general::SetError set_method_path(Config& config, Language language, const std::
         break;
     }
     }
+    if (name == "aux_gather_key" && value == method_values(config.input_methods, language, method)["aux_code_key"]) {
+        return general::SetError::kBadValue;  // issue #93: never the lead key
+    }
     if (name == "select_keys" && value == "custom" &&
         table_options(config.input_methods, language, method).select_keys_custom.empty()) {
         return general::SetError::kBadValue;  // the keys first (select_keys_custom)
@@ -612,6 +625,8 @@ bool enabled(const Config& config, const std::string& path) {
         return field != "initials_only" || values.value("tone", std::string()) == "optional";
     }
     if (field == "lazy_pairs") return values.value("lazy", false);
+    if (field == "aux_gather_key") return values.value("aux_code", false) && values.value("aux_direct", false);
+    if (field == "aux_direct") return values.value("aux_code", false);
     if (field.rfind("aux_code_", 0) == 0) return values.value("aux_code", false);
     return true;
 }
@@ -686,9 +701,15 @@ bool copy_from(Config& config, Language language, const std::string& method, Lan
     PinyinMethodSettings* to = pinyin_of(m, language, method);
     const PinyinMethodSettings* from = pinyin_of(m, from_language, from_method);
     if (!to || !from) return false;  // only pinyin methods share their kind of settings
-    const std::string scheme = to->shuangpin_scheme;
+    const PinyinMethodSettings kept = *to;
     *to = *from;
-    if (method != "shuangpin" || from_method != "shuangpin") to->shuangpin_scheme = scheme;
+    if (method != "shuangpin" || from_method != "shuangpin") {
+        // Shuangpin's own settings stay (issue #93: direct aux codes too); the gather key never the lead key.
+        to->shuangpin_scheme = kept.shuangpin_scheme;
+        to->aux_direct = kept.aux_direct;
+        to->aux_gather_key = kept.aux_gather_key;
+        normalize_aux_gather_key(to->aux_code_key, to->aux_gather_key);
+    }
     m.in_user_file = true;
     flat_from_input_methods(config);
     return true;

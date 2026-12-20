@@ -387,6 +387,13 @@ private:
     TranslationResult translate_literal_letters(const CompositionState& state, int page_index, int page_offset,
                                                 const QueryDeadline& deadline, int paging, uint32_t paging_effort,
                                                 bool later_pages);
+    // Issue #93 (docs/aux-code.md, advanced.aux_direct): shuangpin with an odd number of keys
+    // also reads as the code and one aux letter at the end (vfj = vf + j). Whether that reading is
+    // made for this first page, and the page: the usual one with the aux reading's best candidates
+    // (advanced.aux_direct_slots) right after its first. Called by translate_composition.
+    bool direct_aux_due(const CompositionState& state) const;
+    TranslationResult translate_direct_aux(const CompositionState& state, const QueryDeadline& deadline,
+                                           uint32_t paging_effort, bool later_pages);
     // Appends the literal sentence of `text` to `sentence` (lowercase parts converted by the
     // translator, the first covering candidate each, else as typed; uppercase letters as they are,
     // an English word for engine.auto_space: 用 PPT 做).
@@ -419,6 +426,10 @@ private:
     // fewer than 3 characters or whose syllables `input` does not spell.
     std::optional<CandidateEntry> sentence_prefix_entry(const std::string& input,
                                                         const CandidateEntry& sentence) const;
+    // Issue #89: the last syllable only begun (`tail_letters` after the last syllable typed in full), the
+    // page's finished part (the translator's, the first part) taken from the page's first sentence as the
+    // model or a plugin left it: its characters for the finished syllables (pinyin_internal::finished_part).
+    void align_finished_part(const std::string& input, std::size_t tail_letters, TranslationResult& result) const;
     // Long pinyin's later pages (C) for `input` and the caret: from the pool's entries (`pool`, built with
     // later_pages), after `first_page` (the window showed its first `shown`): arrange_later_pages, then the
     // whole-input entries it set aside that the pool lacks, then the extension words past the first few and the
@@ -724,6 +735,11 @@ private:
     int paging_cut_builds_ = 0;
     // translate_literal_letters is translating a part of the input (no long-pinyin page fill there).
     bool literal_letters_part_ = false;
+    // Issue #93: translate_direct_aux is translating one of its two readings (no direct reading
+    // in them); direct_aux_pass_: the aux reading, ranked by the built-in model only, no plugin
+    // (their state is the usual reading's) and no continuation work.
+    bool direct_aux_inner_ = false;
+    bool direct_aux_pass_ = false;
     bool paging_deadline_passed_ = false;
     bool trace_enabled_ = true;
     static std::atomic<uint64_t> next_query_id_;

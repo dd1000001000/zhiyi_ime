@@ -276,11 +276,30 @@ bool CompositionState::append_aux(char letter, std::size_t max_letters) {
     return true;
 }
 
+bool CompositionState::gather_aux(char key, std::size_t letters) {
+    const std::string& input = active_.input;
+    if (active_.aux_active || letters == 0 || input.size() <= letters || static_cast<unsigned char>(key) > 0x7f ||
+        key == '\0' || raw_input_size() + 1 > kMaxInputCodeLength ||
+        converted_text_size(converted_segments_) + input.size() + 1 >= kCandidateTextCapacity ||
+        !std::all_of(input.end() - static_cast<std::ptrdiff_t>(letters), input.end(),
+                     [](char ch) { return ch >= 'a' && ch <= 'z'; })) {
+        return false;
+    }
+    active_.aux = input.substr(input.size() - letters);
+    active_.input.erase(input.size() - letters);
+    active_.cursor = active_.input.size();
+    active_.aux_active = true;
+    active_.aux_lead = key;
+    active_.aux_gathered = true;
+    touch();
+    return true;
+}
+
 bool CompositionState::erase_aux() {
     if (!active_.aux_active) {
         return false;
     }
-    if (!active_.aux.empty()) {
+    if (!active_.aux.empty() && !active_.aux_gathered) {
         active_.aux.pop_back();
         touch();
         return true;
@@ -292,8 +311,13 @@ bool CompositionState::clear_aux() {
     if (!active_.aux_active) {
         return false;
     }
+    if (active_.aux_gathered) {
+        active_.input += active_.aux;
+        active_.cursor = active_.input.size();
+    }
     active_.aux_active = false;
     active_.aux_lead = 0;
+    active_.aux_gathered = false;
     active_.aux.clear();
     touch();
     return true;
@@ -303,6 +327,7 @@ std::string CompositionState::aux_suffix() const {
     if (!active_.aux_active) {
         return {};
     }
+    if (active_.aux_gathered) return active_.aux + active_.aux_lead;
     return std::string(1, active_.aux_lead) + active_.aux;
 }
 
@@ -324,6 +349,7 @@ bool CompositionState::aux_to_text() {
     active_.cursor = active_.input.size();
     active_.aux_active = false;
     active_.aux_lead = 0;
+    active_.aux_gathered = false;
     active_.aux.clear();
     touch();
     return true;

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,6 +14,7 @@
 
 #include <json.hpp>
 
+#include <cxxime/aux_table_import.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/safe_zip.h>
 #include <cxxime/scheme_chars.h>
@@ -217,7 +219,8 @@ std::string value_at(const std::vector<Choice>& choices, int index, const std::s
 
 ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes_root,
                         const std::vector<std::string>& syllabary, Collision collision,
-                        const std::function<bool(const std::wstring&)>& remove_old) {
+                        const std::function<bool(const std::wstring&)>& remove_old, int column,
+                        double max_bad_ratio) {
     ImportResult result;
     if (schemes_root.empty()) return fail(std::move(result), "scheme.err_not_package");
     const fs::path root = path_of(schemes_root);
@@ -228,13 +231,50 @@ ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes
         ~Cleanup() { remove_own(folder); }
     } cleanup{staging};
 
-    ZipLimits limits;
-    limits.max_entries = 50;
-    limits.max_total_bytes = kCharsMaxBytes + (4u << 20);
-    limits.max_archive_bytes = limits.max_total_bytes;
-    ZipError zip_error;
-    if (!extract_zip_safely(zip_path, staging.wstring(), limits, &zip_error)) {
-        return fail(std::move(result), "scheme.err_zip", {zip_error.zh.empty() ? zip_error.en : zip_error.zh});
+    // Not a zip: a plain aux-code table (issue #91), turned into scheme.json + chars.tsv in the staging folder.
+    char magic[2] = {};
+    std::ifstream(fs::path(zip_path), std::ios::binary).read(magic, 2);
+    std::wstring extension = fs::path(zip_path).extension().wstring();
+    for (wchar_t& c : extension) c = static_cast<wchar_t>(towlower(c));
+    if ((magic[0] != 'P' || magic[1] != 'K') && extension != L".zip") {
+        std::error_code size_error;
+        const std::uintmax_t size = fs::file_size(fs::path(zip_path), size_error);
+        if (!size_error && size > kCharsMaxBytes) {
+            return fail(std::move(result), "scheme.err_too_big", {std::to_string(size >> 20) + " MB", "64 MB"});
+        }
+        std::string bytes;
+        if (size_error || !read_file(fs::path(zip_path), kCharsMaxBytes, &bytes)) {
+            return fail(std::move(result), "aux_import.err_read", {fs::path(zip_path).filename().u8string()});
+        }
+        const std::string file_name = fs::path(zip_path).filename().u8string();
+        const AuxTableImport table = convert_aux_table(bytes, file_name, column, max_bad_ratio);
+        result.kind = SchemeKind::kAuxCode;
+        result.converted = true;
+        result.columns = table.columns;
+        result.needs_column = table.needs_column;
+        result.format = table.format;
+        result.encoding = table.encoding;
+        result.chars = table.chars;
+        result.skipped = table.skipped;
+        result.skipped_examples = table.skipped_examples;
+        if (table.needs_column) return fail(std::move(result), {});
+        if (!table.ok) return fail(std::move(result), table.error_key, table.error_args);
+        std::ofstream json(staging / L"scheme.json", std::ios::binary);
+        json << table.scheme_json;
+        std::ofstream chars(staging / L"chars.tsv", std::ios::binary);
+        chars << table.chars_tsv;
+        json.close();
+        chars.close();
+        if (!json || !chars) return fail(std::move(result), "scheme.err_disk");
+    } else {
+        ZipLimits limits;
+        limits.max_entries = 50;
+        limits.max_total_bytes = kCharsMaxBytes + (4u << 20);
+        limits.max_archive_bytes = limits.max_total_bytes;
+        ZipError zip_error;
+        if (!extract_zip_safely(zip_path, staging.wstring(), limits, &zip_error)) {
+            return fail(std::move(result), "scheme.err_zip", {zip_error.zh.empty() ? zip_error.en : zip_error.zh});
+        }
     }
 
     // The pack: at the root, or in its one folder (as skins are packed).

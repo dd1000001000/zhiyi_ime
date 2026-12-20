@@ -698,6 +698,7 @@ html.preload *, html.preload *::before, html.preload *::after { transition: none
 
 .card + .card { margin-top: 12px; }
 .row-desc.status-line { color: var(--text-2); }
+.in-aux-format { display: block; }  /* the my-table row: the file's format under its status */
 .empty .btn { margin-top: 10px; }
 .empty .empty-text { max-width: 440px; line-height: 1.6; }
 

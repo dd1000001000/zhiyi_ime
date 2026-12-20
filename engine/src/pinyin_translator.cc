@@ -558,8 +558,9 @@ void PinyinTranslator::limit_extension_words(const std::string& pinyin, std::vec
     candidates.erase(std::remove_if(candidates.begin(), candidates.end(), too_long), candidates.end());
 }
 
-void PinyinTranslator::keep_letter_readings(std::vector<SegmentedPath>& paths) const {
-    if (!pinyin_resources_ || pinyin_resources_->letter_units()) keep_letter_word_readings(*dict_, paths);
+bool PinyinTranslator::keep_letter_readings(std::vector<SegmentedPath>& paths, const QueryDeadline* deadline) const {
+    return pinyin_resources_ && !pinyin_resources_->letter_units() ? true
+                                                                   : keep_letter_word_readings(*dict_, paths, deadline);
 }
 
 void PinyinTranslator::set_sentence_composition_enabled(bool enabled) {
@@ -1041,7 +1042,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             syllabifier.collect_path_metadata = true;
             segment_result = pinyin_resources_->segment(
                 pinyin, budget ? &budget->deadline : nullptr, syllabifier);
-            keep_letter_readings(segment_result.paths);
+            if (!keep_letter_readings(segment_result.paths, budget ? &budget->deadline : nullptr)) {
+                segment_result.deadline_exceeded = true;
+            }
             if (bounded) {
                 // The shuangpin bridge's reading: only the paths with one syllable per token.
                 auto& paths = segment_result.paths;
@@ -1211,7 +1214,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
         completion_options.collect_path_metadata = true;
         auto completion_result = pinyin_resources_->segment(
             pinyin, budget ? &budget->deadline : nullptr, completion_options);
-        keep_letter_readings(completion_result.paths);
+        if (!keep_letter_readings(completion_result.paths, budget ? &budget->deadline : nullptr)) {
+            completion_result.deadline_exceeded = true;
+        }
         if (completion_result.deadline_exceeded) {
             deadline_hit = true;
             if (trace) {
@@ -1397,9 +1402,18 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     if (std::getenv("LAYA_TRACE"))
         std::fprintf(stderr, "[trace] %s: composition specs %zu, sorted %zu need %d, deadline expired %d\n", pinyin.c_str(),
                      composition_specs.size(), sorted.size(), need, budget && budget->deadline.expired() ? 1 : 0);
-    if (sentence_composition_enabled_ && !composition_specs.empty() &&
-        (sorted.size() < static_cast<size_t>(need) || aux_call || options.paging) &&
-        !(budget && budget->deadline.expired())) {
+    const bool compose = sentence_composition_enabled_ && !composition_specs.empty() &&
+                         (sorted.size() < static_cast<size_t>(need) || aux_call || options.paging);
+    // Sentences wanted but no time left: the page is cut by the deadline (not a complete page without
+    // sentences, which the caches would keep).
+    if (compose && budget && budget->deadline.expired()) {
+        deadline_hit = true;
+        if (trace) {
+            trace->deadline_exceeded = true;
+            trace->truncated = true;
+        }
+    }
+    if (compose && !deadline_hit) {
         std::vector<CompositionPath> composition_paths;
         composition_paths.reserve(composition_specs.size());
         std::optional<FuzzyPinyin> fuzzy;
@@ -2025,11 +2039,21 @@ std::vector<Candidate> PinyinTranslator::compose_typed_spans(const std::string& 
         return states[a].words < states[b].words;
     });
 
+    // The window starts at the best sentence of the dictionary's words: a learned word lifts its own
+    // sentences, not the bar for the others (issue #89: a learned 我们去 left 我们去吃饭吧 alone).
+    const auto uses_learned_word = [&](uint32_t state_index) {
+        for (uint32_t current = state_index; states[current].parent != UINT32_MAX; current = states[current].parent) {
+            if (all_edges[states[current].edge].word->learned) return true;
+        }
+        return false;
+    };
+    const auto unlearned = std::find_if_not(finals.begin(), finals.end(), uses_learned_word);
+    const int64_t window_top = finals.empty() ? 0 : states[unlearned != finals.end() ? *unlearned : finals.front()].score;
     std::vector<Candidate> results;
     for (uint32_t state_index : finals) {
         if (results.size() >= max_results) break;
         const State& final_state = states[state_index];
-        if (!results.empty() && final_state.score < states[finals.front()].score - kSentenceWindow) {
+        if (!results.empty() && final_state.score < window_top - kSentenceWindow) {
             break;
         }
         std::vector<const Candidate*> chain;
@@ -2059,6 +2083,62 @@ std::vector<Candidate> PinyinTranslator::compose_typed_spans(const std::string& 
     return results;
 }
 
+std::size_t pinyin_internal::unfinished_tail_letters(const PinyinResourceSet& resources, const std::string& input,
+                                                     const PinyinQueryPolicy& policy) {
+    if (resources.kind() != PinyinSchemeKind::kFullPinyin) return 0;
+    SyllabifierOptions options;
+    options.enable_fuzzy = policy.enable_fuzzy;
+    options.fuzzy_groups = policy.fuzzy_groups;
+    options.abbreviations = policy.abbreviations;
+    options.collect_path_metadata = true;
+    const SegmentResult segmented = resources.segment(input, nullptr, options);
+    std::size_t fewest = 0;
+    for (const SegmentedPath& path : segmented.paths) {
+        if (!path_consumes_entire_input(input, path) || path.spelling_types.empty()) continue;
+        // The letters of the syllables at the end that are not typed in full. A letter that is a
+        // letter unit (the b of B超) counts as begun: at the end it is mostly an initial.
+        std::size_t letters = 0;
+        for (std::size_t i = path.spelling_types.size(); i-- > 0;) {
+            if (path.spelling_types[i] <= kFuzzySpelling) break;
+            letters += path.input_lengths[i];
+        }
+        if (letters == 0) return 0;
+        if (fewest == 0 || letters < fewest) fewest = letters;
+    }
+    return fewest;
+}
+
+std::size_t pinyin_internal::full_syllable_count(const PinyinResourceSet& resources, const std::string& input,
+                                                 const PinyinQueryPolicy& policy) {
+    if (resources.kind() == PinyinSchemeKind::kShuangpin) {
+        // Two keys a syllable: an odd number of keys ends in a syllable begun (its one key may also
+        // read as the erhua syllable r, a whole syllable of one key).
+        const auto keys = std::count_if(input.begin(), input.end(), [](char ch) { return ch != '\''; });
+        if (keys % 2 != 0) return 0;
+    }
+    SyllabifierOptions options;
+    options.enable_fuzzy = policy.enable_fuzzy;
+    options.fuzzy_groups = policy.fuzzy_groups;
+    options.abbreviations = policy.abbreviations;
+    options.collect_path_metadata = true;
+    const SegmentResult segmented = resources.segment(input, nullptr, options);
+    std::size_t fewest = 0;
+    for (const SegmentedPath& path : segmented.paths) {
+        if (!path_consumes_entire_input(input, path) || path.spelling_types.empty()) continue;
+        const bool whole = std::all_of(path.spelling_types.begin(), path.spelling_types.end(),
+                                       [](uint8_t type) { return type <= kFuzzySpelling; });
+        if (whole && (fewest == 0 || path.spelling_types.size() < fewest)) fewest = path.spelling_types.size();
+    }
+    return fewest;
+}
+
+bool pinyin_internal::few_sentences(const PinyinResourceSet& resources, const std::string& input,
+                                    const PinyinQueryPolicy& policy, int long_input_syllables) {
+    if (unfinished_tail_letters(resources, input, policy) != 0) return true;
+    return long_input_syllables > 0 &&
+           full_syllable_count(resources, input, policy) >= static_cast<std::size_t>(long_input_syllables);
+}
+
 bool pinyin_internal::groupable_sentence(const CandidateEntry& entry, std::size_t input_size) {
     if (entry.candidate.origin != CandidateOrigin::kComposed) return false;
     const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
@@ -2068,16 +2148,19 @@ bool pinyin_internal::groupable_sentence(const CandidateEntry& entry, std::size_
 }
 
 int pinyin_internal::pinyin_page_end(const TranslationRequest& request,
-                                     const std::vector<CandidateEntry>& merged) {
+                                     const std::vector<CandidateEntry>& merged, bool few) {
     const int available = static_cast<int>(merged.size());
     int end = (std::min)(request.page_offset + request.page_size, available);
     if (request.include_sentence_parts && request.page_offset == 0) {
         // Keep all leading sentences for the scorer, but count at most three per reading towards
-        // the page size. This also works for a three-slot page with no model enabled.
+        // the page size. This also works for a three-slot page with no model enabled. The last
+        // syllable only begun or a long input (few_sentences, issue #89): one sentence counts (the engine
+        // keeps one, a second only when close; a page one longer loses its last entry to the next page).
         std::unordered_map<std::string_view, int> seen;
+        int sentences = 0;
         for (int i = 0; i < end && end < available; ++i) {
             if (!groupable_sentence(merged[i], request.input.size())) continue;
-            if (++seen[merged[i].candidate.syllables] > kSentencesPerReading) ++end;
+            if (++seen[merged[i].candidate.syllables] > kSentencesPerReading || (few && ++sentences > 1)) ++end;
         }
     }
     return end;
@@ -2130,20 +2213,123 @@ void pinyin_internal::group_parts_after_leading_wholes(std::size_t input_size,
     for (auto& entry : rare_partials) merged.push_back(std::move(entry));
 }
 
+std::size_t PinyinTranslator::unfinished_tail(const std::string& input) const {
+    if (!unfinished_tail_rules_ || !pinyin_resources_) return 0;
+    return pinyin_internal::unfinished_tail_letters(*pinyin_resources_, input, pinyin_query_policy_);
+}
+
+bool PinyinTranslator::few_sentences(const std::string& input) const {
+    if (!unfinished_tail_rules_ || !pinyin_resources_) return false;
+    return pinyin_internal::few_sentences(*pinyin_resources_, input, pinyin_query_policy_, long_input_syllables_);
+}
+
+std::optional<Candidate> pinyin_internal::finished_part(const PinyinResourceSet& resources,
+                                                        const PinyinQueryPolicy& policy, const Candidate& sentence,
+                                                        const std::string& prefix, std::size_t tail) {
+    std::vector<std::string> characters;
+    const std::string& text = sentence.text;
+    for (std::size_t at = 0; at < text.size();) {
+        std::size_t end = at + 1;
+        while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) ++end;
+        characters.push_back(text.substr(at, end - at));
+        at = end;
+    }
+    std::vector<std::string> syllables;
+    for (std::size_t at = 0; !sentence.syllables.empty();) {
+        const std::size_t colon = sentence.syllables.find(':', at);
+        syllables.push_back(sentence.syllables.substr(at, colon == std::string::npos ? std::string::npos : colon - at));
+        if (colon == std::string::npos) break;
+        at = colon + 1;
+    }
+    if (syllables.size() != characters.size()) return std::nullopt;
+    // Whether the first `kept` syllables spell all of `prefix` (none of them completed past it).
+    const SyllableGraph graph = resources.syllable_graph(prefix, policy);
+    const auto spells_prefix = [&](std::size_t kept) {
+        std::vector<std::size_t> positions = {0};
+        for (std::size_t i = 0; i < kept && !positions.empty(); ++i) {
+            std::vector<std::size_t> next;
+            for (const std::size_t position : positions) {
+                const auto edges = graph.find(position);
+                if (edges == graph.end()) continue;
+                for (const auto& [end, spelled] : edges->second) {
+                    const bool spelt = std::any_of(spelled.begin(), spelled.end(), [&](const SyllableEdge& edge) {
+                        return edge.syllable == syllables[i] && edge.type != kCompletionSpelling;
+                    });
+                    if (spelt && std::find(next.begin(), next.end(), end) == next.end()) next.push_back(end);
+                }
+            }
+            positions = std::move(next);
+        }
+        return std::find(positions.begin(), positions.end(), prefix.size()) != positions.end();
+    };
+    for (std::size_t dropped = 1; dropped <= tail && dropped + 2 <= syllables.size(); ++dropped) {
+        const std::size_t kept = syllables.size() - dropped;
+        if (!spells_prefix(kept)) continue;
+        Candidate candidate = sentence;
+        candidate.text.clear();
+        candidate.syllables.clear();
+        for (std::size_t i = 0; i < kept; ++i) {
+            candidate.text += characters[i];
+            if (i) candidate.syllables += ':';
+            candidate.syllables += syllables[i];
+        }
+        candidate.code = prefix;
+        candidate.input_code = prefix;
+        return candidate;
+    }
+    return std::nullopt;
+}
+
 bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& request, std::size_t full_count,
                                                   std::vector<CandidateEntry>& merged) {
-    if (full_count != 0 || !sentence_composition_enabled_ || pinyin_scheme() != PinyinSchemeKind::kFullPinyin ||
+    if (!sentence_composition_enabled_ || pinyin_scheme() != PinyinSchemeKind::kFullPinyin ||
         request.input.size() < kMinLeadingSentenceInput) {
         return false;
     }
-    for (std::size_t cut = 1;
+    // First among the parts: right after the whole-input candidates (the first with none); the same part
+    // listed already moves there.
+    const auto insert = [&](Candidate candidate, std::size_t consumed) {
+        candidate.source = CandidateSource::kPinyin;
+        const auto parts = merged.begin() + static_cast<std::ptrdiff_t>((std::min)(full_count, merged.size()));
+        const auto same = std::find_if(parts, merged.end(), [&](const CandidateEntry& entry) {
+            const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+            return action && action->consumed_input_bytes == consumed && entry.candidate.text == candidate.text;
+        });
+        if (same != merged.end()) merged.erase(same);
+        merged.insert(merged.begin() + static_cast<std::ptrdiff_t>((std::min)(full_count, merged.size())),
+                      make_text_candidate_entry(std::move(candidate), consumed));
+    };
+    // Issue #89: with whole-input sentences too, when the last syllable is only begun
+    // (engine.unfinished_prefix_sentence): the first sentence without the characters of the letters after the
+    // last whole syllable (the composer's sentence of the rest when they do not line up).
+    std::size_t first_cut = 1;
+    if (full_count != 0) {
+        if (!unfinished_prefix_sentence_) return false;
+        first_cut = unfinished_tail(request.input);
+        if (first_cut == 0) return false;
+        const std::string prefix = request.input.substr(0, request.input.size() - first_cut);
+        const auto first = std::find_if(merged.begin(), merged.begin() + static_cast<std::ptrdiff_t>(full_count),
+                                        [&](const CandidateEntry& entry) {
+                                            return groupable_sentence(entry, request.input.size());
+                                        });
+        if (first != merged.begin() + static_cast<std::ptrdiff_t>(full_count)) {
+            if (auto part = pinyin_internal::finished_part(*pinyin_resources_, pinyin_query_policy_, first->candidate, prefix,
+                                          first_cut)) {
+                insert(std::move(*part), prefix.size());
+                return true;
+            }
+        }
+    }
+    for (std::size_t cut = first_cut;
          cut <= kMaxUnfinishedLetters && cut + kMinLeadingSentenceInput <= request.input.size() + 1; ++cut) {
         if (request.budget && request.budget->deadline.expired()) {
             break;
         }
         const std::string prefix = request.input.substr(0, request.input.size() - cut);
         PageOptions options;
-        options.span_scorer = request.span_scorer;
+        // After the whole-input sentences: the composer's own sentence (the model's scorer stays
+        // prepared for the whole input, which the page's sentences came from).
+        options.span_scorer = full_count == 0 ? request.span_scorer : nullptr;
         CandidatePage page =
             translate_page(prefix, 0, kLeadingSentenceFetch, nullptr, request.budget, nullptr, 0, false, options);
         const auto sentence =
@@ -2151,9 +2337,7 @@ bool PinyinTranslator::insert_unfinished_sentence(const TranslationRequest& requ
                 return candidate_syllable_count(candidate) >= 2 && spells_input(prefix, candidate.syllables);
             });
         if (sentence != page.candidates.end()) {
-            Candidate candidate = *sentence;
-            candidate.source = CandidateSource::kPinyin;
-            merged.insert(merged.begin(), make_text_candidate_entry(std::move(candidate), prefix.size()));
+            insert(*sentence, prefix.size());
             return true;
         }
     }
@@ -2297,8 +2481,8 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
                 covered = true;
             }
         }
-        result.segment_pages =
-            unfinished_sentence || (long_sentences && (!covered || request.span_scorer != nullptr));
+        result.segment_pages = (unfinished_sentence && full_count == 0) ||
+                               (long_sentences && (!covered || request.span_scorer != nullptr));
     }
     const std::size_t added_partial_count = merged.size() - full_count;
     group_parts_after_leading_wholes(request.input.size(), merged);
@@ -2308,7 +2492,7 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
     result.page_size = request.page_size;
     const int available = static_cast<int>(merged.size());
     const int begin = (std::min)(request.page_offset, available);
-    const int end = pinyin_page_end(request, merged);
+    const int end = pinyin_page_end(request, merged, few_sentences(request.input));
     annotate_fuzzy_matches(request.input, merged, begin, end);
     const int known_count = (std::max)(
         available, full.extent.known_count + static_cast<int>(added_partial_count));

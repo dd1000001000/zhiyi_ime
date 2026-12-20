@@ -469,6 +469,7 @@
       if (act === "in-copy") copyMenu(el);
       else if (act === "in-reset") resetMethod();
       else if (act === "in-punct") window.ZhiyiPunct.open(el.getAttribute("data-lang") || "zh_hans");
+      else if (act === "in-aux-doc") B.call("app.openUrl", { url: t("advanced.aux_code_user_doc_url") }).catch(function () {});
       else if (act === "in-aux-folder") {
         B.call("advanced.openAuxFolder").then(auxUser, function (err) { U.toast((err && err.text) || t("web.open_failed"), "error"); });
       }
@@ -540,6 +541,7 @@
     { anchor: "fuzzy-initials", kind: "pinyin" }, { anchor: "fuzzy-finals", kind: "pinyin" },
     { anchor: "aux-code", kind: "pinyin" }, { anchor: "aux-scheme", kind: "pinyin" }, { anchor: "aux-key", kind: "pinyin" },
     { anchor: "aux-match", kind: "pinyin" }, { anchor: "aux-show", kind: "pinyin" }, { anchor: "aux-user", kind: "pinyin" },
+    { anchor: "aux-direct", kind: "shuangpin" }, { anchor: "aux-gather", kind: "shuangpin" },
     { anchor: "shift-letter", kind: "pinyin" }, { anchor: "english-candidates", kind: "pinyin" }, { anchor: "english-mixed", kind: "pinyin" }, { anchor: "mixed-space", kind: "pinyin" },
     { anchor: "table-name", kind: "table" }, { anchor: "table-source", kind: "table" }, { anchor: "table-max-len", kind: "table" },
     { anchor: "wubi-auto-commit", kind: "table" }, { anchor: "wubi-overflow", kind: "table" }, { anchor: "table-before-empty", kind: "table" },
@@ -623,6 +625,10 @@
     { id: "aux-key", title: "advanced.aux_code_key", path: "methods.zh_hans.full.aux_code_key", options: ["advanced.aux_code_key_backtick", "advanced.aux_code_key_slash"], keywords: "辅助码 引导键 反引号 斜杠 aux key auxiliary code" },
     { id: "aux-match", title: "advanced.aux_code_match", path: "methods.zh_hans.full.aux_code_match", options: ["advanced.aux_code_match_last", "advanced.aux_code_match_any"], keywords: "辅助码 aux match auxiliary code" },
     { id: "aux-show", title: "advanced.aux_code_show", path: "methods.zh_hans.full.aux_code_show", keywords: "辅助码 显示编码 aux show auxiliary code" },
+    { id: "aux-direct", title: "input.aux_direct", desc: "input.aux_direct_hint", path: "methods.zh_hans.shuangpin.aux_direct",
+      keywords: "辅助码 直接辅助码 双拼 万象 direct aux code shuangpin" },
+    { id: "aux-gather", title: "input.aux_gather_key", desc: "input.aux_gather_key_hint", path: "methods.zh_hans.shuangpin.aux_gather_key",
+      options: ["advanced.aux_code_key_backtick", "advanced.aux_code_key_slash"], keywords: "辅助码 聚拢键 斜杠 反引号 双拼 gather key aux code" },
     { id: "aux-user", title: "advanced.aux_code_user", options: ["advanced.aux_code_user_open"], keywords: "辅助码 我的码表 码表 aux_user.tsv auxiliary code" },
     { id: "shift-letter", title: "input.shift_letter", desc: "input.shift_letter_hint", path: "methods.zh_hans.full.shift_letter",
       options: ["input.shift_letter_english", "input.shift_letter_capital"], keywords: "shift 大写 大写字母 英文 capital letter uppercase" },

@@ -134,6 +134,8 @@ public:
     bool edit_preedit(const KeyEvent& event);
     // F1 (CompositionState's): the lead key, a letter, Backspace, leaving the aux state.
     bool enter_aux(char lead) { return composition_.enter_aux(lead); }
+    bool gather_aux(char key, std::size_t letters) { return composition_.gather_aux(key, letters); }
+    bool aux_gathered() const { return composition_.active().aux_gathered; }
     bool append_aux(char letter, std::size_t max_letters) {
         return composition_.append_aux(letter, max_letters);
     }

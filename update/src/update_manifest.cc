@@ -135,6 +135,9 @@ bool parse_glossary_manifest(const std::string& text, const std::string& downloa
             return false;
         }
         get_string("min_app", &pack.min_app);
+        // For the macOS app; Windows reads min_app only, and a bad value is dropped, never refused.
+        get_string("min_app_mac", &pack.min_app_mac);
+        if (!is_release_version(pack.min_app_mac)) pack.min_app_mac.clear();
         get_number("entries", &pack.entries);
         // <source>-<target>.v<version>.gloss: a safe file name made of known parts.
         if (!is_language(pack.source) || !is_language(pack.target) ||
@@ -167,6 +170,12 @@ bool parse_translator_manifest(const std::string& text, const std::string& downl
     }
     if (json.contains("min_app") && json["min_app"].is_string()) {
         parsed.min_app = json["min_app"].get<std::string>();
+    }
+    // For the macOS app, which shares these manifests; Windows reads min_app only, and a bad value
+    // is dropped, so a Mac-only mistake never stops Windows from using the manifest.
+    if (json.contains("min_app_mac") && json["min_app_mac"].is_string() &&
+        is_release_version(json["min_app_mac"].get<std::string>())) {
+        parsed.min_app_mac = json["min_app_mac"].get<std::string>();
     }
     if (json.contains("prompt") && json["prompt"].is_string()) {
         parsed.prompt = json["prompt"].get<std::string>();
@@ -226,6 +235,12 @@ bool parse_voice_manifest(const std::string& text, const std::string& download_p
     parsed.version = version->get<std::uint32_t>();
     if (json.contains("min_app") && json["min_app"].is_string()) {
         parsed.min_app = json["min_app"].get<std::string>();
+    }
+    // For the macOS app, which shares these manifests; Windows reads min_app only, and a bad value
+    // is dropped, so a Mac-only mistake never stops Windows from using the manifest.
+    if (json.contains("min_app_mac") && json["min_app_mac"].is_string() &&
+        is_release_version(json["min_app_mac"].get<std::string>())) {
+        parsed.min_app_mac = json["min_app_mac"].get<std::string>();
     }
     const auto files = json.find("files");
     if (parsed.version == 0 || files == json.end() || !files->is_array() || files->size() > 16 ||

@@ -102,6 +102,7 @@
 `model.int8.onnx`、`tokens.txt`、`silero_vad.onnx` 和模型的许可证，逐个校验大小和 SHA-256。
 文件放在本机数据目录的 `voice\v<版本>\`，`voice\voice.json` 记着装好的版本
 （`engine/include/cxxime/voice_files.h`）。更新时新版本装在旁边，旧版本在不用后删除。
+清单的 `min_app` 是能用它的最低输入法版本；可选的 `min_app_mac` 是给 macOS 版看的最低版本（两边共用清单），没有时和 `min_app` 相同，Windows 版只看 `min_app`。
 
 Qwen3-ASR 在同一个发布里另有一份签名清单 `voice-qwen3-asr.json`（`.sig`），文件是 `qwen3-asr-encoder.onnx`、
 `qwen3-asr-decoder.onnx`（两个 ONNX 图）、`qwen3-asr-tokens.txt`（各词元的字节）、`qwen3-asr-mel.bin`（梅尔滤波器）、

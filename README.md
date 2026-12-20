@@ -4,13 +4,14 @@
 
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![macOS](https://img.shields.io/badge/macOS-知意_Mac_版-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/dd1000001000/zhiyi_ime_mac)
 [![CMake](https://img.shields.io/badge/CMake-3.15%2B-064F8C?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org)
 [![Windows CI](https://img.shields.io/github/actions/workflow/status/dd1000001000/zhiyi_ime/windows-ci.yml?branch=main&label=Windows%20CI&style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/actions/workflows/windows-ci.yml)
 [![Release](https://img.shields.io/github/v/release/dd1000001000/zhiyi_ime?style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/releases/latest)
 [![License](https://img.shields.io/github/license/dd1000001000/zhiyi_ime?style=flat-square)](LICENSE)
 [![Models](https://img.shields.io/badge/Models-zhiyi__models-6E40C9?style=flat-square&logo=github)](https://github.com/dd1000001000/zhiyi_models)
 
-> 轻量 · 开源 · 懂上文 —— 根据光标前的文字推荐候选的 Windows 中英文输入法
+> 轻量 · 开源 · 懂上文 —— 根据光标前的文字推荐候选的 Windows 中英文输入法；Mac 版见 [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac)
 
 <a href="docs/media/zhiyi-intro.mp4"><img src="docs/media/zhiyi-intro-preview.webp" alt="知意输入法宣传视频" width="100%"></a>
 
@@ -67,7 +68,7 @@
 
 上文推荐的选词模型、词语 n-gram 和离线翻译模型都是知意自己训练的，放在单独的仓库
 [zhiyi_models](https://github.com/dd1000001000/zhiyi_models)：各版模型的结构、训练数据、评测结果和下载都在那里。输入法现在带的是选词和联想模型
-zhen-feather-1206（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)）和词语 n-gram ng1017；学习模式的离线翻译用翻译模型 V5（设置里显示为 v5），在设置的“模型”页“翻译”一行下载。
+zhen-feather-1212（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)）和词语 n-gram ng1017；学习模式的离线翻译用翻译模型 V5（设置里显示为 v5），在设置的“模型”页“翻译”一行下载。
 
 ## 安装说明
 

@@ -4,6 +4,7 @@
 
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![macOS](https://img.shields.io/badge/macOS-Zhiyi_for_Mac-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/dd1000001000/zhiyi_ime_mac)
 [![CMake](https://img.shields.io/badge/CMake-3.15%2B-064F8C?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org)
 [![Windows CI](https://img.shields.io/github/actions/workflow/status/dd1000001000/zhiyi_ime/windows-ci.yml?branch=main&label=Windows%20CI&style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/actions/workflows/windows-ci.yml)
 [![Release](https://img.shields.io/github/v/release/dd1000001000/zhiyi_ime?style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/releases/latest)
@@ -11,7 +12,7 @@
 [![Models](https://img.shields.io/badge/Models-zhiyi__models-6E40C9?style=flat-square&logo=github)](https://github.com/dd1000001000/zhiyi_models)
 
 > Lightweight · Open source · Context-aware — a Windows Chinese/English input method that picks
-> candidates by the text before the caret
+> candidates by the text before the caret; for macOS see [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac)
 
 <a href="docs/media/zhiyi-intro.mp4"><img src="docs/media/zhiyi-intro-preview.webp" alt="Zhiyi IME intro video" width="100%"></a>
 
@@ -96,7 +97,7 @@
 
 The word-choice models, word n-grams and offline translation models are Zhiyi's own and live in a repository of their
 own, [zhiyi_models](https://github.com/dd1000001000/zhiyi_models), with their structure, training data, results and downloads. The IME ships the
-word-choice and next-word model zhen-feather-1206 ([Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)) and the word n-gram ng1017; learning mode's offline translation uses translation model V5
+word-choice and next-word model zhen-feather-1212 ([Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)) and the word n-gram ng1017; learning mode's offline translation uses translation model V5
 (shown as v5 in Settings), downloaded in the Translation row of Settings > Models.
 
 ## Installation

@@ -154,3 +154,7 @@ Zhiyi IME is licensed under [GPL-3.0-only](LICENSE). The weights of the models Z
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Development and build notes:
 [docs/development.md](docs/development.md). From 1.8.0 on the installer is built by GitHub Actions; to build or
 check it yourself, see [docs/build-installer.en.md](docs/build-installer.en.md).
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=dd1000001000/zhiyi_ime&type=Date)](https://star-history.com/#dd1000001000/zhiyi_ime&Date)

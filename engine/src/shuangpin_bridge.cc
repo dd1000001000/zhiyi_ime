@@ -430,7 +430,7 @@ bool PinyinTranslator::bridge_translate(const TranslationRequest& request, Trans
             if (seen_parts.insert(key).second) merged.push_back(std::move(entry));
         }
     }
-    group_parts_after_leading_wholes(whole, merged);
+    group_parts_after_leading_wholes(whole, merged, leading_wholes(request));
 
     result = TranslationResult();
     result.status = sp.status;

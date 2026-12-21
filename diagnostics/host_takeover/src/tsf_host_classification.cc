@@ -14,7 +14,6 @@ void trace_host_classification_compatibility(
         {"active", snapshot.active},
         {"process_name_read", snapshot.process_name_read},
         {"process_name", snapshot.process_name},
-        {"process_matches", snapshot.process_matches},
         {"architecture_supported", snapshot.architecture_supported},
         {"inputsystem_loaded", snapshot.inputsystem_loaded},
         {"imemanager_loaded", snapshot.imemanager_loaded},

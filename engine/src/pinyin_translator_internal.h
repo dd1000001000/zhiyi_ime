@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <cxxime/candidate.h>
+#include <cxxime/candidate_selection.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/segmentor.h>
 #include <cxxime/translation_result.h>
@@ -97,8 +98,9 @@ bool groupable_sentence(const CandidateEntry& entry, std::size_t input_size);
 int pinyin_page_end(const TranslationRequest& request, const std::vector<CandidateEntry>& merged,
                     bool few = false);
 
-// The leading whole-input choices, then the parts, then the other wholes; extension words past the
-// first few and rare characters last.
-void group_parts_after_leading_wholes(std::size_t input_size, std::vector<CandidateEntry>& merged);
+// The first `leading` whole-input choices (PinyinTranslator::leading_wholes), then the parts, then
+// the other wholes; extension words past the first few and rare characters last.
+void group_parts_after_leading_wholes(std::size_t input_size, std::vector<CandidateEntry>& merged,
+                                      std::size_t leading = kLeadingFullSpanCandidateCount);
 
 }  // namespace cxxime::pinyin_internal

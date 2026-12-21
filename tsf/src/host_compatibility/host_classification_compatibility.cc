@@ -70,34 +70,49 @@ void activate_host_classification_compatibility() {
     g_snapshot.requested_profile_code = kHostCandidateProtocolCode;
 }
 
+HostClassificationDecision decide_host_classification(
+    const HostClassificationCompatibilitySnapshot& runtime, uintptr_t patched_handler) {
+    if (!runtime.runtime_verified) {
+        return {runtime.result, false};
+    }
+    if (runtime.input_source_code != kSimplifiedChineseInputSourceCode) {
+        return {"input_source_mismatch", false};
+    }
+    if (runtime.profile_code == kHostCandidateProtocolCode) {
+        return {"already_applied", false, true};
+    }
+    if (runtime.profile_code != kUnsupportedProfileCode) {
+        return {"supported_profile_preserved", false};
+    }
+    if (patched_handler != 0 && patched_handler != runtime.auxiliary_input_handler) {
+        return {"handler_changed", false};
+    }
+    // Also when the manager itself set the code back (profile or language events): the next
+    // focus, composition or candidate list writes it again.
+    return {"apply", true};
+}
+
 HostClassificationCompatibilitySnapshot prepare_host_classification_compatibility() {
+    if (!g_active) {
+        HostClassificationCompatibilitySnapshot snapshot;
+        snapshot.action = "prepare";
+        return finish(snapshot, "inactive");
+    }
     HostClassificationCompatibilitySnapshot snapshot =
         inspect_host_classification_runtime();
     snapshot.action = "prepare";
-    snapshot.active = g_active;
+    snapshot.active = true;
     snapshot.requested_profile_code = kHostCandidateProtocolCode;
     snapshot.original_profile_code = g_original_profile_code;
-    if (!g_active) {
-        return finish(snapshot, "inactive");
-    }
-    if (!snapshot.runtime_verified) {
-        return finish(snapshot, snapshot.result);
-    }
-    if (snapshot.input_source_code != kSimplifiedChineseInputSourceCode) {
-        return finish(snapshot, "input_source_mismatch");
-    }
-    if (snapshot.profile_code == kHostCandidateProtocolCode) {
-        snapshot.readback_succeeded = true;
-        snapshot.readback_profile_code = snapshot.profile_code;
-        snapshot.classification_ready = true;
-        return finish(snapshot, "already_applied");
-    }
-    if (snapshot.profile_code != kUnsupportedProfileCode) {
-        return finish(snapshot, "supported_profile_preserved");
-    }
-    if (g_patched_handler != 0 &&
-        g_patched_handler != snapshot.auxiliary_input_handler) {
-        return finish(snapshot, "handler_changed");
+    const HostClassificationDecision decision =
+        decide_host_classification(snapshot, g_patched_handler);
+    if (!decision.write) {
+        if (decision.already_applied) {
+            snapshot.readback_succeeded = true;
+            snapshot.readback_profile_code = snapshot.profile_code;
+            snapshot.classification_ready = true;
+        }
+        return finish(snapshot, decision.result);
     }
 
     snapshot.attempted = true;

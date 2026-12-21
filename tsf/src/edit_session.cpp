@@ -618,6 +618,7 @@ HRESULT create_composition(TextService* service,
     }
 
     ITfComposition* composition = nullptr;
+    service->prepare_host_compatibility();
     *start_attempted = true;
     hr = context_composition->StartComposition(ec, range, service, &composition);
     *start_result = hr;

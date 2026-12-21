@@ -61,6 +61,21 @@
 间距 `preedit_gap`、左边的 `preedit_icon`）都用同一套排版（`CandidateWindow::rebuild_render_context`），按 DPI 缩放。
 IMM 兼容模块（`legacy_ime`）自己不画候选框，只把候选列表交给程序，不受这个开关影响。
 
+## Source 2 游戏（issue #94）
+
+Dota 2、Counter-Strike 2 等 Source 2 游戏用自己的 `imemanager.dll` 画拼音和候选（程序只要候选列表的宿主）。
+它有一张认得的输入法名单，不在名单上的输入法记成“不支持”（0x01000000）：游戏不画拼音也不画候选，拼音显示在
+屏幕左上角的系统小框里，上屏照常。微软拼音在名单上，游戏在输入行里显示拼音、自己画候选列表。
+
+知意在这类程序里（`TF_TMF_UIELEMENTENABLEDONLY`）检查进程里有没有 `imemanager.dll`，按程序本身找到它的
+管理对象（`CreateInterface("IMEManager001")`），逐个核对要用到的方法的机器码；全部对上、输入语言是简体中文、
+记录的是“不支持”时，才把它改成微软拼音的那个值（0x00810000），知意停用时改回原来的值。哪一项对不上就什么也不改，
+和以前一样显示在左上角。不按程序名判断，用同一个 `imemanager.dll` 的游戏都适用。
+
+改的时机：编辑目标绑定时（`tsf.edit_target_sync` 的 rebind，第一个键之前）、开始输入（`StartComposition` 之前）
+和第一次显示候选之前；已经改好时只读一下。游戏自己把值改回去（切换输入法或语言）时，下一次聚焦或开始输入再改。
+代码在 `tsf/src/host_compatibility/`。配置项 `advanced.source2_ime_fix`（默认开，设置里没有），关掉时立刻改回原来的值。
+
 ## 学习模式的翻译
 
 竖排时翻译是候选右边的一列；横排时（2026-12-11 起）每个候选的翻译画在它下面，太长的在词与词之间折成几行，

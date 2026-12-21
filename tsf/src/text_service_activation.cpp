@@ -174,6 +174,15 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     }
 }
 
+void TextService::_sync_host_compatibility_runtime() {
+    if ((_activateFlags & TF_TMF_UIELEMENTENABLEDONLY) != 0 &&
+        _config.advanced.source2_ime_fix) {
+        _start_host_compatibility_runtime();
+    } else {
+        _stop_host_compatibility_runtime();  // puts the game's own code back
+    }
+}
+
 void TextService::_start_host_compatibility_runtime() {
     if (_hostCompatibilityRuntimeActive) {
         return;

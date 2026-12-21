@@ -117,7 +117,8 @@
         "aux_direct_slots": 2,
         "aux_direct_budget_ms": 8,
         "aux_direct_max_keys": 15,
-        "later_page_segments": true
+        "later_page_segments": true,
+        "source2_ime_fix": true
     },
     "tables": {
         "import_max_entries": 1000000,

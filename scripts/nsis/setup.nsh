@@ -1220,6 +1220,16 @@ Function CheckInstallDirectory
     Push 1
 FunctionEnd
 
+; An upgrade stays in the installed folder (ValidateInstallDirectory keeps it), so the folder is shown
+; read-only with a note, rather than as a choice that would be ignored.
+Function DirectoryPageShow
+    ${If} $RegisteredInstallDir != ""
+        ${NSD_SetText} $mui.DirectoryPage.Text "$(L_178)"
+        EnableWindow $mui.DirectoryPage.Directory 0
+        EnableWindow $mui.DirectoryPage.DirectoryBrowse 0
+    ${EndIf}
+FunctionEnd
+
 Function ValidateInstallDirectory
     ${If} $RegisteredInstallDir != ""
         StrCpy $MultiVersionInstall 1

@@ -683,6 +683,7 @@ licenses 文件夹。同样点一下打开、右键复制。
 | `advanced.aux_direct_budget_ms` | 8 | 一码读法每键最多用的毫秒数，0～100，超时这一键只显示普通读法；0 = 只受整键的时限。全局，设置里没有 |
 | `advanced.aux_direct_max_keys` | 15 | 一码读法最多几个键，超过不再读（长句很少在时限内读完，也很少改动候选）；0 = 不限。全局，设置里没有 |
 | `advanced.later_page_segments` | true | 长拼音（四个音节以上的整句）从第二页起列出输入的各段：第一句去掉最后一个词、从头开始的词（长的在前）、第一个音节的单字（至少三个左右），第三页开头是其余的整句（最多 3 句）；第一页不变。设置里没有这一项，false 时后面几页照列表顺序接着翻 |
+| `advanced.source2_ime_fix` | true | Source 2 游戏（Dota 2、Counter-Strike 2）里让游戏自己显示拼音和候选，见 [候选框](candidate-window.md#source-2-游戏issue-94)。设置里没有这一项，false 时游戏里的拼音显示在左上角的系统小框里 |
 | `privacy.experience_program` / `collect_input` | false / false | 用户体验改进计划两档 |
 | `profile.enabled` | true | 个人主页统计（`profile_stats.json`）；false 停止计数，已有数字保留 |
 | `profile.keep_days` | 400 | 只保留最近这么多天（1–3660）；从“今天”和文件里最新的日期两者中较早的那天往前算，改系统时间不会把数据删光 |

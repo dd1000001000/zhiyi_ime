@@ -255,6 +255,10 @@ private:
     std::size_t unfinished_tail(const std::string& input) const;
     // With set_unfinished_tail_rules on: pinyin_internal::few_sentences; false otherwise.
     bool few_sentences(const std::string& input) const;
+    // How many whole-input entries lead before the parts (group_parts_after_leading_wholes): in the
+    // later pages' pool (request.paging > 0) all of them for one syllable typed in full (jie: 节 杰 街
+    // before the ji of ji'e; user, 2026-12-20), kLeadingFullSpanCandidateCount otherwise.
+    std::size_t leading_wholes(const TranslationRequest& request) const;
     // The page of the partitioned `list` (aux_partition by tier) the request asks for.
     TranslationResult aux_page(const TranslationRequest& request, std::vector<const Candidate*>& list,
                                bool complete) const;

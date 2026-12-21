@@ -190,6 +190,9 @@ public:
     // written into the document with the text.
     LANGID profile_langid() const { return _profileLangId; }
     ITfComposition* get_composition() const { return _composition; }
+    // Before StartComposition (edit_session.cpp): a Source 2 game reads the input method's
+    // code when the composition starts (issue #94).
+    void prepare_host_compatibility() { _prepare_host_candidate_compatibility(); }
     void set_composition(ITfComposition* comp) {
         if (comp != _composition) {
             _end_unlaid_dwell();  // a new composition (or none) starts without a dwell
@@ -525,6 +528,11 @@ private:
     void _sync_candidate_ui_element_snapshot();
     cxxime::CandidateUiContext _candidate_ui_context() const;
     static std::wstring utf8_to_wstring(const char* text);
+    // Issue #94 (host_compatibility/): Source 2 games draw the preedit and candidates only for
+    // input methods on imemanager.dll's list. Runs only for TF_TMF_UIELEMENTENABLEDONLY hosts
+    // with advanced.source2_ime_fix on; prepare is cheap once applied and runs when the edit
+    // target is bound, before a composition starts and before the first candidate UI element.
+    void _sync_host_compatibility_runtime();
     void _start_host_compatibility_runtime();
     void _stop_host_compatibility_runtime();
     void _prepare_host_candidate_compatibility();

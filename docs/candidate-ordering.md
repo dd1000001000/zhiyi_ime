@@ -201,6 +201,12 @@ id_index_ 前缀匹配: "shui:dian" → entries[...]
 
 所有路径的结果合并去重，按分数降序排列（`sort_candidates_by_score`：score desc → 文本长度 asc → 文本字典序）。
 
+整个输入的候选和前缀候选（读到一半的，如 `jie` 按 ji'e 切开的 ji）合并时，先放分数最高的 10 个整输入候选
+（`kLeadingFullSpanCandidateCount`），再放前缀候选，再放其余的整输入候选（`group_parts_after_leading_wholes`）。
+往后翻的候选池里（第 1 页不变，模型排的仍是原来那批），输入正好是一个打全的音节时（`jie`、`xian`，双拼的两个键）不设 10 个的上限：常用的整输入候选全在前缀候选之前
+（`PinyinTranslator::leading_wholes`，2026-12-20 起），`jie` 往后翻先是 节 杰 街 借 介 阶……，再到 ji 的字；
+多个音节（`zhongguo`）仍是 10 个。后置的扩展词和生僻字照旧排在最后。
+
 ### 组句
 
 整词候选不足一页时，`PinyinComposer` 在完整音节路径上把多个词拼成整句，做法同 Rime 的 Poet（不带语法模型）。
@@ -661,6 +667,7 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 
 - 第一次往后翻时建一个序列：先放第一页没显示的候选（`set_aside`），再放翻页池（翻译器按固定顺序给出的全部候选，
   不经过模型和插件）；每个候选只出现一次。顺序是：整句、部分、其余、后置的扩展词、生僻字（`order_later_pages`）。
+  整输入候选在部分之前的有 10 个，一个打全的音节是全部（见 [1.4](#14-查词与打分lookup_by_ids--sort)）。
   长拼音按光标位置另排（`arrange_later_pages`）。辅码状态：命中块在前，其余在后。
 - 第 k 页就是序列里的一段；往回翻看到的页和原来一样。
 - 序列建好时记下它是为什么建的：`PagingKey`（输入、修订号、第一页的内容、长拼音、辅码状态），用 `==` 比较；

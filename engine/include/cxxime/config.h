@@ -676,6 +676,11 @@ struct Config {
         // Issue #57: long pinyin's pages after the first list the input's parts (words, the first
         // syllable's characters, the first sentence without its last word); not in Settings.
         bool later_page_segments = true;
+        // Issue #94: Source 2 games (Dota 2, Counter-Strike 2) draw the preedit and candidates
+        // only for input methods on imemanager.dll's own list; on, the TSF side gives the game
+        // Microsoft Pinyin's code while Zhiyi is active (tsf/src/host_compatibility/). Not in
+        // Settings.
+        bool source2_ime_fix = true;
     };
     AdvancedConfig advanced;
 

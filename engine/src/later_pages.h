@@ -27,7 +27,8 @@ namespace cxxime {
 // pages come from one paging pool (TranslationRequest::paging, PinyinTranslator::translate_paging):
 // every candidate its fixed scans find, in a fixed order, cut to N whole-input entries; the whole-input
 // entries of pool(N) start those of pool(4N) (T0), its parts do not depend on N (T1), its shape is
-// W(<= 10) P* W* (T2). Engine::translate_later_page keeps Context::paging_state (PagingState):
+// W(<= 10) P* W* (T2; one syllable typed in full: W* P*, all of its common wholes first, leading_wholes).
+// Engine::translate_later_page keeps Context::paging_state (PagingState):
 //   - seq, built at the first PageDown from the first page: Lead (the first page's entries the window
 //     had no room for, then what its model or plugin set aside) and the pool, each entry once (not
 //     shown, by identity and by text), ordered E P L T R: the whole input

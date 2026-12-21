@@ -2166,12 +2166,14 @@ int pinyin_internal::pinyin_page_end(const TranslationRequest& request,
     return end;
 }
 
-// Keeps a fixed number of leading full-span choices (kLeadingFullSpanCandidateCount), then groups
-// all partials before the lower-ranked full-span choices. The order is independent of page size.
+// Keeps the first `leading` full-span choices (kLeadingFullSpanCandidateCount; on later pages all of
+// them for one syllable typed in full, leading_wholes), then groups all partials before the lower-ranked full-span
+// choices. The order is independent of page size.
 // After them (user, 2026-12-08; defer_extension_candidates): the extension words past the first few,
 // then the rare characters, whole-input ones first; none of these counts among the leading choices.
 void pinyin_internal::group_parts_after_leading_wholes(std::size_t input_size,
-                                                       std::vector<CandidateEntry>& merged) {
+                                                       std::vector<CandidateEntry>& merged,
+                                                       std::size_t leading) {
     const auto is_partial_entry = [&](const CandidateEntry& entry) {
         const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
         return action && action->consumed_input_bytes < input_size;
@@ -2195,7 +2197,7 @@ void pinyin_internal::group_parts_after_leading_wholes(std::size_t input_size,
             (partial ? partials : fulls).push_back(std::move(entry));
         }
     }
-    const std::size_t leading_full_count = (std::min)(fulls.size(), kLeadingFullSpanCandidateCount);
+    const std::size_t leading_full_count = (std::min)(fulls.size(), leading);
     merged.clear();
     if (fulls.size() <= leading_full_count || partials.empty()) {
         // Wholes before parts, as appended (the unfinished sentence, a part, leads a list with no whole).
@@ -2221,6 +2223,14 @@ std::size_t PinyinTranslator::unfinished_tail(const std::string& input) const {
 bool PinyinTranslator::few_sentences(const std::string& input) const {
     if (!unfinished_tail_rules_ || !pinyin_resources_) return false;
     return pinyin_internal::few_sentences(*pinyin_resources_, input, pinyin_query_policy_, long_input_syllables_);
+}
+
+std::size_t PinyinTranslator::leading_wholes(const TranslationRequest& request) const {
+    // Later pages only: the first page keeps 10, so the model's window (laya.max_candidates) is unchanged.
+    const bool one_syllable = request.paging > 0 && pinyin_resources_ &&
+                              pinyin_internal::full_syllable_count(*pinyin_resources_, request.input,
+                                                                   pinyin_query_policy_) == 1;
+    return one_syllable ? std::numeric_limits<std::size_t>::max() : kLeadingFullSpanCandidateCount;
 }
 
 std::optional<Candidate> pinyin_internal::finished_part(const PinyinResourceSet& resources,
@@ -2562,7 +2572,7 @@ TranslationResult PinyinTranslator::translate_paging(const TranslationRequest& r
                                          candidate_learning_enabled_, merged, status);
     }
     insert_unfinished_sentence(pool_request, full_count, merged);
-    group_parts_after_leading_wholes(input.size(), merged);
+    group_parts_after_leading_wholes(input.size(), merged, leading_wholes(request));
 
     // Cut to request.paging whole-input entries (the parts all stay).
     TranslationResult result;

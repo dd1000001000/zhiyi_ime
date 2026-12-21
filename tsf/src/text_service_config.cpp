@@ -98,6 +98,7 @@ void TextService::_apply_config_snapshot() {
 
     _inputIndicator.set_menu_language(cxxime::ime_menu_uses_chinese(_config.ui_language));
     _register_switch_keys();  // the switch keys may have changed
+    _sync_host_compatibility_runtime();  // advanced.source2_ime_fix may have changed
     _reportedInputTarget.clear();  // input collection may have been turned on
     _report_input_target();
     if (_localCandidateWindow) {

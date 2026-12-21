@@ -224,13 +224,17 @@ bool TextService::is_candidate_ui_element_shown() const {
 }
 
 void TextService::_prepare_host_candidate_compatibility() {
+    if (!_hostCompatibilityRuntimeActive) {
+        return;
+    }
     const cxxime_tsf::HostClassificationCompatibilitySnapshot snapshot =
         cxxime_tsf::prepare_host_classification_compatibility();
-    cxxime_tsf::trace_host_classification_compatibility(snapshot);
-    if (snapshot.process_matches) {
-        cxxime_tsf::preflight_host_classification_compatibility(
-            reinterpret_cast<HWND>(snapshot.active_hwnd));
+    if (!snapshot.imemanager_loaded) {
+        return;  // not a Source 2 game; nothing to trace on every focus change
     }
+    cxxime_tsf::trace_host_classification_compatibility(snapshot);
+    cxxime_tsf::preflight_host_classification_compatibility(
+        reinterpret_cast<HWND>(snapshot.active_hwnd));
 }
 
 bool TextService::select_candidate_from_ui(UINT index, uint64_t candidate_revision) {

@@ -192,6 +192,7 @@ Var SetupColumn
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPageInUpdateMode
 !insertmacro MUI_PAGE_LICENSE "license.txt"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPageInUpdateMode
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DirectoryPageShow
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstallDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 ; Languages and input methods: first install only (nsis\setup.nsh).

@@ -9,7 +9,6 @@
 namespace cxxime_tsf {
 namespace {
 
-constexpr wchar_t kTargetProcessName[] = L"dota2.exe";
 constexpr uint32_t kUnsupportedProfileCode = 0x01000000;
 constexpr uint32_t kDefaultInputSourceCode = 0x02000000;
 constexpr char kImeManagerInterfaceName[] = "IMEManager001";
@@ -53,7 +52,7 @@ ModuleIdentity read_module_identity(HMODULE module) {
     return identity;
 }
 
-void capture_process_gate(HostClassificationCompatibilitySnapshot* snapshot) {
+void capture_process_name(HostClassificationCompatibilitySnapshot* snapshot) {
     wchar_t path[MAX_PATH] = {};
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
     snapshot->process_name_read = length > 0 && length < MAX_PATH;
@@ -66,7 +65,6 @@ void capture_process_gate(HostClassificationCompatibilitySnapshot* snapshot) {
     WideCharToMultiByte(
         CP_UTF8, 0, name, -1, snapshot->process_name,
         static_cast<int>(sizeof(snapshot->process_name)), nullptr, nullptr);
-    snapshot->process_matches = _wcsicmp(name, kTargetProcessName) == 0;
 }
 
 bool current_process_owns_window(HWND hwnd) {
@@ -85,19 +83,26 @@ HostClassificationCompatibilitySnapshot fail_snapshot(
 } // namespace
 
 HostClassificationCompatibilitySnapshot inspect_host_classification_runtime() {
+    // Gated by the module, not by the program's name: Source 2 games (Dota 2, Counter-Strike 2)
+    // load the same imemanager.dll. The checks below must all pass or nothing is changed.
     HostClassificationCompatibilitySnapshot snapshot;
-    capture_process_gate(&snapshot);
-    if (!snapshot.process_matches) {
-        return fail_snapshot(snapshot, "process_mismatch");
+    HMODULE imemanager = GetModuleHandleW(L"imemanager.dll");
+    snapshot.imemanager_loaded = imemanager != nullptr;
+    if (!snapshot.imemanager_loaded) {
+        return fail_snapshot(snapshot, "module_not_loaded");
     }
+    capture_process_name(&snapshot);
 #if !defined(_M_X64)
     return fail_snapshot(snapshot, "architecture_unsupported");
 #else
     snapshot.architecture_supported = true;
     HMODULE inputsystem = GetModuleHandleW(L"inputsystem.dll");
-    HMODULE imemanager = GetModuleHandleW(L"imemanager.dll");
     snapshot.inputsystem_loaded = inputsystem != nullptr;
-    snapshot.imemanager_loaded = imemanager != nullptr;
+    // A Source 2 game loads both; with no inputsystem.dll the imemanager.dll is someone else's, so its
+    // CreateInterface is not called.
+    if (!snapshot.inputsystem_loaded) {
+        return fail_snapshot(snapshot, "inputsystem_not_loaded");
+    }
     const ModuleIdentity inputsystem_identity = read_module_identity(inputsystem);
     const ModuleIdentity imemanager_identity = read_module_identity(imemanager);
     snapshot.inputsystem_timestamp = inputsystem_identity.timestamp;

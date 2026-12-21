@@ -272,6 +272,10 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
         }
         _effectiveEditTarget = next;
     }
+    if (action == cxxime_tsf::EffectiveEditTargetAction::kRebind) {
+        // Issue #94: before the first key, so a Source 2 game draws its preedit at once.
+        _prepare_host_candidate_compatibility();
+    }
 
     bool repaired = true;
     if ((action == cxxime_tsf::EffectiveEditTargetAction::kRebind &&

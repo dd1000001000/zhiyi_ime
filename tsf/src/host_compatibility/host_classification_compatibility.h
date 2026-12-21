@@ -7,6 +7,14 @@
 
 #include <cstdint>
 
+// Source 2 games (Dota 2, Counter-Strike 2) load imemanager.dll, which keeps a list of the input
+// methods it supports. Zhiyi is not on it, so the game marks it "not supported" (0x01000000):
+// it draws no preedit and no candidate list, and the pinyin shows in a system box at the top
+// left. While Zhiyi is active and Simplified Chinese is the input language, prepare gives the
+// manager the code Microsoft Pinyin gets (0x00810000), so the game draws both; deactivate puts
+// the old code back. Only when imemanager.dll is loaded and every signature check passes
+// (host_classification_runtime.cc, host_ime_private_api.cc); config advanced.source2_ime_fix.
+
 namespace cxxime_tsf {
 
 struct HostClassificationCompatibilitySnapshot {
@@ -15,7 +23,6 @@ struct HostClassificationCompatibilitySnapshot {
     bool active = false;
     bool process_name_read = false;
     char process_name[64] = {};
-    bool process_matches = false;
     bool architecture_supported = false;
     bool inputsystem_loaded = false;
     bool imemanager_loaded = false;
@@ -54,6 +61,16 @@ struct HostClassificationCompatibilitySnapshot {
     uint32_t current_profile_code = 0;
     uint32_t restored_profile_code = 0;
 };
+
+// What prepare does with an inspected runtime (pure; tests): write the candidate-protocol code
+// (write) or leave the host alone, with the reason (result); already_applied: the code is there.
+struct HostClassificationDecision {
+    const char* result = "inactive";
+    bool write = false;
+    bool already_applied = false;
+};
+HostClassificationDecision decide_host_classification(
+    const HostClassificationCompatibilitySnapshot& runtime, uintptr_t patched_handler);
 
 void activate_host_classification_compatibility();
 HostClassificationCompatibilitySnapshot prepare_host_classification_compatibility();

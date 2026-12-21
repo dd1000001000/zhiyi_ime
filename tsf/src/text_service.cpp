@@ -225,9 +225,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
     const HRESULT config_updates_hr = _start_config_updates() ? S_OK : E_FAIL;
     cxxime_tsf::trace_activation_step(
         "config_updates", "complete", config_updates_hr, false);
-    if ((_activateFlags & TF_TMF_UIELEMENTENABLEDONLY) != 0) {
-        _start_host_compatibility_runtime();
-    }
+    _sync_host_compatibility_runtime();
     _initialize_optional_activation_services();
 
     _candidateUiElement = new (std::nothrow) CandidateUIElement(this);
@@ -410,9 +408,7 @@ STDMETHODIMP TextService::Deactivate() {
         _threadMgr = nullptr;
     }
     _clientId = TF_CLIENTID_NULL;
-    if ((_activateFlags & TF_TMF_UIELEMENTENABLEDONLY) != 0) {
-        _stop_host_compatibility_runtime();
-    }
+    _stop_host_compatibility_runtime();
 
     return S_OK;
 }

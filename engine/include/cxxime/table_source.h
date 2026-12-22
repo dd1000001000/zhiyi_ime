@@ -7,11 +7,13 @@
 // table_compiler.h writes what is read.
 //
 // Lines that cannot be used (a missing column, a code with other characters, a code longer than 6,
-// an empty or too long text, an unreadable line, a code that differs from another only by case) are
-// skipped and counted; too many of them, no entries, too many entries, a pinyin dictionary or a Rime
+// an empty or too long text, an unreadable line, a code that differs from another only by case, a
+// code that starts with a key that needs Shift) are skipped and counted; of a line with several words or codes
+// only the unusable ones. Too many of them, no entries, too many entries, a pinyin dictionary or a Rime
 // file whose columns read wrong (numbers as codes) reject the whole file. Rows whose code uses a key
 // outside the declared code keys, and rows that differ from another only by case, are skipped as in
 // Rime and do not count against the bad-line ratio; only when they are most rows is the file refused.
+// Rows that start with a Shift key and lines read in part do not count against it either.
 
 #ifndef CXXIME_TABLE_SOURCE_H_
 #define CXXIME_TABLE_SOURCE_H_
@@ -34,7 +36,8 @@ const char* text_encoding_name(TextEncoding encoding);  // "utf-8", "utf-16le", 
 // The bytes of a table file as UTF-8 (impl_shape.md §2.3): a BOM, else UTF-16 without one (every
 // other byte zero), else strict UTF-8, else GBK or Big5, whichever gives more common characters.
 // GBK / Big5 are decoded line by line; a line that is not valid in the chosen code page becomes
-// one U+FFFD (the reader counts it as a bad line) and is counted in *unreadable_lines.
+// one U+FFFD (the reader counts it as a bad line) and is counted in *unreadable_lines. Lines that
+// end with CR alone (old Mac files) end with LF in the result.
 // The word lists and phrases read their files with it too (import_text.h).
 // utf8_bad_ratio: UTF-8 with a smaller share of broken lines stays UTF-8 (TableLimits).
 std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding,
@@ -71,7 +74,8 @@ struct TableBadLine {
     std::string file;  // the file name (not the path)
     std::size_t line = 0;  // 1-based
     // "columns", "code_chars", "code_length", "text", "unreadable", "case" (differs from another
-    // code only by case), "selkey" (uses a select key; only when there are over 31 code keys)
+    // code only by case), "selkey" (uses a select key; only when there are over 31 code keys),
+    // "shift" (starts with a key typed with Shift, which types punctuation there)
     std::string reason;
 };
 
@@ -178,6 +182,10 @@ struct TableScriptGuess {
     int sampled = 0;  // characters counted (common in either list)
 };
 TableScriptGuess guess_table_script(const std::vector<TableSourceEntry>& entries);
+
+// The path of `file` from the folder of `main` (the first of TableSource::files): "flypy/x.dict.yaml"
+// for a Rime import_tables file in a sub-folder; the file name alone when it is elsewhere.
+std::string table_source_relative_path(const std::string& main, const std::string& file);
 
 // The SHA-256 the compiled table remembers of its sources (data/tools/build_builtin_tables.py):
 // sha256 over "<file name>\0<file sha256>\n" for each file in order. "" when a file is unreadable.

@@ -192,11 +192,6 @@ nlohmann::json encoder_json(const TableEncoder& encoder) {
             {"stems", std::move(stems)}};
 }
 
-std::string file_name(const std::string& path) {
-    const std::size_t slash = path.find_last_of("\\/");
-    return slash == std::string::npos ? path : path.substr(slash + 1);
-}
-
 }  // namespace
 
 bool write_table(const std::string& output_prefix, const std::vector<TableSourceEntry>& source_entries,
@@ -256,7 +251,7 @@ bool write_table(const std::string& output_prefix, const std::vector<TableSource
 
 nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& options) {
     nlohmann::json files = nlohmann::json::array();
-    for (const auto& path : source.files) files.push_back(file_name(path));
+    for (const auto& path : source.files) files.push_back(table_source_relative_path(source.files.front(), path));
     nlohmann::json keynames = nlohmann::json::object();
     for (const auto& [key, name] : source.key_names) keynames[std::string(1, key)] = name;
     nlohmann::json extra_select = nlohmann::json::object();

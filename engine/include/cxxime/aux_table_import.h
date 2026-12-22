@@ -6,14 +6,14 @@
 //
 //   字=码            one character, '=', its code(s) (rime-lua-aux-code, oh-my-rime, 自然码 4.3)
 //   字<Tab>码[<Tab>拆分]   a tab table; a third column that is not a number is kept as the hint
-//   字 码            space between
+//   字 码 [码 ...]    space between
 //   码=字, 码<Tab>字, 码 字   the code first (most lines decide which way round a file is)
 //   Rime .dict.yaml   its header (--- ... ...) skipped, then the lines as above
 //   CSV with a header  "#,万象,墨奇,..." (rime-wanxiang aux_code.csv): one column a scheme, a cell
 //                      "[拆分 ]码", several codes split by ｜ or ',' (in quotes); the caller picks one
 //
 // UTF-8 (BOM or not), UTF-16, GB18030 or Big5 (decode_cjk_text). Blank lines and lines starting
-// with '#' are skipped. Several codes of a character (on one line split by ',' or on several lines)
+// with '#' are skipped. Several codes of a character (on one line split by ',' or spaces, or on several lines)
 // are merged in file order, 16 at most; a code that is a prefix of another of the same character is
 // dropped (the prefix match finds it anyway). A line whose key is not one Chinese character
 // (a word, a radical, a broken character) or that has no code of 1-24 letters a-z is skipped and

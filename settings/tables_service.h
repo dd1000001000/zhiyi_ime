@@ -78,6 +78,14 @@ Inspection inspect(const std::string& path, const TableLimits& limits);
 // imported (code: table_source_error_name).
 nlohmann::json preview_json(const Inspection& inspection);
 
+// What was left out of the file, for the preview and after a reimport: {badLines, unreadableLines,
+// warnings} as in preview_json; {} for a refused file unless its bad lines are the reason (then
+// preview_json has them too, next to "error").
+nlohmann::json skipped_json(const Inspection& inspection);
+
+// A table name of at most input::kMaxTableNameBytes, cut at a whole character.
+std::string fit_name(std::string name);
+
 // A name the page never shows (a commercial scheme's, SHAPE_DESIGN §2): an imported table named so
 // gets the default name instead.
 bool blocked_name(const std::string& name);
@@ -88,11 +96,13 @@ struct Imported {
     std::string detail;
     ShapeTable table;
     TableOptions options;  // the 13 options as the file gives them
+    int old_max_code_len = 0;  // reimport: the longest code the old file gave (0: not known)
 };
 
 // Off the window thread: a new id (from the file name, none of `taken` nor a folder already under
 // tables\), the files copied to tables\<id>\source\, the compiled table written. `name` "" =
-// the file's own name, or `default_name` ({0} = `number`) when it has none or a blocked one.
+// the file's own name, or `default_name` ({0} = `number`) when it has none or a blocked one; a long
+// one is cut (fit_name).
 // Nothing is left behind when it fails.
 Imported import_table(const Places& places, const Inspection& inspection, Language language, const std::string& name,
                       const std::string& default_name, int number, const std::vector<std::string>& taken);
@@ -111,8 +121,9 @@ nlohmann::json read_meta(const Places& places, const std::string& id);
 
 // Adds an imported table: "shape_tables", its options, the end of its language's list, ticked.
 void add_table(Config& config, const Imported& imported);
-// After a reimport: the entry's file, schema, entries and sha256.
-bool update_table(Config& config, const ShapeTable& table);
+// After a reimport: the entry's file, schema, entries and sha256; and the longest code, when the
+// setting still was the old file's own.
+bool update_table(Config& config, const Imported& imported);
 bool rename_table(Config& config, const std::string& id, const std::string& name);
 // Takes the table out of "shape_tables", its options and its language's lists; the method in use
 // moves to the first ticked one, and a language left without a ticked method ticks its first.
@@ -145,7 +156,8 @@ TableFiles table_files(const Places& places, const DictionaryManifest* manifest,
 // UTF-8 with a header line.
 bool export_tsv(const TableFiles& files, const std::string& words_file, const std::string& out_path, std::string* error);
 // An imported table's own file to `out_path`; the other files it came with (schema, imported
-// tables) next to it under their names, unless such a file is there already (*skipped counts them).
+// tables) next to it under their names, in the same sub-folders, unless such a file is there already
+// or cannot be written (*skipped counts them).
 bool export_original(const Places& places, const ShapeTable& table, const std::string& out_path, int* skipped,
                      std::string* error);
 

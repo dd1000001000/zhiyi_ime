@@ -9,7 +9,9 @@
 //   tables.inspect {lang}              a file picked -> {token, preview} | {cancelled}  (no copy yet)
 //   tables.import {token, lang, name?} -> {job}; job.done {id, view}   copied, compiled, listed, ticked
 //   tables.rename {id, name}           -> {view}
-//   tables.reimport {id}               a file picked -> {job} | {cancelled}; job.done {entries, view}
+//   tables.reimport {id}               a file picked -> {job} | {cancelled}; job.done {entries, maxCodeLen
+//                                      (the file's), skipped, view}; its error has skipped too
+//                                      (skipped: tables_service.h skipped_json)
 //   tables.export {lang, method, mode: "tsv" | "original"}  a save picked -> {path, skipped} | {cancelled}
 //   tables.delete {id}                 -> {view}   tables\<id>\ to the Recycle Bin
 //   tables.info {lang, method}         -> {builtin, name, file, entries, missing, format, encoding,
@@ -88,7 +90,9 @@ public:
     void commit(std::function<void(Config&)> change, std::function<void(Tables&, bool)> done) {
         Config after = loaded();
         change(after);
-        const std::string body = tables::config_patch(loaded(), after).dump();
+        // replace: a name with broken UTF-8 must not throw out of the window's message.
+        const std::string body =
+            tables::config_patch(loaded(), after).dump(-1, ' ', false, Json::error_handler_t::replace);
         auto services = this->services;
         background(
             [services, body] {
@@ -219,9 +223,7 @@ void register_handlers(const std::shared_ptr<Tables>& self) {
         const auto found = self->pending.find(string_arg(args, "token"));
         if (!chinese_arg(args, &language) || found == self->pending.end()) return reply.fail("bad_request");
         const std::string name = string_arg(args, "name");
-        if (name.size() > input::kMaxTableNameBytes || name.find_first_of("\t\r\n") != std::string::npos) {
-            return reply.fail("bad_request");
-        }
+        if (name.find_first_of("\t\r\n") != std::string::npos) return reply.fail("bad_request");
         const std::shared_ptr<tables::Inspection> inspection = found->second;
         self->pending.erase(found);
         auto cancelled = std::make_shared<std::atomic<bool>>(false);
@@ -298,17 +300,24 @@ void register_handlers(const std::shared_ptr<Tables>& self) {
             s->background(
                 [places, old, file, limits, short_first, recycle] {
                     const tables::Inspection inspection = tables::inspect(file, limits);
-                    return tables::reimport_table(places, old, inspection, short_first, recycle);
+                    return std::make_pair(tables::reimport_table(places, old, inspection, short_first, recycle),
+                                          tables::skipped_json(inspection));
                 },
-                [job](Tables& t, const tables::Imported& result) {
-                    if (!result.ok) return t.api->job_failed(job, result.error, t.text("tables.err_" + result.error));
+                [job](Tables& t, const std::pair<tables::Imported, Json>& answer) {
+                    const tables::Imported result = answer.first;
+                    const Json skipped = answer.second;
+                    if (!result.ok) {
+                        return t.api->job_failed(job, result.error, t.text("tables.err_" + result.error), {{"skipped", skipped}});
+                    }
                     t.drop_coders();
-                    const ShapeTable table = result.table;
-                    t.commit([table](Config& config) { tables::update_table(config, table); },
-                             [job, table](Tables& u, bool saved) {
+                    t.commit([result](Config& config) { tables::update_table(config, result); },
+                             [job, result, skipped](Tables& u, bool saved) {
                                  // The files are in already: the server finds them on its next load.
                                  if (!saved) return u.api->job_failed(job, "apply_failed", u.text("tables.err_apply_failed"));
-                                 u.api->job_done(job, {{"entries", table.entries}, {"view", u.api->view()}});
+                                 u.api->job_done(job, {{"entries", result.table.entries},
+                                                       {"maxCodeLen", result.options.max_code_len},
+                                                       {"skipped", skipped},
+                                                       {"view", u.api->view()}});
                              });
                 });
         });

@@ -73,12 +73,12 @@ bool one_code_point(std::string_view s) {
     return i == s.size() && static_cast<unsigned char>(s[0]) >= 0x80;
 }
 
-// "张" is the key, "gc,zh" the codes: the ones that are codes.
+// "张" is the key, "gc,zh" or "gc zh" the codes: the ones that are codes.
 std::vector<std::string> codes_in(std::string_view field) {
     std::vector<std::string> codes;
     std::size_t start = 0;
     while (start <= field.size()) {
-        std::size_t end = field.find(',', start);
+        std::size_t end = field.find_first_of(", ", start);
         if (end == std::string_view::npos) end = field.size();
         const std::string code = code_of(trim(field.substr(start, end - start)));
         if (!code.empty()) codes.push_back(code);
@@ -87,7 +87,8 @@ std::vector<std::string> codes_in(std::string_view field) {
     return codes;
 }
 
-// A line cut at its separator: tab, else '=', else the first space.
+// A line cut at its separator: tab, else '=', else the first space. `third` is the third column, or
+// all that follows the second word of a line split by spaces.
 struct Split {
     char separator = 0;
     std::string_view left, right, third;
@@ -116,7 +117,10 @@ Split split_line(std::string_view line) {
     split.right = trim(t.substr(at + 1));
     if (split.separator == ' ') {
         const std::size_t space = split.right.find(' ');
-        if (space != std::string_view::npos) split.right = split.right.substr(0, space);
+        if (space != std::string_view::npos) {
+            split.third = split.right.substr(space + 1);
+            split.right = split.right.substr(0, space);
+        }
     }
     return split;
 }
@@ -402,7 +406,10 @@ AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_n
             ++out.lines;
             const Split split = split_line(lines[i]);
             const char32_t character = han_of(reversed ? split.right : split.left);
-            const std::vector<std::string> codes = reversed ? codes_in(split.left) : codes_in(split.right);
+            std::vector<std::string> codes = codes_in(reversed ? split.left : split.right);
+            if (!reversed && split.separator == ' ') {  // "张 gc zh": more codes
+                for (std::string& code : codes_in(split.third)) codes.push_back(std::move(code));
+            }
             if (!split.separator || !character || codes.empty()) {
                 skip(i + 1, t);
                 continue;

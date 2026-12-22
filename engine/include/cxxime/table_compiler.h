@@ -38,7 +38,8 @@ struct TableCompileOptions {
     bool short_code_first = true;
 };
 
-// The metadata of an imported table: id, name, lang, format, encoding, source {files},
+// The metadata of an imported table: id, name, lang, format, encoding, source {files:
+// their paths from the first one's folder},
 // source_sha256, keynames, selkey, extra_select_keys (key -> candidate 1-10), options_from_file (what the file sets of the 13 options),
 // encoder (Rime's rules, or null), script_guess, skipped {bad_lines, unreadable_lines}, warnings.
 nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& options);

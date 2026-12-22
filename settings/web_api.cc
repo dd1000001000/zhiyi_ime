@@ -124,9 +124,11 @@ void WebApi::job_done(const std::string& job, nlohmann::json result) {
     bridge_.emit("job.done", {{"job", job}, {"ok", true}, {"result", std::move(result)}});
 }
 
-void WebApi::job_failed(const std::string& job, const std::string& code, const std::string& text) {
+void WebApi::job_failed(const std::string& job, const std::string& code, const std::string& text, nlohmann::json more) {
     if (jobs_.erase(job) == 0) return;
-    bridge_.emit("job.done", {{"job", job}, {"ok", false}, {"error", {{"code", code}, {"text", text}}}});
+    more["code"] = code;
+    more["text"] = text;
+    bridge_.emit("job.done", {{"job", job}, {"ok", false}, {"error", std::move(more)}});
 }
 
 bool WebApi::load() {

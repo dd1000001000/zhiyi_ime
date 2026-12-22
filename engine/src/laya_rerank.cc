@@ -1617,6 +1617,12 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     for (size_t i = 0; i < limit; ++i)
         if (covers_input(i) && in_group(i)) idx.push_back(i);
     if (static_cast<int>(idx.size()) < (std::max)(2, lc.min_candidates)) return false;
+    // Behind a candidate for part of the input the pick could not take the place it is for (first, or second
+    // with laya.promote_position 2): the engine's order stays, nothing starred.
+    for (size_t i = 0; i < idx[0]; ++i) {
+        const TextSelectionAction* a = text_action(result.entries[i]);
+        if (a && a->consumed_input_bytes < input.size() && !result.entries[i].candidate.pinned) return false;
+    }
 
     // A long input no dictionary word covers: its candidates are sentences the engine composed.
     // The model was trained to guess a word; alone it picks worse sentences than the composer's
@@ -1634,6 +1640,20 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     // Issue #64 typo correction: a candidate read with a key changed (pinyin_typo.h).
     std::vector<bool> corrected(idx.size(), false);
     for (size_t k = 0; k < idx.size(); ++k) corrected[k] = reads_corrected(result.entries[idx[k]]);
+
+    // laya.unfinished_penalty: beside a word typed in full, one whose last syllable is not (国家 for
+    // "guoji") or typed by initials.
+    std::vector<bool> unfinished(idx.size(), false);
+    if (options.finished && lc.unfinished_penalty > 0.0) {
+        bool any_finished = false;
+        for (size_t k = 0; k < idx.size(); ++k) {
+            const Candidate& c = result.entries[idx[k]].candidate;
+            const bool finished = options.finished(c);
+            any_finished = any_finished || finished;
+            unfinished[k] = !finished && !c.learned && !corrected[k] && c.source == CandidateSource::kPinyin;
+        }
+        if (!any_finished) unfinished.assign(idx.size(), false);
+    }
 
     // 2. Score with the model (cached).
     const std::string pinyin = options.slots ? pinyin_for_model(model_pinyin.empty() ? input : model_pinyin)
@@ -1654,6 +1674,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         key += '\x1f' + texts.back();
         if (fuzzy[k] > 0.0) key += '\x1c' + std::to_string(fuzzy[k]);
         if (corrected[k]) key += "\x1c~";
+        if (unfinished[k]) key += "\x1c-" + std::to_string(lc.unfinished_penalty);
         if (result.entries[idx[k]].candidate.off_space_tone) key += "\x1c^" + std::to_string(tone_penalty);
     }
     // The composer's score of each candidate (composed_reading_score); anything else (a learned or
@@ -1734,7 +1755,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                                      (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
                                      (ngram ? ngram_weight * ng[i] : 0.0);
                 mixed[i] = after_reading_penalty(score, fuzzy[i], corrected[i]) -
-                           (result.entries[idx[i]].candidate.off_space_tone ? tone_penalty : 0.0);
+                           (result.entries[idx[i]].candidate.off_space_tone ? tone_penalty : 0.0) -
+                           (unfinished[i] ? lc.unfinished_penalty : 0.0);
             }
             order.resize(p.size());
             std::iota(order.begin(), order.end(), size_t{0});

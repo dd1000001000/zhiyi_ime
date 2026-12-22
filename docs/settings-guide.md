@@ -637,6 +637,7 @@ licenses 文件夹。同样点一下打开、右键复制。
 | `laya.promote_position` | 1 | 按上文选词挑中的词放在第几位（“常规”页的“推荐的词放在”，issue #95）：1 = 第一位；2 = 和引擎原来的第一个候选不同时放在它后面的第二位（原来的首选不动，空格仍打出它），相同时仍在第一位。只管选词（内置模型和选词插件），不管整句和联想；英文补全的第一位本来就是所打的字母，不受影响。勾了 `laya.exact_pinyin_first` 时，原来的首选拼得不全而挑中的词拼全了，挑中的词照常放第一。1、2 以外的值按 1 |
 | `laya.english` | true | 按上文选词里的英文部分（英文单词补全的顺序）；只管内置模型（选词插件也会被问英文补全，没有上文时也会问） |
 | `laya.exact_pinyin_first` | false | 有拼音完全对上的候选时，推荐只把这样的候选放到第一位（补全和简拼的不算，模糊音开着时其读法算；issue #34） |
+| `laya.unfinished_penalty` | 3.0 | `laya.exact_pinyin_first` 关着时的软规则：比较的候选里有拼音打全的词（`guoji` 的 国际），没打全的词（国家）在内置模型选词时减的分（ln），上文明显更支持它时仍能排第一；学过的词不减。0 = 不区分（只在配置文件里，0–100） |
 | `laya.context_chars` / `laya.english_context_chars` | 128 / 192 | 旧键：`laya.context_chars` 只在没有 `context` 一节时参与换算（见 `context.*`），`laya.english_context_chars` 不再读取；内置模型的上文长度现在由 `context.*` 决定 |
 | `laya.context_memory_seconds` | 60 | 读不到输入框文字的程序里，用之前打过的字当上文；这么多秒没打字就清空（0 = 一直保留） |
 | `laya.threads` | 4 | 推理线程数（CPU） |

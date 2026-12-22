@@ -2599,9 +2599,12 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         options.lattice_scored = span_scorer && span_scorer->scored();
         // Issue #34: only a candidate that spells the input exactly may be put first, when there is one
         // (the model's pass, the model's own sentence, both plugins).
-        const std::function<bool(const Candidate&)> spells_exactly =
+        const std::function<bool(const Candidate&)> spelling =
             pinyin_page ? exact_spelling(request.input) : nullptr;
+        const std::function<bool(const Candidate&)> spells_exactly =
+            only_exact_spelling_first(request.input) ? spelling : nullptr;
         options.spells_exactly = spells_exactly;
+        if (!spells_exactly) options.finished = spelling;
         options.score_words = builtin_rank;
         options.score_sentences = builtin_compose;
         options.fuzzy = fuzzy ? &*fuzzy : nullptr;
@@ -2812,19 +2815,21 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     return result;
 }
 
-std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& input) const {
+bool Engine::only_exact_spelling_first(const std::string& input) const {
     // laya.exact_pinyin_first; and shuangpin + jianpin, two keys (user 2026-12-10: a syllable, or two
     // initials by the full-pinyin bridge: vg 正 / 中国): a candidate of the syllable they spell keeps
     // first place. Traditional, every pinyin method (2026-12-18): its choice head learned from lists
     // without extension words and would put 頭髮上 before 頭髮 for "toufa".
-    const PinyinResourceSet* resources = active_pinyin_resources();
     const bool two_keys_spelled_first =
         pinyin_method().two_keys_spelled_first && input.size() == 2;
     const Config& config = runtime_->config();
-    if (!resources || !(config.laya.exact_pinyin_first || pinyin_method().spelled_first || two_keys_spelled_first ||
-                        types_traditional(config))) {
-        return nullptr;
-    }
+    return config.laya.exact_pinyin_first || pinyin_method().spelled_first || two_keys_spelled_first ||
+           types_traditional(config);
+}
+
+std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& input) const {
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    if (!resources) return nullptr;
     // Every syllable in full (fuzzy readings with fuzzy pinyin on); an apostrophe typed is a boundary
     // (xi'an spells 西安, not 先).
     const PinyinQueryPolicy& policy = runtime_->pinyin_query_policy();

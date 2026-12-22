@@ -527,8 +527,10 @@ private:
     // already confirmed inside the current composition.
     void remember_commit(const std::string& text);
     // Issue #34 (laya.exact_pinyin_first, and shuangpin's two keys): whether a pinyin candidate spells
-    // `input` exactly, every syllable in full; empty when the rule is off.
+    // `input` exactly, every syllable in full; empty without pinyin tables.
     std::function<bool(const Candidate&)> exact_spelling(const std::string& input) const;
+    // Whether only such a candidate may go first (else the others lose laya.unfinished_penalty).
+    bool only_exact_spelling_first(const std::string& input) const;
     // A rank plugin's say in `result`, the first page of a composition (after the built-in ranking,
     // plugin_rank.h): its cached answer, or the work to get it.
     void rank_with_plugin(const CompositionState& state, TranslationResult& result,

@@ -445,6 +445,12 @@ struct Config {
         // default: typists who stop inside the last syllable (jinti for 今天) lose the model's
         // pick (bench eng_test, last syllable cut short: 67.2 -> 50.4%; full pinyin 86.7 -> 87.2).
         bool exact_pinyin_first = false;
+        // The softer rule while that is off: when a compared candidate spells the input exactly, one that
+        // does not (国家 for "guoji") loses this much of its ln score, so it goes first only when the
+        // context clearly asks for it. Not a learned word. 0: no difference. Not in Settings. 3 against 0
+        // (2026-12-21, neutral v3 / v4 rows): typed in full +10 of 2600 right, last syllable cut short -12 of
+        // 2600; the strict rule costs the latter 192 of 1200.
+        double unfinished_penalty = 3.0;
         // Leading candidates the model looks at (those covering the whole input are compared);
         // 0 = 2 * page_size. See Config::laya_candidate_count.
         int max_candidates = 0;

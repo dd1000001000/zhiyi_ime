@@ -77,6 +77,8 @@ struct LayaApplyOptions {
     // exactly. When any compared candidate does, the first slot goes to the model's best among
     // them. Empty: no constraint.
     std::function<bool(const Candidate&)> spells_exactly;
+    // Set when spells_exactly is not: the same question, for laya.unfinished_penalty.
+    std::function<bool(const Candidate&)> finished;
     // When given, receives the model's score (as combined with the prior and the n-gram) of each
     // candidate it compared, by text; left alone when the model did not score them (a rank
     // plugin that adds to them, plugin_rank.h).

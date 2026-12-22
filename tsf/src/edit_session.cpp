@@ -157,6 +157,10 @@ bool get_range_caret_rect(TextService* service,
         }
         resolved = cxxime_tsf::normalize_text_ext_rect(
             view_hwnd, foreground, &rc, trace_enabled ? &trace : nullptr);
+        if (resolved && context_is_imm_document(context) &&
+            cxxime_tsf::take_imm_caret_line(view_hwnd ? view_hwnd : foreground, &rc) && trace_enabled) {
+            trace.branch = "imm_caret_line";
+        }
     }
     // GetTextExt is defined in screen coordinates. Prefer a successfully normalized host
     // rectangle, but retain the contractual raw geometry when it lies beyond all monitors.

@@ -140,6 +140,11 @@ bool normalize_text_ext_rect(HWND view_hwnd, HWND foreground, RECT* rect,
 // Issue #24: Age of Empires II DE gives TSF a caret with no height at its window's bottom-right
 // corner and its chat box only this way.
 bool imm_candidate_caret_rect(HWND hwnd, RECT* rect, TextExtRectTrace* trace = nullptr);
+// `rect`: what the IMM compatibility layer answers for the caret of `hwnd`'s program (GetTextExt). A Qt
+// program (WeChat 4) asks for the candidate window at the bottom of the caret's line, the line itself to be
+// kept clear (CFS_EXCLUDE), and the layer passes on that point alone: a candidate window above it covered
+// the text. `rect` gets the line's top and bottom then; false when it does not start at such a line's bottom.
+bool take_imm_caret_line(HWND hwnd, RECT* rect);
 // The system caret of `foreground`'s thread, on any of its windows (a game's single top-level
 // window too), in screen coordinates; false when it has none inside the window. `focus` gets
 // that thread's focus window when given.

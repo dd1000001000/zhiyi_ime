@@ -263,6 +263,28 @@ bool normalize_text_ext_rect(HWND view_hwnd, HWND foreground, RECT* rc,
     return on_monitor;
 }
 
+bool take_imm_caret_line(HWND hwnd, RECT* rect) {
+    HIMC himc = hwnd && rect ? ImmGetContext(hwnd) : nullptr;
+    if (!himc) {
+        return false;
+    }
+    CANDIDATEFORM form = {};
+    const bool read = ImmGetCandidateWindow(himc, 0, &form) != FALSE;
+    ImmReleaseContext(hwnd, himc);
+    if (!read || !(form.dwStyle & CFS_EXCLUDE) || !rect_has_area(form.rcArea)) {
+        return false;
+    }
+    POINT points[2] = {{form.rcArea.left, form.rcArea.top}, {form.rcArea.right, form.rcArea.bottom}};
+    MapWindowPoints(hwnd, nullptr, points, 2);
+    constexpr LONG kTolerancePx = 2;  // rounding at a scaled DPI
+    if (std::abs(points[1].y - rect->top) > kTolerancePx) {
+        return false;
+    }
+    rect->top = points[0].y;
+    rect->bottom = points[1].y;
+    return true;
+}
+
 bool imm_candidate_caret_rect(HWND hwnd, RECT* out, TextExtRectTrace* trace) {
     if (!hwnd || !out) {
         return false;

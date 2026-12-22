@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,25 @@ struct ConvertedSegment {
     std::size_t primary_variant = 0;
     bool english_start = false;  // the candidate's TextSelectionAction::english_start / _end
     bool english_end = false;
+    // Issue #96, with Tab locking only (release_last_character): the byte of raw_input each character's
+    // syllable ends at; empty when not known.
+    std::vector<std::uint16_t> typed_ends;
+};
+
+// Issue #96: a character of the sentence shown when another of its characters was corrected. It stays as it was.
+struct KeptCharacter {
+    std::size_t at = 0;  // where its syllable ends in the input, before an apostrophe
+    std::string text;
+};
+
+// Issue #96, the lead key with the cursor in the pinyin: the code is of the character there, whose syllable
+// ends `at` bytes into the input. Kept until anything but the code changes or the cursor moves, so that
+// Backspace through the code brings back what was there.
+struct AuxCorrection {
+    std::size_t at = 0;
+    std::size_t cursor = 0;          // before the lead key
+    std::optional<AuxMark> replaced;  // the code the character had
+    std::vector<KeptCharacter> kept;  // ActiveSegment::kept before
 };
 
 struct ActiveSegment {
@@ -43,7 +63,7 @@ struct ActiveSegment {
     // F1 aux state (aux_code.h): the lead key was typed after the pinyin (`aux_lead`, ` or /) and
     // `aux` holds the letters after it (a-z). Never part of `input`: the syllables, the consumed
     // bytes and what is learned see the pinyin alone. The code always follows the whole input; while
-    // letters join it (aux_open) the cursor is at the end.
+    // letters join it (aux_open) the cursor is at the end. (A code typed inside the input: correcting().)
     bool aux_active = false;
     char aux_lead = 0;
     std::string aux;
@@ -60,12 +80,26 @@ struct ActiveSegment {
     // Issue #96: the codes inside the input, by rising `at`, one a position, 0 < at < input.size(): a
     // code at the end is always the aux state above.
     std::vector<AuxMark> aux_marks;
+    // The code being typed or just typed for the character at the cursor: the mark at correction->at, or the
+    // aux state when that is the input's end. mark_open: letters join that mark, which may have none yet, and
+    // the cursor is at it; once the code has ended the cursor is at the input's end.
+    std::optional<AuxCorrection> correction;
+    bool mark_open = false;
+    // The other characters of the sentence last corrected (user 2026-12-22: only the one with the code
+    // changes), by rising `at`. When letters are typed or deleted the ones before that place stay; without
+    // any code there are none.
+    std::vector<KeptCharacter> kept;
 
-    // Letters typed join the code.
+    // Letters typed join the code at the end.
     bool aux_open() const { return aux_active && !aux_closed && !aux_gathered; }
+    // Letters typed join a code inside the input.
+    bool correcting() const { return mark_open; }
+    // The code letters typed join: the one inside the input, else the aux state's.
+    const std::string& code_typed() const { return mark_open ? mark_at(correction->at)->code : aux; }
     // Any aux code, at the end or inside.
     bool has_codes() const { return aux_active || !aux_marks.empty(); }
     const AuxMark* mark_at(std::size_t at) const;
+    AuxMark* mark_at(std::size_t at);
     // Where the last mark is; 0 without one.
     std::size_t last_mark() const { return aux_marks.empty() ? 0 : aux_marks.back().at; }
     // The aux state as a mark at the input's end; only while it is on.
@@ -76,6 +110,11 @@ struct ActiveSegment {
     std::size_t typed_offset(std::size_t at) const;
     // What follows the first `consumed` bytes, with its codes.
     ActiveSegment after(std::size_t consumed) const;
+    // The code typed inside the input ends, if one is open; without letters it goes, and the one it replaced
+    // is back. The cursor stays. False when none was open.
+    bool end_correction();
+    // `mark` at its place, for the one there if any; at the input's end it is the aux state, ended.
+    void put_mark(AuxMark mark);
 };
 
 class CompositionState {
@@ -109,7 +148,19 @@ public:
     bool move_cursor_right();
     bool move_cursor_home();
     bool move_cursor_end();
-    bool confirm_prefix(const TextSelectionAction& action);
+    // Ctrl+Left / Ctrl+Right: to the byte `at` of the input.
+    void move_cursor_to(std::size_t at);
+    // `typed_ends`: ConvertedSegment::typed_ends, dropped when they are not one a character.
+    bool confirm_prefix(const TextSelectionAction& action, std::vector<std::uint16_t> typed_ends = {});
+    // Issue #96, Tab with tab_key "lock": as confirm_prefix, also for the whole input, wherever the cursor is
+    // in it; the active input is then empty.
+    bool lock(const TextSelectionAction& action, std::vector<std::uint16_t> typed_ends);
+    // Tab again: the last converted character is its keys (and codes) again, before the active input, the
+    // cursor at the end. What is left of its segment teaches nothing: the word picked was another.
+    // False without a segment or its typed_ends.
+    bool release_last_character();
+    // The active input is what release_last_character left, untouched, and it can release one more.
+    bool released() const;
     bool replace_active_input(const ReplaceActiveInputAction& action);
     bool reopen_last_segment();
     // engine.auto_space (word_gap.h): the converted segments' text joined by `spacing` (from its `left`
@@ -134,6 +185,11 @@ public:
     // there is no room. append_aux: a letter a-z while there are fewer than `max_letters`.
     bool enter_aux(char lead);
     bool append_aux(char letter, std::size_t max_letters);
+    // Issue #96: the lead key with the cursor in the pinyin. The letters are the code of the character whose
+    // syllable ends at the byte `at`, for the one it has (AuxMark::at, or the aux state's); at the input's end
+    // they are the aux state's. append_aux, close_aux and Backspace then work on it: with `max_letters` it
+    // ends. `kept`: the other characters of the sentence shown (ActiveSegment::kept). False without room.
+    bool enter_aux_at(char lead, std::size_t at, std::vector<KeptCharacter> kept = {});
     // Issue #93, the gather key `key` (shuangpin): the last `letters` letters of the input (a-z, with
     // at least one key before them) become the aux code; false otherwise or when it is on already.
     // 0 letters: the key alone (ActiveSegment::phrase_gathered).
@@ -159,7 +215,19 @@ public:
     bool aux_to_text();
 
 private:
-    void touch();
+    void convert(const TextSelectionAction& action, std::vector<std::uint16_t> typed_ends, ActiveSegment rest);
+    // Whether the segments, one more for `action` and `rest` fit into the text room.
+    bool fits_converted(const TextSelectionAction& action, const ActiveSegment& rest) const;
+    // The input changed: a correction is over, and of the kept characters those that end in the first
+    // `unchanged` bytes stay. While the correction's own code changes only the revision does.
+    void touch(std::size_t unchanged = 0);
+    void touch_code() { ++revision_; }
+    // Before the cursor moves: a code being typed ends. False when there was none.
+    bool leave_code();
+    // Backspace in a correction: the code's last key, or the lead key and with it the correction.
+    void erase_correction();
+    // The aux state goes with its lead key; what a correction replaced is back.
+    bool drop_aux();
     // Room for `extra` bytes more as typed, in both input limits.
     bool has_room(std::size_t extra) const;
     // The keys of the converted segments, with their marks'.
@@ -177,6 +245,7 @@ private:
     std::vector<ConvertedSegment> converted_segments_;
     ActiveSegment active_;
     uint64_t revision_ = 0;
+    uint64_t released_revision_ = 0;  // released()
 };
 
 } // namespace cxxime

@@ -357,6 +357,11 @@ private:
     // The style key has another method to go to in the language `opts` types.
     bool style_key_has_target(const OutputOptions& opts) const;
     TranslationResult translate_current_composition(const QueryDeadline& deadline);
+    // Shows the composition's first page, or what show_no_list shows when the query failed.
+    void list_current_composition(const QueryDeadline& deadline);
+    // An empty page for a query that failed. What was typed must not be lost by the next Space: the error state
+    // with aux codes; else, out of time, the page says so (TranslationResult::usable, PinyinProcessor).
+    void show_no_list(const QueryDeadline& deadline);
     // Issue #62 Z5 (zhuyin, zhuyin_input.h). After a key: the sentence of the syllables composed again
     // (the words picked kept, cut at the breaks), and while the window is open the words at the caret
     // listed and its page shown; when it closes, the whole input's candidates come back.
@@ -463,14 +468,16 @@ private:
     // identities); unchanged when those pages add nothing, or the pool is cut by the deadline.
     void fill_short_long_pinyin_page(const CompositionState& state, const QueryDeadline& deadline,
                                      const std::unordered_set<std::string>& trailing, TranslationResult& result);
-    bool dispatch_candidate_selection(int index, const QueryDeadline& deadline);
+    // `lock` (issue #96): the candidate stays in the composition as a converted part, also a whole one.
+    bool dispatch_candidate_selection(int index, const QueryDeadline& deadline, bool lock = false);
     void fill_query_recommendation(CandidatePick& pick, const Candidate& chosen) const;
     bool finalize_selection(const CandidateEntry& entry);
     // Commits `entry` (or takes the part it reads) as picking it from a page would; `pick`: what
     // the pick tells the experience log (dispatch_candidate_selection, select_global).
     bool dispatch_entry_selection(const CandidateEntry& entry, const CandidatePick& pick,
-                                  const QueryDeadline& deadline);
-    bool select_entry(const CandidateEntry& entry, const QueryDeadline& deadline);  // its work, without the pick
+                                  const QueryDeadline& deadline, bool lock = false);
+    // Its work, without the pick.
+    bool select_entry(const CandidateEntry& entry, const QueryDeadline& deadline, bool lock);
     // Issue #69, the expanded panel (engine.cc, next to translate_later_page):
     // style.expand_on_down, the horizontal layout and a window that draws the panel.
     bool expand_allowed() const;
@@ -613,6 +620,24 @@ private:
     // The key that reads them (phrase_gather_vk_), and the keys while they show; nothing when the key
     // goes on as usual. `method_key`: the method takes the key itself (the aux gather, a table's code).
     std::optional<ProcessResult> process_phrase_gather_key(const KeyEvent& event, bool method_key);
+    // Issue #96, the keys that work on one character of a pinyin input: the lead key with the cursor in the
+    // pinyin (that character's aux code), Ctrl+Left and Ctrl+Right (a character back or on). Nothing when the
+    // key is another, or the lead key's character is not known.
+    std::optional<ProcessResult> process_character_key(const KeyEvent& event);
+    // Ctrl+Left / Ctrl+Right, taken from the program while pinyin is being typed only.
+    bool moves_by_character(const KeyEvent& event) const;
+    // A candidate shown and where the syllable of each of its characters ends.
+    struct ShownReading {
+        std::string text;
+        std::vector<std::uint16_t> ends;  // empty: not known
+        bool unfinished = false;          // the last syllable goes on past the letters typed (瓜 for gu)
+    };
+    // The highlighted candidate's, else that of the page's first one that is known and reads up to the byte
+    // `reach`; empty when none is.
+    ShownReading shown_reading_to(std::size_t reach) const;
+    // Its characters but the one whose syllable ends at `end`: those a correction leaves as they are. Not the last
+    // one of an unfinished syllable, which only the letters to come tell.
+    static std::vector<KeptCharacter> characters_kept(const ShownReading& shown, std::size_t end);
     // Those of a gathered composition in their order (its aux letters belong to the code); none otherwise.
     std::vector<CandidateEntry> gathered_phrase_entries(const CompositionState& state);
     // The page while only they show (ActiveSegment::phrase_gathered).

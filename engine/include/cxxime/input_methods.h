@@ -62,6 +62,9 @@ struct PinyinMethodSettings {
     // PR #88 (owner 2026-12-18): Shift+letter with nothing typed: "english" starts English (as
     // before 1.9) or "capital" types the capital letter. Neither opens an empty candidate window.
     std::string shift_letter = "english";
+    // Issue #96: what Tab does while candidates show: "cycle" goes to the next candidate, "lock" fixes the
+    // highlighted one without committing it (CompositionState::lock).
+    std::string tab_key = "cycle";
 };
 
 // Traditional's zhuyin (注音) settings (ZHUYIN_JYUTPING_DESIGN §7). Select keys are always 1-9.
@@ -84,6 +87,7 @@ struct JyutpingSettings {
     std::vector<std::string> lazy_pairs = {"n_l", "ng_zero", "gw_g", "kw_k", "ng_n", "k_t", "ng_m"};
     bool colloquial_first = false;  // 粵語口語優先
     std::string shift_letter = "english";  // as PinyinMethodSettings::shift_letter
+    std::string tab_key = "cycle";         // as PinyinMethodSettings::tab_key
 };
 
 // A shape-code table method's settings (issue #76, docs/settings-guide.md "码表"). The defaults are
@@ -191,6 +195,9 @@ struct InputMethodsConfig {
     bool methods_loaded = false;
     bool hant_methods_loaded = false;
     int layers_read = 0;  // layers of JSON read so far (the first is the package's)
+
+    // Whether Tab locks in some pinyin method (tab_key "lock"): all the TSF client needs to know.
+    bool any_tab_locks() const;
 };
 
 // Reads one layer of JSON (Config's apply_config_json, after the old keys). Without "methods" in

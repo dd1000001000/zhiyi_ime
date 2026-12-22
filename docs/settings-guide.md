@@ -133,9 +133,12 @@
 - **设置页**：每种语言、每种方式各一页，只对这一项有效。
   - 全拼 / 双拼：双拼方案（导入和方案自己的一块，双拼才有）、模糊音（见下）、辅助码（开关、方案、引导键、看哪个字、
     显示编码，双拼另有直接辅助码、句中直接辅助码和聚拢键；“我的码表”所有拼音方式共用一份，那一行写着文件名 `aux_user.tsv`、格式和例子，“格式说明”打开
-    [辅助码](aux-code.md#我的码表)的说明）、中英混输（Shift+字母、候选里出英文单词、整句里混英文、中英之间加空格）。
+    [辅助码](aux-code.md#我的码表)的说明）、选字（Tab 键）、中英混输（Shift+字母、候选里出英文单词、整句里混英文、中英之间加空格）。
     **Shift+字母**（PR #88）：还没打字时按住 Shift 打字母，“开始打英文”（默认，和以前一样）或“直接打出大写字母”；
     两种都不弹出空的候选窗。每种拼音方式（简体、繁体的全拼和双拼，还有粤拼）各一项；码表方式照旧，注音固定打出大写字母。
+    **Tab 键**（#96）：“切换候选”（默认，Tab 在本页候选里移动）或“锁定前面的字”——Tab 把高亮的候选定下来、先不上屏，
+    接着打的字以它为上文；还没打新字母时再按 Tab，从最后一个字开始一个一个放开，变回拼音。Shift + Tab 仍是反向切换候选，
+    展开更多候选时 Tab 仍是切换候选。也是每种拼音方式（简体、繁体的全拼和双拼，还有粤拼）各一项；注音用自己的“Tab 断词”。
     底部“从…复制”把另一种拼音方式的这些设置复制过来，“恢复默认”恢复这一种的默认设置。
   - 码表（五笔 86 和导入的形码码表，issue #76）：每张表 13 项设置——名字（只有导入的表能改）、满码长度（2–6；
     五笔 86 固定 4 码）、满码唯一自动上屏、第 N+1 码顶字、空码前顶屏、空码时（提示 / 保留 / 清空）、选字键（数字 / 空格加数字 /
@@ -165,7 +168,7 @@
     （ㄐㄊ → 今天，默认开；声调一定要打时是灰的）；选字：选字从（光标前 / 光标后）、空格（选字 / 上屏）、Esc（清空整段 /
     只关候选窗）、Tab 断词（默认关）；选字键固定 1–9、Shift+字母固定打出大写字母，这两行只说明、没有选项。
     底部一行是台湾词库的出处（libchewing-data，LGPL-2.1+，点名字打开它的页面）。页脚只有“恢复默认”。打法见 [注音](zhuyin.md)。
-  - 粤拼（繁体中文）：只打声母 / 简拼（ngd → 我哋，默认开）、Shift+字母、懒音容错（总开关，默认开）和七对
+  - 粤拼（繁体中文）：只打声母 / 简拼（ngd → 我哋，默认开）、Shift+字母、Tab 键、懒音容错（总开关，默认开）和七对
     （n ↔ l、ng ↔ 零声母、gw ↔ g、kw ↔ k、韵尾 ng ↔ n、韵尾 k ↔ t、ng ↔ m，默认全勾；总开关关着时是灰的）、
     粤语口语优先（默认关）。底部是署名：rime-cantonese（CC BY 4.0，已转换格式并合并词频）· words.hk（公有领域），
     两个名字点了打开它们的页面。页脚只有“恢复默认”。打法见 [粵拼](jyutping.md)。
@@ -271,7 +274,7 @@ an=ang 时，`zan` 仍会出“张”；wang=huang 不和其他组叠加。模�
 - 英文单词联想里这些键不翻页，照常打出单词和这个符号（`well-known`、`x=1`、`Hello, world`）；联想的候选和拼音一样最多两页（每页候选数 × 2），用 PageUp / PageDown 翻页。
 - 键按位置算：非美式键盘上是同一位置的键（日文键盘上 `=` 的位置是 `;+` 键）；小键盘的 `-` 不是翻页键。
 - 翻页键在“输入中途”先翻页，所以“自定义标点”表里它们的“输入中途”一格显示为灰色的“翻页键”。
-- ↑ / ↓ 逐个移动高亮，到一页的头尾时翻页；Tab / Shift+Tab 只在当前这一页里移动，走到最后一个回到第一个，反之亦然，中英文一样。Ctrl+Tab、Alt+Tab 和没在打字时的 Tab 照常交给程序。
+- ↑ / ↓ 逐个移动高亮，到一页的头尾时翻页；Tab / Shift+Tab 只在当前这一页里移动，走到最后一个回到第一个，反之亦然，中英文一样（拼音方式的“Tab 键”选了“锁定前面的字”时，Tab 改为锁定，Shift+Tab 不变）。Ctrl+Tab、Alt+Tab 和没在打字时的 Tab 照常交给程序。
 - 横排时 ↓ 默认展开更多候选（“皮肤”页的“横排时按 ↓ 展开更多候选”）；展开后 ↑ ↓ 和翻页键按行移动，← → 在行内移动，Tab / Shift+Tab 跨行逐个移动，数字只选高亮所在的那一行，Esc 先收起，见 [候选框](candidate-window.md#横排展开更多候选issue-69)。
 - 长拼音（四个音节以上、没有整词能盖住的整句）第一页不变，从第二页起列出输入的各段：第一句去掉最后一个词排在最前，然后是从头开始的词（长的在前）和第一个音节的单字，第三页开头是其余的整句（最多 3 句），再往后是剩下的词和单字；配置项 `advanced.later_page_segments`。
 - 配置文件里是 `shortcuts.page_up` / `shortcuts.page_down`，值为 `""`（不使用）或上表中的一个符号；写成其他内容时按“不使用”处理。
@@ -738,8 +741,9 @@ licenses 文件夹。同样点一下打开、右键复制。
 - 输入时每种方式用它自己那一份设置：比如全拼开了模糊音、双拼没开，Ctrl + Space 切到双拼后就不再模糊。辅助码的码表只读一套：取第一种开了辅助码（或显示辅助码）的方式的方案（先全拼、再双拼），另一种方式选了别的方案时那种方式里的辅助码不起作用。
 - `engine.input_style` 不在 `languages.zh_hans.methods` 里（手改了文件）时，按勾选的第一种方式输入，文件不改；`languages.en.methods` 只勾一种时 English 就用那一种。
 - 切换语言的键（轻按 Shift、中英切换组合键、语言栏按钮）在 `languages.cycle` 里按顺序轮换；托盘菜单里点哪种语言就切到哪种。上次的语言存在用户数据文件夹的 `input_state.json`（`"language"`：`zh_hans` / `en`，另有 `last_chinese`；老版本读的 `chinese_mode` 照写），重启后保持；每种语言上次的方式存在配置里（`engine.input_style`、`english.word_mode`），也保持。存的语言后来没勾了，就用勾选的第一种。
-- 繁體的注音、粵拼（#62 Z3）：方式 id `zhuyin`、`jyutping`，列表顺序 全拼、双拼、注音、粵拼、码表。`methods.zh_hant.zhuyin`：`layout`（`dachen` 大千默认 / `eten` / `eten26` / `hsu` / `ibm` / `pinyin`）、`mode`（`sentence` 整句式 / `char` 逐字式）、`tone`（`optional` 可以不打 / `required`）、`initials_only`（只打声母，true）、`select_from`（`before` 光标前 / `after`）、`space`（第二下空格 `select` 选字 / `commit` 上屏）、`esc`（`clear` 清空整段 / `close` 只关候选窗）、`tab_break`（Tab 断词，false）；选字键固定 1–9，没有选项。`methods.zh_hant.jyutping`：`initials_only`（true）、`lazy`（懒音总开关，true）、`lazy_pairs`（`n_l` `ng_zero` `gw_g` `kw_k` `ng_n` `k_t` `ng_m`，默认全有）、`colloquial_first`（粵語口語優先，false）、`shift_letter`（见下）。不认识的值按默认，不认识的懒音对去掉。
+- 繁體的注音、粵拼（#62 Z3）：方式 id `zhuyin`、`jyutping`，列表顺序 全拼、双拼、注音、粵拼、码表。`methods.zh_hant.zhuyin`：`layout`（`dachen` 大千默认 / `eten` / `eten26` / `hsu` / `ibm` / `pinyin`）、`mode`（`sentence` 整句式 / `char` 逐字式）、`tone`（`optional` 可以不打 / `required`）、`initials_only`（只打声母，true）、`select_from`（`before` 光标前 / `after`）、`space`（第二下空格 `select` 选字 / `commit` 上屏）、`esc`（`clear` 清空整段 / `close` 只关候选窗）、`tab_break`（Tab 断词，false）；选字键固定 1–9，没有选项。`methods.zh_hant.jyutping`：`initials_only`（true）、`lazy`（懒音总开关，true）、`lazy_pairs`（`n_l` `ng_zero` `gw_g` `kw_k` `ng_n` `k_t` `ng_m`，默认全有）、`colloquial_first`（粵語口語優先，false）、`shift_letter`、`tab_key`（见下）。不认识的值按默认，不认识的懒音对去掉。
 - Shift+字母（PR #88）：每种拼音方式（简体 / 繁體的全拼、双拼，粵拼）一项 `shift_letter`：`english` 开始打英文（默认，同 1.9 以前；程序里显示输入的英文，不再弹候选框）/ `capital` 直接打出大写字母（半角、不加空格，后面的小写字母照常是拼音）；两种都不弹空候选框。码表方式照旧（开始打英文，同样不弹候选框），注音固定出大写字母。只管还没打字时：打拼音中途的 Shift+字母、开着 CapsLock 时都照旧。
+- Tab 键（#96）：每种拼音方式（简体 / 繁體的全拼、双拼，粵拼）一项 `tab_key`，如 `methods.zh_hans.full.tab_key`、`methods.zh_hant.jyutping.tab_key`：`cycle` 切换候选（默认）/ `lock` 锁定前面的字；其他值按 `cycle`。注音没有这一项（用 `tab_break`）。
 - 繁體字形 `languages.zh_hant.variant`：`auto`（默认，没选过）/ `generic` / `tw` / `hk`。`auto` 时注音用台灣、粵拼用香港，其他方式用 `languages.zh_hant.auto_variant`（`generic` / `tw` / `hk`，安装时按 Windows 语言写，缺省 `generic`）。用户在面板里点过一次就写成具体值。原来的 `languages.zh_hant.punct` 不再使用（繁體标点改成自己的一张表，见 [自定义标点](punctuation.md#每种语言一张表62)）。
 - 设置窗口开着时，用快捷键、托盘菜单或语言栏切了语言或输入方式，服务先把语言写进 `input_state.json`（不等每秒一次的保存）、把方式写进配置，再给设置窗口发注册消息 `Zhiyi.SettingsInputStateChanged`（不带数据），设置窗口收到后重读这两个文件。没开设置窗口时不发，也不提前写。
 

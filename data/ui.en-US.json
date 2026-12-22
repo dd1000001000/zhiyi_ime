@@ -302,6 +302,10 @@
     "input.shift_letter_hint": "Shift with a letter while nothing is typed: start typing English, or type the capital letter. Neither opens an empty candidate window",
     "input.shift_letter_english": "Start English",
     "input.shift_letter_capital": "Type the capital letter",
+    "input.tab_key": "Tab key",
+    "input.tab_key_hint": "Lock: the highlighted candidate is fixed but not committed yet, and you keep typing; Tab again before a new letter frees its last character",
+    "input.tab_key_cycle": "Next candidate",
+    "input.tab_key_lock": "Lock the characters so far",
 
     "zhuyin.group_keyboard": "Keyboard",
     "zhuyin.layout": "Keyboard layout",

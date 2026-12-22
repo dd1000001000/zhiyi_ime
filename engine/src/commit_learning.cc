@@ -118,6 +118,14 @@ CommitLearningPlan make_raw_learning_plan(const CompositionState& state) {
     return make_learning_plan(state, nullptr, false);
 }
 
+CommitLearningPlan make_converted_learning_plan(const CompositionState& state) {
+    // One segment is a sentence only when it was composed, as with a pick; a word is learned as itself.
+    const std::vector<ConvertedSegment>& segments = state.converted_segments();
+    const CandidateCanonicalVariant* only = segments.size() == 1 ? primary_variant(segments.front()) : nullptr;
+    const bool sentence = segments.size() > 1 || (only && only->provenance.origin == CandidateOrigin::kComposed);
+    return make_learning_plan(state, nullptr, sentence);
+}
+
 CommitLearningPlan make_partial_raw_learning_plan(const CompositionState& state,
                                                   const TextSelectionAction& partial_action) {
     return make_learning_plan(state, &partial_action, false);

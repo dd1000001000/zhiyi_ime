@@ -981,6 +981,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     QueryScratch local_scratch;
     QueryScratch& scr = scratch ? *scratch : local_scratch;
     auto& id_sequences = scr.id_sequences;
+    // What another call of the same query left goes: the lists below are by the places in these two.
+    id_sequences.clear();
+    scr.live_path_indices.clear();
     std::vector<PathMatchTier> path_tiers;
     std::vector<float> path_credibilities;
     std::vector<ShuangpinKey> path_keys;    // shuangpin: each path's key (shuangpin_source.cc)
@@ -2491,7 +2494,7 @@ bool PinyinTranslator::slots_have_characters(const std::string& input, const Slo
 bool PinyinTranslator::list_misses_slots(const TranslationRequest& request, const TranslationResult& result) const {
     if (request.page_offset > 0) return false;  // the first page tells
     if (result.entries.empty()) return true;
-    if (result.status != TranslationStatus::kSuccess || !pinyin_resources_) return false;  // cut: not all is listed
+    if (!pinyin_resources_) return false;
     std::size_t last = 0;
     for (const SlotAux& mark : request.slots.marks) last = (std::max)(last, mark.at);
     const bool reached = std::any_of(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& entry) {
@@ -2540,8 +2543,8 @@ TranslationResult PinyinTranslator::translate_with_slots(const TranslationReques
         }
     }
     if (!shuangpin) take_out_separators(marked, request.input.size(), result.entries);
-    result.aux_error = error;
-    if (error) result.highlighted = -1;
+    result.aux_error = false;
+    if (error) result.set_aux_error();
     return result;
 }
 
@@ -2645,6 +2648,10 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
     // candidate. Offer the sentence for the syllables typed so far first, as Microsoft Pinyin
     // does: taking it leaves the last letters to go on with.
     const bool unfinished_sentence = insert_unfinished_sentence(request, full_count, merged);
+    // The whole input's own list may have failed (cut short, with nothing): the parts are a list all the same.
+    if (result.status == TranslationStatus::kFailed && !merged.empty()) {
+        result.status = TranslationStatus::kStableDegraded;
+    }
     // Issue #57 (later_pages.h): long pinyin, whose pages after the first list the parts of the
     // input. As the composer's wide limits (compose: whole-input sentences of kWideSentenceSyllables
     // or more, no dictionary word covering the input unless the model scores the lattice), read from

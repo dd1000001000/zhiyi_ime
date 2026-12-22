@@ -20,7 +20,8 @@
 // list with the layout's keyboard (sp_keyboard.js, keys from input.zhuyinKeys), its typing and
 // choosing options, its fixed select keys and Shift+letter; jyutping's options and the seven lazy pairs.
 // Both end with the line naming their data (links: about.openLink). Pinyin methods (and jyutping)
-// have "Shift+letter" (PR #88: start English / type the capital letter).
+// have "Shift+letter" (PR #88: start English / type the capital letter) and "Tab key" (issue #96:
+// move through the candidates / fix the highlighted one).
 //
 // A shape-code table (Wubi 86 or an imported "table:<id>", #76) is the "table" kind: its panel is
 // input_tables.js's.
@@ -47,6 +48,7 @@
   // The data sources' names as the panels show them (about.openLink ids).
   var DATA_NAMES = { libchewing_data: "libchewing-data", rime_cantonese: "rime-cantonese", wordshk: "words" + ".hk" };
   var SHIFT_LETTER = [["english", "input.shift_letter_english"], ["capital", "input.shift_letter_capital"]];
+  var TAB_KEY = [["cycle", "input.tab_key_cycle"], ["lock", "input.tab_key_lock"]];
 
   function kind(lang, method) {
     if (!method) return "lang";
@@ -121,6 +123,8 @@
           esc(t("advanced.aux_code_user_doc")) + "</button></span>", descCls: "status-line",
         ctl: U.btn(t("advanced.aux_code_user_open"), "in-aux-folder") }) +
       aux.foot();
+    h += group("zhuyin.group_choose") +
+      row({ anchor: "tab-key", title: esc(t("input.tab_key")), desc: esc(t("input.tab_key_hint")), ctl: U.seg(p + ".tab_key", TAB_KEY) });
     h += group("input.group_mixed") +
       row({ anchor: "shift-letter", title: esc(t("input.shift_letter")), desc: esc(t("input.shift_letter_hint")), ctl: U.seg(p + ".shift_letter", SHIFT_LETTER) }) +
       row({ anchor: "english-candidates", title: esc(t("input.english_candidates")), desc: esc(t("input.english_candidates_hint")), ctl: U.sw(p + ".mixed_in_chinese") }) +
@@ -177,6 +181,7 @@
     return group("jyutping.group_typing") +
       row({ anchor: "jp-initials", title: esc(t("jyutping.initials_only")), desc: esc(t("jyutping.initials_only_hint")), ctl: U.sw(p + ".initials_only") }) +
       row({ title: esc(t("input.shift_letter")), desc: esc(t("input.shift_letter_hint")), ctl: U.seg(p + ".shift_letter", SHIFT_LETTER) }) +
+      row({ anchor: "jp-tab-key", title: esc(t("input.tab_key")), desc: esc(t("input.tab_key_hint")), ctl: U.seg(p + ".tab_key", TAB_KEY) }) +
       group("jyutping.group_lazy") +
       row({ anchor: "jp-lazy", title: esc(t("jyutping.lazy")), desc: esc(t("jyutping.lazy_hint")), ctl: U.sw(p + ".lazy") }) +
       row({ anchor: "jp-pairs", cls: "fz-row", attrs: ' data-on="' + esc(p) + '.lazy_pairs"', title: esc(t("jyutping.pairs")), ctl: pairs }) +

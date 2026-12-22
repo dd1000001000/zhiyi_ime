@@ -608,9 +608,7 @@ std::vector<TypoEdit> PinyinTranslator::typo_edits(const std::string& input, Typ
 
 TranslationResult PinyinTranslator::translate_typo_letters(const TranslationRequest& request,
                                                           const std::string& letters) {
-    // No scratch: translate_page adds to its path lists, which the engine clears once a query (a
-    // second translation on it would read the first one's paths). No trace or model either: those
-    // are the list as typed's (a lattice model's own sentences of a reading would come back
+    // No scratch, trace or model: those are the list as typed's (a lattice model's own sentences of a reading would come back
     // unmarked); a reading's sentences are the dictionary composer's.
     TranslationRequest fixed;
     fixed.scheme = request.scheme;

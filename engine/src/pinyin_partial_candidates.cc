@@ -267,15 +267,16 @@ void rank_partial_candidates(Dict& dict,
 
 // Issue #96: the parts whose characters have the aux codes in them; ranking adds learned and pinned words.
 void keep_coded_parts(const PinyinResourceSet& resources, const PinyinQueryPolicy& policy,
-                      const TranslationRequest& request, std::vector<PartialCandidate>& partials) {
-    if (!request.slots.on()) return;
+                      const TranslationRequest& request, const SlotAuxConstraint& codes,
+                      std::vector<PartialCandidate>& partials) {
+    if (!codes.on()) return;
     std::map<std::size_t, SlotAuxFilter> filters;  // by consumed bytes
     const auto breaks = [&](PartialCandidate& partial) {
         auto filter = filters.find(partial.consumed);
         if (filter == filters.end()) {
             const std::string letters = request.input.substr(0, partial.consumed);
             filter = filters.emplace(partial.consumed,
-                                     SlotAuxFilter(request.slots, letters, resources.syllable_graph(letters, policy)))
+                                     SlotAuxFilter(codes, letters, resources.syllable_graph(letters, policy)))
                          .first;
         }
         return !filter->second.align(partial.entry.candidate) && filter->second.on();
@@ -340,6 +341,7 @@ void append_pinyin_partial_candidates(Dict& dict,
         return;
     }
 
+    const SlotAuxConstraint codes = request.slots.codes_only();
     const QueryDeadline* deadline = request.budget ? &request.budget->deadline : nullptr;
     SyllabifierOptions options;
     options.enable_fuzzy = pinyin_query_policy.enable_fuzzy;
@@ -360,7 +362,7 @@ void append_pinyin_partial_candidates(Dict& dict,
     }
 
     std::vector<PartialBoundary> boundaries =
-        collect_partial_boundaries(dict, segmented, request.input, request.slots);
+        collect_partial_boundaries(dict, segmented, request.input, codes);
     // Issue #57: the later pages' query looks the first syllable up apart (first_boundaries), first,
     // with a budget of its own; the other parts as always.
     std::vector<PartialBoundary> first_boundaries;
@@ -417,7 +419,7 @@ void append_pinyin_partial_candidates(Dict& dict,
         limits.max_results = limits.max_candidates_per_range;
         const auto keep_coded = [&](std::vector<Candidate>& words) {
             if (!coded) return;
-            keep_words_with_codes(request.slots, boundary.codes, 0, words);
+            keep_words_with_codes(codes, boundary.codes, 0, words);
             if (words.size() > per_range) words.resize(per_range);
         };
         std::vector<Candidate> candidates;
@@ -488,9 +490,9 @@ void append_pinyin_partial_candidates(Dict& dict,
     }
 
     rank_partial_candidates(dict, request.input, candidate_learning_enabled, shuangpin,
-                            !shuangpin && !request.slots.on(), partials,
+                            !shuangpin && !codes.on(), partials,
                             static_cast<int>(kMaxSegmentedPartialCandidateCount));
-    keep_coded_parts(pinyin_resources, pinyin_query_policy, request, partials);
+    keep_coded_parts(pinyin_resources, pinyin_query_policy, request, codes, partials);
     if (!paging && partials.size() > kMaxSegmentedPartialCandidateCount) {
         partials.resize(kMaxSegmentedPartialCandidateCount);
     }
@@ -509,9 +511,9 @@ void append_pinyin_partial_candidates(Dict& dict,
         // Issue #57: the first syllable's characters after the other parts, ranked the same way
         // (learning, manual order), their own limit.
         rank_partial_candidates(dict, request.input, candidate_learning_enabled, shuangpin,
-                                !shuangpin && !request.slots.on(), first_partials,
+                                !shuangpin && !codes.on(), first_partials,
                                 static_cast<int>(kMaxFirstSyllableCharCount));
-        keep_coded_parts(pinyin_resources, pinyin_query_policy, request, first_partials);
+        keep_coded_parts(pinyin_resources, pinyin_query_policy, request, codes, first_partials);
         if (first_partials.size() > kMaxFirstSyllableCharCount) {
             first_partials.resize(kMaxFirstSyllableCharCount);
         }

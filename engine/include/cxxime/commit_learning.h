@@ -35,6 +35,9 @@ struct CommitLearningPlan {
 CommitLearningPlan make_candidate_learning_plan(const CompositionState& state,
                                                 const TextSelectionAction& final_action);
 CommitLearningPlan make_raw_learning_plan(const CompositionState& state);
+// Issue #96: the converted segments alone, nothing typed after them (a sentence locked with Tab): what picking
+// them teaches.
+CommitLearningPlan make_converted_learning_plan(const CompositionState& state);
 CommitLearningPlan make_partial_raw_learning_plan(const CompositionState& state,
                                                   const TextSelectionAction& partial_action);
 

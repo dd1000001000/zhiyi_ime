@@ -763,6 +763,13 @@ struct Candidate {
 - **数量截断**：固定项前置后超出 `limit` 的部分被截断，不改变未固定候选的相对顺序。
 - **词典更新**：固定项按身份解析，词典重载后同身份候选仍可被固定；无法解析的固定项不产生候选。
 - **上文推荐与手动固定**：模型只在固定项之后挑，挑中的放在固定项之后。
+- **Tab 锁定**（issue #96，`methods.<语言>.<拼音方法>.tab_key` 为 `"lock"`，默认 `"cycle"` 是选下一个候选）：
+  Tab 把高亮的候选变成已选的一段（`CompositionState::lock`），留在输入串里不上屏；和选一部分候选走同一条路，但整串也可以。
+  候选只管一部分拼音时只锁那一部分。锁定后没打新字母再按 Tab，最后一个字放回拼音（`release_last_character`，
+  按 `ConvertedSegment::typed_ends` 切，句中的辅码跟着字走），每按一次多放一个；放回后换了高亮再按，锁定那个候选。
+  Backspace 把整段放回，空格、标点、数字和失去焦点把锁定的内容上屏。
+  锁定后上屏学到的和直接选中一样；放回过字的那一段不再学。
+  不知道每个字读到哪个键的候选（英文、表情等）锁定后只能用 Backspace 放回；快捷短语的候选不锁定。
 - **格式演进**：Top-N v3（CXTOPN v3）为 0.4 磁盘基线，候选身份字段（text + syllables）禁止重排，未来只追加字段。
 
 ## 10. 测试
@@ -782,6 +789,7 @@ struct Candidate {
   后页与翻页池；
 - `engine_test`（含 `shuangpin_test`）、`letter_words_test`、`pinyin_typo_test`、`segmented_selection_test`、
   `candidate_quality_test`：拼音和双拼的默认排序、字母词、纠错；
+- `tab_lock_test`：Tab 锁定、逐字放回和学习；
 - `plugin_rank_test`、`plugin_compose_test`、`laya_promotion_test`：模型和插件的先后；
 - `dictionary_symbol_policy_test` / `symbol_catalog_test` / `ordinary_candidate_test`：系统符号剥离与用户数据的纯符号过滤；
 - `pinyin_topn_pipeline_test` / `wubi_prefix_index_test`：默认排序构建验证。

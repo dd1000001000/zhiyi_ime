@@ -15,6 +15,13 @@ bool with_ctrl_or_alt(const TypedKey& key) {
     return (key.modifiers & (cxxime::kKeyModifierControl | cxxime::kKeyModifierAlt)) != 0;
 }
 
+// Ctrl+Left / Ctrl+Right: a character back or on in the word (issue #96), the input method's own while composing.
+bool moves_by_character(const TypedKey& key) {
+    constexpr uint32_t kCombining = cxxime::kKeyModifierControl | cxxime::kKeyModifierAlt | cxxime::kKeyModifierShift;
+    return (key.code == VK_LEFT || key.code == VK_RIGHT) &&
+           (key.modifiers & kCombining) == cxxime::kKeyModifierControl;
+}
+
 bool is_letter(const TypedKey& key) {
     return key.code >= 'A' && key.code <= 'Z' && !with_ctrl_or_alt(key);
 }
@@ -80,11 +87,12 @@ NextKeyPlan plan_next_key(const TypedKey& key, const PickingKeys& keys,
         return {other_commit ? NextKey::kLeaveText : NextKey::kSend};
     }
     const bool digit = key.code >= '0' && key.code <= '9';
-    if (edits_or_moves(key.code) || (key.code == VK_RETURN && !keys.enter_commits) ||
+    const bool plain = !with_ctrl_or_alt(key) && (key.modifiers & cxxime::kKeyModifierShift) == 0;
+    const bool locks = keys.tab_locks && key.code == VK_TAB && plain;
+    if ((edits_or_moves(key.code) && !locks) || (key.code == VK_RETURN && !keys.enter_commits) ||
         (with_ctrl_or_alt(key) && !digit && key.code != VK_SPACE) || same_page(shown, now)) {
         return {};
     }
-    const bool plain = !with_ctrl_or_alt(key) && (key.modifiers & cxxime::kKeyModifierShift) == 0;
     int position = -1;
     if (keys.by_position && plain) {
         if (key.code == VK_SPACE) {
@@ -113,7 +121,8 @@ void TypedKeys::clear() {
 void TypedKeys::add(const TypedKey& key, const CompositionAnswer& answer) {
     if (!answer.composing) return;
     const bool picked = answer.converted_prefix > converted_prefix_;
-    if (with_ctrl_or_alt(key) && !picked) return;
+    const bool moved = moves_by_character(key) && (answer.cursor != cursor_ || answer.text != shown_);
+    if (with_ctrl_or_alt(key) && !picked && !moved) return;
     answered_.push_back(key);
 }
 
@@ -147,7 +156,7 @@ UnansweredKey TypedKeys::unanswered(const TypedKey& key, bool status_key, bool s
         held_.push_back(key);
         return session_has_word ? UnansweredKey::kHeld : UnansweredKey::kLeaveText;
     }
-    if (status_key || with_ctrl_or_alt(key)) {
+    if (status_key || (with_ctrl_or_alt(key) && !moves_by_character(key))) {
         return session_has_word ? UnansweredKey::kPassKey : UnansweredKey::kLeaveTextAndPassKey;
     }
     switch (key.code) {
@@ -182,14 +191,17 @@ std::wstring TypedKeys::text() const {
 
 bool TypedKeys::replay(uint64_t session, const Send& send, const std::function<void()>& apply) {
     std::wstring text;
+    std::size_t cursor = 0;
     for (const TypedKey& key : answered_) {
         const std::optional<CompositionAnswer> answer = send(key);
         // Another answer than the first time (settings changed with the server's restart): what is
         // on screen would not be what the session has.
         if (!answer || !answer->composing || answer->committed) return false;
         text = answer->text;
+        cursor = (std::min)(answer->cursor, text.size());
     }
-    if (text != shown_) return false;
+    // The caret too: Ctrl+Left goes by the page's candidates, which may read other syllables now.
+    if (text != shown_ || cursor != cursor_) return false;
     while (!held_.empty()) {
         const TypedKey key = held_.front();
         const std::optional<CompositionAnswer> answer = send(key);

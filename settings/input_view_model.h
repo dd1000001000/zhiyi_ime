@@ -13,10 +13,11 @@
 //   methods.<l>.<m>.<field>                            one method's settings (paths(): the table)
 //
 // Pinyin methods (full / shuangpin, both Chinese) also have shift_letter (PR #88: english | capital,
-// what Shift+letter does with nothing typed). Traditional's zhuyin has layout, mode, tone,
+// what Shift+letter does with nothing typed) and tab_key (issue #96: cycle | lock, Tab moves through
+// the candidates or fixes the highlighted one). Traditional's zhuyin has layout, mode, tone,
 // initials_only (enabled while tone is "optional"), select_from, space, esc, tab_break; jyutping has
 // initials_only, lazy, lazy_pairs (a list of the seven pair ids, enabled with lazy),
-// colloquial_first and shift_letter (ZHUYIN_JYUTPING_DESIGN §7, §11). Both: "restore defaults" only.
+// colloquial_first, shift_letter and tab_key (ZHUYIN_JYUTPING_DESIGN §7, §11). Both: "restore defaults" only.
 //
 // Issue #76: a shape-code table method ("wubi", or an imported "table:<id>" of "shape_tables") has
 // 13 settings: name (an imported table's "shape_tables" name; built-in tables keep theirs: shown

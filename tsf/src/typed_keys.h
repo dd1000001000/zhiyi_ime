@@ -58,7 +58,8 @@ public:
     const std::optional<Context>& context() const { return context_; }
 
     // A key the server answered: recorded while the word goes on. Not with Ctrl or Alt, which would
-    // switch a setting again (Ctrl+Space), unless it picked a candidate. Before follow().
+    // switch a setting again (Ctrl+Space), unless it picked a candidate or, Ctrl+Left / Ctrl+Right, moved
+    // in the word. Before follow().
     void add(const TypedKey& key, const CompositionAnswer& answer);
     // The candidates moved in a way no key can repeat (the expanded panel's button and wheel): in a new
     // session it is not known what a key would pick.
@@ -116,6 +117,7 @@ struct PickingKeys {
     bool digits_translate = false; // learning.digits_type_translation: a digit types the translation
     bool letters_commit = false;   // Wubi and other tables: the fifth letter
     bool enter_commits = false;    // the candidates shown (zhuyin), elsewhere the letters typed
+    bool tab_locks = false;        // Tab may lock the highlighted candidate (issue #96), a pick
 };
 // `shown`: the page on screen when the key was pressed, `now`: the new session's.
 NextKeyPlan plan_next_key(const TypedKey& key, const PickingKeys& keys,

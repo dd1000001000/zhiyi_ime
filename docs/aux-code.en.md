@@ -41,6 +41,24 @@ zhen`j`zi              镇子: the code is not full, the lead key again ends it
 - Uppercase letters (Shift) inside a sentence stay letters; only at the end are they an aux code.
 - The shuangpin gather key works inside a sentence too: `vfjs/xm` (see [Shuangpin direct aux codes](#shuangpin-direct-aux-codes)).
 
+## Correcting one character afterwards
+
+When a character of the finished sentence is wrong, move the cursor into its pinyin (or right after it), press the lead key and type its code (#96):
+
+```
+tabumianzaixiang gives 他不免在想, the cursor in ta, `n      ta`nbumianzaixiang, 她不免在想
+```
+
+- The cursor need not be at the syllable's end; at the very front the code is the first character's. The highlighted candidate tells where each character's pinyin ends.
+- `Ctrl+Left` and `Ctrl+Right` go one character back or on (in every pinyin method, also without aux codes); with nothing being typed the program gets them as usual.
+- The code ends when it is full, with the lead key again, or with a letter no code goes on with. The cursor is then back at the end: go on typing, or press Space.
+- A code the character already has is replaced.
+- **Only that character changes**: in the candidates for the whole sentence the other characters stay as in the highlighted sentence when the lead key was pressed, also when you type on (except the last one, which may read on with the letters after it). So each wrong character needs its own correction. For words composed anew around a code, type the code after its character while typing the sentence. Candidates for the first few characters are not limited and can be picked as usual.
+- While the last syllable is unfinished (`gu` giving 瓜) the last character is not fixed. When no sentence has both the code and the other characters, the others may change.
+- Backspace right after goes back into the code; with its letters and the lead key gone, the sentence is what it was, the old code included.
+- With the cursor at the end the code is the last character's, as before. The gather key works at the end only.
+- A part locked with Tab (the "Tab key" setting) has to be let go with Backspace first. Codes are locked with their characters and come back with them.
+
 ## Keys
 
 | Key | What it does |
@@ -48,7 +66,8 @@ zhen`j`zi              镇子: the code is not full, the lead key again ends it
 | Space, number keys | Commit a candidate (when something matches, the first one is a match) |
 | Letters | After a full code the next letter starts the next syllable (with Shift too, read as lower case) |
 | Backspace | Delete the letter before the cursor, of a code inside the sentence too; once a code's letters are gone, the next one deletes the lead key and you are back in plain pinyin |
-| `←`, Home | Move the cursor back into the pinyin; the code stays |
+| `←`, Home | Move the cursor back into the pinyin; the code stays. The lead key then [corrects the character there](#correcting-one-character-afterwards) |
+| `Ctrl+Left`, `Ctrl+Right` | Go one character back or on in the pinyin |
 | Enter | Commit the letters as typed (lead key and aux letters included, e.g. `zhang`gc`) |
 | Esc | Cancel the whole input |
 | The lead key again | Ends the code, so you can go on with the pinyin; does nothing before the first code letter |

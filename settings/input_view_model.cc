@@ -57,6 +57,7 @@ const std::vector<Field>& pinyin_fields() {
         {"mixed_in_sentence", FieldKind::kBool, {}},
         {"mixed_space", FieldKind::kBool, {}},
         {"shift_letter", FieldKind::kEnum, {"english", "capital"}},  // PR #88
+        {"tab_key", FieldKind::kEnum, {"cycle", "lock"}},            // issue #96
     };
     return fields;
 }
@@ -111,6 +112,7 @@ const std::vector<Field>& fields_of(MethodKind kind) {
         {"lazy_pairs", FieldKind::kPairs, {}},
         {"colloquial_first", FieldKind::kBool, {}},
         {"shift_letter", FieldKind::kEnum, {"english", "capital"}},
+        {"tab_key", FieldKind::kEnum, {"cycle", "lock"}},
     };
     switch (kind) {
     case MethodKind::kPinyin: return pinyin_fields();
@@ -214,7 +216,8 @@ nlohmann::json method_values(const InputMethodsConfig& m, Language language, con
                 {"mixed_in_chinese", p.mixed_in_chinese},
                 {"mixed_in_sentence", p.mixed_in_sentence},
                 {"mixed_space", p.mixed_space},
-                {"shift_letter", p.shift_letter}};
+                {"shift_letter", p.shift_letter},
+                {"tab_key", p.tab_key}};
     }
     case MethodKind::kTable: {
         const TableOptions t = table_options(m, language, method);
@@ -245,7 +248,8 @@ nlohmann::json method_values(const InputMethodsConfig& m, Language language, con
     case MethodKind::kJyutping: {
         const JyutpingSettings& y = m.jyutping;
         return {{"initials_only", y.initials_only}, {"lazy", y.lazy}, {"lazy_pairs", y.lazy_pairs},
-                {"colloquial_first", y.colloquial_first}, {"shift_letter", y.shift_letter}};
+                {"colloquial_first", y.colloquial_first}, {"shift_letter", y.shift_letter},
+                {"tab_key", y.tab_key}};
     }
     case MethodKind::kNone:
         break;
@@ -279,6 +283,7 @@ void set_method_field(InputMethodsConfig& m, Language language, const std::strin
             normalize_aux_gather_key(p->aux_code_key, p->aux_gather_key);
             if (field == "aux_code_match") p->aux_code_match = text;
             if (field == "shift_letter") p->shift_letter = text;
+            if (field == "tab_key") p->tab_key = text;
         }
         return;
     }
@@ -303,6 +308,7 @@ void set_method_field(InputMethodsConfig& m, Language language, const std::strin
         if (field == "lazy") y.lazy = value.get<bool>();
         if (field == "colloquial_first") y.colloquial_first = value.get<bool>();
         if (field == "shift_letter") y.shift_letter = value.get<std::string>();
+        if (field == "tab_key") y.tab_key = value.get<std::string>();
         if (field == "lazy_pairs") {
             // Kept in the seven's own order, whatever order the page sent them in.
             y.lazy_pairs.clear();

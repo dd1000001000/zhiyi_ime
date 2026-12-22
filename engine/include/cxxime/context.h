@@ -81,6 +81,9 @@ public:
     // Config::page_up_key / page_down_key, copied by the engine for the processors.
     char page_up_key = 0;
     char page_down_key = 0;
+    // Issue #96: Tab locks the highlighted candidate (Config::tab_key "lock"). Set by the engine with the
+    // input method.
+    bool tab_locks = false;
     // Issue #69: Down may open the expanded panel: the horizontal layout, style.expand_on_down
     // and a window that draws it (Engine::set_expand_supported). Set by the engine every key.
     bool expand_allowed = false;
@@ -98,11 +101,22 @@ public:
     char aux_lead() const { return composition_.active().aux_lead; }
     // Issue #96: letters typed join the code.
     bool aux_open() const { return composition_.active().aux_open(); }
+    // Letters typed join a code inside the input (the lead key with the cursor in the pinyin).
+    bool correcting() const { return composition_.active().correcting(); }
+    // The code they join, there or at the end.
+    const std::string& code_typed() const { return composition_.active().code_typed(); }
     bool aux_error() const { return translation_.aux_error; }
     // User 2026-12-08: in the error state the literal sentence (Candidate::literal_letters, uppercase letters read
     // as an aux code: shiVQ -> 是VQ at the end of page 1) is still a choice, by its number and by click. Its index
     // on the page, or -1 (not the error state, or no such entry).
     int aux_error_literal_index() const;
+    // Issue #96, with Tab locking: every key typed is converted and nothing follows. Such a composition commits
+    // as the candidates it was made of, not as letters.
+    bool only_converted() const {
+        return tab_locks && composition_.has_converted_segments() && active_input().empty() &&
+               composition_scheme() == CompositionScheme::kPinyin;
+    }
+    bool release_last_character() { return composition_.release_last_character(); }
     const CompositionState& composition() const { return composition_; }
     const TranslationResult& translation() const { return translation_; }
     TranslationResult& translation() { return translation_; }
@@ -128,9 +142,13 @@ public:
     bool move_preedit_cursor_right();
     bool move_preedit_cursor_home();
     bool move_preedit_cursor_end();
+    void move_preedit_cursor_to(std::size_t at) { composition_.move_cursor_to(at); }
     bool edit_preedit(const KeyEvent& event);
     // F1 (CompositionState's): the lead key, a letter, Backspace, leaving the aux state.
     bool enter_aux(char lead) { return composition_.enter_aux(lead); }
+    bool enter_aux_at(char lead, std::size_t at, std::vector<KeptCharacter> kept) {
+        return composition_.enter_aux_at(lead, at, std::move(kept));
+    }
     bool gather_aux(char key, std::size_t letters) { return composition_.gather_aux(key, letters); }
     bool aux_gathered() const { return composition_.active().aux_gathered; }
     bool append_aux(char letter, std::size_t max_letters) {
@@ -145,7 +163,9 @@ public:
     bool commit_candidate(int index);
     bool commit_entry(const CandidateEntry& entry);
     bool finalize_raw(CommitSource source);
-    bool request_candidate_selection(int index);
+    // `lock` (issue #96): to stay in the composition, not to commit.
+    bool request_candidate_selection(int index, bool lock = false);
+    bool lock_requested() const { return lock_requested_; }  // of the request taken last
     std::optional<int> take_requested_candidate_selection();
     CommitLearningPlan take_commit_learning_plan();
     std::string commit();
@@ -244,6 +264,7 @@ private:
     CommitSource commit_source_ = CommitSource::kRawCode;
     CommitLearningPlan commit_learning_plan_;
     std::optional<int> requested_candidate_index_;
+    bool lock_requested_ = false;
     std::optional<CandidateNavigationRequest> requested_navigation_;
     PagingState paging_state_;
     ExpandedPanelState expanded_panel_;

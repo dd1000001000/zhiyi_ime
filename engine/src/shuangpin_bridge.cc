@@ -19,6 +19,7 @@
 #include <cxxime/query_budget.h>
 
 #include "pinyin_translator_internal.h"
+#include "slot_aux.h"
 
 namespace cxxime {
 
@@ -354,6 +355,32 @@ bool PinyinTranslator::shuangpin_bridge_spells(const ShuangpinBridgeReading& rea
         }
     }
     return begin == syllables.size() + 1;  // no syllable left over
+}
+
+std::vector<uint16_t> PinyinTranslator::character_ends(const std::string& input, const TextSelectionAction& action,
+                                                       const Candidate& candidate,
+                                                       const SlotAuxConstraint& slots) const {
+    const std::size_t consumed = action.consumed_input_bytes;
+    if (!candidate.typed_ends.empty() || !pinyin_resources_ || consumed > input.size()) return candidate.typed_ends;
+    if (candidate.shuangpin_bridge) {
+        for (const ShuangpinBridgeReading& reading : shuangpin_bridge_readings(input)) {
+            std::vector<uint16_t> ends;
+            for (const ShuangpinBridgeToken& token : reading.tokens) {
+                if (token.sp_end <= consumed) ends.push_back(static_cast<uint16_t>(token.sp_end));
+            }
+            if (!ends.empty() && ends.back() == consumed &&
+                shuangpin_bridge_spells(reading, ends.size(), candidate.syllables)) {
+                return ends;
+            }
+        }
+        return {};
+    }
+    // Keys read as others (issue #64) are as many: the syllables are those of the letters meant.
+    const bool corrected = !action.corrected_keys.empty() && candidate.input_code.size() == consumed;
+    const std::string letters = corrected ? candidate.input_code : input.substr(0, consumed);
+    Candidate aligned = candidate;
+    SlotAuxFilter(slots.codes_only(), letters, pinyin_resources_->syllable_graph(letters, pinyin_query_policy_)).align(aligned);
+    return aligned.typed_ends;
 }
 
 bool PinyinTranslator::bridge_translate(const TranslationRequest& request, bool slots_error,

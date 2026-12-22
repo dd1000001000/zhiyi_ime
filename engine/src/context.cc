@@ -244,23 +244,25 @@ bool Context::commit_selection(const TextSelectionAction& action) {
 }
 
 bool Context::finalize_raw(CommitSource source) {
-    CommitLearningPlan learning_plan = raw_learning_plan();
+    const bool converted = only_converted();
+    CommitLearningPlan learning_plan = converted ? make_converted_learning_plan(composition_) : raw_learning_plan();
     if (!composition_.finalize_raw(committed_text, word_spacing_)) {
         return false;
     }
     composition_.set_scheme(ime_scheme_);
-    commit_source_ = source;
+    commit_source_ = converted ? CommitSource::kCandidate : source;
     clear_translation();
     composition_origin_.reset();
     commit_learning_plan_ = std::move(learning_plan);
     return true;
 }
 
-bool Context::request_candidate_selection(int index) {
+bool Context::request_candidate_selection(int index, bool lock) {
     if (!candidate_entry(index) || index >= selectable_candidate_count()) {
         return false;
     }
     requested_candidate_index_ = index;
+    lock_requested_ = lock;
     return true;
 }
 
@@ -298,6 +300,13 @@ CommitLearningPlan learning_plan;
         learning_plan = raw_learning_plan();
         if (composition_.finalize_raw(text, word_spacing_)) {
             source = CommitSource::kRawCodePreserveCase;
+            finalized = true;
+            generated_learning_plan = true;
+        }
+    } else if (only_converted()) {
+        learning_plan = make_converted_learning_plan(composition_);
+        if (composition_.finalize_raw(text, word_spacing_)) {
+            source = CommitSource::kCandidate;
             finalized = true;
             generated_learning_plan = true;
         }

@@ -74,6 +74,12 @@ public:
     static bool shuangpin_bridge_spells(const ShuangpinBridgeReading& reading, std::size_t token_count,
                                         const std::string& syllables);
 
+    // Issue #96: the byte of `input` each character's syllable ends at, of a candidate for its first
+    // `action.consumed_input_bytes`; `slots`: the codes inside the input. Empty when its syllables do not read
+    // the keys one a character (English, emoji, symbols).
+    std::vector<uint16_t> character_ends(const std::string& input, const TextSelectionAction& action,
+                                         const Candidate& candidate, const SlotAuxConstraint& slots) const;
+
     // Issue #64 (pinyin_typo.h): the readings of a full-pinyin input with one change, best first:
     // step 1's (at most kTypoMaxReadings) or the one step 2's gate lets through; empty when the
     // input is the other step's or is not corrected. `budget`: its deadline stops the search (what

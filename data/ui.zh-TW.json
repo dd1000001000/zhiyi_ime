@@ -302,6 +302,10 @@
     "input.shift_letter_hint": "還沒打字時按住 Shift 打字母：開始打英文，還是直接打出大寫字母。兩種都不會跳出空的候選窗",
     "input.shift_letter_english": "開始打英文",
     "input.shift_letter_capital": "直接打出大寫字母",
+    "input.tab_key": "Tab 鍵",
+    "input.tab_key_hint": "鎖定：反白的候選先定下來、不上屏，可以接著打；還沒打新字母時再按 Tab，放開最後一個字",
+    "input.tab_key_cycle": "切換候選",
+    "input.tab_key_lock": "鎖定前面的字",
 
     "zhuyin.group_keyboard": "鍵盤",
     "zhuyin.layout": "鍵盤配置",

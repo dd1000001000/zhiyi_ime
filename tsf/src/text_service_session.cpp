@@ -256,6 +256,7 @@ cxxime_tsf::NextKeyPlan TextService::_plan_next_key(
     keys.digits_translate = _config.digits_type_translation;
     keys.letters_commit = table || now.letter_labels;
     keys.enter_commits = status.zhuyin();
+    keys.tab_locks = _config.input_methods.any_tab_locks();
     return cxxime_tsf::plan_next_key(key, keys, shown, now.candidates);
 }
 

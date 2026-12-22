@@ -220,6 +220,9 @@ struct Config {
     // PR #88: what Shift+letter does with nothing typed (PinyinMethodSettings::shift_letter of the
     // pinyin method in use; "english" for table methods, as before 1.9). Not a key of its own.
     std::string shift_letter = "english";
+    // Issue #96: what Tab does (PinyinMethodSettings::tab_key of the pinyin method in use; "cycle" for
+    // zhuyin and table methods). Not a key of its own.
+    std::string tab_key = "cycle";
     // Tunables of zhuyin and jyutping (data/default.json "zhuyin" / "jyutping"; not in Settings).
     // zhuyin.tone_relax: tones that leave no candidate are ignored. A candidate whose characters do not
     // take the first tone a Space typed (tones optional): zhuyin.space_tone_demote places down in the

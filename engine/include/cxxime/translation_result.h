@@ -51,7 +51,9 @@ struct AuxConstraint {
 // the separators typed there).
 struct SlotAux {
     std::size_t at = 0;
-    std::string code;  // a-z
+    std::string code;  // a-z, or a character (not ASCII) that stays as it is (ActiveSegment::kept)
+
+    bool keeps() const { return !code.empty() && static_cast<unsigned char>(code[0]) > 0x7f; }
 };
 
 // The codes of one translation (ActiveSegment::aux_marks). Unlike AuxConstraint, which orders the list, they are
@@ -79,6 +81,14 @@ struct SlotAuxConstraint {
         return part;
     }
     SlotAuxConstraint within(std::size_t size) const { return part(0, size); }
+    // Without the characters that stay as they are: the candidates for a part of the input are free of them.
+    SlotAuxConstraint codes_only() const {
+        SlotAuxConstraint codes{table, scheme, {}};
+        for (const SlotAux& mark : marks) {
+            if (!mark.keeps()) codes.marks.push_back(mark);
+        }
+        return codes;
+    }
 };
 
 // The codes each syllable's character must have, a list a syllable (empty: any character).
@@ -167,10 +177,10 @@ struct TranslationResult {
     std::vector<CandidateEntry> entries;
     // V mode: the candidates are labelled and chosen with a, b, c ... (its digits are input).
     bool letter_labels = false;
-    // F1 aux state: no candidate matches the typed aux letters (the matching block is empty) while
-    // the list is not; or (issue #96) no character has the code typed inside the input. The list is
-    // then the tail (#96: the parts before that code), nothing is highlighted, and Space, digits and
-    // punctuation commit nothing (Context and Engine read context.translation().aux_error).
+    // F1 aux state: no candidate matches the typed aux letters (the matching block is empty); or
+    // (issue #96) no character has the code typed inside the input. The list is then the tail (#96: the
+    // parts before that code), perhaps empty, nothing is highlighted, and Space, digits and punctuation
+    // commit nothing (Context and Engine read context.translation().aux_error). See set_aux_error.
     bool aux_error = false;
     // F1 aux state: the first aux_block_size entries match (the matching block); the translator
     // reports it for the entries it returns, Engine::translate_composition uses it inside. Not
@@ -196,6 +206,14 @@ struct TranslationResult {
     std::vector<SlotRequest> slot_requests;
 
     bool usable() const { return status != TranslationStatus::kFailed; }
+
+    // The error state is an answer to show, also when the search was cut short and lists nothing: dropped as
+    // failed, Space would end the composition and lose what was typed.
+    void set_aux_error() {
+        aux_error = true;
+        highlighted = -1;
+        if (!usable()) status = TranslationStatus::kStableDegraded;
+    }
 
     CandidatePage candidate_page() const {
         CandidatePage page;

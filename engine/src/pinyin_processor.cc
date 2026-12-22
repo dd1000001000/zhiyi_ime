@@ -24,11 +24,15 @@ char aux_lead_char(uint32_t lead_vk) {
 constexpr std::size_t kGatheredLetters = 2;
 
 bool PinyinProcessor::aux_lead_starts(const KeyEvent& event, const Context& context) const {
-    return aux_key_usable(event, context, aux_lead_vk_);
+    return !context.aux_active() && aux_key_usable(event, context, aux_lead_vk_);
+}
+
+bool PinyinProcessor::lead_corrects(const KeyEvent& event, const Context& context) const {
+    return context.preedit_cursor() < context.active_input().size() && aux_key_usable(event, context, aux_lead_vk_);
 }
 
 bool PinyinProcessor::gather_starts(const KeyEvent& event, const Context& context) const {
-    if (!gather_enabled_ || !aux_key_usable(event, context, gather_vk_)) return false;
+    if (!gather_enabled_ || context.aux_active() || !aux_key_usable(event, context, gather_vk_)) return false;
     // After the last code inside the input (#96), or from its start: two keys of the code at least, a
     // whole number of syllables (an even count), then the two letters (never ';', a shuangpin final in
     // some schemes).
@@ -42,7 +46,7 @@ bool PinyinProcessor::gather_starts(const KeyEvent& event, const Context& contex
 bool PinyinProcessor::aux_key_usable(const KeyEvent& event, const Context& context, uint32_t vk) const {
     if (!aux_enabled_ || vk == 0 || event.keycode != vk || event.is_key_up ||
         event.is_shift() || event.is_ctrl() || event.is_alt() || !context.is_composing() ||
-        context.aux_active() || context.composition_scheme() != CompositionScheme::kPinyin ||
+        context.correcting() || context.composition_scheme() != CompositionScheme::kPinyin ||
         context.active_input().empty() ||
         context.commit_source() == CommitSource::kRawCodePreserveCase) {
         return false;
@@ -71,9 +75,10 @@ bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& con
     if (event.is_shift() || event.is_ctrl() || event.is_alt() || !context.is_composing()) {
         return false;
     }
+    if (context.only_converted()) return false;  // no syllable begun: punctuation, as with nothing typed
     // F1: in the aux state the lead key, ; and ' are eaten here (#93: and the gather key); the lead
     // key starts it, the gather key gathers.
-    if (context.aux_active()) {
+    if (context.aux_active() || context.correcting()) {
         return aux_state_eats(event.keycode);
     }
     if (aux_lead_starts(event, context) || gather_starts(event, context)) {
@@ -83,8 +88,8 @@ bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& con
 }
 
 bool PinyinProcessor::joins_aux_code(char letter, const Context& context) const {
-    const std::string& code = context.aux_input();
-    if (!context.aux_open() || code.size() >= aux_code_max_length(aux_scheme_)) return false;
+    const std::string& code = context.code_typed();
+    if (!(context.aux_open() || context.correcting()) || code.size() >= aux_code_max_length(aux_scheme_)) return false;
     const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
     return code.empty() || !table || table->has_code_starting_with(code + letter, aux_scheme_);
 }
@@ -109,7 +114,7 @@ std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& ev
     }
     if (!event.is_shift() && aux_state_eats(vk)) {  // not into the input
         const bool ends_code = vk == aux_lead_vk_ || vk == gather_vk_;
-        if (ends_code && !context.aux_input().empty()) context.close_aux(true);
+        if (ends_code && !context.code_typed().empty()) context.close_aux(true);
         return ProcessResult::ACCEPTED;
     }
     if (context.aux_error() &&
@@ -117,6 +122,21 @@ std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& ev
         return ProcessResult::ACCEPTED;  // nothing to commit, choose or highlight
     }
     return std::nullopt;
+}
+
+ProcessResult PinyinProcessor::process_lock_key(Context& context) const {
+    // Another candidate highlighted since the last release is a choice made: it is locked.
+    const bool releasing = context.composition().released() && context.page_index() == 0 && context.highlighted() <= 0;
+    if (context.only_converted() || releasing) {
+        context.release_last_character();
+        return ProcessResult::ACCEPTED;
+    }
+    const Candidate* candidate = context.candidate(context.highlighted());
+    // A custom phrase (an address, a phone number) stays out: a locked part is the context the models read.
+    const bool phrase = candidate && candidate->source == CandidateSource::kPhrase && !candidate->literal_letters;
+    return candidate && !phrase && context.request_candidate_selection(context.highlighted(), /*lock=*/true)
+               ? ProcessResult::CANDIDATE_SELECTED
+               : ProcessResult::ACCEPTED;
 }
 
 ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& context) {
@@ -132,8 +152,8 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
     }
 
     // F1 aux codes: the keys of the aux state, and the lead key starting it (the cursor goes to the
-    // end; with no room for it the key is eaten).
-    if (context.aux_active()) {
+    // end; with no room for it the key is eaten). With the cursor in the pinyin: Engine::process_character_key.
+    if (context.aux_active() || context.correcting()) {
         if (const std::optional<ProcessResult> aux = process_aux_key(event, context)) {
             return *aux;
         }
@@ -157,8 +177,21 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
         return ProcessResult::ACCEPTED;
     }
 
+    // Tab locks; the keys that move in a list have none to move in after a locked part, and the program must not
+    // get them with the composition open.
+    if (context.tab_locks && context.is_composing() && context.composition_scheme() == CompositionScheme::kPinyin) {
+        if (is_cycle_key(event) && !event.is_shift()) return process_lock_key(context);
+        if (context.only_converted() && (is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR ||
+                                         vk == VK_NEXT)) {
+            return ProcessResult::ACCEPTED;
+        }
+    }
+
     // Space: select first candidate, or dismiss if no candidates
     if (vk == VK_SPACE) {
+        if (context.only_converted()) {
+            return context.finalize_raw(CommitSource::kCandidate) ? ProcessResult::COMMITTED : ProcessResult::ACCEPTED;
+        }
         if (context.is_composing() &&
             context.commit_source() == CommitSource::kRawCodePreserveCase) {
             return context.finalize_raw(CommitSource::kRawCodePreserveCase)
@@ -179,7 +212,8 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
                            ? ProcessResult::COMMITTED
                            : ProcessResult::ACCEPTED;
             }
-            context.reset();
+            // Out of time (Engine::show_no_list): there may be candidates, so what was typed stays.
+            if (context.translation().usable()) context.reset();
             return ProcessResult::ACCEPTED;
         }
         return ProcessResult::REJECTED;

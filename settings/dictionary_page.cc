@@ -92,6 +92,10 @@ std::string local_time_text(const std::string& utc) {
     return text;
 }
 
+const char* export_error_key(std::uint32_t error_code) {
+    return error_code == ERROR_INVALID_DATA ? "backup.export_failed_data" : "backup.export_failed";
+}
+
 const char* import_error_key(bool sent, std::uint32_t error_code) {
     if (!sent) return "backup.import_failed";
     switch (error_code) {

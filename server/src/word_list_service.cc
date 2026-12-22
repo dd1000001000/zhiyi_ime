@@ -564,73 +564,114 @@ void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
     apply_locked(pinyin, wubi);
 }
 
-std::string snapshot_word_lists() {
+namespace {
+
+// A list as a backup's problems name it (My words have no name).
+std::string backup_list_name(const cxxime::WordListInfo& info) {
+    return info.name.empty() ? "wordlists\\" + info.id + ".tsv" : info.name;
+}
+
+void add_problem(cxxime::UserBackupProblems* problems, const char* reason, const std::string& name) {
+    if (problems) (*problems)[reason].push_back(name);
+}
+
+}  // namespace
+
+std::string snapshot_word_lists(std::size_t max_size, cxxime::UserBackupProblems* problems) {
+    const std::string begin = R"({"format":1,"lists":[)";
+    const std::string end = "]}";
     std::lock_guard<std::mutex> lock(store_mutex());
-    json lists = json::array();
     std::vector<cxxime::WordListInfo> kept;
     load_index(&kept);
+    // My words first: there is no file to import them from again.
+    std::stable_partition(kept.begin(), kept.end(), [](const cxxime::WordListInfo& info) {
+        return cxxime::is_my_word_list_id(info.id);
+    });
+    std::string lists;
     for (const cxxime::WordListInfo& info : kept) {
         std::ifstream file(widen(list_path(info.id)), std::ios::binary);
-        if (!file) continue;
         std::ostringstream contents;
         contents << file.rdbuf();
-        json item = info_json(info);
-        item["contents"] = contents.str();
-        lists.push_back(std::move(item));
+        cxxime::ResolvedWordList list;
+        if (!file || !cxxime::parse_word_list_contents(contents.str(), &list)) {
+            add_problem(problems, cxxime::kBackupBroken, backup_list_name(info));
+            continue;
+        }
+        std::string item;
+        try {
+            json document = info_json(info);
+            document["contents"] = contents.str();
+            item = document.dump();
+        } catch (const json::exception&) {
+            add_problem(problems, cxxime::kBackupBroken, backup_list_name(info));
+            continue;
+        }
+        if (!lists.empty()) item.insert(0, ",");
+        if (begin.size() + lists.size() + item.size() + end.size() > max_size) {
+            add_problem(problems, cxxime::kBackupTooLarge, backup_list_name(info));
+            continue;
+        }
+        lists += item;
     }
-    if (lists.empty()) return {};
-    try {
-        return json{{"format", 1}, {"lists", std::move(lists)}}.dump();
-    } catch (const json::exception&) {
-        return {};
-    }
+    return lists.empty() ? std::string() : begin + lists + end;
 }
 
 namespace {
 
-// The lists of a backup's document, each with its words; false when it is damaged.
+// The lists of a backup's document, each with its words; one that is damaged is named in
+// *problems. False when the document itself is damaged.
 bool parse_backup(const std::string& contents,
-                  std::vector<std::pair<cxxime::WordListInfo, std::string>>* lists) {
-    try {
-        const json root = json::parse(contents);
-        if (!root.is_object() || root.value("format", 0) != 1 || !root.contains("lists") ||
-            !root["lists"].is_array()) {
-            return false;
-        }
-        for (const json& item : root["lists"]) {
-            cxxime::WordListInfo info = parse_info(item);
-            if (!valid_id(info.id)) return false;
+                  std::vector<std::pair<cxxime::WordListInfo, std::string>>* lists,
+                  cxxime::UserBackupProblems* problems) {
+    const json root = json::parse(contents, nullptr, false);
+    if (!root.is_object() || !root.contains("format") || root["format"] != 1 ||
+        !root.contains("lists") || !root["lists"].is_array()) {
+        return false;
+    }
+    for (const json& item : root["lists"]) {
+        cxxime::WordListInfo info;
+        try {
+            info = parse_info(item);
             info.name = first_characters(info.name, kMaxNameCharacters);
             info.file_name = first_characters(info.file_name, kMaxFileNameCharacters);
             std::string words = item.at("contents").get<std::string>();
             cxxime::ResolvedWordList list;
-            if (!cxxime::parse_word_list_contents(words, &list)) return false;
-            lists->emplace_back(std::move(info), std::move(words));
+            if (valid_id(info.id) && cxxime::parse_word_list_contents(words, &list)) {
+                lists->emplace_back(std::move(info), std::move(words));
+                continue;
+            }
+        } catch (const json::exception&) {
         }
-        return true;
-    } catch (const json::exception&) {
-        return false;
+        add_problem(problems, cxxime::kBackupBroken, backup_list_name(info));
     }
+    return true;
 }
 
 }  // namespace
 
 bool validate_word_lists_backup(const std::string& contents) {
     std::vector<std::pair<cxxime::WordListInfo, std::string>> lists;
-    return parse_backup(contents, &lists);
+    cxxime::UserBackupProblems problems;
+    return parse_backup(contents, &lists, &problems) && problems.empty();
 }
 
 void merge_word_lists_backup(SessionManager* sessions, const std::string& contents,
-                             std::size_t* imported, std::size_t* skipped) {
+                             std::size_t* imported, std::size_t* skipped,
+                             cxxime::UserBackupProblems* problems) {
     std::vector<std::pair<cxxime::WordListInfo, std::string>> backup;
-    if (!parse_backup(contents, &backup)) return;
+    if (!parse_backup(contents, &backup, problems)) {
+        add_problem(problems, cxxime::kBackupBroken, "wordlists.json");
+        return;
+    }
     std::lock_guard<std::mutex> lock(store_mutex());
     std::vector<cxxime::WordListInfo> lists;
     if (!load_index(&lists)) {
-        if (skipped) *skipped += backup.size();
+        for (const auto& [info, words] : backup) {
+            add_problem(problems, cxxime::kBackupNotWritten, backup_list_name(info));
+        }
         return;
     }
-    bool changed = false;
+    std::vector<std::string> taken;  // counted as imported once the index is written
     for (auto& [info, words] : backup) {
         // My words: the backup's words this computer does not have are added to its own.
         if (cxxime::is_my_word_list_id(info.id)) {
@@ -657,8 +698,12 @@ void merge_word_lists_backup(SessionManager* sessions, const std::string& conten
                 }
             }
             std::vector<std::string> emptied;
-            if (added == 0 || !store_mine(&lists, info.id, std::move(mine), &emptied)) {
+            if (added == 0) {
                 if (skipped) ++*skipped;
+                continue;
+            }
+            if (!store_mine(&lists, info.id, std::move(mine), &emptied)) {
+                add_problem(problems, cxxime::kBackupNotWritten, backup_list_name(info));
                 continue;
             }
             if (!existed) {
@@ -666,28 +711,41 @@ void merge_word_lists_backup(SessionManager* sessions, const std::string& conten
                     if (l.id == info.id) l.enabled = info.enabled;
                 }
             }
-            changed = true;
-            if (imported) ++*imported;
+            taken.push_back(backup_list_name(info));
             continue;
         }
-        // Kept already (the same list, or one made from the same file), or no room for it.
+        // Kept already (the same list, or one made from the same file).
         const bool kept = std::any_of(lists.begin(), lists.end(), [&](const auto& l) {
             return l.id == info.id || (!info.source_hash.empty() && l.source_hash == info.source_hash);
         });
-        if (kept || count_language(lists, info.language) >= cxxime::kMaxWordListsPerLanguage) {
+        if (kept) {
             if (skipped) ++*skipped;
             continue;
         }
-        if (!ensure_directory()) break;
+        if (count_language(lists, info.language) >= cxxime::kMaxWordListsPerLanguage) {
+            add_problem(problems, cxxime::kBackupNoRoom, backup_list_name(info));
+            continue;
+        }
         const std::wstring path = widen(list_path(info.id));
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        if (!file || !file.write(words.data(), static_cast<std::streamsize>(words.size()))) continue;
+        std::ofstream file;
+        if (ensure_directory()) file.open(path, std::ios::binary | std::ios::trunc);
+        file.write(words.data(), static_cast<std::streamsize>(words.size()));
         file.close();
+        if (!file) {
+            DeleteFileW(path.c_str());
+            add_problem(problems, cxxime::kBackupNotWritten, backup_list_name(info));
+            continue;
+        }
         lists.push_back(info);
-        changed = true;
-        if (imported) ++*imported;
+        taken.push_back(backup_list_name(info));
     }
-    if (changed && save_index(lists) && sessions) {
+    if (taken.empty()) return;
+    if (!save_index(lists)) {
+        for (const std::string& name : taken) add_problem(problems, cxxime::kBackupNotWritten, name);
+        return;
+    }
+    if (imported) *imported += taken.size();
+    if (sessions) {
         apply_locked(sessions->dictionary(cxxime::UserDictKind::PINYIN).get(),
                      sessions->dictionary(cxxime::UserDictKind::WUBI).get());
     }

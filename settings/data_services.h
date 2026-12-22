@@ -24,6 +24,7 @@
 
 #include <cxxime/config.h>
 #include <cxxime/update.h>
+#include <cxxime/user_backup_control.h>
 
 #include "data_move.h"
 #include "glossary_packs.h"
@@ -53,11 +54,16 @@ public:
         (void)prefix;
         return {};
     }
+    struct ExportResult {
+        bool succeeded = false;
+        std::uint32_t error_code = 0;
+        UserBackupProblems problems;  // what is not in the backup, by reason
+    };
     // Everything that moves to another computer; the model plugins only `with_plugins`.
-    virtual bool export_backup(const std::wstring& path, bool with_plugins) {
+    virtual ExportResult export_backup(const std::wstring& path, bool with_plugins) {
         (void)path;
         (void)with_plugins;
-        return false;
+        return {};
     }
     // The bytes of the model plugins the user installed (asked about before a large export).
     virtual std::uint64_t plugins_size() { return 0; }
@@ -75,8 +81,9 @@ public:
         bool sent = false;
         bool succeeded = false;
         std::uint32_t error_code = 0;
-        std::uint64_t skipped = 0;  // items this computer already had (kept), lines not taken
+        std::uint64_t skipped = 0;  // items this computer already had (kept)
         bool plugins = false;       // the backup brought model plugins (to be allowed here again)
+        UserBackupProblems problems;  // what did not come in, by reason
     };
     virtual ImportResult import_backup(const std::wstring& path) {
         (void)path;

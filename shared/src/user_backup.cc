@@ -293,12 +293,11 @@ bool file_size_of(const std::wstring& path, std::uint64_t* size) {
 
 // Checks the entries; *sizes are their sizes (the "files/" ones' on disk).
 bool valid_entries(const std::vector<UserBackupEntry>& entries, std::vector<std::uint64_t>* sizes,
-                   std::uint32_t* components, std::uint64_t* total_size) {
+                   std::uint32_t* components) {
     std::set<std::string> paths;
     std::uint64_t memory_size = 0;
     std::uint64_t files_size = 0;
     *components = 0;
-    *total_size = 0;
     if (entries.empty() || entries.size() > kMaxUserBackupEntryCount) {
         return false;
     }
@@ -325,35 +324,15 @@ bool valid_entries(const std::vector<UserBackupEntry>& entries, std::vector<std:
         sizes->push_back(size);
         *components |= user_backup_component_flag(entry.component);
     }
-    *total_size = memory_size + files_size;
     return (*components & ~kAllUserBackupComponents) == 0 &&
            components_are_complete(paths, *components);
 }
 
-// The SHA-256 of a file on disk, read as a stream.
-bool sha256_of_file(const std::wstring& path, std::string* output) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    Sha256 hash;
-    std::vector<unsigned char> buffer(1 << 20);
-    DWORD read = 0;
-    bool succeeded = true;
-    while ((succeeded = ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read,
-                                 nullptr) != FALSE) &&
-           read > 0) {
-        hash.add(buffer.data(), read);
-    }
-    CloseHandle(file);
-    return succeeded && hash.finish(output);
-}
-
-// The manifest; *digests are the entries' SHA-256.
-bool make_manifest(const std::vector<UserBackupEntry>& entries,
-                   const std::vector<std::uint64_t>& sizes, const UserBackupSummary& summary,
-                   std::string* output, std::vector<std::string>* digests) {
+// The manifest; `digests` are the entries' SHA-256.
+std::string make_manifest(const std::vector<UserBackupEntry>& entries,
+                          const std::vector<std::uint64_t>& sizes,
+                          const std::vector<std::string>& digests,
+                          const UserBackupSummary& summary) {
     nlohmann::json manifest = {
         {"format", "zhiyi-user-backup"},     {"format_version", summary.format_version},
         {"app_version", summary.app_version}, {"created_at_utc", summary.created_at_utc},
@@ -361,21 +340,18 @@ bool make_manifest(const std::vector<UserBackupEntry>& entries,
     };
     for (std::size_t index = 0; index < entries.size(); ++index) {
         const UserBackupEntry& entry = entries[index];
-        std::string digest;
-        if (!(user_backup_is_file_path(entry.path) ? sha256_of_file(entry.file, &digest)
-                                                   : sha256(entry.contents, &digest))) {
-            return false;
-        }
-        manifest["files"].push_back({
+        nlohmann::json listed = {
             {"path", entry.path},
             {"component", user_backup_component_name(entry.component)},
             {"size", sizes[index]},
-            {"sha256", digest},
-        });
-        digests->push_back(std::move(digest));
+            {"sha256", digests[index]},
+        };
+        if (!entry.note.empty()) {
+            listed["note"] = entry.note;
+        }
+        manifest["files"].push_back(std::move(listed));
     }
-    *output = manifest.dump(2) + "\n";
-    return true;
+    return manifest.dump(2) + "\n";
 }
 
 bool valid_local_entry(mz_zip_archive* zip, const mz_zip_archive_file_stat& stat,
@@ -415,11 +391,12 @@ bool valid_local_entry(mz_zip_archive* zip, const mz_zip_archive_file_stat& stat
     return true;
 }
 
-// A "files/" entry being written: the file on disk, hashed again as miniz copies it (in order).
+// A "files/" entry being written: the file on disk, hashed as miniz copies it (in order).
 struct FileSource {
     HANDLE handle = INVALID_HANDLE_VALUE;
-    std::uint64_t size = 0;
+    std::uint64_t size = 0;  // when it was opened: what is added to it later is not taken
     std::uint64_t read = 0;
+    bool failed = false;
     Sha256 hash;
 };
 
@@ -428,8 +405,9 @@ size_t read_file_source(void* opaque, mz_uint64 offset, void* buffer, size_t siz
     const auto wanted = static_cast<DWORD>((std::min)(
         {static_cast<std::uint64_t>(size), source->size - source->read, std::uint64_t{1} << 30}));
     DWORD read = 0;
-    if (offset != source->read || wanted == 0 ||
-        !ReadFile(source->handle, buffer, wanted, &read, nullptr)) {
+    if (offset != source->read ||
+        (wanted != 0 && !ReadFile(source->handle, buffer, wanted, &read, nullptr))) {
+        source->failed = true;
         return 0;
     }
     source->hash.add(buffer, read);
@@ -437,27 +415,29 @@ size_t read_file_source(void* opaque, mz_uint64 offset, void* buffer, size_t siz
     return read;
 }
 
-// Copies the file into the archive; false when it cannot be read or is not what the manifest says.
-bool add_file_entry(mz_zip_archive* zip, const UserBackupEntry& entry, std::uint64_t size,
-                    const std::string& expected_sha256) {
+// Copies the file into the archive; *size and *digest are of the bytes copied. Shared for writing:
+// a plugin may have its log open.
+bool add_file_entry(mz_zip_archive* zip, const UserBackupEntry& entry, std::uint64_t* size,
+                    std::string* digest) {
     FileSource source;
-    source.handle = CreateFileW(entry.file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    source.handle = CreateFileW(entry.file.c_str(), GENERIC_READ,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                 OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (source.handle == INVALID_HANDLE_VALUE) {
         return false;
     }
-    source.size = size;
-    bool succeeded = mz_zip_writer_add_read_buf_callback(
-                         zip, entry.path.c_str(), read_file_source, &source, size, nullptr,
-                         nullptr, 0, MZ_NO_COMPRESSION, nullptr, 0, nullptr, 0) != 0;
-    // The file must end where it ended when it was listed and hashed.
-    char extra = 0;
-    DWORD extra_read = 0;
-    succeeded = succeeded && source.read == size &&
-                ReadFile(source.handle, &extra, 1, &extra_read, nullptr) && extra_read == 0;
+    LARGE_INTEGER opened = {};
+    bool succeeded = GetFileSizeEx(source.handle, &opened) &&
+                     static_cast<std::uint64_t>(opened.QuadPart) <= kMaxUserBackupFileSize;
+    source.size = static_cast<std::uint64_t>(opened.QuadPart);
+    succeeded = succeeded &&
+                mz_zip_writer_add_read_buf_callback(
+                    zip, entry.path.c_str(), read_file_source, &source, source.size, nullptr,
+                    nullptr, 0, MZ_NO_COMPRESSION, nullptr, 0, nullptr, 0) != 0 &&
+                !source.failed;
     CloseHandle(source.handle);
-    std::string digest;
-    return succeeded && source.hash.finish(&digest) && digest == expected_sha256;
+    *size = source.read;
+    return succeeded && source.hash.finish(digest);
 }
 
 // A "files/" entry being read: hashed, and written to `handle` when there is one.
@@ -617,9 +597,8 @@ bool write_user_backup_archive(const std::wstring& path,
                                const std::vector<UserBackupEntry>& entries,
                                UserBackupSummary* summary, unsigned long* error_code) {
     std::uint32_t components = 0;
-    std::uint64_t total_size = 0;
     std::vector<std::uint64_t> sizes;
-    if (path.empty() || !valid_entries(entries, &sizes, &components, &total_size)) {
+    if (path.empty() || !valid_entries(entries, &sizes, &components)) {
         set_error(error_code, ERROR_INVALID_DATA);
         return false;
     }
@@ -629,13 +608,6 @@ bool write_user_backup_archive(const std::wstring& path,
     result.app_version = CXXIME_VERSION_STRING;
     result.created_at_utc = utc_timestamp();
     result.entry_count = entries.size();
-    result.total_size = total_size;
-    std::string manifest;
-    std::vector<std::string> digests;
-    if (!make_manifest(entries, sizes, result, &manifest, &digests)) {
-        set_error(error_code, ERROR_INVALID_DATA);
-        return false;
-    }
 
     // Written as a stream (the files can be large), to a temporary file renamed at the end.
     const std::wstring temporary = path + L".tmp";
@@ -649,15 +621,22 @@ bool write_user_backup_archive(const std::wstring& path,
     mz_zip_archive zip = {};
     zip.m_pWrite = &ArchiveFile::write;
     zip.m_pIO_opaque = &file;
-    bool succeeded = mz_zip_writer_init(&zip, 0) != 0 &&
-                     mz_zip_writer_add_mem(&zip, kManifestPath, manifest.data(), manifest.size(),
-                                           MZ_NO_COMPRESSION) != 0;
+    bool succeeded = mz_zip_writer_init(&zip, 0) != 0;
+    std::vector<std::string> digests(entries.size());
     for (std::size_t index = 0; succeeded && index < entries.size(); ++index) {
         const UserBackupEntry& entry = entries[index];
         succeeded = user_backup_is_file_path(entry.path)
-                        ? add_file_entry(&zip, entry, sizes[index], digests[index])
-                        : mz_zip_writer_add_mem(&zip, entry.path.c_str(), entry.contents.data(),
-                                                entry.contents.size(), MZ_NO_COMPRESSION) != 0;
+                        ? add_file_entry(&zip, entry, &sizes[index], &digests[index])
+                        : sha256(entry.contents, &digests[index]) &&
+                              mz_zip_writer_add_mem(&zip, entry.path.c_str(), entry.contents.data(),
+                                                    entry.contents.size(), MZ_NO_COMPRESSION) != 0;
+        result.total_size += sizes[index];
+    }
+    // Last: the sizes and SHA-256 are those of the bytes that went in.
+    if (succeeded) {
+        const std::string manifest = make_manifest(entries, sizes, digests, result);
+        succeeded = mz_zip_writer_add_mem(&zip, kManifestPath, manifest.data(), manifest.size(),
+                                          MZ_NO_COMPRESSION) != 0;
     }
     succeeded = succeeded && mz_zip_writer_finalize_archive(&zip) != 0;
     const bool write_failed = mz_zip_get_last_error(&zip) == MZ_ZIP_FILE_WRITE_FAILED;
@@ -814,6 +793,7 @@ bool read_user_backup_archive(const std::wstring& path, UserBackupArchive* archi
             }
             const std::uint64_t size = listed.at("size").get<std::uint64_t>();
             const std::string sha256_text = listed.at("sha256").get<std::string>();
+            const std::string note = listed.value("note", std::string());
             actual_components |= user_backup_component_flag(component);
             if (user_backup_is_file_path(entry_path)) {
                 auto found = streamed.find(entry_path);
@@ -822,7 +802,8 @@ bool read_user_backup_archive(const std::wstring& path, UserBackupArchive* archi
                     throw std::runtime_error("invalid backup file");
                 }
                 result.summary.total_size += size;
-                result.entries.push_back({component, entry_path, {}, found->second.file, size});
+                result.entries.push_back(
+                    {component, entry_path, {}, found->second.file, size, note});
                 continue;
             }
             auto contents = extracted.find(entry_path);
@@ -835,7 +816,8 @@ bool read_user_backup_archive(const std::wstring& path, UserBackupArchive* archi
                 continue;
             }
             result.summary.total_size += size;
-            result.entries.push_back({component, entry_path, std::move(contents->second), {}, size});
+            result.entries.push_back(
+                {component, entry_path, std::move(contents->second), {}, size, note});
         }
         if (actual_components != result.summary.components ||
             (actual_components & ~kAllUserBackupComponents) != 0 ||

@@ -324,7 +324,9 @@ std::uint64_t manual_candidate_order_version() const;
   交给 `Dict::set_extension`（拼音、五笔各一份）和 `EnglishLexicon::set_extension`。停用词表里、启用的词表里没有的词
   作为 `withheld` 传入。
 - 删除词表时，只属于它的词的候选偏好（学习记录）一起删除。备份把所有词表放在一项 `wordlists/wordlists.json`
-  里（没有词表时不写），导入时只添加本机没有的词表（编号和原文件的校验和都不同的），超出 64 份的跳过。
+  里（没有词表时不写），导入时只添加本机没有的词表（编号和原文件的校验和都不同的）。
+  这一项最多 64 MB，放不下的词表、读不出来的词表和导入时超出 64 份的词表不带，名字放在结果的 `problems` 里
+  （`user_backup_control.h`），设置程序逐项列出。
 - 我的词表的导出 / 导入（#61，设置程序 `settings/web_api_lists.cc` 的 `my.export` / `my.import`，不经新的管道请求）：
   导出用 `kQueryWords` 每次 200 个取全部，写成“添加词”框的格式（`lists::my_words_export_text`：`#` 说明行，
   `词 拼音` 或英文词一行，CRLF，UTF-8 无 BOM）；导入把文件（编码同词库导入）按 `kMaxMyWordLines` 行、

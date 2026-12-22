@@ -71,7 +71,8 @@ C:\Users\<username>\zhiyi\
 ├── user_jyutping.tsv 等      粵拼的四份用户文件（同上四种，名字带 _jyutping）；注音用繁體拼音那四份
 ├── tables\                   导入的码表原文件 <id>\source\（shape_tables 的 file / schema），每张码表（五笔 86 以外）
 │                             的四份用户文件 <id>.user.tsv / .learning.tsv / .order.tsv / .disabled.tsv，
-│                             和造的词 <id>.words.tsv（设置程序里手动加的、打字时自动造的）；整个随备份导出
+│                             和造的词 <id>.words.tsv（设置程序里手动加的、打字时自动造的）；整个随备份导出，
+│                             内置繁體码表（cangjie5 等）只有用户文件，也导出
 ├── words_wubi.tsv 等         五笔 86 造的词（同上两种；繁體是 words_wubi_hant.tsv）
 ├── logs\                     诊断日志与用户体验改进计划记录（见 docs/privacy.md）
 ├── updates\                  下载的更新安装包

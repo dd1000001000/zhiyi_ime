@@ -295,6 +295,7 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
     if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
     if (source.algebra_skipped) warnings.push_back("algebra");
     if (source.outside_rows > 0) warnings.push_back("outside_rows");
+    if (source.command_rows > 0) warnings.push_back("command_rows");
     return {
         {"id", options.id},
         {"name", options.name.empty() ? source.name : options.name},

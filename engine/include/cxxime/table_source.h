@@ -143,6 +143,7 @@ struct TableSource {
     std::size_t unreadable_lines = 0;        // GBK / Big5 lines that did not decode
     std::size_t lowered_codes = 0;           // codes with capitals, read in lower case
     std::size_t uncoded_rows = 0;            // Rime rows without a code (left to the encoder), skipped
+    std::size_t command_rows = 0;            // rows with a command (the date, a program to open) left out: "$yyyy年"
     std::size_t outside_rows = 0;            // rows whose code uses a key outside the declared code keys, skipped
 };
 

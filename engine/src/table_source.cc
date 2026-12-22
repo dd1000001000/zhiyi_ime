@@ -354,6 +354,31 @@ bool is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 // (Engine::process_key takes them as code keys inside a code only).
 bool needs_shift(char key) { return std::string_view("~!@#$%^&*()_+{}|:\"<>?").find(key) != std::string_view::npos; }
 
+// 多多's "$ddcmd(乡,乡)" types the first and shows the second: a plain text when both are the same.
+std::string_view command_text(std::string_view text) {
+    constexpr std::string_view kCommand = "$ddcmd(";
+    if (!starts_with(text, kCommand) || text.back() != ')') return text;
+    const std::string_view inner = text.substr(kCommand.size(), text.size() - kCommand.size() - 1);
+    const std::size_t half = inner.size() / 2;
+    const bool same = inner.size() > 2 && inner[half] == ',' && inner.substr(0, half) == inner.substr(half + 1);
+    // "<date.yyyy>年" is filled in when typed, "\n" is a key.
+    return same && inner.find_first_of("<\\") == std::string_view::npos ? inner.substr(0, half) : text;
+}
+
+// A command of the program the table was made for, not a text: it types the date, opens a file or
+// repeats the last word ("$ddcmd(...)" of 多多, "$yyyy年$mon月", "农历$RIQI", "$LAST" of 小小 and 极点).
+// Any other "$name" is text (小鹤's "$ofku`u(括号数字)").
+bool is_command(std::string_view text) {
+    static const std::set<std::string> kNames = {"ddcmd", "x", "last", "riqi", "week", "w", "yyyy", "y", "mon", "m",
+                                                 "day", "d", "hour", "h", "min", "mi", "sec", "s"};
+    for (std::size_t at = text.find('$'); at != std::string_view::npos; at = text.find('$', at + 1)) {
+        std::string name;
+        for (std::size_t i = at + 1; i < text.size() && is_letter(text[i]); ++i) name.push_back(static_cast<char>(text[i] | 0x20));
+        if (kNames.count(name)) return true;
+    }
+    return false;
+}
+
 using Fields = std::vector<std::string_view>;
 
 class Collector {
@@ -386,15 +411,22 @@ public:
             if (problem == nullptr) problem = reason;
         };
         Fields texts;
+        bool command = false;
         for (const std::string_view raw : raw_texts) {
-            const std::string_view text = trim(raw);
-            if (text.find(kReplacementUtf8) != std::string_view::npos) {
+            const std::string_view text = command_text(trim(raw));
+            if (is_command(text)) {
+                command = true;
+            } else if (text.find(kReplacementUtf8) != std::string_view::npos) {
                 leave_out("unreadable");
             } else if (text.size() > kTableMaxTextBytes) {
                 leave_out("text");
             } else if (!text.empty()) {
                 texts.push_back(text);
             }
+        }
+        if (command) {
+            ++source_->command_rows;
+            if (texts.empty() && problem == nullptr) return;
         }
         const std::size_t entries_before = source_->entries.size();
         bool partial = false;  // read under one of the codes, as it should be
@@ -821,17 +853,28 @@ private:
     bool comma_is_key_ = false;
 };
 
+// "工<Tab>aaaa#类1" of a 多多 export: the code's group (#次, #辅, #用, #类1) follows it. Without it.
+std::string_view without_group(std::string_view line) {
+    const std::size_t tab = line.rfind('\t');
+    if (tab == std::string_view::npos) return line;
+    const std::size_t mark = line.find('#', tab);
+    const bool group = mark != std::string_view::npos && mark + 1 < line.size() && !all_ascii(line.substr(mark + 1, 1));
+    return group ? line.substr(0, mark) : line;
+}
+
+// A comment, or a setting of a 多多 export ("---config@码表别名=系统码表").
+bool is_plain_comment(std::string_view line) { return line.front() == '#' || starts_with(line, "---config@"); }
+
 // Plain text: code<Tab>text[<Tab>weight], code text [text ...] [weight] (add_code_line); the text
 // first (TextFirstLines) when the file mostly has a non-ASCII first column and an ASCII second one.
-// # starts a comment line.
 void read_plain(const std::string& text, const std::string& name, Collector* collector) {
     const auto lines = split_lines(text);
     std::size_t code_first = 0;
     std::size_t text_first = 0;
     TextFirstLines text_first_lines;
     for (const std::string_view raw : lines) {
-        const std::string_view line = trim(raw);
-        if (line.empty() || line.front() == '#') continue;
+        const std::string_view line = without_group(trim(raw));
+        if (line.empty() || is_plain_comment(line)) continue;
         const auto words = split_words(line);
         if (words.size() < 2) continue;
         if (all_ascii(words[0]) && !all_ascii(words[1])) ++code_first;
@@ -843,9 +886,9 @@ void read_plain(const std::string& text, const std::string& name, Collector* col
     const bool text_before_code = text_first > code_first;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const std::string_view line = trim(lines[i]);
-        if (line.empty() || line.front() == '#') continue;
+        if (line.empty() || is_plain_comment(line)) continue;
         if (text_before_code) {
-            text_first_lines.add(collector, name, i + 1, line);
+            text_first_lines.add(collector, name, i + 1, without_group(line));
         } else {
             add_code_line(collector, name, i + 1, line);
         }
@@ -941,13 +984,13 @@ bool read_sectioned(const std::string& text, const std::string& name, TableSourc
                 add_code_line(collector, name, i + 1, line);
                 continue;
             }
-            // 极点: "/hspn..." rows look characters up by strokes, "$..." words are commands (dates):
-            // neither is a table entry. ~ ^ ! mark rare, user and 联想 words.
+            // 极点: "/hspn..." rows look characters up by strokes: no table entries. ~ ^ ! mark rare,
+            // user and 联想 words.
             if (code.front() == '/' || (!symbol_lead.empty() && starts_with(code, symbol_lead))) continue;
             std::vector<std::string_view> texts;
             for (std::string_view word : std::vector<std::string_view>(words.begin() + 1, words.end())) {
                 if (word.size() > 1 && (word.front() == '~' || word.front() == '^' || word.front() == '!')) word.remove_prefix(1);
-                if (word.front() != '$') texts.push_back(word);
+                texts.push_back(word);
             }
             if (texts.empty()) continue;
             collector->add(name, i + 1, Fields(1, code), texts, {});
@@ -1268,9 +1311,14 @@ TableSourceResult read_rime_dict(const std::string& path, bool main_file, RimeSt
     bool any_row = false;
     std::size_t coded_rows = 0;
     std::size_t swapped_rows = 0;  // a number as the code and letters as the weight
+    bool comments = true;          // until a "# no comment" line: # is text from there on
     for (std::size_t i = header.body_start; i < lines.size(); ++i) {
         const std::string_view line = lines[i];
-        if (trim(line).empty() || line.front() == '#') continue;
+        if (line == "# no comment") {
+            comments = false;
+            continue;
+        }
+        if (trim(line).empty() || (comments && line.front() == '#')) continue;
         any_row = true;
         if (code_column < 0 || text_column < 0) continue;
         const auto fields = split_tabs(line);

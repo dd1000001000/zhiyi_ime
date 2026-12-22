@@ -227,6 +227,7 @@ nlohmann::json skipped_json(const Inspection& inspection) {
     if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
     if (source.uncoded_rows > 0) warnings.push_back("uncoded_rows");
     if (source.outside_rows > 0) warnings.push_back("outside_rows");
+    if (source.command_rows > 0) warnings.push_back("command_rows");
     if (source.algebra_skipped) warnings.push_back("algebra");
     return {{"badLines", {{"count", source.bad_line_count}, {"first", bad}}},
             {"unreadableLines", source.unreadable_lines},

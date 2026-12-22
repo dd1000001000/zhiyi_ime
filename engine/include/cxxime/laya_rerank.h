@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include <cxxime/query_budget.h>
+
 namespace cxxime {
 
 struct AuxConstraint;
@@ -71,6 +73,11 @@ struct LayaApplyOptions {
     // The typed pinyin goes to the model as slots (a unified model reads it); off for Wubi
     // candidates, which the model judges by the context alone.
     bool slots = true;
+    // False: the candidates read the keys as different pinyin (the direct aux codes, issue #96). The model then
+    // judges them without the typed pinyin, the n-gram as always.
+    bool one_reading = true;
+    // The model is stopped at this time, and the page then stays as it is (the direct aux codes; off: never).
+    QueryDeadline deadline;
     // The composed sentences came from the model's own lattice (span_scorer): its first sentence
     // goes first and is recommended, and the page is not reranked, unless
     // config.laya.continuation_rerank.
@@ -83,8 +90,8 @@ struct LayaApplyOptions {
     std::function<bool(const Candidate&)> finished;
     // When given, receives the model's score (as combined with the prior and the n-gram) of each
     // candidate it compared, by text; left alone when the model did not score them (a rank
-    // plugin that adds to them, plugin_rank.h).
-    std::vector<std::pair<std::string, double>>* scores = nullptr;  // tools only: the engine passes nullptr
+    // plugin that adds to them, plugin_rank.h). The tools', and the direct aux codes' (issue #96); null for a page.
+    std::vector<std::pair<std::string, double>>* scores = nullptr;
     // Which kinds of candidate the model may judge and move: dictionary words (everything that is not a
     // composed sentence) and composed sentences. Both (the default) is the one pass over the page as it
     // always was; one of them: the page must be led by that kind (the first candidate covering the input),

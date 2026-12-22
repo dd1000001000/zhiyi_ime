@@ -68,6 +68,7 @@ const std::vector<Field>& fields_of(MethodKind kind) {
         fields.insert(fields.end(), pinyin_fields().begin(), pinyin_fields().end());
         // Issue #93: direct aux codes and the gather key (never the lead key: set_method_path).
         fields.push_back({"aux_direct", FieldKind::kBool, {}});
+        fields.push_back({"aux_direct_sentence", FieldKind::kBool, {}});  // issue #96: inside a sentence too
         fields.push_back({"aux_gather_key", FieldKind::kEnum, {std::begin(aux_data::kGatherKeyValues),
                                                                      std::end(aux_data::kGatherKeyValues)}});
         return fields;
@@ -208,6 +209,7 @@ nlohmann::json method_values(const InputMethodsConfig& m, Language language, con
                                                       aux_data::index_of(aux_data::kMatchValues, p.aux_code_match))},
                 {"aux_code_show", p.aux_code_show},
                 {"aux_direct", p.aux_direct},
+                {"aux_direct_sentence", p.aux_direct_sentence},
                 {"aux_gather_key", p.aux_gather_key},
                 {"mixed_in_chinese", p.mixed_in_chinese},
                 {"mixed_in_sentence", p.mixed_in_sentence},
@@ -263,6 +265,7 @@ void set_method_field(InputMethodsConfig& m, Language language, const std::strin
             if (field == "aux_code") p->aux_code = on;
             if (field == "aux_code_show") p->aux_code_show = on;
             if (field == "aux_direct") p->aux_direct = on;
+            if (field == "aux_direct_sentence") p->aux_direct_sentence = on;
             if (field == "mixed_in_chinese") p->mixed_in_chinese = on;
             if (field == "mixed_in_sentence") p->mixed_in_sentence = on;
             if (field == "mixed_space") p->mixed_space = on;
@@ -625,7 +628,9 @@ bool enabled(const Config& config, const std::string& path) {
         return field != "initials_only" || values.value("tone", std::string()) == "optional";
     }
     if (field == "lazy_pairs") return values.value("lazy", false);
-    if (field == "aux_gather_key") return values.value("aux_code", false) && values.value("aux_direct", false);
+    if (field == "aux_gather_key" || field == "aux_direct_sentence") {
+        return values.value("aux_code", false) && values.value("aux_direct", false);
+    }
     if (field == "aux_direct") return values.value("aux_code", false);
     if (field.rfind("aux_code_", 0) == 0) return values.value("aux_code", false);
     return true;
@@ -707,6 +712,7 @@ bool copy_from(Config& config, Language language, const std::string& method, Lan
         // Shuangpin's own settings stay (issue #93: direct aux codes too); the gather key never the lead key.
         to->shuangpin_scheme = kept.shuangpin_scheme;
         to->aux_direct = kept.aux_direct;
+        to->aux_direct_sentence = kept.aux_direct_sentence;
         to->aux_gather_key = kept.aux_gather_key;
         normalize_aux_gather_key(to->aux_code_key, to->aux_gather_key);
     }

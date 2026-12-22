@@ -898,7 +898,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     // sentences keep to them, and whatever else joins the list is filtered at the end (keep_coded).
     const SlotAuxConstraint slots = options.slots ? options.slots->within(pinyin.size()) : SlotAuxConstraint();
     const bool coded = slots.on();
-    const std::string cache_input = slots_key(pinyin, slots);
+    const std::string cache_input = slots_key(pinyin, slots, options.whole_syllables);
 
     // With the context model in the composer (options.span_scorer) the page depends on the context:
     // neither served from the cache nor stored.
@@ -1063,9 +1063,9 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
             SyllabifierOptions syllabifier;
             syllabifier.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
             syllabifier.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
-            syllabifier.abbreviations = pinyin_query_policy_.abbreviations;
+            syllabifier.abbreviations = pinyin_query_policy_.abbreviations && !options.whole_syllables;
             syllabifier.enable_terminal_completion =
-                pinyin_scheme() == PinyinSchemeKind::kShuangpin;
+                pinyin_scheme() == PinyinSchemeKind::kShuangpin && !options.whole_syllables;
             syllabifier.collect_path_metadata = true;
             segment_result = pinyin_resources_->segment(
                 pinyin, budget ? &budget->deadline : nullptr, syllabifier);
@@ -1233,7 +1233,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     // as the Top-N index completes every key it holds: the completed words rank in the
     // completion group, under the words the typed syllables spell in full (不知大) and above the
     // longer words (不知大体). The syllabifier only adds the paths that end in a completion.
-    if (pinyin_resources_ && !deadline_hit) {
+    if (pinyin_resources_ && !deadline_hit && !options.whole_syllables) {
         SyllabifierOptions completion_options;
         completion_options.enable_fuzzy = pinyin_query_policy_.enable_fuzzy;
         completion_options.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
@@ -2567,6 +2567,7 @@ TranslationResult PinyinTranslator::translate_scheme(const TranslationRequest& r
     PageOptions options;
     options.span_scorer = request.span_scorer;
     options.slots = &request.slots;
+    options.whole_syllables = request.whole_syllables;
 
     if (!request.policy.allow_partial_selection) {
         const bool fuzzy_paths = pinyin_resources_ && pinyin_query_policy_.enable_fuzzy &&

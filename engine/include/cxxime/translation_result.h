@@ -107,6 +107,10 @@ struct TranslationRequest {
     AuxConstraint aux;
     // Issue #96: the codes inside the input (off: none).
     SlotAuxConstraint slots;
+    // Issues #93, #96: `input` is whole two-key shuangpin syllables, found so by the direct aux codes
+    // (direct_aux.h): no key is read as an initial and nothing is completed. Such readings only cost time there
+    // (most of a translation of 8 syllables or more), and these requests have a few ms.
+    bool whole_syllables = false;
     // Issue #57 (later_pages.h): the later pages' query of long pinyin. The single characters of the
     // first syllable are looked up first, with a scan budget and a limit of their own
     // (kMaxFirstSyllableCharCount), outside the 32 parts taken in turn. Off for every first page.

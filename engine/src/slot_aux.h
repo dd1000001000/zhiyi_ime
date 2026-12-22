@@ -34,8 +34,9 @@ std::size_t letters_end(const std::string& input, std::size_t at);
 // Whether `character` has every one of `codes` (each a code's first letters).
 bool has_codes(const SlotAuxConstraint& slots, const std::string& character, const std::vector<std::string>& codes);
 
-// A cache key of `input` read with the codes; the input itself without one.
-std::string slots_key(const std::string& input, const SlotAuxConstraint& slots);
+// A cache key of `input` read with the codes, and as whole syllables only (TranslationRequest::whole_syllables);
+// the input itself without either.
+std::string slots_key(const std::string& input, const SlotAuxConstraint& slots, bool whole_syllables);
 
 // The codes of the syllables [first, first + count) of a reading as one memo key; empty without a code.
 std::string codes_key(const SlotCodeList& codes, std::size_t first, std::size_t count);

@@ -37,6 +37,8 @@ inline bool scores_as_extension(const Candidate& candidate) {
 // the Traditional dictionary): Big5 level 1 (5401 常用字) with their Taiwan / Hong Kong forms instead
 // (common_characters_hant.inc). `text`: one character in UTF-8.
 bool is_common_character(std::string_view text, bool traditional = false);
+// Every character of `text` is one.
+bool all_common_characters(std::string_view text, bool traditional = false);
 
 // A rare single character of the dictionary (the system dictionary or its Top-N index): not learned, not
 // in the user's order, and not a common character whatever the frequency of this reading (user,

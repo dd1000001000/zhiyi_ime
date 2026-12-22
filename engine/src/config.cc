@@ -667,6 +667,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_int(adv, "aux_direct_slots", config.advanced.aux_direct_slots);
         load_int(adv, "aux_direct_budget_ms", config.advanced.aux_direct_budget_ms);
         load_int(adv, "aux_direct_max_keys", config.advanced.aux_direct_max_keys);
+        load_bool(adv, "aux_direct_sentence", config.advanced.aux_direct_sentence);
+        load_int(adv, "aux_sentence_max_keys", config.advanced.aux_sentence_max_keys);
+        load_int(adv, "aux_sentence_two_max_keys", config.advanced.aux_sentence_two_max_keys);
         load_bool(adv, "later_page_segments", config.advanced.later_page_segments);
         load_bool(adv, "source2_ime_fix", config.advanced.source2_ime_fix);
         load_int(adv, "server_reply_timeout_ms", config.advanced.server_reply_timeout_ms);
@@ -678,6 +681,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.advanced.aux_direct_slots = std::clamp(config.advanced.aux_direct_slots, 0, 3);
         config.advanced.aux_direct_budget_ms = std::clamp(config.advanced.aux_direct_budget_ms, 0, 100);
         config.advanced.aux_direct_max_keys = (std::max)(config.advanced.aux_direct_max_keys, 0);
+        config.advanced.aux_sentence_max_keys = std::clamp(config.advanced.aux_sentence_max_keys, 3, 64);
+        config.advanced.aux_sentence_two_max_keys = std::clamp(config.advanced.aux_sentence_two_max_keys, 0, 64);
     }
 
     if (j.contains("punctuation") && j["punctuation"].is_object()) {
@@ -1258,6 +1263,9 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["advanced"]["aux_direct_slots"] = config.advanced.aux_direct_slots;
     j["advanced"]["aux_direct_budget_ms"] = config.advanced.aux_direct_budget_ms;
     j["advanced"]["aux_direct_max_keys"] = config.advanced.aux_direct_max_keys;
+    j["advanced"]["aux_direct_sentence"] = config.advanced.aux_direct_sentence;
+    j["advanced"]["aux_sentence_max_keys"] = config.advanced.aux_sentence_max_keys;
+    j["advanced"]["aux_sentence_two_max_keys"] = config.advanced.aux_sentence_two_max_keys;
     j["advanced"]["later_page_segments"] = config.advanced.later_page_segments;
     j["advanced"]["source2_ime_fix"] = config.advanced.source2_ime_fix;
     j["advanced"]["server_reply_timeout_ms"] = config.advanced.server_reply_timeout_ms;

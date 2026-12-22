@@ -682,6 +682,15 @@ struct Config {
         // Not that reading past this many keys (0: no limit; not in Settings): on long input it rarely
         // ends within its time and rarely changes the page.
         int aux_direct_max_keys = 15;
+        // Issue #96 (direct_aux.h), only with aux_code and aux_direct on: shuangpin input also reads with an
+        // aux letter after any syllable, not only the last (vfjxm = vf + j, xm); its best candidates take
+        // the same places after the first. Off by default.
+        bool aux_direct_sentence = false;
+        // Up to how many keys (not in Settings): with one such letter (an odd number of keys, 3-64); with
+        // two, each after another syllable (an even number, 0-64; 0: two are never read). Two have many
+        // more places to stand, so they stop earlier.
+        int aux_sentence_max_keys = 25;
+        int aux_sentence_two_max_keys = 16;
         // Issue #57: long pinyin's pages after the first list the input's parts (words, the first
         // syllable's characters, the first sentence without its last word); not in Settings.
         bool later_page_segments = true;

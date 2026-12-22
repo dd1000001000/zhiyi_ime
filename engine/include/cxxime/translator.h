@@ -140,6 +140,7 @@ public:
         bool paging = false;                 // the paging pool's (translate_paging)
         // Issue #96: the aux codes inside the letters (those past them are not looked at); null: none.
         const SlotAuxConstraint* slots = nullptr;
+        bool whole_syllables = false;  // TranslationRequest::whole_syllables
     };
     CandidatePage translate_page(const std::string& pinyin, int page_index = 0,
                                  int page_size = 9, QueryTrace* trace = nullptr,
@@ -299,10 +300,9 @@ private:
         bool whole = false;  // head is the list (a code's list: translate_page for kAuxFullScanPool)
         bool complete = true;
     };
-    // The pool of `input`, from the cache or built (`from_cache` tells which); valid until the
-    // next call. `budget`: its deadline only (null: no budget at all).
-    const AuxPool* aux_pool(const std::string& input, const SlotAuxConstraint& slots, const QueryBudget* budget,
-                            QueryTrace* trace, bool* from_cache);
+    // The pool of the request's input, from the cache or built (`from_cache` tells which); valid until
+    // the next call. Of its budget the deadline only (null: no budget at all).
+    const AuxPool* aux_pool(const TranslationRequest& request, QueryTrace* trace, bool* from_cache);
     // The pool's rest (see AuxPool): kCovered when every reading of the input is one syllable and
     // its words are in (head or rest); kUncovered when some reading is not (the pool takes the
     // full scan); kDeadline when the deadline passed.

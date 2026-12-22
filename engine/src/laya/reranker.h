@@ -30,6 +30,7 @@
 // table's positions after the context's) and laya.next.step.w4.onnx (one decoder step).
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -45,6 +46,7 @@ namespace Ort {
 struct Env;
 struct Session;
 struct MemoryInfo;
+struct RunOptions;
 }  // namespace Ort
 
 namespace laya {
@@ -196,12 +198,14 @@ class Reranker {
   Sequence build(const std::string& context, const std::vector<std::string>& candidates,
                  const std::vector<Unit>& units) const;
 
-  // 返回每个候选的概率 (softmax(logits), 温度为 1)。线程安全。
+  using Time = std::chrono::steady_clock::time_point;
+  // 返回每个候选的概率 (softmax(logits), 温度为 1)。线程安全。 `until`: the model is stopped then, and the
+  // answer is empty.
   std::vector<float> score(const std::string& context, const std::string& pinyin,
                            const std::vector<std::string>& candidates, Task task = Task::kPinyin) const;
   std::vector<float> score(const std::string& context, const std::vector<std::string>& candidates,
-                           const std::vector<Unit>& units) const;
-  std::vector<float> score(const Sequence& seq) const;
+                           const std::vector<Unit>& units, Time until = Time::max()) const;
+  std::vector<float> score(const Sequence& seq, Time until = Time::max()) const;
 
   // Issue #62: Traditional word choice (zhen-feather-1206 and later; the model card's "word choice, Traditional"):
   // [CLS] <zh-Hant> context tail [SEP] typed text (its first kHantTypedTokens tokens) [SEP] c ... [SEP], the tag and
@@ -210,7 +214,7 @@ class Reranker {
   Sequence build_hant(const std::string& context, const std::string& typed,
                       const std::vector<std::string>& candidates) const;
   std::vector<float> score_hant(const std::string& context, const std::string& typed,
-                                const std::vector<std::string>& candidates) const;
+                                const std::vector<std::string>& candidates, Time until = Time::max()) const;
   // The compact context-first format with the composition decoder: the models trained with the <zh-Hant> tag.
   bool has_hant_choice() const { return vocab_ && vocab_->context_first() && vocab_->choice_compact() && compose_decoder_; }
 
@@ -277,15 +281,17 @@ class Reranker {
   void append_slots(Sequence& seq, const std::vector<Unit>& units) const;
   // p2c_common.encode: [CLS] 已输入的上文: context [SEP] [MASK] x slots [SEP].
   Sequence continuation_sequence(const std::string& context, const std::vector<Unit>& units) const;
+  // `stop` (these three): the run's options, for one that may be stopped (score's `until`); null: the usual ones.
   bool run(Sequence seq, std::vector<float>* logits, std::vector<float>* char_logits,
-           size_t* chars, Encoded* encoded) const;
+           size_t* chars, Encoded* encoded, const Ort::RunOptions* stop = nullptr) const;
   // run() with the one graph: the block's cache (from contexts_, or context mode), then key mode.
   bool run_one(const Sequence& seq, std::vector<float>* logits, std::vector<float>* char_logits,
-               size_t* chars) const;
+               size_t* chars, const Ort::RunOptions* stop) const;
   // need_cross: the next-word decoder's cross keys and values too (a cached block without them is
   // computed again).
   std::shared_ptr<const ContextKV> context_kv(const std::vector<int64_t>& ids, const std::vector<int64_t>& units,
-                                              bool need_cross = false) const;
+                                              bool need_cross = false,
+                                              const Ort::RunOptions* stop = nullptr) const;
   // A Lite model: the next-word head over the block's hidden states -> kv's cross keys, values, mask.
   bool head_cross(ContextKV& kv) const;
   std::vector<std::vector<float>> decode_cached(const Encoded& encoded, const std::vector<std::vector<int>>& prefixes,

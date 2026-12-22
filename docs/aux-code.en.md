@@ -68,13 +68,32 @@ vfjb/      two letters, then the gather key: vf + aux jb, only the matching char
 wovfjb/    after a sentence too: the last syllable takes the two letters (我镇)
 ```
 
-- **One letter**: with an odd number of keys the last letter is also read as an aux code (the keys before it as shuangpin). The usual reading's first candidate stays first; the aux reading's best 1-2 candidates (characters or words) go 2nd and 3rd; the rest as before, so plain typing keeps its first candidate. Picking one of them takes all the keys. Only the last letter: for a syllable inside a sentence use the lead key or the gather key.
+- **One letter**: with an odd number of keys the last letter is also read as an aux code (the keys before it as shuangpin). The usual reading's first candidate stays first; the aux reading's best 1-2 candidates (characters or words) go 2nd and 3rd; the rest as before, so plain typing keeps its first candidate. Picking one of them takes all the keys. Only the last letter: for a syllable inside a sentence use the lead key, the gather key, or [direct aux codes in sentences](#direct-aux-codes-in-sentences) below.
 - **Two letters + gather key**: the gather key is the slash `/` by default, the backtick `` ` `` when the lead key is `/`; it can also be the comma `,`, and is never the lead key. It needs two letters (the code) and at least two shuangpin keys before them; then it works as the lead key does: matches first, greyed and Space commits nothing when none match. Backspace puts the two letters back into the code, Enter commits what was typed (`vfjb/`), more letters are the next syllable (`vfjb/zi`). Anywhere else the key does what it did.
 - **The comma as the gather key**: it gathers only in the places above; elsewhere it commits and types a comma as always. But a comma after four or more keys of ordinary shuangpin (two syllables) gathers too; when nothing matches, the list greys and Backspace goes back. After a gathered code with matches, and after an aux code typed with the lead key, a comma commits the candidate and types a comma.
 - A custom phrase's code may end in the gather key (`jmzz/`): it is offered when the gather key is pressed after `jmzz`, before the matching characters, and never for `jmzz` alone. The phrase file always writes `/`, whichever key is set ([custom phrases](custom-phrases.md#以聚拢键结尾的编码), in Chinese).
 - `;` is never an aux letter (a final in Microsoft and Sogou shuangpin); an input that already has the lead key or uppercase aux letters gets no direct reading.
 - The aux scheme chosen in Settings is used. Two-letter schemes (Xiaohe shape, Ziranma aux and others, added with "Import…") work best; the built-in components scheme works too; Wubi and strokes have codes of any length and are not recommended.
 - The extra reading on each odd key takes at most `advanced.aux_direct_budget_ms` ms (8); past it that key shows the usual page. Past `advanced.aux_direct_max_keys` keys (15) there is no extra reading (long sentences rarely finish it in time and rarely change the page).
+
+### Direct aux codes in sentences
+
+A switch of its own below "Direct aux codes" (#96, `advanced.aux_direct_sentence`), off by default; it needs both "Aux codes" and "Direct aux codes" on. When on, an aux letter may also follow a syllable's shuangpin inside the sentence, with no marker. The examples are Xiaohe shuangpin with the components scheme:
+
+```
+vfjxm      vf + aux j, xm: 针线(j)
+wosmf      wo + aux s, mf: 我们(s)
+wosmfr     one letter for each of two characters: 我们(sr)
+```
+
+- **The first candidate never changes**: the keys are read as plain shuangpin first, and that reading's first candidate stays first. The aux readings only take places 2 and 3 (as many as `advanced.aux_direct_slots`), with the letters read as aux codes in brackets.
+- **One letter** (an odd number of keys): up to 25 keys, 12 syllables (`advanced.aux_sentence_max_keys`); this also applies to a letter at the very end, instead of 15.
+- **Two letters** (an even number of keys): each after a different syllable, the second possibly at the end; up to 16 keys, 7 syllables (`advanced.aux_sentence_two_max_keys`, 0 = two letters are not read). An even number of keys is also what plain full syllables have, so in short sentences an aux reading may show up in places 2 and 3 when you meant none.
+- **No rare characters**: with a letter inside the sentence the aux readings only use common characters (level 1 of the 通用规范汉字表, 3500; for Traditional the common characters of Big5); otherwise plain typing would bring rare ones up in places 2 and 3. Words you picked before, added or pinned are not limited. For a rare character use the lead key or the gather key.
+- Three or more letters, or two for the same character, are not read without a marker: use the lead key or the gather key.
+- An input that already has codes from the lead key or the gather key, or uppercase letters, gets no such reading.
+- Picking an aux reading takes all the keys and learns the same as picking that word without codes.
+- It shares the time per key of the one-letter reading, `advanced.aux_direct_budget_ms`; past it, what has been read so far is used.
 
 ## Importing a code table
 
@@ -152,10 +171,13 @@ Lines that do not parse are skipped; the card shows "N characters read, M lines 
 | Which character | `advanced.aux_code_match`: `last` the last character, `any` any character | `last` |
 | Show the code after single-character candidates | `advanced.aux_code_show`: a character's first code after it, also without aux codes typed | off |
 | Direct aux codes (shuangpin only) | `advanced.aux_direct` | off |
+| Direct aux codes in sentences (shuangpin only, needs direct aux codes) | `advanced.aux_direct_sentence` | off |
 | Gather key (shuangpin only) | `advanced.aux_gather_key`: `/`, `` ` `` or `,`, never the lead key (the other one then) | `/` |
 | (not in Settings) candidates put in for one letter | `advanced.aux_direct_slots`: 0-3 | 2 |
 | (not in Settings) time of the one-letter reading per key | `advanced.aux_direct_budget_ms`: ms, 0-100, 0 = the key's own deadline only | 8 |
 | (not in Settings) most keys for the one-letter reading | `advanced.aux_direct_max_keys`: no reading past it, 0 = no limit | 15 |
+| (not in Settings) most keys with one aux letter in a sentence | `advanced.aux_sentence_max_keys`: 3-64 | 25 |
+| (not in Settings) most keys with two aux letters in a sentence | `advanced.aux_sentence_two_max_keys`: 0-64, 0 = two letters are not read | 16 |
 | (not in Settings) the model writes sentences with the codes | `laya.compose_in_aux`: when off, the model writes no sentence while there is an aux code | on |
 
 Since 1.9 the settings window writes each pinyin method's own copy: `methods.<language>.<method>.` plus the name above without `advanced.` (such as `methods.zh_hans.full.aux_code_key`). The `advanced.*` keys above are 1.8's: while the config file has no `methods`, every method reads them.

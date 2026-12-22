@@ -22,6 +22,7 @@
 #include <cxxime/context.h>
 #include <cxxime/context_budget.h>
 #include <cxxime/dict.h>
+#include <cxxime/direct_aux.h>
 #include <cxxime/engine_runtime.h>
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/ipc_protocol.h>
@@ -389,12 +390,26 @@ private:
                                                 const QueryDeadline& deadline, int paging, uint32_t paging_effort,
                                                 bool later_pages);
     // Issue #93 (docs/aux-code.md, advanced.aux_direct): shuangpin with an odd number of keys
-    // also reads as the code and one aux letter at the end (vfj = vf + j). Whether that reading is
-    // made for this first page, and the page: the usual one with the aux reading's best candidates
-    // (advanced.aux_direct_slots) right after its first. Called by translate_composition.
+    // also reads as the code and one aux letter at the end (vfj = vf + j); issue #96
+    // (advanced.aux_direct_sentence): also with one letter, or two, after other syllables (vfjxm).
+    // Whether such readings are made for this first page, and the page: the usual one with their best
+    // candidates (advanced.aux_direct_slots) right after its first. Called by translate_composition.
     bool direct_aux_due(const CompositionState& state) const;
     TranslationResult translate_direct_aux(const CompositionState& state, const QueryDeadline& deadline,
                                            uint32_t paging_effort, bool later_pages);
+    // Their candidates for those places, best first, never the text `first`, each taking all the keys and
+    // showing the letters; none when `deadline` cut them. The letter at the end:
+    std::vector<CandidateEntry> end_letter_candidates(const CompositionState& state, const std::string& first,
+                                                      const QueryDeadline& deadline, uint32_t paging_effort,
+                                                      bool later_pages);
+    // Each of `readings` (direct_aux.h): all of theirs by the composer's score, then the first of them ordered
+    // by the built-in model in one pass. The readings `deadline` leaves no time for are left out, and it stops
+    // the model.
+    std::vector<CandidateEntry> letter_reading_candidates(const CompositionState& state,
+                                                          const std::vector<DirectAuxReading>& readings,
+                                                          const std::string& first, const QueryDeadline& deadline);
+    void order_letter_candidates(const CompositionState& state, const QueryDeadline& deadline,
+                                 std::vector<CandidateEntry>& candidates);
     // Appends the literal sentence of `text` to `sentence` (lowercase parts converted by the
     // translator, the first covering candidate each, else as typed; uppercase letters as they are,
     // an English word for engine.auto_space: 用 PPT 做). A part with aux codes in it (issue #96) is never
@@ -759,6 +774,7 @@ private:
     int paging_cut_builds_ = 0;
     // translate_literal_letters is translating a part of the input (no long-pinyin page fill there).
     bool literal_letters_part_ = false;
+    DirectAuxReader direct_aux_reader_;  // rebuild_pipeline, shuangpin
     // Issue #93: translate_direct_aux is translating one of its two readings (no direct reading
     // in them); direct_aux_pass_: the aux reading, ranked by the built-in model only, no plugin
     // (their state is the usual reading's) and no continuation work.

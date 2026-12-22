@@ -117,6 +117,9 @@
         "aux_direct_slots": 2,
         "aux_direct_budget_ms": 8,
         "aux_direct_max_keys": 15,
+        "aux_direct_sentence": false,
+        "aux_sentence_max_keys": 25,
+        "aux_sentence_two_max_keys": 16,
         "later_page_segments": true,
         "source2_ime_fix": true,
         "server_reply_timeout_ms": 2000

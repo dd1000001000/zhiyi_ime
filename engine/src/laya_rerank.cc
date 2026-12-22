@@ -1744,8 +1744,9 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     }
 
     // 2. Score with the model (cached).
-    const std::string pinyin = options.slots ? pinyin_for_model(model_pinyin.empty() ? input : model_pinyin)
-                                             : std::string();
+    const bool reads_pinyin = options.slots && options.one_reading;
+    const std::string pinyin = reads_pinyin ? pinyin_for_model(model_pinyin.empty() ? input : model_pinyin)
+                                            : std::string();
     const std::string ctx = laya::utf8_tail(context, static_cast<size_t>((std::max)(0, lc.context_chars)));
     std::vector<std::string> texts;
     // Issue #62 zhuyin: a candidate off the first tone Space typed (filter_zhuyin_tones).
@@ -1812,25 +1813,27 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             // (options.slots off) go without.
             size_t slots_from = 0;
             while (slots_from + 1 < idx.size() && (fuzzy[slots_from] > 0.0 || corrected[slots_from])) ++slots_from;
+            const auto until = options.deadline.enabled ? options.deadline.expires_at
+                                                        : QueryDeadline::Clock::time_point::max();
             std::vector<float> p;
             if (hant) {
                 // Traditional (issue #62): the <zh-Hant> tag and the typed letters as text, shuangpin's as full
                 // pinyin (the model pinyin), jyutping's as typed, zhuyin's symbols (M); none for a table's code. A
                 // model without that format leaves the order.
                 if (!model->has_hant_choice()) return false;
-                const std::string typed = !options.slots ? std::string()
+                const std::string typed = !reads_pinyin ? std::string()
                                           : !options.typed.text.empty()
                                               ? options.typed.text
                                               : letters_only(model_pinyin.empty() ? input : model_pinyin);
-                p = model->score_hant(ctx, typed, texts);
+                p = model->score_hant(ctx, typed, texts, until);
             } else {
                 const std::vector<laya::Unit> units =
-                    options.slots ? pinyin_units(*model, result.entries[idx[slots_from]].candidate.syllables,
+                    reads_pinyin ? pinyin_units(*model, result.entries[idx[slots_from]].candidate.syllables,
                                                  model_pinyin.empty() ? input : model_pinyin)
                                   : std::vector<laya::Unit>();
-                p = model->score(ctx, texts, units);
+                p = model->score(ctx, texts, units, until);
             }
-            if (p.size() != texts.size()) return false;
+            if (p.size() != texts.size()) return false;  // stopped at options.deadline, too
             // ln P(candidate | the text before it) by the n-gram (bench sci_combo.py: added to
             // the choice logits, lam tuned on choice2 dev).
             const std::vector<double> ng =

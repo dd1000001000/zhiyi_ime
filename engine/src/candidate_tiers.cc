@@ -28,4 +28,11 @@ bool is_common_character(std::string_view text, bool traditional) {
     return std::binary_search(std::begin(kCommonCharacters), std::end(kCommonCharacters), point);
 }
 
+bool all_common_characters(std::string_view text, bool traditional) {
+    for (std::size_t at = 0; at < text.size(); at += 3) {  // each is three bytes, or is_common_character is false
+        if (!is_common_character(text.substr(at, 3), traditional)) return false;
+    }
+    return true;
+}
+
 }  // namespace cxxime

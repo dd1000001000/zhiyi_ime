@@ -54,6 +54,7 @@ struct PinyinMethodSettings {
     bool aux_code_show = false;
     bool aux_direct = false;          // issue #93: shuangpin only (Config::AdvancedConfig)
     std::string aux_gather_key = "/";  // never aux_code_key (normalize_aux_gather_key)
+    bool aux_direct_sentence = false;  // issue #96: shuangpin only
     bool mixed_in_chinese = true;
     bool mixed_in_sentence = false;
     bool mixed_space = true;

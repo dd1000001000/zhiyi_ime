@@ -109,6 +109,9 @@
       (method === "shuangpin" ?
         row({ anchor: "aux-direct", cls: "child", attrs: on("aux_direct"), title: esc(label("input.aux_direct")),
           desc: esc(t("input.aux_direct_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct") }) +
+        // Issue #96: the letter may also follow a syllable inside the sentence.
+        row({ anchor: "aux-direct-sentence", cls: "child", attrs: on("aux_direct_sentence"), title: esc(label("input.aux_direct_sentence")),
+          desc: esc(t("input.aux_direct_sentence_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct_sentence") }) +
         row({ anchor: "aux-gather", cls: "child", attrs: on("aux_gather_key"), title: esc(label("input.aux_gather_key")),
           desc: esc(t("input.aux_gather_key_hint")), ctl: U.sel(p + ".aux_gather_key", "wide") }) : "") +
       row({ anchor: "aux-user", cls: "child", attrs: on("aux_code_scheme"), title: esc(label("advanced.aux_code_user")),

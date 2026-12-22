@@ -57,8 +57,9 @@ bool has_codes(const SlotAuxConstraint& slots, const std::string& character, con
     });
 }
 
-std::string slots_key(const std::string& input, const SlotAuxConstraint& slots) {
-    return slots.on() ? input + '\x1f' + slots.key() : input;
+std::string slots_key(const std::string& input, const SlotAuxConstraint& slots, bool whole_syllables) {
+    const std::string key = slots.on() ? input + '\x1f' + slots.key() : input;
+    return whole_syllables ? key + '\x1e' : key;
 }
 
 std::string codes_key(const SlotCodeList& codes, std::size_t first, std::size_t count) {

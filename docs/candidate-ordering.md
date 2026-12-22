@@ -665,6 +665,13 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 编码以聚拢键结尾的快捷短语（[快捷短语](custom-phrases.md#以聚拢键结尾的编码)）按下聚拢键才出：排在整页最前，后面是符合辅码的字
 （`lead_with_gathered_phrases`）；辅码聚拢不适用时只有短语。
 
+双拼直接辅助码（#93、#96，[辅助码](aux-code.md#双拼直接辅助码)，默认关）的辅码读法在整页排好以后才放进去
+（`Engine::translate_direct_aux`）：普通读法的首选永远不变，辅码读法的候选紧跟在它后面（第 2、3 位，最多
+`advanced.aux_direct_slots` 个），和首选文字相同的不放，后面文字相同的普通候选去掉。只开“直接辅助码”时，辅码字母是单数键的
+最后一个字母；再开“句中直接辅助码”时，句中音节后面的一个字母（最多 25 键）或两个音节后面各一个字母（最多 16 键）也这样读：
+各种读法的候选放在一起，固定的词在前，其余按组句器分数排，再由模型一次比较排在前面的那些（到了
+`advanced.aux_direct_budget_ms` 就中止模型，按组句器分数的顺序）；字母在句中的读法不出含生僻字的候选（自己的词除外）。
+
 ## 8. 分页与缓存
 
 有序候选列表按 `page_size` 切分返回（`CandidatePage{page_index, page_offset, page_size, total_count, highlighted}`），

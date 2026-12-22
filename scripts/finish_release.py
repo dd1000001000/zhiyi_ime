@@ -126,7 +126,7 @@ POLL_SECONDS = 30  # step 8: how often the draft is looked at while the job sign
 PROGRAM_FILES = {
     "zhiyi_tsf_x64.dll": "x64", "zhiyi_ime_x64.ime": "x64", "zhiyi-resources.dll": "x64",
     "zhiyi-server.exe": "x64", "zhiyi-settings.exe": "x64", "zhiyi-skin.exe": "x64",
-    "zhiyi-scheme.exe": "x64", "zhiyi-installer-helper.exe": "x64",
+    "zhiyi-scheme.exe": "x64", "zhiyi-mcp.exe": "x64", "zhiyi-installer-helper.exe": "x64",
     "zhiyi_tsf_x86.dll": "x86", "zhiyi_ime_x86.ime": "x86",
     "zhiyi-ime-host-probe-x64.exe": "x64", "zhiyi-ime-host-probe-x86.exe": "x86",
 }

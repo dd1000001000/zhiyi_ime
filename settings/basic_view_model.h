@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,7 @@ namespace basic {
 
 // voice.key_mode, shortcuts.page_up, shortcuts.page_down, advanced.u_mode, advanced.v_mode,
 // privacy.experience_program, privacy.collect_input, profile.enabled, update.notify, punctuation.auto_pair, engine.fuzzy_presets,
-// ascii_composer.shift_action, ascii_composer.caps_action (punctuation.keys: punctuation_table.h; the five switch keys: keys:: below).
+// ascii_composer.shift_action, ascii_composer.caps_action, diagnostics.trace_mode (punctuation.keys: punctuation_table.h; the five switch keys: keys:: below).
 // Issue #62: fuzzy pinyin and the aux-code options are each pinyin method's own (input_view_model.h
 // methods.*.*); the saved fuzzy presets stay one list for all of them.
 const std::vector<std::string>& paths();
@@ -45,6 +46,8 @@ const std::vector<std::string>& paths();
 //
 // engine.fuzzy_presets: the saved presets as [{name, groups}] (FuzzyGroup bits, spellings_index.h,
 // ten pairs), set as a whole list (each entry: add_fuzzy_preset).
+//
+// diagnostics.trace_mode is a switch here: off is "off", on is any other mode; turned on it is "normal".
 inline constexpr int kFuzzyGroupCount = 10;
 
 nlohmann::json value(const Config& config, const std::string& path);
@@ -111,6 +114,16 @@ Capture press(const Config& config, int slot, std::uint32_t vk, std::uint32_t mo
 Capture tap(const Config& config, int slot, std::uint32_t vk);
 // A choice from the page (the side menu, clearing): checked against the other boxes.
 Capture choose(const Config& config, int slot, const KeyChoice& choice);
+
+// Several boxes set at once, so that two can change places. Each key asked for is compared with all five
+// boxes as they would be, then checked as a key pressed is; the config changes only without a problem.
+struct KeysProblem {
+    enum class Kind { kNone, kNotAKey, kCommon, kTaken };
+    Kind kind = Kind::kNone;
+    int slot = -1;   // the box whose key is refused
+    int other = -1;  // kTaken: the box that has it; -1: it is the key that switches to Zhiyi
+};
+KeysProblem set_choices(Config& config, const std::map<int, KeyChoice>& asked);
 
 // KeyboardEvent.code ("KeyA", "Digit1", "F5", "Space", "Comma", "NumpadAdd" ...) -> virtual key;
 // 0 when unknown.

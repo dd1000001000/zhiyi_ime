@@ -111,7 +111,7 @@ const std::vector<std::string>& paths() {
         "advanced.u_mode",         "advanced.v_mode",            "privacy.experience_program",
         "privacy.collect_input",   "update.notify",              "punctuation.auto_pair",
         "engine.fuzzy_presets",    "ascii_composer.shift_action", "ascii_composer.caps_action",
-        "profile.enabled",
+        "profile.enabled",         "diagnostics.trace_mode",
     };
     return list;
 }
@@ -132,6 +132,7 @@ nlohmann::json value(const Config& config, const std::string& path) {
     if (path == "ascii_composer.caps_action") return caps_action(config);
     // Shown off while the program is off (the Win32 page: experience_program && collect_input).
     if (path == "privacy.collect_input") return config.experience_program && config.collect_input;
+    if (path == "diagnostics.trace_mode") return config.diagnostics.trace_mode != DiagnosticTraceMode::kOff;
     return nullptr;
 }
 
@@ -154,6 +155,17 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         if (!value.is_boolean()) return general::SetError::kWrongType;
         config.collect_input = value.get<bool>();
         if (config.collect_input) config.experience_program = true;  // needs the program
+        return general::SetError::kNone;
+    }
+    if (path == "diagnostics.trace_mode") {
+        if (!value.is_boolean()) return general::SetError::kWrongType;
+        // Turned on it is "normal"; a mode written in the file ("error", "verbose") stays while it is on.
+        DiagnosticTraceMode& mode = config.diagnostics.trace_mode;
+        if (!value.get<bool>()) {
+            mode = DiagnosticTraceMode::kOff;
+        } else if (mode == DiagnosticTraceMode::kOff) {
+            mode = DiagnosticTraceMode::kNormal;
+        }
         return general::SetError::kNone;
     }
     if (path == "engine.fuzzy_presets") return set_fuzzy_presets(config, value);
@@ -391,6 +403,31 @@ Capture tap(const Config& config, int slot, std::uint32_t vk) {
 }
 
 Capture choose(const Config& config, int slot, const KeyChoice& choice) { return checked(config, slot, choice); }
+
+KeysProblem set_choices(Config& config, const std::map<int, KeyChoice>& asked) {
+    using Kind = KeysProblem::Kind;
+    if (asked.empty()) return {};
+    KeyChoice choices[kSwitchKeyCount];
+    for (int slot = 0; slot < kSwitchKeyCount; ++slot) {
+        const auto found = asked.find(slot);
+        choices[slot] = found != asked.end() ? found->second : switch_key_choice(config, slot);
+    }
+    for (const auto& [slot, choice] : asked) {
+        for (int other = 0; other < kSwitchKeyCount; ++other) {
+            if (other != slot && choice.kind != KeyChoice::Kind::kNone && same_choice(choice, choices[other])) {
+                return {Kind::kTaken, slot, other};
+            }
+        }
+    }
+    for (const auto& [slot, choice] : asked) {
+        if (choice.kind != KeyChoice::Kind::kCombo) continue;
+        if (is_common_app_shortcut(choice.combo)) return {Kind::kCommon, slot};
+        if (!is_valid_input_mode_shortcut(choice.combo)) return {Kind::kNotAKey, slot};
+        if (choice.combo == config.activate_ime_shortcut) return {Kind::kTaken, slot};
+    }
+    apply_switch_key_choices(config, choices);
+    return {};
+}
 
 std::uint32_t vk_of_code(const std::string& code) {
     if (code.size() == 4 && code.compare(0, 3, "Key") == 0 && code[3] >= 'A' && code[3] <= 'Z') {

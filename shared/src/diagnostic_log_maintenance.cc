@@ -56,6 +56,12 @@ std::uint64_t current_file_time() {
     return file_time_value(value);
 }
 
+std::wstring lower_case(std::wstring value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+    return value;
+}
+
 bool is_decimal(const std::wstring& value) {
     if (value.empty()) {
         return false;
@@ -147,12 +153,12 @@ bool enumerate_log_files(const std::wstring& directory, std::vector<LogFile>* fi
 } // namespace
 
 bool is_diagnostic_log_filename(const std::wstring& filename) {
-    std::wstring lower = filename;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+    return has_numeric_rotation(lower_case(filename), L"problems.log") || is_trace_log_filename(filename);
+}
 
-    if (has_numeric_rotation(lower, L"server-trace.jsonl") ||
-        has_numeric_rotation(lower, L"problems.log")) {
+bool is_trace_log_filename(const std::wstring& filename) {
+    const std::wstring lower = lower_case(filename);
+    if (has_numeric_rotation(lower, L"server-trace.jsonl")) {
         return true;
     }
     constexpr wchar_t kTsfPrefix[] = L"tsf-";

@@ -42,6 +42,8 @@ void register_input_handlers(WebApi& api);
 void register_tables_handlers(WebApi& api);
 // web_api_profile.cc: the Profile page (issue #78), what zhiyi-server counted.
 void register_profile_handlers(WebApi& api);
+// web_api_playground.cc: the Playground page, the switches of zhiyi-mcp and the changes AI made.
+void register_playground_handlers(WebApi& api);
 
 }  // namespace settings
 }  // namespace cxxime

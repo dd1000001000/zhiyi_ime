@@ -24,6 +24,7 @@
 
 #include "ipc_response_builder.h"
 #include "lexicon_control_handler.h"
+#include "glossary_packs.h"
 #include "machine_translator.h"
 #include "user_backup_service.h"
 #include "word_list_service.h"
@@ -40,6 +41,17 @@ std::optional<cxxime::SettingsPanel> settings_panel_for_ui_command(
         return cxxime::SettingsPanel::kDictionary;
     }
     return std::nullopt;
+}
+
+cxxime::settings::models_page::ModelFacts installed_models() {
+    namespace models_page = cxxime::settings::models_page;
+    models_page::ModelFacts facts;
+    facts.translator = models_page::installed_translator();
+    facts.voice[0] = models_page::installed_voice_model(false);
+    facts.voice[1] = models_page::installed_voice_model(true);
+    facts.voice_tests = models_page::read_voice_tests();
+    facts.voice_model_id = models_page::voice_model_id();
+    return facts;
 }
 
 std::wstring utf8_to_wide(const std::string& text) {
@@ -97,7 +109,8 @@ bool response_copy_field(char* dst, size_t dst_size, const std::string& src) {
 
 } // namespace
 
-bool ServerApp::initialize(const std::string& dict_path, const std::string& config_path) {
+bool ServerApp::initialize(const std::string& dict_path, const std::string& config_path,
+                           const std::wstring& pipe_suffix) {
     std::string resolved_dict = dict_path.empty() ? cxxime::data_path("pinyin.dict.bin") : dict_path;
     std::string cfg = config_path.empty() ? cxxime::data_path("default.json") : config_path;
     std::string user_config = cxxime::user_data_path("default.json");
@@ -218,6 +231,26 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         return false;
     }
 
+    McpService::Environment mcp;
+    mcp.default_config = config_path_;
+    mcp.history_file = cxxime::user_data_path("ai_changes.json");
+    mcp.schemes_folder = cxxime::user_data_path("schemes");
+    const cxxime::plugin::HostOptions plugins = cxxime::plugin::HostOptions::for_user();
+    mcp.plugins_folder = plugins.plugins_dir;
+    mcp.plugin_consents = plugins.consent_path;
+    mcp.skins = cxxime::default_skin_roots();
+    mcp.models = &installed_models;
+    mcp.voice_cards = &cxxime::list_gpu_adapters;
+    mcp.translator_cards = &cxxime::list_translator_gpus;
+    mcp.glossary_installed = [](const std::string& source, const std::string& target) {
+        return cxxime::settings::installed_pack(source, target).installed;
+    };
+    mcp.typing_language = [this]() { return session_mgr_.typing_language(); };
+    mcp.windows_light = &cxxime::system_apps_use_light_theme;
+    mcp.settings_changed = &cxxime::notify_settings_input_state;
+    mcp.now = &std::chrono::steady_clock::now;
+    mcp_ = std::make_unique<McpService>(&config_writer_, std::move(mcp));
+
     std::string initial_config_json = initial_config->to_runtime_json();
     if (initial_config_json.empty() ||
         !control_server_.start(
@@ -247,8 +280,13 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                     WordListService word_lists(&session_mgr_);
                     return word_lists.handle_request(payload, response_payload);
                 }
+                if (request_type == cxxime::ControlMessageType::kMcpRequest) {
+                    *response_type = cxxime::ControlMessageType::kMcpResult;
+                    return mcp_->handle_request(payload, response_payload);
+                }
                 return false;
-            })) {
+            },
+            cxxime::CONTROL_PIPE_BASE_NAME + pipe_suffix)) {
         config_writer_.stop();
         MessageBoxW(nullptr, L"Failed to start config control server.",
                     L"Zhiyi IME Server", MB_OK | MB_ICONERROR);
@@ -303,10 +341,11 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         voice_.session_ended(session_id);
         session_mgr_.destroy_session(session_id);
     });
-    if (!ipc_server_.start(cxxime::IPC_PIPE_BASE_NAME)) {
+    if (!ipc_server_.start(cxxime::IPC_PIPE_BASE_NAME + pipe_suffix)) {
         session_mgr_.set_config_patch_handler({});
         session_mgr_.set_input_switch_handler({});
         config_writer_.stop();
+        mcp_->stop();
         control_server_.stop();
         MessageBoxW(nullptr, L"Failed to start IPC server.", L"Zhiyi IME Server", MB_OK | MB_ICONERROR);
         return false;
@@ -355,7 +394,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                        ui_presentation_controller_.present(endpoint, snapshot,
                                                            candidate_placement_cycle,
                                                            router_revision);
-                   })) {
+                   },
+                   cxxime::UI_PIPE_BASE_NAME + pipe_suffix)) {
         CXXIME_LOG(L"%s", L"ui_presentation event=start_channel result=degraded");
         ui_presentation_controller_.stop();
     }
@@ -444,6 +484,7 @@ void ServerApp::finalize() {
     ui_presentation_router_.stop();
     ui_presentation_controller_.stop();
     ipc_server_.stop();
+    if (mcp_) mcp_->stop();
     control_server_.stop();
     prepare_user_data_shutdown();
     session_mgr_.set_config_patch_handler({});

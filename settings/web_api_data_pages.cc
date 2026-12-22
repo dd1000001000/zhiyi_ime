@@ -735,26 +735,11 @@ void DataPages::register_all() {
     auto life = std::make_shared<int>(0);  // kept by every handler below, never by a worker
     life_ = life;
 
-    SettingsTable dictionary_table;
-    dictionary_table.paths = dictionary::paths();
-    dictionary_table.value = [](const Config& config, const std::string& path) { return dictionary::value(config, path); };
-    dictionary_table.set = [](Config& config, const std::string& path, const nlohmann::json& value) {
-        return dictionary::set(config, path, value);
-    };
-    api_.add_table(std::move(dictionary_table));
+    api_.add_table(dictionary_table());
 
-    SettingsTable learning_table;
-    learning_table.paths = learning::paths();
-    learning_table.value = [self, life](const Config& config, const std::string& path) {
-        return learning::value(config, path, self->offers());
-    };
-    learning_table.enabled = [self, life](const Config& config, const std::string& path) {
-        return learning::enabled(config, path, self->offers());
-    };
-    learning_table.set = [self, life](Config& config, const std::string& path, const nlohmann::json& value) {
-        return learning::set(config, path, value, self->offers());
-    };
-    api_.add_table(std::move(learning_table));
+    SettingsFacts facts;
+    facts.translations = offers();
+    api_.add_table(learning_table(facts));
     api_.add_view_part([self, life](nlohmann::json& view) { self->view_part(view); });
 
     // Every message: nothing runs without services (the base DataServices: a test host).

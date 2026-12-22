@@ -1,0 +1,41 @@
+/* The Playground page's own styles (shared ones are in ../style.css). Linked by index.html. */
+
+/* One experiment, one card: the head (icon, name, main switch) always shows, the rest opens under it. */
+.exp-head { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.exp-title { flex: 1; min-width: 0; margin: 0; font: inherit; }
+.exp-toggle {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-ctl);
+}
+.exp-toggle .tile { width: 34px; height: 34px; border-radius: 9px; }
+.exp-toggle .tile svg { width: 20px; height: 20px; }
+.exp-toggle .row-title { font-weight: 600; }
+.exp-text { flex: 1; min-width: 0; }
+.exp-text span { display: block; }
+.exp-toggle > svg {
+  width: 14px; height: 14px; flex: none; fill: none; stroke: var(--text-3); stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round; transition: transform var(--t-mid) var(--ease);
+}
+.exp.open .exp-toggle > svg { transform: rotate(180deg); }
+.exp-body { border-top: 1px solid var(--divider); padding: 12px 0 4px; }
+.exp-note { padding: 0 16px 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.exp-tabs { margin: 0 16px 6px; }
+.exp-sub { font-size: 12.5px; font-weight: 600; color: var(--text-2); margin: 10px 16px 0; }
+.exp-empty { padding: 14px 16px 16px; font-size: 12.5px; color: var(--text-2); }
+
+/* The MCP card (../playground/mcp.js). */
+.tile.t-mcp { background: linear-gradient(160deg, #a283ff, #6743e6); }
+.mcp-server {
+  display: flex; align-items: flex-end; gap: 12px; margin: 0 16px 14px; padding: 12px 14px;
+  border-radius: var(--radius-ctl); background: var(--sub-bg); border: 1px solid var(--divider);
+}
+.mcp-server-text { flex: 1; min-width: 0; }
+.mcp-code { display: block; margin: 8px 0 6px; font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace; overflow-wrap: anywhere; user-select: text; }
+.mcp-copy { display: flex; flex-wrap: wrap; gap: 8px; }
+.mcp-name { font: 12px/1 Consolas, "Cascadia Mono", monospace; color: var(--text-2); margin-left: 6px; white-space: nowrap; }
+.mcp-group { transition: opacity var(--t-mid) var(--ease); }
+.mcp-foot { padding-top: 10px; padding-bottom: 12px; border-top: 1px solid var(--divider); }
+.mcp-change .row-title { overflow-wrap: anywhere; }
+@container (max-width: 560px) {
+  .mcp-server { flex-direction: column; align-items: stretch; }
+}

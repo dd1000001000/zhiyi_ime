@@ -1409,12 +1409,7 @@ void register_lists_handlers(WebApi& api) {
         self->services = api.host().test_mode() ? make_test_lists_services() : make_windows_lists_services();
     }
 
-    SettingsTable table;
-    table.paths = lists::paths();
-    table.value = [](const Config& config, const std::string& path) { return lists::value(config, path); };
-    table.enabled = [](const Config& config, const std::string& path) { return lists::enabled(config, path); };
-    table.set = [](Config& config, const std::string& path, const Json& value) { return lists::set(config, path, value); };
-    api.add_table(std::move(table));
+    api.add_table(lists_table());
     api.add_view_part([](Json& view) {
         Json pages = Json::array();
         for (int count = lists::kMinPageSize; count <= lists::kMaxPageSize; ++count) pages.push_back(count);

@@ -862,6 +862,28 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             }
         }
     }
+    if (j.contains("playground") && j["playground"].is_object() && j["playground"].contains("mcp") &&
+        j["playground"]["mcp"].is_object()) {
+        auto& m = j["playground"]["mcp"];
+        load_bool(m, "enable", config.mcp.enable);
+        if (m.contains("methods") && m["methods"].is_object()) {
+            for (const auto& [name, on] : m["methods"].items()) {
+                if (on.is_boolean()) config.mcp.methods[name] = on.template get<bool>();
+            }
+        }
+        const auto load_limit = [&m](const char* key, int max, int& value) {
+            load_int(m, key, value);
+            value = std::clamp(value, 1, max);
+        };
+        load_limit("history_count", 1000, config.mcp.history_count);
+        load_limit("history_shown", 100, config.mcp.history_shown);
+        load_limit("changes_per_reply", 100, config.mcp.changes_per_reply);
+        load_limit("settings_per_reply", 200, config.mcp.settings_per_reply);
+        load_limit("changes_per_call", 100, config.mcp.changes_per_call);
+        load_limit("calls_per_minute", 1000, config.mcp.calls_per_minute);
+        load_limit("writes_per_minute", 1000, config.mcp.writes_per_minute);
+        load_limit("name_max_chars", 200, config.mcp.name_max_chars);
+    }
     if (j.contains("update") && j["update"].is_object()) {
         load_bool(j["update"], "notify", config.update_notify);
     }
@@ -1376,6 +1398,17 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["profile"]["keep_days"] = config.profile.keep_days;
     j["profile"]["flush_seconds"] = config.profile.flush_seconds;
     j["profile"]["latency_bounds_ms"] = config.profile.latency_bounds_ms;
+    auto& mcp = j["playground"]["mcp"];
+    mcp["enable"] = config.mcp.enable;
+    mcp["methods"] = nlohmann::json(config.mcp.methods);
+    mcp["history_count"] = config.mcp.history_count;
+    mcp["history_shown"] = config.mcp.history_shown;
+    mcp["changes_per_reply"] = config.mcp.changes_per_reply;
+    mcp["settings_per_reply"] = config.mcp.settings_per_reply;
+    mcp["changes_per_call"] = config.mcp.changes_per_call;
+    mcp["calls_per_minute"] = config.mcp.calls_per_minute;
+    mcp["writes_per_minute"] = config.mcp.writes_per_minute;
+    mcp["name_max_chars"] = config.mcp.name_max_chars;
     j["update"]["notify"] = config.update_notify;
     j["startup"]["autostart"] = config.autostart;
     j["learning"]["chinese_target"] = config.chinese_gloss_target;

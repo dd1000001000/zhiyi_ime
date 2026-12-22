@@ -531,3 +531,6 @@ LangString L_177 ${LANG_TRADCHINESE} "按天記下打字數和各模型的幫助
 LangString L_178 ${LANG_ENGLISH} "Zhiyi IME is already installed in this folder and is upgraded in place. To install it somewhere else, uninstall it first, then run this installer."
 LangString L_178 ${LANG_SIMPCHINESE} "知意输入法已安装在下面的位置，这次会在原位置升级。要换位置，请先卸载，再运行此安装程序。"
 LangString L_178 ${LANG_TRADCHINESE} "知意輸入法已安裝在下面的位置，這次會在原位置升級。要換位置，請先解除安裝，再執行此安裝程式。"
+LangString L_179 ${LANG_ENGLISH} "Zhiyi IME ${VERSION} is installed, but zhiyi-mcp.exe, which AI apps use to change its settings, could not be updated. Close the AI apps that use it and run the installer again."
+LangString L_179 ${LANG_SIMPCHINESE} "知意输入法 ${VERSION} 已安装，但供 AI 软件调设置的 zhiyi-mcp.exe 未能更新。请关闭正在使用它的 AI 软件，再运行一次安装程序。"
+LangString L_179 ${LANG_TRADCHINESE} "知意輸入法 ${VERSION} 已安裝，但供 AI 軟體調整設定的 zhiyi-mcp.exe 未能更新。請關閉正在使用它的 AI 軟體，再執行一次安裝程式。"

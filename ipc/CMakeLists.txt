@@ -15,6 +15,7 @@ add_library(cxxime-ipc STATIC
     src/lexicon_control.cc
     src/user_backup_control.cc
     src/word_list_control.cc
+    src/mcp_control.cc
 )
 
 target_include_directories(cxxime-ipc PUBLIC

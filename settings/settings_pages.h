@@ -15,11 +15,11 @@ namespace settings {
 
 // 2026-12-10 (dev/settings_models_pages/DESIGN.md 5.2): the Voice page between Phrases and Learning. Issue
 // #62: Languages & input ("input") is the first page and holds what the Fuzzy page had. Issue #78: Profile
-// before Privacy.
-inline constexpr int kWebPageCount = 15;
+// before Privacy. Playground (experiments) after Advanced.
+inline constexpr int kWebPageCount = 16;
 inline constexpr const char* kWebPageIds[kWebPageCount] = {
-    "input",    "general", "skin",     "keys",    "dictionary", "wordlists", "phrases", "voice",
-    "learning", "models",  "advanced", "profile", "privacy",    "update",    "about"};
+    "input",    "general", "skin",     "keys",       "dictionary", "wordlists", "phrases", "voice",
+    "learning", "models",  "advanced", "playground", "profile",    "privacy",   "update",  "about"};
 
 // The page of `id`; the old "fuzzy" is the input page (its settings are there now). -1 for no page.
 inline int web_page_index(const std::string& id) {

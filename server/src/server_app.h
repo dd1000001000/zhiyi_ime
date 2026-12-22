@@ -21,6 +21,7 @@
 #include "candidate_preference_save_worker.h"
 #include "diagnostic_log_maintenance_worker.h"
 #include "input_method_hotkey.h"
+#include "mcp_service.h"
 #include "plugin_host.h"
 #include "session_manager.h"
 #include "system_lifecycle_monitor.h"
@@ -30,7 +31,9 @@
 
 class ServerApp {
 public:
-    bool initialize(const std::string& dict_path = "", const std::string& config_path = "");
+    // pipe_suffix: ends the names of the three pipes; only tests give one (main.cc).
+    bool initialize(const std::string& dict_path = "", const std::string& config_path = "",
+                    const std::wstring& pipe_suffix = L"");
     void run();
     void finalize();
 
@@ -45,6 +48,7 @@ private:
     SessionManager session_mgr_;
     ConfigStore config_store_;
     ConfigWriteCoordinator config_writer_;
+    std::unique_ptr<McpService> mcp_;
     CandidatePreferenceSaveWorker candidate_preference_saver_;
     cxxime::IpcServer ipc_server_;
     cxxime::ControlServer control_server_;

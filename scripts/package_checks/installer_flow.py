@@ -92,6 +92,7 @@ def check_installer_flow(
             'Delete "$INSTDIR\\${TRANSACTION_MARKER}"',
             "Call CollectInstallGarbage",
             "Call CopyNewSystemIme",
+            "Call CopyMcpProgram",
         ],
         "Install lifecycle",
     )
@@ -108,6 +109,7 @@ def check_installer_flow(
             "Call un.UnregisterInstalledTsf",
             'DeleteRegKey HKLM "${UNINSTALL_KEY}"',
             "Call un.RemoveSystemIme",
+            "Call un.RemoveMcpProgram",
             "Call un.CommitInstallLifecycle",
         ],
         "Uninstall lifecycle",
@@ -258,6 +260,7 @@ def check_installer_flow(
                 'FindFirst $0 $1 "$InstallBaseDir\\*"',
                 'StrCmp $1 "." fresh_install_base_next',
                 'StrCmp $1 "maintenance" fresh_install_base_next',
+                'StrCmp $1 "zhiyi-mcp.exe" fresh_install_base_next',
                 'IfFileExists "$InstallBaseDir\\$1\\install-manifest.json"',
                 'FindClose $0',
                 "$(L_083)",  # 所选产品目录包含不属于知意输入法的文件
@@ -269,6 +272,11 @@ def check_installer_flow(
             ],
             "Fresh install directory",
         )
+
+    # zhiyi-mcp.exe in the install base may be running: only a new name may be queued for deletion at
+    # the next restart, never the fixed path (a later installation has its program there).
+    forbid_text(errors, text, 'Delete /REBOOTOK "$InstallBaseDir\\zhiyi-mcp.exe"', "MCP program")
+    require_text(errors, text, 'Rename "$InstallBaseDir\\zhiyi-mcp.exe" "$1"', "MCP program")
 
     # The install finish page never asks to restart; the uninstall one offers restart now /
     # later when files in use are left for the next restart (later preselected).

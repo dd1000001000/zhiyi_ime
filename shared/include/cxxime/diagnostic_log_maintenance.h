@@ -36,6 +36,8 @@ struct DiagnosticLogCleanupResult {
 };
 
 bool is_diagnostic_log_filename(const std::wstring& filename);
+// Those that diagnostics.trace_mode writes: all but problems.log.
+bool is_trace_log_filename(const std::wstring& filename);
 
 DiagnosticLogCleanupOptions diagnostic_log_retention_options(const DiagnosticsConfig& config);
 DiagnosticLogCleanupOptions diagnostic_log_purge_options();

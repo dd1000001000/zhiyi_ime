@@ -3,6 +3,7 @@
 #ifndef CXXIME_CONFIG_H_
 #define CXXIME_CONFIG_H_
 
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -161,6 +162,25 @@ struct Config {
         std::vector<int> latency_bounds_ms = {2, 5, 10, 20, 50, 100, 200, 500};
     };
     ProfileConfig profile;
+    // playground.mcp: an AI app may see and change settings through zhiyi-mcp (settings/mcp_methods.h).
+    struct McpConfig {
+        bool enable = false;
+        std::map<std::string, bool> methods;  // by name; one not written is off
+        int history_count = 200;       // changes kept in ai_changes.json
+        int history_shown = 5;         // changes the Settings page shows first
+        int changes_per_reply = 20;    // changes in one answer
+        int settings_per_reply = 60;   // settings in one answer
+        int changes_per_call = 20;     // settings changed by one call
+        int calls_per_minute = 60;     // all apps together
+        int writes_per_minute = 10;
+        int name_max_chars = 40;       // an app's name, cut to this
+
+        bool method_on(const std::string& name) const {
+            const auto found = methods.find(name);
+            return enable && found != methods.end() && found->second;
+        }
+    };
+    McpConfig mcp;
     // Learning mode (docs/learning-mode.md): the language of the translations shown after
     // Chinese and English candidates; empty: none. A language pack must be installed.
     std::string chinese_gloss_target;  // en ja ko fr de es ru

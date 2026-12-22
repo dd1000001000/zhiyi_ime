@@ -16,7 +16,8 @@ is recorded unless you check them in the installer or in Settings > Privacy.
   files yourself (for example, a `collect_diagnostics.ps1 -IncludeLogs` bundle sent to the
   developers).
 - Unchecking stops recording at once and keeps the existing records; "Delete all records" in
-  Settings > Privacy deletes the records of both tiers.
+  Settings > Privacy deletes the records of both tiers, and the
+  [diagnostic log](#diagnostic-log-off-by-default-not-part-of-this-program).
 - The records are written by the background service `zhiyi-server.exe`; see
   `engine/src/experience_log.cc`.
 
@@ -189,6 +190,38 @@ in that folder too. With a
 data location chosen in Settings > Dictionary, these files (and `plugin-data\<id>\`) are in
 `<data location>\zhiyi\local\`.
 
+## Let AI change settings (off by default; not part of this program)
+
+With "Let AI change settings (MCP)" on in Settings > Playground and an AI app connected to `zhiyi-mcp.exe` (see
+[Let AI change settings](settings-mcp.en.md)), the AI gets the following when it calls a method that is on. AI apps
+usually send it to their own provider:
+
+| Method | What it gets |
+|---|---|
+| See settings | the settings open to AI and their current values, **also those whose method is off**: for example whether self-learning, typing statistics or input collection is on, and which plugin is chosen |
+| The methods whose name starts with "Change" | the settings it changed, with the old and new values |
+| See settings, while "Change models and plugins", "Change voice input" or "Change learning translations" is on | also the names of the plugins and graphics cards it can choose |
+| See skins, Switch skins | the names of the installed skins and the one in use |
+| See its changes | the settings the AI changed, not the ones you changed yourself |
+
+- **Never given through MCP**: what you type, the lexicon, custom words, phrase contents, learning records, statistics,
+  logs, recordings, file paths and user names. Imported tables, Shuangpin schemes and aux-code schemes go by a code
+  instead of their name.
+- The AI app starts `zhiyi-mcp.exe`, which talks only to Zhiyi's background service on this computer. It uses no
+  network and writes no file.
+- The AI can turn self-learning on or off; while it is on, words you pick are kept on this computer.
+- These methods are off by default; think before you turn them on:
+  - **Change privacy and logs**: the AI can turn on input collection and the diagnostic log, which keep typed content
+    on this computer. No method reads them, but an AI that can read files can look in the log folder itself.
+  - **Change models and plugins**: the AI can hand word choice, sentences, next words, translation or voice to a plugin
+    you have confirmed. The plugin receives what you type, the text before the caret or your recordings, and may go
+    online (see "Model plugins" above). While this method is off, the AI cannot switch on something a plugin does; when
+    it is already on, another input method can still let the plugin receive more.
+- The changes are recorded in `ai_changes.json` in the user data folder: time, the name the AI app gives itself, the
+  method, what was changed, old and new values. The last 200 are kept; the file is not in backups.
+- The switches only cover an AI that uses MCP. One that can read files or run commands on this computer can read
+  Zhiyi's files without it.
+
 ## Offline translation (not part of this program)
 
 With "Translation" turned on on the Learning page and the Zhiyi translation model used in the Translation row of Settings > Models, candidates the language pack lacks and the text before
@@ -243,8 +276,8 @@ characters by auxiliary code happens on this computer.
 
 A backup made with "Export…" in Settings > Dictionary holds the settings, the lexicon and the
 learning records (and imported schemes, the skins and model plugins you installed), so it holds words you typed; it is written only to the folder you choose and is
-never uploaded. The two privacy choices are not in it: importing a backup from another computer
-does not change this computer's choices.
+never uploaded. The two privacy choices and the settings of the Playground page are not in it: importing a backup
+from another computer does not change this computer's choices.
 
 ## Problem log (not part of this program)
 
@@ -255,8 +288,25 @@ on this computer; past 256 KB the older lines move to `problems.log.1`, and a fi
 7 days is removed. The diagnostics package from "Collect Diagnostics" in the Start menu includes it
 for problem reports; the package is never uploaded by itself.
 
-## Developer diagnostics (not part of this program)
+## Diagnostic log (off by default; not part of this program)
 
-`diagnostics.trace_mode` (default `off`) is a detailed developer trace that records typed codes,
-written as `*-trace.jsonl` in the same `logs` folder. Settings has no switch for it, and the user
-experience improvement program never turns it on.
+"Diagnostic log" in Settings > Privacy (setting `diagnostics.trace_mode`: on = `normal`, off = `off`) helps to track
+down problems such as slow typing or a misplaced candidate window. The user experience improvement program never turns
+it on; an AI can, when "Change privacy and logs" is on in the Playground. While it is on, it writes to the same `logs`
+folder:
+
+| File | Contents |
+|---|---|
+| `server-trace.jsonl` | slow and failed lookups and a few samples: **the typed code** (for example the pinyin `nihao`), the time of each step, the number of candidates; when and where the candidate window shows |
+| `tsf-<process id>-trace.jsonl` | **keys** that were slow or failed, with their times; the program's file name, the window class, the positions of the caret and the candidate window, the connection to the background service |
+
+- Committed text, candidates, the text before the caret and window titles are not recorded.
+- Programs from the Microsoft Store cannot write to this folder; their `tsf-…` files are in
+  `%LOCALAPPDATA%\Packages\<program>\LocalState\zhiyi\logs\`.
+- The files stay on this computer. Each holds about 8 MB at most and is then renamed to `.1` to `.4`; one not written
+  for 7 days is removed.
+- "Delete all records" deletes these files too, also those of Store programs. While the log is on, a file being
+  written cannot be deleted; it is emptied, and what follows is recorded in it. To stop recording, turn the switch off
+  first.
+- The configuration file also takes `error` (failures only) and `verbose` (every key and code); the switch then shows
+  on.

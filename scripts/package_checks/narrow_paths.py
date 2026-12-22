@@ -27,6 +27,7 @@ PRODUCT_DIRS = (
     "resource",
     os.path.join("tools", "zhiyi_skin"),
     os.path.join("tools", "zhiyi_scheme"),
+    os.path.join("tools", "zhiyi_mcp"),
 )
 SOURCE_EXTENSIONS = (".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".inc")
 

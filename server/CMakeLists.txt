@@ -37,6 +37,7 @@ add_executable(cxxime-server WIN32
     src/system_lifecycle_monitor.cc
     src/lexicon_control_handler.cc
     src/machine_translator.cc
+    src/mcp_service.cc
     src/ui_candidate_page_conversion.cc
     src/ui_presentation_controller.cc
     src/ui_presentation_router.cc
@@ -63,6 +64,7 @@ target_link_libraries(cxxime-server PRIVATE
     cxxime-ui
     cxxime-ui-skin
     cxxime-plugin-host
+    cxxime-settings-model
     shell32
     advapi32
     ole32
@@ -72,6 +74,10 @@ target_link_libraries(cxxime-server PRIVATE
     dwrite
     shcore
 )
+if(NOT CXXIME_PRODUCTION_BUILD)
+    # --test-user-data <folder> (main.cc)
+    target_compile_definitions(cxxime-server PRIVATE CXXIME_SERVER_TEST_OPTION)
+endif()
 
 # Laya: ONNX Runtime DLLs and (when present) the model next to the server executable.
 if(LAYA_ORT_RUNTIME_FILES)

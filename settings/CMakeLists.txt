@@ -1,26 +1,63 @@
 project(cxxime-settings CXX)
 
-add_executable(cxxime-settings WIN32
-    main.cc
+# The settings' rules without a window: values, checks and texts, used by the Settings window and by
+# zhiyi-server (settings changed through zhiyi-mcp).
+add_library(cxxime-settings-model STATIC
     aux_code_data.cc
     aux_code_data.h
-    basic_services.cc
-    basic_services.h
     basic_view_model.cc
     basic_view_model.h
+    dictionary_settings.cc
+    dictionary_settings.h
+    glossary_packs.cc
+    glossary_packs.h
+    i18n.cc
+    i18n.h
+    input_view_model.cc
+    input_view_model.h
+    installed_models.cc
+    installed_models.h
+    learning_settings.cc
+    learning_settings.h
+    lists_view_model.cc
+    lists_view_model.h
+    mcp_methods.cc
+    mcp_methods.h
+    models_settings.cc
+    models_settings.h
+    models_util.h
     punctuation_table.cc
     punctuation_table.h
     scheme_choices.cc
     scheme_choices.h
     scheme_manager.cc
     scheme_manager.h
+    settings_catalog.cc
+    settings_catalog.h
+    settings_tables.cc
+    settings_tables.h
+    settings_view_model.cc
+    settings_view_model.h
+    switch_keys.cc
+    switch_keys.h
+)
+target_include_directories(cxxime-settings-model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(cxxime-settings-model PUBLIC
+    cxxime-engine
+    cxxime-ipc
+    cxxime-plugin-host
+    cxxime-shared
+    miniz
+    nlohmann_json
+)
+
+add_executable(cxxime-settings WIN32
+    main.cc
+    basic_services.cc
+    basic_services.h
     settings_pages.h
     settings_service.cc
     settings_service.h
-    settings_view_model.cc
-    settings_view_model.h
-    input_view_model.cc
-    input_view_model.h
     system_look.cc
     system_look.h
     dev_hooks.cc
@@ -33,6 +70,7 @@ add_executable(cxxime-settings WIN32
     web_api_input.cc
     web_api_tables.cc
     web_api_profile.cc
+    web_api_playground.cc
     tables_service.cc
     tables_service.h
     data_pages.h
@@ -45,8 +83,6 @@ add_executable(cxxime-settings WIN32
     web_api_lists.cc
     lists_service.cc
     lists_service.h
-    lists_view_model.cc
-    lists_view_model.h
     web_api_models.cc
     models_install.cc
     models_install.h
@@ -63,16 +99,10 @@ add_executable(cxxime-settings WIN32
     window_state.h
     data_move.cc
     data_move.h
-    glossary_packs.cc
-    glossary_packs.h
     hotkey_check.cc
     hotkey_check.h
-    i18n.cc
-    i18n.h
     key_text.cc
     key_text.h
-    switch_keys.cc
-    switch_keys.h
     settings_theme.h
     settings.manifest
     settings.rc
@@ -95,6 +125,7 @@ target_include_directories(cxxime-settings PRIVATE
 )
 
 target_link_libraries(cxxime-settings PRIVATE
+    cxxime-settings-model
     cxxime-engine
     cxxime-ipc
     cxxime-plugin-host

@@ -248,6 +248,7 @@ UninstPage custom un.ConfirmPage un.ConfirmPageLeave
 !include "nsis\install_locks.nsh"
 !include "nsis\install_state.nsh"
 !include "nsis\install_tsf.nsh"
+!include "nsis\mcp_program.nsh"
 !include "install_payload.nsh"
 
 Section "Install"
@@ -408,6 +409,14 @@ Section "Install"
         install_system_ime_warning_silent:
         DetailPrint "$FailureMessage"
     install_system_ime_committed:
+    Call CopyMcpProgram
+    Pop $0
+    StrCmp $0 "1" install_mcp_program_copied
+        IfSilent install_mcp_program_warning_silent
+            MessageBox MB_ICONEXCLAMATION "$FailureMessage"
+        install_mcp_program_warning_silent:
+        DetailPrint "$FailureMessage"
+    install_mcp_program_copied:
     Call CreateInstallShortcuts
     DetailPrint "$(L_011)"
     Goto install_done
@@ -567,6 +576,10 @@ Section "Uninstall"
     un_run_registry_removed:
 
     Call un.RemoveSystemIme
+    Pop $0
+    StrCmp $0 "1" +2
+        StrCpy $UninstallCleanupWarning 1
+    Call un.RemoveMcpProgram
     Pop $0
     StrCmp $0 "1" +2
         StrCpy $UninstallCleanupWarning 1

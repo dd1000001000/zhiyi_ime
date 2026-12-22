@@ -61,7 +61,9 @@
 #include <cxxime/machine_translation.h>
 
 #include "models_services.h"
+#include "models_settings.h"
 #include "models_util.h"
+#include "settings_tables.h"
 #include "web_api.h"
 #include "web_api_pages.h"
 
@@ -86,48 +88,6 @@ using json = nlohmann::json;
 constexpr char kBuiltinId[] = "@builtin";  // the built-in model's line in the list (never a plugin id)
 constexpr std::size_t kMostShown = 2001;   // plugin::kMostShownUnits + 1 (the service refuses longer ones)
 constexpr char kOfflinePackagesUrl[] = "https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files";
-
-struct RowDef {
-    const char* name;      // the page's name of the row
-    const char* path;      // its config.set path
-    const char* label;     // ui key
-    const char* hint;
-    const char* fallback;  // what the scenario shows when its plugin cannot answer
-    std::string Config::PluginsConfig::*member;
-    bool (PluginInfo::*capability);
-};
-
-// The word rows' config paths (plugins.rank ...: not text keys, so not written as one quoted string).
-#define kPluginsPrefix "plugins."
-const RowDef kRows[models::kScenarioRows] = {
-    {"rank", kPluginsPrefix "rank", "models.rank", "models.rank_hint", "models.fallback_rank", &Config::PluginsConfig::rank,
-     &PluginInfo::rank},
-    {"compose", kPluginsPrefix "compose", "models.compose", "models.compose_hint", "models.fallback_compose",
-     &Config::PluginsConfig::compose, &PluginInfo::compose},
-    {"next", kPluginsPrefix "next", "models.next", "models.next_hint", "models.fallback_next", &Config::PluginsConfig::next,
-     &PluginInfo::next},
-    {"translate", "models.translate", "models.translate", "models.translate_choice_hint", "models.fallback_translate",
-     &Config::PluginsConfig::translate, &PluginInfo::translate},
-    {"voice", "models.voice", "models.voice", "models.voice_choice_hint", "models.fallback_voice",
-     &Config::PluginsConfig::voice, &PluginInfo::voice},
-};
-#undef kPluginsPrefix
-
-struct ContextDef {
-    const char* path;
-    int Config::ContextConfig::*member;
-    ContextRole role;
-};
-const ContextDef kContexts[4] = {
-    {"context.rank", &Config::ContextConfig::rank, ContextRole::kRank},
-    {"context.compose", &Config::ContextConfig::compose, ContextRole::kCompose},
-    {"context.next", &Config::ContextConfig::next, ContextRole::kNext},
-    {"context.translate", &Config::ContextConfig::translate, ContextRole::kTranslate},
-};
-
-const char* const kLanguages[] = {"auto", "zh", "en", "yue"};
-
-bool two_part(int row) { return row == models::kTranslateRow || row == models::kVoiceRow; }
 
 // Issue #95: the General page's switch of a word row (rank, compose, next), which holds the built-in model and
 // the row's plugin alike. The translation and voice rows have their own (models::feature_on).
@@ -275,12 +235,7 @@ private:
         });
     }
 
-    const PluginInfo* find_plugin(const std::string& id) const {
-        for (const PluginInfo& plugin : plugins_) {
-            if (plugin.id == id) return &plugin;
-        }
-        return nullptr;
-    }
+    const PluginInfo* find_plugin(const std::string& id) const { return models_page::find_plugin(facts_, id); }
 
     std::string plugin_label(const std::string& id) const {
         const PluginInfo* plugin = find_plugin(id);
@@ -290,68 +245,34 @@ private:
     }
 
     // ------------------------------------------------------------ rows
-    static models::Feature feature_of(int row) {
-        return row == models::kTranslateRow ? models::Feature::kTranslate : models::Feature::kVoice;
-    }
-    // The choice (the translation and voice rows: the plugin or the built-in model, the switch aside).
-    std::string row_value(const Config& config, int row) const {
-        if (two_part(row)) return models::choice_value(config, feature_of(row));
-        return models::shown_plugins(config.plugins).*(kRows[row].member);
-    }
-    std::string row_plugin(const Config& config, int row) const {
-        const std::string value = row_value(config, row);
-        return two_part(row) ? models::row_plugin(value) : value;
-    }
     // The plugin that serves the row now: none while the row is switched off (row_off).
     std::string serving_plugin(const Config& config, int row) const {
         if (row_off(config, row)) return std::string();
         return row_plugin(config, row);
     }
-    // A plugin the row can use: valid, offering the row's capability, a voice mode this host runs.
-    bool plugin_offers(int row, const std::string& id) const {
-        const PluginInfo* plugin = find_plugin(id);
-        return plugin && plugin->valid && plugin->*(kRows[row].capability) && (row != models::kVoiceRow || plugin->voice_runs);
-    }
-    // 3.1: a usable choice: a downloaded built-in model, or a plugin the row can use.
-    bool value_usable(int row, const std::string& value) const {
-        if (!two_part(row)) return value.empty() || plugin_offers(row, value);
-        if (models::is_builtin_row_value(value)) return builtin_installed(value);
-        return plugin_offers(row, value);
-    }
-    bool choice_usable(const Config& config, int row) const { return value_usable(row, row_value(config, row)); }
+    bool value_usable(int row, const std::string& value) const { return models_page::value_usable(facts_, row, value); }
+    bool choice_usable(const Config& config, int row) const { return models_page::choice_usable(facts_, config, row); }
     Config::PluginsConfig chosen_plugins(const Config& config) const {
         Config::PluginsConfig plugins;
         for (int i = 0; i < models::kScenarioRows; ++i) plugins.*(kRows[i].member) = row_plugin(config, i);
         return plugins;
     }
 
-    bool builtin_installed(const std::string& value) const {
-        if (value == models::kRowTranslator) return mt_installed_.present;
-        if (value == models::kRowSenseVoice) return voice_installed_[0].present;
-        if (value == models::kRowQwen) return voice_installed_[1].present;
-        return false;
-    }
+    bool builtin_installed(const std::string& value) const { return models_page::builtin_installed(facts_, value); }
 
-    // The voice panel's built-in model: the row's, else the one chosen last.
-    bool voice_qwen(const Config& config) const {
-        const std::string row = row_value(config, models::kVoiceRow);
-        if (row == models::kRowQwen) return true;
-        if (row == models::kRowSenseVoice) return false;
-        return voice::parse_voice_model(config.voice_model) == voice::VoiceModel::kQwen;
-    }
-
+    // The devices with their texts, the cards numbered when there are several.
     std::vector<std::pair<std::string, std::string>> translator_devices() {
         std::vector<std::pair<std::string, std::string>> items;
-        if (mt_installed_.present) {
-            for (std::size_t i = 0; i < mt_gpus_.size(); ++i) {
-                const std::string& name = mt_gpus_[i].name;
-                items.emplace_back(mt_gpus_[i].key, mt_gpus_.size() > 1
-                                                        ? fill(tr("general.device_gpu_n"), {name, std::to_string(i + 1)})
-                                                        : fill(tr("general.device_gpu"), {name}));
-            }
-        }
-        items.emplace_back(mt::kCpuDevice, cpu_label());
+        const std::vector<std::string> devices = models_page::translator_devices(facts_);
+        const std::size_t cards = devices.size() - 1;
+        for (std::size_t i = 0; i < cards; ++i) items.emplace_back(devices[i], card_label(facts_.translator_gpus[i].name, i, cards));
+        items.emplace_back(devices.back(), cpu_label());
         return items;
+    }
+
+    std::string card_label(const std::string& name, std::size_t index, std::size_t count) {
+        return count > 1 ? fill(tr("general.device_gpu_n"), {name, std::to_string(index + 1)})
+                         : fill(tr("general.device_gpu"), {name});
     }
 
     std::string cpu_label() {
@@ -360,35 +281,14 @@ private:
                                  : fill(tr("general.device_cpu"), {name});
     }
 
-    // The cards voice input is offered on: those not recorded as failing with this driver and model.
-    std::vector<GpuAdapter> voice_cards() const {
-        std::vector<GpuAdapter> cards;
-        for (const GpuAdapter& adapter : voice_gpus_) {
-            const json* test = find_voice_test(adapter);
-            if (!test || test->value("gpu_ms", -1.0) > 0) cards.push_back(adapter);
-        }
-        return cards;
-    }
+    std::vector<GpuAdapter> voice_cards() const { return models_page::voice_cards(facts_); }
     const json* find_voice_test(const GpuAdapter& adapter) const {
-        if (!voice_tests_.is_object() || !voice_tests_.contains("tests") || !voice_tests_["tests"].is_array()) {
-            return nullptr;
-        }
-        for (const json& test : voice_tests_["tests"]) {
-            if (test.is_object() && test.value("key", "") == adapter.key &&
-                test.value("driver", std::uint64_t{0}) == adapter.driver_version &&
-                test.value("model", "") == voice_model_id_) {
-                return &test;
-            }
-        }
-        return nullptr;
+        return models_page::find_voice_test(facts_.voice_tests, adapter, facts_.voice_model_id);
     }
     std::vector<std::pair<std::string, std::string>> voice_devices() {
         std::vector<std::pair<std::string, std::string>> items = {{"", cpu_label()}};
         const std::vector<GpuAdapter> cards = voice_cards();
-        for (std::size_t i = 0; i < cards.size(); ++i) {
-            items.emplace_back(cards[i].key, cards.size() > 1 ? fill(tr("general.device_gpu_n"), {cards[i].name, std::to_string(i + 1)})
-                                                              : fill(tr("general.device_gpu"), {cards[i].name}));
-        }
+        for (std::size_t i = 0; i < cards.size(); ++i) items.emplace_back(cards[i].key, card_label(cards[i].name, i, cards.size()));
         return items;
     }
 
@@ -397,28 +297,9 @@ private:
         return std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.first == key; });
     }
 
-    // R4: the built-in translator runs on a listed device; an empty or vanished one becomes the first offered
-    // (written to the config, not only used for the test).
-    void ensure_translator_device(Config& config) {
-        const auto devices = translator_devices();
-        if (!listed(devices, config.mt_device)) config.mt_device = devices.front().first;
-    }
-
-    // Writes row `row`'s choice into `config` (what Apply saves). The rows that show "built-in" while
-    // plugins.enable is off (an old file that kept the ids) are written as shown, so a choice never wakes
-    // up a plugin the page did not show. The translation and voice rows change only the choice (R7); true when
-    // the built-in translator now runs (translation on): the caller times it on its device.
+    void ensure_translator_device(Config& config) { models_page::ensure_translator_device(facts_, config); }
     bool write_row(Config& config, int row, const std::string& value) {
-        if (two_part(row)) {
-            const bool test = models::write_choice(&config, feature_of(row), value, translator_devices().front().first);
-            if (test) ensure_translator_device(config);
-            return test;
-        }
-        const Config::PluginsConfig shown = models::shown_plugins(config.plugins);
-        for (int i = 0; i < models::kScenarioRows; ++i) config.plugins.*(kRows[i].member) = shown.*(kRows[i].member);
-        config.plugins.*(kRows[row].member) = value;
-        config.plugins.enable = models::derived_enable(config.plugins);
-        return false;
+        return models_page::write_row(facts_, config, row, value);
     }
 
     // What the row says it uses: the built-in model's short name or the plugin's label.
@@ -436,8 +317,8 @@ private:
         std::vector<std::string> values;
         const auto builtin = [&](const char* value, const char* name_key) {
             const bool qwen = std::string(value) == models::kRowQwen;
-            const Installed& installed = std::string(value) == models::kRowTranslator ? mt_installed_
-                                                                                     : voice_installed_[qwen ? 1 : 0];
+            const Installed& installed = std::string(value) == models::kRowTranslator ? facts_.translator
+                                                                                     : facts_.voice[qwen ? 1 : 0];
             const int remote = std::string(value) == models::kRowTranslator ? 0 : qwen ? 2 : 1;
             const std::string version =
                 installed.name.empty() ? std::to_string(installed.version) : installed.name;
@@ -454,16 +335,16 @@ private:
         };
         // R1 (2026-12-10): only what can be used: the downloaded built-in models; no "not used".
         if (row == models::kTranslateRow) {
-            if (mt_installed_.present) builtin(models::kRowTranslator, "models.row_translator");
+            if (facts_.translator.present) builtin(models::kRowTranslator, "models.row_translator");
         } else if (row == models::kVoiceRow) {
-            if (voice_installed_[0].present) builtin(models::kRowSenseVoice, "models.row_sensevoice");
-            if (voice_installed_[1].present) builtin(models::kRowQwen, "models.row_qwen");
+            if (facts_.voice[0].present) builtin(models::kRowSenseVoice, "models.row_sensevoice");
+            if (facts_.voice[1].present) builtin(models::kRowQwen, "models.row_qwen");
         } else {
             items.push_back({{"v", ""}, {"text", tr("models.builtin")}});
             values.push_back("");
         }
         bool separated = false;
-        for (const PluginInfo& plugin : plugins_) {
+        for (const PluginInfo& plugin : facts_.plugins) {
             if (!plugin.valid || !(plugin.*(kRows[row].capability))) continue;
             if (!separated && !items.empty()) items.push_back({{"sep", true}});
             separated = true;
@@ -658,13 +539,13 @@ private:
 
     // ------------------------------------------------------------ the built-in models' panels
     json translator_view(const Config& config) {
-        const bool have = mt_installed_.present;
-        const std::string version = mt_installed_.name.empty() ? std::to_string(mt_installed_.version) : mt_installed_.name;
+        const bool have = facts_.translator.present;
+        const std::string version = facts_.translator.name.empty() ? std::to_string(facts_.translator.version) : facts_.translator.name;
         json view = {{"name", short_name(tr("models.row_translator"))}, {"busy", busy_name(mt_.busy)}, {"job", mt_.job}};
         std::string state;
         std::string dot;
         json action = nullptr;
-        const bool update = have && remote_known_[0] && remote_version_[0] > mt_installed_.version;
+        const bool update = have && remote_known_[0] && remote_version_[0] > facts_.translator.version;
         switch (mt_.busy) {
         case Busy::kChecking: state = tr("learning.checking"); break;
         case Busy::kTesting: state = tr("learning.translator_testing"); break;
@@ -713,7 +594,7 @@ private:
     // One built-in voice model's line on the Voice page (2.3): state, download / update / cancel / remove,
     // "use this" while it is downloaded and not the choice. One download at a time: the other line waits.
     json voice_model_view(const Config& config, bool qwen) {
-        const Installed& installed = voice_installed_[qwen ? 1 : 0];
+        const Installed& installed = facts_.voice[qwen ? 1 : 0];
         const bool have = installed.present;
         const int remote = qwen ? 2 : 1;
         const bool mine = vo_.busy != Busy::kNone && vo_.qwen == qwen;
@@ -865,7 +746,7 @@ private:
                              {"caps", {tr("models.rank"), tr("models.compose"), tr("models.next"), tr("models.translate"), tr("models.voice")}},
                              {"used", used_for(config, std::string())},
                              {"usedNone", builtin_running(config) ? "" : tr("models.used_not_running")}});
-        for (const PluginInfo& plugin : plugins_) {
+        for (const PluginInfo& plugin : facts_.plugins) {
             json caps = json::array();
             if (plugin.valid) {
                 for (const RowDef& row : kRows) {
@@ -921,21 +802,21 @@ private:
 
     // ------------------------------------------------------------ refresh
     void refresh() {
-        plugins_ = sv().plugins();
+        facts_.plugins = sv().plugins();
         status_ = sv().plugin_status();
         consents_.clear();
         ++consent_serial_;
-        mt_installed_ = sv().translator();
-        voice_installed_[0] = sv().voice_model(false);
-        voice_installed_[1] = sv().voice_model(true);
-        voice_tests_ = sv().voice_tests();
-        voice_model_id_ = sv().voice_model_id();
+        facts_.translator = sv().translator();
+        facts_.voice[0] = sv().voice_model(false);
+        facts_.voice[1] = sv().voice_model(true);
+        facts_.voice_tests = sv().voice_tests();
+        facts_.voice_model_id = sv().voice_model_id();
         if (!devices_ready_) {
             // Asked once (Vulkan / DXGI, about 0.15 s), as the Win32 page caches them.
             const Config& config = draft();
             cpu_ = sv().cpu();
-            mt_gpus_ = sv().translator_gpus(static_cast<std::uint64_t>(config.mt_min_gpu_memory_mb));
-            voice_gpus_ = sv().voice_gpus(static_cast<std::uint64_t>(config.voice_min_gpu_memory_mb));
+            facts_.translator_gpus = sv().translator_gpus(static_cast<std::uint64_t>(config.mt_min_gpu_memory_mb));
+            facts_.voice_gpus = sv().voice_gpus(static_cast<std::uint64_t>(config.voice_min_gpu_memory_mb));
             devices_ready_ = true;
         }
         if (selected_ != kBuiltinId && !selected_.empty() && !find_plugin(selected_)) selected_.clear();
@@ -1753,7 +1634,7 @@ private:
     }
 
     void start_translator_test() {
-        if (mt_.busy != Busy::kNone || !mt_installed_.present) return;
+        if (mt_.busy != Busy::kNone || !facts_.translator.present) return;
         const Config& config = draft();
         const auto devices = translator_devices();
         const std::string device = listed(devices, config.mt_device) ? config.mt_device : devices.front().first;
@@ -1842,14 +1723,14 @@ private:
     // the CPU alone.
     void start_voice_test(bool any_device) {
         const Config& config = draft();
-        if (vo_.busy != Busy::kNone || !voice_installed_[0].present) return;
+        if (vo_.busy != Busy::kNone || !facts_.voice[0].present) return;
         const auto cards = voice_cards();
         const auto chosen = std::find_if(cards.begin(), cards.end(),
                                          [&](const GpuAdapter& card) { return card.key == config.voice_device; });
         const bool card = chosen != cards.end();
         if (card && !any_device && find_voice_test(*chosen)) return;  // timed before with this driver and model
         const GpuAdapter adapter = card ? *chosen : GpuAdapter{};
-        const std::string model = voice_model_id_;
+        const std::string model = facts_.voice_model_id;
         vo_.busy = Busy::kTesting;
         vo_.qwen = false;
         vo_hint_.clear();
@@ -1878,7 +1759,7 @@ private:
                     return;
                 }
                 sv().remember_voice_test(adapter, model, timed.gpu_ms, timed.cpu_ms);
-                voice_tests_ = sv().voice_tests();
+                facts_.voice_tests = sv().voice_tests();
                 if (timed.gpu_ms <= 0) {
                     // The model does not run on this card: back to the CPU, and the card is no longer offered.
                     draft().voice_device.clear();
@@ -1932,7 +1813,7 @@ private:
         }
         if (info.needs_app) return fail(fill(tr(voice ? "voice.needs_app" : "learning.translator_needs_app"), {info.min_app}));
         const bool qwen = info.kind == OfflinePackageInfo::Kind::kQwenVoice;
-        const Installed installed = voice ? voice_installed_[qwen ? 1 : 0] : mt_installed_;
+        const Installed installed = voice ? facts_.voice[qwen ? 1 : 0] : facts_.translator;
         const auto shown = [](std::uint32_t version, const std::string& name) {
             return name.empty() ? std::to_string(version) : name;
         };
@@ -1981,186 +1862,74 @@ private:
     // ------------------------------------------------------------ settings (config.set)
     void add_tables() {
         auto self = shared_from_this();
-        SettingsTable rows;
-        for (const RowDef& row : kRows) rows.paths.push_back(row.path);
-        rows.value = [self](const Config& config, const std::string& path) -> json {
-            for (int i = 0; i < models::kScenarioRows; ++i) {
-                if (path == kRows[i].path) return self->row_value(config, i);
-            }
-            return nullptr;
-        };
+        SettingsFacts facts;
+        facts.models = [self]() -> const ModelFacts& { return self->facts_; };
+
+        // Built-in values only: a plugin is chosen with models.choose (its consent).
+        SettingsTable rows = model_rows_table(facts);
         rows.enabled = [self](const Config&, const std::string&) { return !self->choosing_; };
         rows.set = [self](Config& config, const std::string& path, const json& value) {
             if (!value.is_string()) return general::SetError::kWrongType;
-            for (int i = 0; i < models::kScenarioRows; ++i) {
-                if (path == kRows[i].path) return self->set_row(config, i, value.get<std::string>());
-            }
-            return general::SetError::kUnknownPath;
+            return self->set_row(config, row_of(path), value.get<std::string>());
         };
         api_.add_table(std::move(rows));
 
-        SettingsTable numbers;
-        for (const ContextDef& context : kContexts) numbers.paths.push_back(context.path);
-        numbers.value = [](const Config& config, const std::string& path) -> json {
-            for (const ContextDef& context : kContexts) {
-                if (path == context.path) return config.context.*(context.member);
-            }
-            return nullptr;
-        };
-        // A number 0-1024, or the box's text: digits (full-width too), spaces around; blank keeps the number.
-        numbers.set = [](Config& config, const std::string& path, const json& value) {
-            const ContextDef* found = nullptr;
-            for (const ContextDef& context : kContexts) {
-                if (path == context.path) found = &context;
-            }
-            if (!found) return general::SetError::kUnknownPath;
-            int& number = config.context.*(found->member);
-            int next = number;
-            if (value.is_number_integer()) {
-                const long long n = value.get<long long>();
-                if (n < 0 || n > models::kMaxContext) return general::SetError::kBadValue;
-                next = static_cast<int>(n);
-            } else if (value.is_string()) {
-                const std::wstring text = widen(value.get<std::string>());
-                if (!models::context_text_blank(text)) {
-                    const int parsed = models::parse_context_edit(text, -1);
-                    if (parsed < 0) return general::SetError::kBadValue;
-                    next = parsed;
-                }
-            } else {
-                return general::SetError::kWrongType;
-            }
-            number = next;
-            normalize_context(config);  // the built-in models' derived members follow
-            return general::SetError::kNone;
-        };
-        api_.add_table(std::move(numbers));
+        api_.add_table(context_table());
 
-        SettingsTable options;
-        options.paths = {"learning.translator_device", "voice.device", "voice.language", "voice.itn"};
-        options.value = [self](const Config& config, const std::string& path) -> json {
-            if (path == "learning.translator_device") {
-                const auto devices = self->translator_devices();
-                return listed(devices, config.mt_device) ? config.mt_device : devices.front().first;
-            }
-            if (path == "voice.device") {
-                return listed(self->voice_devices(), config.voice_device) ? config.voice_device : std::string();
-            }
-            if (path == "voice.language") return config.voice_language;
-            if (path == "voice.itn") return config.voice_itn;
-            return nullptr;
-        };
+        SettingsTable options = model_options_table(facts);
         options.enabled = [self](const Config& config, const std::string& path) { return self->option_enabled(config, path); };
-        options.set = [self](Config& config, const std::string& path, const json& value) {
+        options.set = [self, set = options.set](Config& config, const std::string& path, const json& value) {
             if (!self->option_enabled(config, path)) return general::SetError::kDisabled;
-            if (path == "voice.itn") {
-                if (!value.is_boolean()) return general::SetError::kWrongType;
-                config.voice_itn = value.get<bool>();
-                return general::SetError::kNone;
-            }
-            if (!value.is_string()) return general::SetError::kWrongType;
-            const std::string text = value.get<std::string>();
-            if (path == "voice.language") {
-                if (std::find(std::begin(kLanguages), std::end(kLanguages), text) == std::end(kLanguages)) {
-                    return general::SetError::kBadValue;
-                }
-                config.voice_language = text;
-                return general::SetError::kNone;
-            }
+            const general::SetError error = set(config, path, value);
+            if (error != general::SetError::kNone) return error;
             if (path == "learning.translator_device") {
-                if (!listed(self->translator_devices(), text)) return general::SetError::kBadValue;
-                config.mt_device = text;
                 self->mt_hint_.clear();
                 self->post([self] { self->start_translator_test(); });  // it must run there
-                return general::SetError::kNone;
-            }
-            if (path == "voice.device") {
-                if (!listed(self->voice_devices(), text)) return general::SetError::kBadValue;
-                config.voice_device = text;
+            } else if (path == "voice.device") {
                 self->vo_hint_.clear();
                 self->post([self] { self->start_voice_test(false); });  // a card not timed yet is timed now
-                return general::SetError::kNone;
             }
-            return general::SetError::kUnknownPath;
+            return error;
         };
         api_.add_table(std::move(options));
 
-        // 2026-12-10: the two switches (Learning page, Voice page). On = what the engine does (feature_on); a
-        // switch that is off and has no usable choice is grayed (R3: "download a model first"); switching
-        // never changes the choice (R7) and keeps a plugin while off (plugins.*_paused).
-        SettingsTable switches;
-        switches.paths = {"learning.translator", "voice.enable"};
-        const auto row_of_path = [](const std::string& path) {
-            return path == "learning.translator" ? models::kTranslateRow : models::kVoiceRow;
+        SettingsTable switches = model_switches_table(facts);
+        switches.enabled = [self, enabled = switches.enabled](const Config& config, const std::string& path) {
+            return !self->choosing_ && enabled(config, path);
         };
-        switches.value = [row_of_path](const Config& config, const std::string& path) -> json {
-            return models::feature_on(config, feature_of(row_of_path(path)));
-        };
-        switches.enabled = [self, row_of_path](const Config& config, const std::string& path) {
-            const int row = row_of_path(path);
-            if (self->choosing_) return false;
-            return models::feature_on(config, feature_of(row)) || self->choice_usable(config, row);
-        };
-        switches.set = [self, row_of_path](Config& config, const std::string& path, const json& value) {
+        switches.set = [self, set = switches.set](Config& config, const std::string& path, const json& value) {
             if (!value.is_boolean()) return general::SetError::kWrongType;
-            const int row = row_of_path(path);
-            const models::Feature feature = feature_of(row);
-            const bool on = value.get<bool>();
             if (self->choosing_) return general::SetError::kDisabled;
-            if (on && !models::feature_on(config, feature) && !self->choice_usable(config, row)) {
-                return general::SetError::kDisabled;
-            }
-            // R4: the built-in translator gets a device written to the config and is timed there.
-            if (models::set_feature_enabled(&config, feature, on, self->translator_devices().front().first)) {
-                self->ensure_translator_device(config);
+            const general::SetError error = set(config, path, value);
+            // R4: the built-in translator is timed on its device.
+            if (error == general::SetError::kNone && path == "learning.translator" && value == true && config.mt_enable) {
                 self->mt_hint_.clear();
                 self->post([self] { self->start_translator_test(); });
             }
-            return general::SetError::kNone;
+            return error;
         };
         api_.add_table(std::move(switches));
     }
 
-    // 2026-12-10 (2.3): the device, language and numbers follow the choice, not the switch (set them before
-    // switching on): the device is the built-in model's (grayed for a plugin, and for Qwen3-ASR: CPU only); the
-    // language is for plugins too; the numbers for SenseVoice and for plugins that read "itn".
+    // Not while its model is worked on.
     bool option_enabled(const Config& config, const std::string& path) {
-        if (path == "learning.translator_device") {
-            return mt_installed_.present && mt_.busy == Busy::kNone &&
-                   row_value(config, models::kTranslateRow) == models::kRowTranslator;
-        }
-        const std::string plugin = row_plugin(config, models::kVoiceRow);
-        const bool qwen = voice_qwen(config);
-        if (path == "voice.device") return plugin.empty() && !qwen && voice_installed_[0].present && vo_.busy == Busy::kNone;
-        if (path == "voice.language") return true;
-        if (path == "voice.itn") {
-            if (!plugin.empty()) {
-                const PluginInfo* info = find_plugin(plugin);
-                return info && info->valid && info->voice && info->voice_itn;
-            }
-            return !qwen;  // Qwen3-ASR writes numbers as it does
-        }
-        return true;
+        if (path == "learning.translator_device" && mt_.busy != Busy::kNone) return false;
+        if (path == "voice.device" && vo_.busy != Busy::kNone) return false;
+        return models_page::option_enabled(facts_, config, path);
     }
 
     WebApi& api_;
-    std::vector<PluginInfo> plugins_;
+    ModelFacts facts_;
     json status_ = json::object();
     std::map<std::string, bool> consents_;
     unsigned consent_serial_ = 0;
     bool consent_running_ = false;
-    Installed mt_installed_;
-    Installed voice_installed_[2];  // SenseVoice, Qwen3-ASR
     // What a check found about the releases (translator, SenseVoice, Qwen3-ASR).
     std::string remote_[3];
     bool remote_known_[3] = {false, false, false};
     std::uint32_t remote_version_[3] = {0, 0, 0};
     bool devices_ready_ = false;
     CpuInfo cpu_;
-    std::vector<GpuAdapter> mt_gpus_;
-    std::vector<GpuAdapter> voice_gpus_;
-    json voice_tests_ = {{"tests", json::array()}};
-    std::string voice_model_id_;
     ModelWork mt_;
     ModelWork vo_;
     std::string mt_hint_;  // the last test's result

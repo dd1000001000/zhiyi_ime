@@ -28,6 +28,7 @@
 #include <cxxime/config.h>
 #include <cxxime/gpu_adapters.h>
 
+#include "installed_models.h"
 #include "models_util.h"
 
 namespace cxxime {
@@ -36,20 +37,6 @@ namespace models_page {
 
 // update::Status without update.h (the handlers do not link the update library).
 enum class Status { kOk, kNotFound, kNetwork, kInvalid, kDisk, kCancelled };
-
-// An installed plugin (a folder of the plugins folder with a plugin.json), valid or not.
-struct PluginInfo {
-    std::string id;
-    bool valid = false;
-    std::string error;  // English: what is wrong with plugin.json (not valid)
-    std::string name;
-    std::string version;
-    bool next = false, rank = false, compose = false, translate = false, voice = false;
-    bool voice_runs = true;     // voice: a mode this host runs (plugin::voice_mode_supported)
-    bool voice_stream = false;  // voice_options.mode "stream"
-    bool voice_itn = false;
-    int voice_max_seconds = 300;
-};
 
 // What the first reading of a package found (models::confirm_package's "take" + "read and ask" without
 // the asking, which the page does with ask_native).
@@ -103,13 +90,6 @@ struct FolderReplace {
     std::string why;           // not ok: the system's words
     bool recycled = true;      // ok: the old copy went to the Recycle Bin
     std::string old_left_at;   // ok, not recycled: where the old copy is
-};
-
-// A built-in model on this computer.
-struct Installed {
-    bool present = false;
-    std::uint32_t version = 0;
-    std::string name;  // the translator's version as shown after "v" ("" = `version`)
 };
 
 // What the releases on GitHub offer.

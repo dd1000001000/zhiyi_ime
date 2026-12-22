@@ -71,6 +71,7 @@ def check_installer_payload(
         "zhiyi-settings.exe",
         "zhiyi-skin.exe",
         "zhiyi-scheme.exe",
+        "zhiyi-mcp.exe",
         "uninstall.exe",
         "licenses/Apache-2.0.txt",
         "licenses/miniz-MIT.txt",

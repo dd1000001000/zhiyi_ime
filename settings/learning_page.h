@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Settings > Learning without a window (INVENTORY §3.8, dev/settings_web/DESIGN.md §11 step 6):
-// the three settings of the "Candidate translation" card as JSON paths with their checks, the
-// target lists (a language without an installed pack is grayed out unless the chosen translation
-// plugin offers it), the preview's lines, and the language packs' rows: what each row shows, which
-// action its button runs, and how a check or a download result changes it. The same rules as the
-// Win32 page (editor_learning_panel.cc); the WebView2 page (web_api_data.cc) uses them, and
+// the preview's lines, and the language packs' rows: what each row shows, which action its button
+// runs, and how a check or a download result changes it (the settings: learning_settings.h). The same
+// rules as the Win32 page (editor_learning_panel.cc); the WebView2 page (web_api_data.cc) uses them, and
 // test/settings/data_pages_test.cc tests them.
 
 #ifndef CXXIME_SETTINGS_LEARNING_PAGE_H_
@@ -23,43 +21,11 @@
 #include <cxxime/update.h>
 
 #include "glossary_packs.h"
-#include "settings_view_model.h"
+#include "learning_settings.h"
 
 namespace cxxime {
 namespace settings {
 namespace learning {
-
-// ---- The "Candidate translation" card: learning.chinese_target, learning.english_target,
-// learning.digits_type_translation.
-const std::vector<std::string>& paths();
-
-// What a target list needs to know about the computer.
-struct Offers {
-    // The pack <source>-<target> is installed.
-    std::function<bool(const std::string& source, const std::string& target)> installed;
-    // The chosen translation plugin's targets for `source` (DataServices::translate_targets); false without one.
-    std::function<bool(const Config&, const std::string& source, std::vector<std::string>* targets)> plugin_targets;
-};
-
-// A target can be chosen: its pack is installed, or the translation plugin offers it.
-bool offered(const Config& config, const std::string& source, const std::string& target, const Offers& offers);
-// The target the page shows for "zh" / "en": the configured one when it can be chosen, else "" (Off), as the
-// Win32 list showed it.
-std::string shown_target(const Config& config, const std::string& source, const Offers& offers);
-
-nlohmann::json value(const Config& config, const std::string& path, const Offers& offers);
-// The number-keys switch needs a translation to type: grayed while both lists say Off.
-bool enabled(const Config& config, const std::string& path, const Offers& offers);
-// A target must be "" or one of glossary_targets(source) that can be chosen (kBadValue: not downloaded).
-// Both lists Off turns the number keys back to the candidates. The layout stays: the vertical window
-// shows the translations on the right, the horizontal one under the candidates.
-general::SetError set(Config& config, const std::string& path, const nlohmann::json& value, const Offers& offers);
-// [{v: "", off: true}, {v: "ja", offered, installed, byPlugin}, ...] for view.options[path].
-nlohmann::json target_options(const Config& config, const std::string& source, const Offers& offers);
-
-// After a pack was removed: a list showing a target that cannot be chosen any more says Off (Win32:
-// populate_learning() then read_learning()). True when `config` changed.
-bool drop_unoffered_targets(Config& config, const Offers& offers);
 
 // ---- The preview: three candidates of "shijian" (Chinese) or "light" (English) with their
 // translations in the first chosen target's pack.

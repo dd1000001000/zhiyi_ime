@@ -19,8 +19,8 @@ ONNX Runtime、VC++ 运行时与运行时词典。
    立即退出，由输入法在切换到它时启动），写入所选界面语言与隐私选项（第一次安装时还有语言和输入方式），启动后台服务
 4. 把 `zhiyi_ime_x64.ime` / `zhiyi_ime_x86.ime` 复制为系统模块 `%WINDIR%\Sysnative\zhiyi.ime` 与
    `%WINDIR%\SysWOW64\zhiyi.ime`（被占用时改为重启后替换）
-5. 提交生命周期状态（`InstallLocation` 指向新版本，旧版本进入待清理列表），创建开始菜单快捷方式
-   （知意输入法设置、Collect Diagnostics、卸载）
+5. 提交生命周期状态（`InstallLocation` 指向新版本，旧版本进入待清理列表），把 `zhiyi-mcp.exe` 复制到基目录（见下文），创建开始菜单
+   快捷方式（知意输入法设置、Collect Diagnostics、卸载）
 
 ### 更新模式
 
@@ -47,6 +47,17 @@ ONNX Runtime、VC++ 运行时与运行时词典。
 - 已存在其他版本：新版本成为活动版本并写入注册表 `InstallLocation`，旧版本进入 `retired` 列表（状态文件中的 `retired`，NSIS 侧记为 `PreviousInstallLocation`）；
 - 暂存与新版本目录切换：程序先解压到 `<基目录>\update\`，再用 `Rename` 原子切换到目标版本目录；
 - 旧版本清理：无进程占用时在安装提交阶段删除；仍被占用时在安装完成页提示"部分应用仍使用上一版本，重新打开后即可切换"，并在后续安装或系统重启后清理。
+
+### 基目录里的 zhiyi-mcp.exe
+
+版本目录每次升级都会变，而 AI 软件里要填一个固定的路径，所以安装成功以后，安装器把版本目录里的 `zhiyi-mcp.exe`
+（见 [让 AI 调设置](settings-mcp.md)）再复制一份到 `<基目录>\zhiyi-mcp.exe`。复制失败只提醒，不影响安装。
+
+AI 软件正开着时它可能在运行，覆盖不了。这时先把它改名成 `<基目录>\maintenance\zhiyi-mcp-<八位十六进制>.old`，再复制新的；
+旧的那份由 Windows 在下次重启时删除，正在用它的 AI 软件不受影响。卸载时也这样处理。排队删除的只有改过的名字，从不排队删除
+`<基目录>\zhiyi-mcp.exe`：否则卸载后马上重装，新装的会在重启时被删掉。
+
+### 安装锁和恢复
 
 安装器使用 `Global\ZhiyiIME.Installation` 命名互斥锁保证同一时间只有一个安装/卸载进程。切换程序目录前，安装器将旧程序状态、64 位和 32 位 TSF 模块的实际注册状态、系统 IMM 模块和安装注册表状态写入持久事务文件，不会根据 DLL 是否存在推断 TSF 是否已注册。TSF 注册、系统 IMM 模块复制或安装信息写入失败时，会按事务文件恢复原状态；安装提交成功后才删除事务数据和待清理版本。
 
@@ -120,7 +131,7 @@ n-gram，约 64 MB）都随安装包装好，不需要另外下载。
 
 卸载流程（NSIS `Section Uninstall`）：释放输入处理器 → 停止服务端 → 检查文件占用 →
 校验生命周期状态 → 创建卸载事务 → 准备系统 IMM 模块移除 → 反注册 TSF DLL →
-删除注册表项 → 移除系统 IMM 模块 → 提交生命周期状态 → 删除暂存与 `maintenance` 残留 →
+删除注册表项 → 移除系统 IMM 模块 → 删除基目录里的 `zhiyi-mcp.exe` → 提交生命周期状态 → 删除暂存与 `maintenance` 残留 →
 （勾选时）删除用户数据目录 → 删除快捷方式与基目录。
 
 默认卸载只删除程序文件、开始菜单快捷方式、TSF 注册项、自启动项和卸载项。用户目录
@@ -204,7 +215,7 @@ zhiyi-server.exe --config "D:\config.json"          # 指定配置文件
 
 ### 切换输入法后打字无反应
 
-先确认该程序是在安装或更新之后打开的（旧程序仍用旧版本）。Debug 构建的详细日志和 Release 构建的切换键日志（`[ZhiyiIME] switch:`）可以用 [DebugView](https://learn.microsoft.com/en-us/sysinternals/downloads/debugview) 查看；也可以在配置文件中把 `diagnostics.trace_mode` 设为 `normal`，日志写在 `%USERPROFILE%\zhiyi\logs\`。
+先确认该程序是在安装或更新之后打开的（旧程序仍用旧版本）。Debug 构建的详细日志和 Release 构建的切换键日志（`[ZhiyiIME] switch:`）可以用 [DebugView](https://learn.microsoft.com/en-us/sysinternals/downloads/debugview) 查看；也可以打开“设置 > 隐私”的“诊断日志”，日志写在 `%USERPROFILE%\zhiyi\logs\`。
 
 ### 覆盖安装后配置丢失
 

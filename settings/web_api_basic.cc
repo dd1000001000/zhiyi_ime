@@ -8,7 +8,7 @@
 //   engine.fuzzy_presets ([{name, groups}], the whole list; view.fuzzyRegions are the built-in
 //   ones), voice.key_mode,
 //   shortcuts.page_up / page_down, advanced.u_mode / v_mode, privacy.experience_program /
-//   collect_input, profile.enabled, update.notify, punctuation.keys (Simplified's table), punctuation.en.keys
+//   collect_input, profile.enabled, diagnostics.trace_mode (a switch), update.notify, punctuation.keys (Simplified's table), punctuation.en.keys
 //   (English's), punctuation.zh_hant.keys and punctuation.zh_hant.preset (Traditional's table and
 //   which of its two presets it is on, "corner" | "curly" | "custom"; setting a preset applies it;
 //   only when Traditional's data is installed),
@@ -412,33 +412,6 @@ struct Basic : std::enable_shared_from_this<Basic> {
     }
 };
 
-// Each language's punctuation table (#62): its path, the language of a path.
-std::string punctuation_path(Language language) {
-    return language == Language::kHans ? "punctuation.keys" : "punctuation." + std::string(language_id(language)) + ".keys";
-}
-
-std::vector<std::string> punctuation_paths(bool hant) {
-    std::vector<std::string> paths = {punctuation_path(Language::kHans), punctuation_path(Language::kEnglish)};
-    if (hant) {
-        paths.push_back(punctuation_path(Language::kHant));
-        paths.push_back("punctuation.zh_hant.preset");
-    }
-    return paths;
-}
-
-Language punctuation_language(const std::string& path) {
-    if (path == punctuation_path(Language::kEnglish)) return Language::kEnglish;
-    if (path == punctuation_path(Language::kHant)) return Language::kHant;
-    return Language::kHans;
-}
-
-general::SetError punctuation_set(Config& config, Language language, const nlohmann::json& value) {
-    punct::Keys keys;
-    if (!punct::keys_from_json(value, &keys)) return general::SetError::kBadValue;
-    punctuation_keys_for_edit(config, language) = std::move(keys);
-    return general::SetError::kNone;
-}
-
 bool slot_arg(const nlohmann::json& args, int* slot) {
     if (!args.contains("slot") || !args["slot"].is_number_integer()) return false;
     *slot = args["slot"].get<int>();
@@ -461,46 +434,17 @@ void register_basic_handlers(WebApi& api) {
     self->services = basic_services();
 
     // ---- settings: fuzzy, page keys, voice key mode, advanced, privacy, update reminder
-    SettingsTable table;
-    table.paths = basic::paths();
-    table.value = [](const Config& config, const std::string& path) { return basic::value(config, path); };
-    table.enabled = [](const Config& config, const std::string& path) { return basic::enabled(config, path); };
-    table.set = [](Config& config, const std::string& path, const nlohmann::json& value) {
-        return basic::set(config, path, value);
-    };
-    api.add_table(std::move(table));
+    api.add_table(basic_table());
 
     // The five switch keys: a key is pressed (keys.press / the hook), a tap or none chosen.
-    SettingsTable switch_keys;
-    switch_keys.paths = keys::paths();
-    switch_keys.value = [](const Config& config, const std::string& path) { return keys::value(config, path); };
-    switch_keys.set = [](Config& config, const std::string& path, const nlohmann::json& value) {
-        KeyChoice choice;
-        if (!keys::choice_from_json(value, &choice)) return general::SetError::kBadValue;
-        const int slot = keys::slot_of(path);
-        if (keys::choose(config, slot, choice).outcome != keys::Outcome::kSet) return general::SetError::kBadValue;
-        keys::set_choice(config, slot, choice);
-        return general::SetError::kNone;
-    };
-    api.add_table(std::move(switch_keys));
+    api.add_table(switch_keys_table());
 
     // As the Languages & input page (web_api_input.cc): the self-test and test mode show Traditional.
     self->hant = self->host().test_mode() || self->services->traditional_ready();
-    SettingsTable punctuation;
-    punctuation.paths = punctuation_paths(self->hant);
-    punctuation.value = [self](const Config& config, const std::string& path) -> nlohmann::json {
-        if (path == "punctuation.zh_hant.preset") return punct::hant_preset(self->defaults(), config.punctuation_hant);
-        return punct::keys_json(punctuation_keys(config, punctuation_language(path)));
-    };
-    punctuation.set = [self](Config& config, const std::string& path, const nlohmann::json& value) {
-        if (path != "punctuation.zh_hant.preset") return punctuation_set(config, punctuation_language(path), value);
-        if (!value.is_string()) return general::SetError::kWrongType;
-        punct::Keys keys = config.punctuation_hant;
-        if (!punct::apply_hant_preset(self->defaults(), value.get<std::string>(), keys)) return general::SetError::kBadValue;
-        config.punctuation_hant = std::move(keys);
-        return general::SetError::kNone;
-    };
-    api.add_table(std::move(punctuation));
+    SettingsFacts facts;
+    facts.hant_ready = self->hant;
+    facts.punctuation_defaults = [self]() -> const PunctMapping& { return self->defaults(); };
+    api.add_table(punctuation_table(facts));
 
     api.add_view_part([self](nlohmann::json& view) {
         self->start_up();
@@ -737,7 +681,7 @@ void register_basic_handlers(WebApi& api) {
     // ---- privacy
     api.on("privacy.openLogs", open_folder(BasicServices::Folder::kLogs));
     api.on("privacy.deleteLogs", [self](const nlohmann::json&, const WebBridge::Reply& reply) {
-        self->services->delete_experience_logs();
+        if (!self->services->delete_logs()) return reply.fail("failed", self->host().text("privacy.delete_failed"));
         reply.ok();
     });
     api.on("profile.clear", [self](const nlohmann::json&, const WebBridge::Reply& reply) {

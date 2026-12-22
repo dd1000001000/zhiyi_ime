@@ -117,6 +117,9 @@ add_subdirectory(tools/zhiyi_skin)
 # the dictionary bundle's shuangpin tables and the test fixtures from the scheme packs.
 add_subdirectory(tools/zhiyi_scheme)
 
+# zhiyi-mcp, which an AI app starts to see and change the settings (docs/settings-mcp.md).
+add_subdirectory(tools/zhiyi_mcp)
+
 if(CXXIME_BUILD_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/test/CMakeLists.txt")
     add_subdirectory(test)
 endif()

@@ -18,7 +18,8 @@
 //   app.searchStrings   -> {"zh-CN": {...}, "zh-TW": {...}, "en-US": {...}}  for the settings search
 //   job.cancel          {job}                  a long task started by a page handler (start_job)
 //   app.selftest        {report}               only in the hidden self-test (web_host.h)
-//   events: config.changed {view}, app.navigate {page}, app.system {...}, app.active {active},
+//   events: config.changed {view}, app.language {lang, strings, view} (another program changed the
+//           interface language), app.navigate {page}, app.system {...}, app.active {active},
 //           job.progress {job, ...}, job.done {job, ok, result | error}
 //
 // The pages' own messages and settings are added by one file per page group (web_api_pages.h), so
@@ -40,6 +41,7 @@
 
 #include "scheme_choices.h"
 #include "settings_service.h"
+#include "settings_tables.h"
 #include "settings_view_model.h"
 #include "web_bridge.h"
 
@@ -113,20 +115,6 @@ public:
     }
 };
 
-// One page group's settings in config.view and config.set; general:: (settings_view_model.h) is the
-// first. A path belongs to one table.
-struct SettingsTable {
-    std::vector<std::string> paths;
-    // When set, the paths for a config (the draft's), for paths that come and go with the settings
-    // (issue #76: an imported table's); `paths` is then unused by WebApi.
-    std::function<std::vector<std::string>(const Config&)> paths_for;
-    std::vector<std::string> paths_of(const Config& config) const { return paths_for ? paths_for(config) : paths; }
-    std::function<nlohmann::json(const Config&, const std::string&)> value;
-    std::function<bool(const Config&, const std::string&)> enabled;  // empty: always enabled
-    // Sets the draft when the value is good; else leaves it and says why.
-    std::function<general::SetError(Config&, const std::string&, const nlohmann::json&)> set;
-};
-
 // A scheme dropdown's items for the page: [{v, key? | name?, imported?, missing?}].
 nlohmann::json scheme_choices_json(const std::vector<schemes::Choice>& choices);
 
@@ -186,9 +174,8 @@ public:
 private:
     void register_handlers();
     void apply(const WebBridge::Reply& reply, bool close_after);
+    bool load_draft_language();  // true when the window's language changed
     std::string save_error_text(const SaveResult& result);
-    general::SetContext set_context();
-    const SettingsTable* table_of(const std::string& path) const;
 
     WebBridge& bridge_;
     WebApiHost& host_;

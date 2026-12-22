@@ -2,9 +2,9 @@
 //
 // The Models page's built-in models on disk, without a window: installing the offline translator and the
 // voice models (a download or an offline package; update.h, translator_files.h, voice_files.h), ending the
-// translator's model server before its files go, timing the translator, and the voice speed tests kept in
-// local_data_dir()\voice-gpu.json. The Win32 page (editor_translator.cc, editor_voice_panel.cc) and the
-// WebView2 page (models_backend.cc) both use it; it was in those two files before.
+// translator's model server before its files go, and timing the translator. The Win32 page
+// (editor_translator.cc, editor_voice_panel.cc) and the WebView2 page (models_backend.cc) both use it; it was
+// in those two files before.
 
 #ifndef CXXIME_SETTINGS_MODELS_INSTALL_H_
 #define CXXIME_SETTINGS_MODELS_INSTALL_H_
@@ -52,17 +52,6 @@ update::Status install_voice(const update::VoiceManifest& manifest, const std::a
 // The median time of three pages of common words on a started translator server, in ms; 0 when a page
 // fails.
 int time_translator_pages(mt::LlamaServer& server);
-
-// ---- voice-gpu.json: the speed tests of SenseVoice per card, driver and model version
-
-// What the tests are kept for: the installed SenseVoice's version ("" without one).
-std::string voice_model_id();
-nlohmann::json read_voice_tests();  // {"tests": [...]}, never anything else
-// The recorded test of this card with this driver and model, or nullptr.
-const nlohmann::json* find_voice_test(const nlohmann::json& state, const GpuAdapter& adapter,
-                                      const std::string& model);
-// Replaces the card's record (one per card).
-void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms, double cpu_ms);
 
 }  // namespace model_install
 }  // namespace settings

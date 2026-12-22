@@ -3367,6 +3367,8 @@ void SessionManager::count_model_pick(const SessionEntry& entry, const std::opti
 
 bool SessionManager::typing_english() { return !snapshot_global_state().chinese(); }
 
+cxxime::Language SessionManager::typing_language() { return snapshot_global_state().language; }
+
 std::shared_ptr<const cxxime::PunctMapping> SessionManager::punctuation_table(uint32_t id) {
     if (typing_english()) {
         const SharedResourceSnapshot loaded = shared_.snapshot();

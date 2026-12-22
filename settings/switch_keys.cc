@@ -2,6 +2,7 @@
 
 #include "switch_keys.h"
 
+#include <cstring>
 #include <string>
 
 #include <windows.h>
@@ -18,6 +19,7 @@ constexpr const char* kTapActions[kSwitchKeyCount] = {"code", "toggle_style", "t
 // A tapped modifier: its left/right switch_key names, the generic VK (either side) and the two
 // side VKs.
 struct TapKeys {
+    const char* name;  // key_choice_name
     const char* left;
     const char* right;
     uint32_t any_vk;
@@ -25,9 +27,9 @@ struct TapKeys {
     uint32_t right_vk;
 };
 constexpr TapKeys kTapKeys[] = {
-    {"Shift_L", "Shift_R", VK_SHIFT, VK_LSHIFT, VK_RSHIFT},
-    {"Control_L", "Control_R", VK_CONTROL, VK_LCONTROL, VK_RCONTROL},
-    {"Alt_L", "Alt_R", VK_MENU, VK_LMENU, VK_RMENU},
+    {"Shift", "Shift_L", "Shift_R", VK_SHIFT, VK_LSHIFT, VK_RSHIFT},
+    {"Ctrl", "Control_L", "Control_R", VK_CONTROL, VK_LCONTROL, VK_RCONTROL},
+    {"Alt", "Alt_L", "Alt_R", VK_MENU, VK_LMENU, VK_RMENU},
 };
 
 const TapKeys* tap_keys_of(uint32_t vk) {
@@ -140,6 +142,32 @@ void apply_switch_key_choices(Config& config, const KeyChoice (&choices)[kSwitch
         if (side != TapSide::kRight) config.ascii_switch_key[keys->left] = action;
         if (side != TapSide::kLeft) config.ascii_switch_key[keys->right] = action;
     }
+}
+
+std::string key_choice_name(const KeyChoice& choice) {
+    if (choice.kind == KeyChoice::Kind::kCombo) return keyboard_shortcut_string(choice.combo);
+    const TapKeys* keys = choice.kind == KeyChoice::Kind::kTap ? tap_keys_of(choice.tap_key) : nullptr;
+    if (!keys) return "none";
+    const TapSide side = tap_side(choice.tap_key);
+    return std::string(side == TapSide::kLeft ? "Left " : side == TapSide::kRight ? "Right " : "") + keys->name;
+}
+
+bool parse_key_choice(const std::string& name, KeyChoice* choice) {
+    if (_stricmp(name.c_str(), "none") == 0) {
+        *choice = KeyChoice::none();
+        return true;
+    }
+    for (const TapKeys& keys : kTapKeys) {
+        for (const uint32_t key : {keys.any_vk, keys.left_vk, keys.right_vk}) {
+            if (_stricmp(name.c_str(), key_choice_name(KeyChoice::tap(key)).c_str()) != 0) continue;
+            *choice = KeyChoice::tap(key);
+            return true;
+        }
+    }
+    KeyboardShortcut combo;
+    if (!parse_keyboard_shortcut(name, &combo) || !combo.enabled()) return false;
+    *choice = KeyChoice::of(combo);
+    return true;
 }
 
 }  // namespace settings

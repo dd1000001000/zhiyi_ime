@@ -89,6 +89,7 @@
     voice: '<rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.8 11.2a6.2 6.2 0 0 0 12.4 0M12 17.5v3"/>',
     learning: '<path d="M2.5 9.2 12 4.5l9.5 4.7L12 14z"/><path d="M6.5 11.2v4.6c0 1.4 2.5 2.9 5.5 2.9s5.5-1.5 5.5-2.9v-4.6M21.5 9.2v5"/>',
     models: '<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+    playground: '<path d="M9.3 3.5h5.4M10.4 3.5v5.7l-5 8.7a1.7 1.7 0 0 0 1.5 2.6h10.2a1.7 1.7 0 0 0 1.5-2.6l-5-8.7V3.5"/><path d="M8 14.8h8"/>',
     advanced: '<path d="M14.6 6.2a3.9 3.9 0 0 0-5.2 4.9l-5 5a1.6 1.6 0 0 0 2.3 2.3l5-5a3.9 3.9 0 0 0 4.9-5.2l-2.4 2.4-2.1-.5-.5-2.1z"/>',
     profile: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.8 20c.9-3.7 3.7-5.8 7.2-5.8s6.3 2.1 7.2 5.8"/>',
     privacy: '<path d="M12 3.2 19 6v5.2c0 4.6-3.1 8-7 9.6-3.9-1.6-7-5-7-9.6V6z"/><path d="m9 12 2.1 2.1L15.2 10"/>',
@@ -103,8 +104,8 @@
   };
   function svg(paths, vb) { return '<svg viewBox="' + (vb || "0 0 24 24") + '" aria-hidden="true">' + paths + "</svg>"; }
 
-  // The 15 pages (settings_pages.h kWebPageIds: Languages & input first (issue #62; it took the Fuzzy page's
-  // place), Voice since 2026-12-10, Profile since issue #78); `sep` draws a line after one.
+  // The 16 pages (settings_pages.h kWebPageIds: Languages & input first (issue #62; it took the Fuzzy page's
+  // place), Voice since 2026-12-10, Profile since issue #78, Playground); `sep` draws a line after one.
   var PAGES = [
     { id: "input", key: "nav.input" },
     { id: "general", key: "nav.general" },
@@ -116,7 +117,8 @@
     { id: "voice", key: "nav.voice" },
     { id: "learning", key: "nav.learning", sep: true },
     { id: "models", key: "nav.models" },
-    { id: "advanced", key: "nav.advanced", sep: true },
+    { id: "advanced", key: "nav.advanced" },
+    { id: "playground", key: "nav.playground", sep: true },
     { id: "profile", key: "nav.profile" },
     { id: "privacy", key: "nav.privacy" },
     { id: "update", key: "nav.update" },
@@ -200,7 +202,7 @@
   // ---- segmented thumbs
   function placeThumbs(noAnim) {
     document.querySelectorAll(".seg").forEach(function (s) {
-      var on = s.querySelector('button[aria-checked="true"], button[aria-pressed="true"]');
+      var on = s.querySelector('button[aria-checked="true"], button[aria-pressed="true"], button[aria-selected="true"]');
       var th = s.querySelector(".seg-thumb");
       if (!th) return;
       if (!on) { th.style.width = "0"; return; }

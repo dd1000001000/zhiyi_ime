@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Settings > Dictionary without a window (INVENTORY §3.5, dev/settings_web/DESIGN.md §11 step 6): the
-// self-learning switch, the texts and decisions of backup and restore (editor_backup.cc) and of moving the
-// data folder (editor_data_folder.cc), so the WebView2 page (web_api_data.cc) keeps the Win32 page's rules
-// and test/settings/data_pages_test.cc can test them. The work itself (the server's pipes, the registry,
-// copying) is data_services.h.
+// texts and decisions of backup and restore (editor_backup.cc) and of moving the data folder
+// (editor_data_folder.cc), so the WebView2 page (web_api_data.cc) keeps the Win32 page's rules and
+// test/settings/data_pages_test.cc can test them. The work itself (the server's pipes, the registry,
+// copying) is data_services.h. The self-learning switch is dictionary_settings.h.
 
 #ifndef CXXIME_SETTINGS_DICTIONARY_PAGE_H_
 #define CXXIME_SETTINGS_DICTIONARY_PAGE_H_
@@ -20,7 +20,7 @@
 #include <cxxime/config.h>
 
 #include "data_move.h"
-#include "settings_view_model.h"
+#include "dictionary_settings.h"
 
 namespace cxxime {
 namespace settings {
@@ -28,11 +28,6 @@ namespace dictionary {
 
 std::string utf8_of(const std::wstring& text);
 std::wstring wide_of(const std::string& text);
-
-// ---- The "Candidate ordering" card: engine.candidate_learning.
-const std::vector<std::string>& paths();
-nlohmann::json value(const Config& config, const std::string& path);
-general::SetError set(Config& config, const std::string& path, const nlohmann::json& value);
 
 // ---- Backup and restore
 // "知意输入法备份-20261007-1430" (+ " (2)" ... while `exists`), then ".zhiyi-backup", in `folder`.

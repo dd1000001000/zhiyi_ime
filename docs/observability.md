@@ -69,7 +69,7 @@ Engine 只填充 `last_trace()` 字段，**不自动调用** `trace_.log()`。Se
 
 要求：
 
-- Release 默认低噪声记录，用户可以通过 `trace_mode=off` 关闭记录。
+- Release 默认低噪声记录，用户可以在“设置 > 隐私”的“诊断日志”开关记录（开 = `normal`，关 = `off`）。
 - 字符串字段限制长度，例如 `raw_input` 最多 128 字节。
 - 采样率和慢路径阈值由 `diagnostics` 配置配置。
 

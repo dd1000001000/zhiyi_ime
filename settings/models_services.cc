@@ -150,31 +150,7 @@ public:
     }
 
     // ---------------------------------------------------------------- plugins
-    std::vector<PluginInfo> plugins() override {
-        const plugin::HostOptions paths = plugin::HostOptions::for_user();
-        std::vector<PluginInfo> rows;
-        for (const std::string& id : plugin::list_plugin_ids(paths.plugins_dir)) {
-            PluginInfo row;
-            row.id = id;
-            plugin::Manifest manifest;
-            row.valid = plugin::load_manifest(paths.plugins_dir, id, &manifest, &row.error);
-            if (row.valid) {
-                row.name = manifest.name;
-                row.version = manifest.version;
-                row.next = manifest.declares(plugin::Capability::kNext);
-                row.rank = manifest.declares(plugin::Capability::kRank);
-                row.compose = manifest.declares(plugin::Capability::kCompose);
-                row.translate = manifest.declares(plugin::Capability::kTranslate);
-                row.voice = manifest.declares(plugin::Capability::kVoice);
-                row.voice_runs = plugin::voice_mode_supported(manifest.voice_options.mode);
-                row.voice_stream = manifest.voice_options.mode == plugin::VoiceMode::kStream;
-                row.voice_itn = manifest.voice_options.itn;
-                row.voice_max_seconds = manifest.voice_options.max_seconds;
-            }
-            rows.push_back(std::move(row));
-        }
-        return rows;
-    }
+    std::vector<PluginInfo> plugins() override { return installed_plugins(plugin::HostOptions::for_user().plugins_dir); }
 
     nlohmann::json plugin_status() override { return read_status(plugin::HostOptions::for_user().status_path); }
 
@@ -484,26 +460,8 @@ public:
     }
 
     // ---------------------------------------------------------------- built-in models
-    Installed translator() override {
-        Installed result;
-        mt::InstalledModel model;
-        if (mt::find_installed(&model)) {
-            result.present = true;
-            result.version = model.version;
-            result.name = model.name;
-        }
-        return result;
-    }
-
-    Installed voice_model(bool qwen) override {
-        Installed result;
-        voice::InstalledModel model;
-        if (voice::find_installed(qwen ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice, &model)) {
-            result.present = true;
-            result.version = model.version;
-        }
-        return result;
-    }
+    Installed translator() override { return installed_translator(); }
+    Installed voice_model(bool qwen) override { return installed_voice_model(qwen); }
 
     RemoteCheck check_translator() override {
         const update::TranslatorCheckResult checked = update::check_translator();
@@ -680,11 +638,11 @@ public:
 #endif
     }
 
-    std::string voice_model_id() override { return model_install::voice_model_id(); }
-    nlohmann::json voice_tests() override { return model_install::read_voice_tests(); }
+    std::string voice_model_id() override { return models_page::voice_model_id(); }
+    nlohmann::json voice_tests() override { return models_page::read_voice_tests(); }
     void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms,
                              double cpu_ms) override {
-        model_install::remember_voice_test(adapter, model, gpu_ms, cpu_ms);
+        models_page::remember_voice_test(adapter, model, gpu_ms, cpu_ms);
     }
 
     std::string voice_key_text(const Config& config) override {

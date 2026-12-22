@@ -60,23 +60,12 @@ bool server_running() {
     return true;
 }
 
-// The translation plugin whose languages the Learning page offers: the chosen one, else the one kept while
-// translation is switched off (plugins.translate_paused, 2026-12-10: switching it on again must not find the
-// target language cleared). Its targets for `source`; false without one, or when its sources lack `source`.
+// The targets the Learning page offers for `source` because of the translation plugin; false without one.
 bool plugin_translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) {
-    std::string id = models::shown_plugins(config.plugins).translate;
-    if (id.empty()) id = config.plugins.translate_paused;
+    const std::string id = models_page::translation_plugin(config);
     if (id.empty()) return false;
-    plugin::Manifest manifest;
-    std::string error;
-    if (!plugin::load_manifest(plugin::HostOptions::for_user().plugins_dir, id, &manifest, &error) ||
-        !manifest.translate) {
-        return false;
-    }
-    const std::vector<std::string>& sources = manifest.translate_options.sources;
-    if (std::find(sources.begin(), sources.end(), source) == sources.end()) return false;
-    if (targets) *targets = manifest.translate_options.targets;
-    return true;
+    const models_page::PluginInfo info = models_page::read_plugin(plugin::HostOptions::for_user().plugins_dir, id);
+    return models_page::translation_targets(&info, source, targets);
 }
 
 // Asks zhiyi-server to exit (it saves its data first) and waits until it has.

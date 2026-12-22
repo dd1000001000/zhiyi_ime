@@ -18,6 +18,8 @@ public:
     using PrepareHandler = std::function<bool(
         const std::shared_ptr<const cxxime::Config>& config, unsigned long* error_code)>;
     using CancelHandler = std::function<void()>;
+    // Gets the user's settings as saved now; the merge patch to save, "" for nothing.
+    using EditFunction = std::function<std::string(const std::string& user_config_json)>;
 
     ConfigWriteCoordinator();
     ~ConfigWriteCoordinator();
@@ -31,6 +33,9 @@ public:
 
     bool submit(cxxime::UserConfigMutationKind kind, const std::string& payload,
                 std::string* config_json, unsigned long* error_code);
+    // Reads, changes and saves in one turn of the writer's thread, so no other change comes between.
+    // `edit` runs there: it must not call this class. True when it was saved or there was nothing to save.
+    bool update(EditFunction edit, unsigned long* error_code);
     bool enqueue_patch(const std::string& merge_patch_json);
     // Runs `task` on the writer's thread once every change asked for before is written.
     bool run_after_writes(std::function<void()> task);

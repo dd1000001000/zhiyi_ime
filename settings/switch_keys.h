@@ -8,6 +8,7 @@
 #define CXXIME_SETTINGS_SWITCH_KEYS_H_
 
 #include <cstdint>
+#include <string>
 
 #include <cxxime/config.h>
 #include <cxxime/keyboard_shortcut.h>
@@ -48,6 +49,10 @@ constexpr int kSwitchKeyCount = 5;
 KeyChoice switch_key_choice(const Config& config, int slot);
 // The five boxes (box order) into the config.
 void apply_switch_key_choices(Config& config, const KeyChoice (&choices)[kSwitchKeyCount]);
+
+// A key as text: "Ctrl+Shift+P", a modifier tapped alone "Shift", "Left Shift", "Right Alt", or "none".
+std::string key_choice_name(const KeyChoice& choice);
+bool parse_key_choice(const std::string& name, KeyChoice* choice);  // capitals do not matter
 
 }  // namespace settings
 }  // namespace cxxime

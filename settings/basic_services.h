@@ -93,8 +93,14 @@ public:
     virtual bool open_folder(void* window, Folder folder) { (void)window; (void)folder; return false; }
     virtual bool copy_text(void* window, const std::string& text) { (void)window; (void)text; return false; }
 
-    // ---- Privacy: every log of both tiers (ExperienceLog::delete_all_logs).
-    virtual void delete_experience_logs() {}
+    // ---- Playground: zhiyi-mcp.exe, and a "history" request to zhiyi-server (mcp_control.h; blocks: run it
+    // with run_worker; the server is not started for it).
+    virtual std::string mcp_program() { return {}; }
+    virtual bool mcp_history(const std::string& request, std::string* answer) { (void)request; (void)answer; return false; }
+
+    // ---- Privacy: every log of both tiers and the diagnostic log (ExperienceLog::delete_all_logs). False
+    // when something stays.
+    virtual bool delete_logs() { return true; }
     // The Profile page's counts (issue #78, profile_stats.h): zhiyi-server clears them; with no
     // server running the file is deleted here. False when it stays.
     virtual bool clear_profile_stats() { return true; }

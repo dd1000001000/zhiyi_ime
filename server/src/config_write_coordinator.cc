@@ -36,6 +36,7 @@ struct WriteRequest {
     std::string config_json;
     bool snapshot = false;
     std::function<void()> after_writes;  // run_after_writes: runs instead of a write
+    ConfigWriteCoordinator::EditFunction edit;  // update: makes the payload when its turn comes
 };
 
 void complete_request(const std::shared_ptr<WriteRequest>& request, bool succeeded,
@@ -97,22 +98,21 @@ public:
             }
             return false;
         }
-        if (!enqueue(request)) {
+        return enqueue_and_wait(request, config_json, error_code);
+    }
+
+    bool update(EditFunction edit, unsigned long* error_code) {
+        if (!edit) {
             if (error_code) {
-                *error_code = ERROR_OPERATION_ABORTED;
+                *error_code = ERROR_INVALID_PARAMETER;
             }
             return false;
         }
-
-        std::unique_lock<std::mutex> lock(request->mutex);
-        request->completed_event.wait(lock, [&request]() { return request->completed; });
-        if (config_json) {
-            *config_json = request->config_json;
-        }
-        if (error_code) {
-            *error_code = request->error_code;
-        }
-        return request->succeeded;
+        auto request = std::make_shared<WriteRequest>();
+        request->edit = std::move(edit);
+        request->wait_for_result = true;
+        request->enqueued_at = std::chrono::steady_clock::now();
+        return enqueue_and_wait(request, nullptr, error_code);
     }
 
     bool enqueue_patch(const std::string& merge_patch_json) {
@@ -140,6 +140,12 @@ public:
         request->snapshot = true;
         request->wait_for_result = true;
         request->enqueued_at = std::chrono::steady_clock::now();
+        return enqueue_and_wait(request, user_config_json, error_code);
+    }
+
+private:
+    bool enqueue_and_wait(const std::shared_ptr<WriteRequest>& request, std::string* config_json,
+                          unsigned long* error_code) {
         if (!enqueue(request)) {
             if (error_code) {
                 *error_code = ERROR_OPERATION_ABORTED;
@@ -148,14 +154,15 @@ public:
         }
         std::unique_lock<std::mutex> lock(request->mutex);
         request->completed_event.wait(lock, [&request]() { return request->completed; });
-        *user_config_json = request->config_json;
+        if (config_json) {
+            *config_json = request->config_json;
+        }
         if (error_code) {
             *error_code = request->error_code;
         }
         return request->succeeded;
     }
 
-private:
     std::shared_ptr<WriteRequest> make_request(cxxime::UserConfigMutationKind kind,
                                                const std::string& payload, bool wait_for_result) {
         if (payload.empty() || payload.size() > cxxime::CONTROL_MAX_PAYLOAD ||
@@ -184,7 +191,7 @@ private:
     }
 
     static bool is_barrier(const WriteRequest& request) {
-        return request.snapshot || request.after_writes ||
+        return request.snapshot || request.after_writes || request.edit ||
                request.kind == cxxime::UserConfigMutationKind::kReplace;
     }
 
@@ -237,6 +244,14 @@ private:
                 complete_request(requests.front(), true, ERROR_SUCCESS,
                                  store_->user_config_json());
                 continue;
+            }
+
+            if (requests.front()->edit) {
+                requests.front()->payload = requests.front()->edit(store_->user_config_json());
+                if (requests.front()->payload.empty()) {
+                    complete_request(requests.front(), true, ERROR_SUCCESS, {});
+                    continue;
+                }
             }
 
             std::vector<ConfigMutation> mutations;
@@ -306,6 +321,10 @@ void ConfigWriteCoordinator::stop() { impl_->stop(); }
 bool ConfigWriteCoordinator::submit(cxxime::UserConfigMutationKind kind, const std::string& payload,
                                     std::string* config_json, unsigned long* error_code) {
     return impl_->submit(kind, payload, config_json, error_code);
+}
+
+bool ConfigWriteCoordinator::update(EditFunction edit, unsigned long* error_code) {
+    return impl_->update(std::move(edit), error_code);
 }
 
 bool ConfigWriteCoordinator::enqueue_patch(const std::string& merge_patch_json) {

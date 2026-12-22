@@ -37,6 +37,7 @@ def write_install_payload(
         "zhiyi-settings.exe",
         "zhiyi-skin.exe",
         "zhiyi-scheme.exe",
+        "zhiyi-mcp.exe",
         "collect_diagnostics.ps1",
         "license.txt",
         "THIRD_PARTY_NOTICES.txt",

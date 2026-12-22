@@ -12,7 +12,7 @@
 //    fields where the keyboard is disabled (passwords) never reach the IME.
 //
 // Revoking a tier stops logging but keeps the files: delete_all_logs() (Settings > Privacy)
-// removes both tiers' files.
+// removes both tiers' files, and those of the diagnostic log (diagnostics.trace_mode).
 #ifndef CXXIME_EXPERIENCE_LOG_H_
 #define CXXIME_EXPERIENCE_LOG_H_
 
@@ -62,8 +62,10 @@ public:
     // Writes the pending health / statistics records (also every 30 minutes).
     void flush();
 
-    // Deletes every log of both tiers in `directory` (default: the user's logs folder).
-    static void delete_all_logs(const std::wstring& directory = {});
+    // Deletes every log of both tiers and the diagnostic log in `directory` (default: the user's logs
+    // folder, and those of the packaged programs, diagnostic_log_path.h). The writers of the diagnostic
+    // log keep its files open while it is on: such a file is emptied. False when something stays.
+    static bool delete_all_logs(const std::wstring& directory = {});
 
     // For tests: the logs folder (default: the user's logs folder).
     void set_directory_for_testing(const std::wstring& directory);

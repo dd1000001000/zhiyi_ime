@@ -32,6 +32,11 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// How long a request waits for the server, and one that saves for its answer: the server rebuilds the
+// engine and registers the shortcuts first, slow while a dictionary loads.
+constexpr int CONTROL_TIMEOUT_MS = 1500;
+constexpr int CONTROL_SAVE_TIMEOUT_MS = 10000;
+
 // The server applies the configuration before it answers: `response_timeout_ms` (0: timeout_ms)
 // gives it longer than the connection. A wait that runs out reports ERROR_TIMEOUT.
 bool replace_user_config(const std::string& config_json, ConfigGeneration* generation = nullptr,

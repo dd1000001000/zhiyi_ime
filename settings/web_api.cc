@@ -2,7 +2,6 @@
 
 #include "web_api.h"
 
-#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -66,10 +65,11 @@ bool allowed_url(const std::string& url) {
 }
 
 const std::vector<std::string>& ported_pages() {
-    // All 15, in settings_pages.h kWebPageIds order.
+    // All 16, in settings_pages.h kWebPageIds order.
     static const std::vector<std::string> pages = {"input",    "general",  "skin",    "keys",    "dictionary",
                                                    "wordlists", "phrases", "voice",   "learning", "models",
-                                                   "advanced", "profile",  "privacy", "update",  "about"};
+                                                   "advanced", "playground", "profile", "privacy", "update",
+                                                   "about"};
     return pages;
 }
 
@@ -83,6 +83,7 @@ WebApi::WebApi(WebBridge& bridge, WebApiHost& host) : bridge_(bridge), host_(hos
     register_input_handlers(*this);  // after basic: it reuses the aux lead key's items
     register_tables_handlers(*this);  // issue #76: the shape-code tables of the same page
     register_profile_handlers(*this);  // issue #78
+    register_playground_handlers(*this);
 }
 
 void WebApi::add_table(SettingsTable table) {
@@ -90,20 +91,12 @@ void WebApi::add_table(SettingsTable table) {
 }
 
 general::SetError WebApi::set(const std::string& path, const nlohmann::json& value) {
-    const SettingsTable* table = table_of(path);
+    const SettingsTable* table = table_of(tables_, draft_.draft(), path);
     return table ? table->set(draft_.draft(), path, value) : general::SetError::kUnknownPath;
 }
 
 void WebApi::add_view_part(std::function<void(nlohmann::json& view)> part) {
     view_parts_.push_back(std::move(part));
-}
-
-const SettingsTable* WebApi::table_of(const std::string& path) const {
-    for (const SettingsTable& table : tables_) {
-        const std::vector<std::string> paths = table.paths_of(draft_.draft());
-        if (std::find(paths.begin(), paths.end(), path) != paths.end()) return &table;
-    }
-    return nullptr;
 }
 
 std::string WebApi::start_job(std::function<void()> cancel) {
@@ -138,17 +131,6 @@ bool WebApi::load() {
     return true;
 }
 
-general::SetContext WebApi::set_context() {
-    general::SetContext context;
-    context.language_ok = [this](const std::string& code) {
-        for (const auto& language : host_.languages()) {
-            if (language.first == code) return true;
-        }
-        return false;
-    };
-    return context;
-}
-
 nlohmann::json WebApi::view() {
     const Config& draft = draft_.draft();
     const Config& loaded = draft_.loaded();
@@ -160,7 +142,7 @@ nlohmann::json WebApi::view() {
             nlohmann::json value = table.value(draft, path);
             if (value != table.value(loaded, path)) dirty.push_back(path);
             values[path] = std::move(value);
-            enabled[path] = !table.enabled || table.enabled(draft, path);
+            enabled[path] = table.enabled_in(draft, path);
         }
     }
     nlohmann::json view = {
@@ -183,7 +165,20 @@ void WebApi::refresh_from_disk() {
     draft_.refresh(std::move(disk));
     const std::string theme_now = stored_settings_theme(draft_.draft().settings_theme);
     if (theme_now != theme_before) host_.theme_changed(theme_now);
+    // An AI app may have changed the interface language: the page draws itself again.
+    if (load_draft_language()) {
+        bridge_.emit("app.language", {{"lang", host_.language()}, {"strings", host_.strings()}, {"view", view()}});
+        return;
+    }
     bridge_.emit("config.changed", view());
+}
+
+bool WebApi::load_draft_language() {
+    const std::string code = host_.resolve_language(draft_.draft().ui_language);
+    if (code == host_.language()) return false;
+    host_.load_language(code);
+    host_.language_changed();
+    return true;
 }
 
 void WebApi::input_state_changed() {
@@ -235,14 +230,13 @@ void WebApi::apply(const WebBridge::Reply& reply, bool close_after) {
 
 void WebApi::register_handlers() {
     // The General page (INVENTORY §3.1): its settings and lists.
-    SettingsTable general_table;
-    general_table.paths = general::paths();
-    general_table.value = [](const Config& config, const std::string& path) { return general::value(config, path); };
-    general_table.enabled = [](const Config& config, const std::string& path) { return general::enabled(config, path); };
-    general_table.set = [this](Config& config, const std::string& path, const nlohmann::json& value) {
-        return general::set(config, path, value, set_context());
+    SettingsFacts facts;
+    facts.ui_languages = [this] {
+        std::vector<std::string> codes;
+        for (const auto& language : host_.languages()) codes.push_back(language.first);
+        return codes;
     };
-    add_table(std::move(general_table));
+    add_table(general_table(facts));
     add_view_part([this](nlohmann::json& view) {
         nlohmann::json languages = nlohmann::json::array({{{"v", "auto"}}});
         for (const auto& language : host_.languages()) {
@@ -297,11 +291,7 @@ void WebApi::register_handlers() {
         if (path == "ui.settings_theme") host_.theme_changed(stored_settings_theme(draft_.draft().settings_theme));
         if (path == "ui.language") {
             // The window speaks the new language at once; saved with Apply.
-            const std::string code = host_.resolve_language(draft_.draft().ui_language);
-            if (code != host_.language()) {
-                host_.load_language(code);
-                host_.language_changed();
-            }
+            load_draft_language();
             result["lang"] = host_.language();
             result["strings"] = host_.strings();
         }

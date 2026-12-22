@@ -396,6 +396,12 @@
   $("#btn-apply").addEventListener("click", function () { apply(); });
 
   B.on("config.changed", function (v) { setView(v); });
+  // Another program (the user's AI app) changed the interface language: drawn again, scrolled as it was.
+  B.on("app.language", function (r) {
+    var top = content.scrollTop;
+    window.ZhiyiApp.applyResult(r);
+    content.scrollTo({ top: top, behavior: "instant" });
+  });
   B.on("app.navigate", function (d) { if (d && d.page) navigate(d.page, false); });
   B.on("app.system", applyPlatform);
   // The window is not the active one (its glass stays: the blur accent ignores activation, the

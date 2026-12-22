@@ -398,6 +398,7 @@ public:
     std::shared_ptr<const cxxime::PunctMapping> punctuation_table(uint32_t id);
     // Whether English is the language typed now (issue #62: English's punctuation table).
     bool typing_english();
+    cxxime::Language typing_language();
 
     // Long pinyin with the continuation model in the background (laya_rerank.h): after a key of
     // a client that can fetch a page without one (kClientCapabilityCandidateRefresh), the paths

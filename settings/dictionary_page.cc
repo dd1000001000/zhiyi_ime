@@ -37,23 +37,6 @@ std::wstring wide_of(const std::string& text) {
     return out;
 }
 
-const std::vector<std::string>& paths() {
-    static const std::vector<std::string> list = {"engine.candidate_learning"};
-    return list;
-}
-
-nlohmann::json value(const Config& config, const std::string& path) {
-    if (path == "engine.candidate_learning") return config.candidate_learning;
-    return nullptr;
-}
-
-general::SetError set(Config& config, const std::string& path, const nlohmann::json& value) {
-    if (path != "engine.candidate_learning") return general::SetError::kUnknownPath;
-    if (!value.is_boolean()) return general::SetError::kWrongType;
-    config.candidate_learning = value.get<bool>();
-    return general::SetError::kNone;
-}
-
 std::wstring backup_file_path(const std::wstring& folder, const std::wstring& prefix, int year, int month, int day,
                               int hour, int minute, const std::function<bool(const std::wstring&)>& exists) {
     wchar_t stamp[32] = {};

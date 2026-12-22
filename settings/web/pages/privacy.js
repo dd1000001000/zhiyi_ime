@@ -1,7 +1,7 @@
 // The Privacy page (INVENTORY §3.11): the experience program, collecting input, the local records
-// of the Win32 page (editor_privacy_panel.cc), same config keys (basic_view_model.cc). Turning
-// on input collection asks first, in the page; deleting the records too. How a page module is
-// written: the top of ui.js.
+// of the Win32 page (editor_privacy_panel.cc), same config keys (basic_view_model.cc), and the
+// diagnostic log's switch. Turning on input collection asks first, in the page; deleting the
+// records too. How a page module is written: the top of ui.js.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -23,6 +23,7 @@
         ctl: '<button type="button" class="btn small danger" data-act="profile-clear">' + esc(t("privacy.clear_profile")) + "</button>" + U.sw("profile.enabled") }));
     // The section says "Records"; the row says where they stay (no second "Records").
     var records = U.card(
+      row({ anchor: "diagnostic-log", title: esc(label("privacy.trace")), desc: esc(t("privacy.trace_what")), ctl: U.sw("diagnostics.trace_mode") }) +
       row({ anchor: "records", title: esc(t("privacy.local")),
         desc: '<button type="button" class="link" data-act="privacy-doc">' + esc(t("privacy.doc_link")) +
         U.svg('<path d="M4.5 2.5h5v5M9.5 2.5 3 9"/>', "0 0 12 12") + "</button>",
@@ -57,7 +58,7 @@
     } else if (a.dataset.act === "privacy-delete-logs") {
       U.confirm(t("privacy.delete_logs"), t("privacy.delete_confirm"), { danger: true, ok: t("privacy.delete_logs") }).then(function (yes) {
         if (!yes) return;
-        B.call("privacy.deleteLogs").then(function () { U.toast(t("privacy.deleted")); }, function (err) { failed(err, "web.invalid_value"); });
+        B.call("privacy.deleteLogs").then(function () { U.toast(t("privacy.deleted")); }, function (err) { failed(err, "privacy.delete_failed"); });
       });
     } else if (a.dataset.act === "profile-clear") {
       U.confirm(t("privacy.clear_profile"), t("privacy.clear_profile_confirm"), { danger: true, ok: t("privacy.clear_profile") }).then(function (yes) {
@@ -76,6 +77,7 @@
     { id: "experience", title: "privacy.experience", desc: "privacy.what", path: "privacy.experience_program", keywords: "体验改进 统计 隐私 telemetry" },
     { id: "collect-input", title: "privacy.collect_input", desc: "privacy.input_what", path: "privacy.collect_input", keywords: "收集 输入 记录 隐私" },
     { id: "profile-stats", title: "profile.enabled", desc: "privacy.profile_what", path: "profile.enabled", options: ["privacy.clear_profile"], keywords: "个人主页 统计 打字数 清除 profile" },
+    { id: "diagnostic-log", title: "privacy.trace", desc: "privacy.trace_what", path: "diagnostics.trace_mode", keywords: "诊断 日志 调试 排查 问题 diagnostic trace debug log" },
     { id: "records", title: "privacy.card_records", desc: "privacy.local", options: ["privacy.open_logs", "privacy.delete_logs", "privacy.doc_link"], keywords: "日志 记录 删除 log" },
   ];
 

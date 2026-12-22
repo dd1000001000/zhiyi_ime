@@ -102,20 +102,12 @@ void register_input_handlers(WebApi& api) {
     const bool hant = traditional_data.ready;
     const std::vector<std::string> hant_missing = traditional_data.missing;
 
-    SettingsTable table;
-    table.paths = input::paths(hant);
-    table.paths_for = [hant](const Config& config) { return input::paths(config, hant); };
-    table.value = [hant](const Config& config, const std::string& path) { return input::value(config, path, hant); };
-    table.enabled = [](const Config& config, const std::string& path) { return input::enabled(config, path); };
-    table.set = [self, hant](Config& config, const std::string& path, const nlohmann::json& value) {
-        input::SetContext context;
-        context.hant_ready = hant;
-        context.scheme_ok = [self](SchemeKind kind, const std::string& text, const std::string& configured) {
-            return schemes::index_of(self->host().scheme_choices(kind, configured), text) >= 0;
-        };
-        return input::set(config, path, value, context);
+    SettingsFacts facts;
+    facts.hant_ready = hant;
+    facts.scheme_choices = [self](SchemeKind kind, const std::string& configured) {
+        return self->host().scheme_choices(kind, configured);
     };
-    api.add_table(std::move(table));
+    api.add_table(input_table(facts));
 
     api.add_view_part([self, hant, hant_missing](nlohmann::json& view) {
         const Config& draft = self->draft().draft();

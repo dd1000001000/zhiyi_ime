@@ -40,6 +40,7 @@ def check_required_files(
         "zhiyi-settings.exe",
         "zhiyi-skin.exe",
         "zhiyi-scheme.exe",
+        "zhiyi-mcp.exe",
         "zhiyi-installer-helper.exe",
         "collect_diagnostics.ps1",
         "zhiyi-setup.nsi",
@@ -55,6 +56,7 @@ def check_required_files(
         os.path.join("data", "themes.json"),
         os.path.join("data", "punctuation.json"),
         os.path.join("data", "zhuyin_layouts.json"),
+        os.path.join("data", "settings_catalog.json"),
         os.path.join("data", "english.words.tsv"),
         os.path.join("data", "uv_chars.tsv"),
         *(os.path.join("data", "opencc", f"{name}.txt") for name in (
@@ -185,6 +187,7 @@ def check_binary_architectures(
         "zhiyi-settings.exe",
         "zhiyi-skin.exe",
         "zhiyi-scheme.exe",
+        "zhiyi-mcp.exe",
         "zhiyi-installer-helper.exe",
     ]
     if host_diagnostics:

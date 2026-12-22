@@ -15,10 +15,6 @@ namespace cxxime {
 namespace settings {
 namespace {
 
-// The server rebuilds the engine and registers the shortcuts before it answers a save: slow when
-// it is busy (a dictionary reload, a lexicon import), so the save waits longer than a request.
-constexpr int kSaveTimeoutMs = 10000;
-
 std::wstring wide(const std::string& text) {
     if (text.empty()) return {};
     const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
@@ -117,7 +113,7 @@ SaveResult save_user_config(const std::string& user_json) {
         return result;
     }
     unsigned long error_code = ERROR_SUCCESS;
-    if (replace_user_config(user_json, nullptr, &error_code, 1500, L"", kSaveTimeoutMs)) {
+    if (replace_user_config(user_json, nullptr, &error_code, CONTROL_TIMEOUT_MS, L"", CONTROL_SAVE_TIMEOUT_MS)) {
         result.ok = true;
         return result;
     }

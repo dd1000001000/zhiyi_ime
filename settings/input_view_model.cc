@@ -661,7 +661,8 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         // Traditional's punctuation is its own table since #62 (punctuation.zh_hant.*, web_api_basic.cc).
         if (!value.is_string()) return general::SetError::kWrongType;
         const std::string text = value.get<std::string>();
-        if (!contains(std::vector<std::string>{"generic", "tw", "hk"}, text)) return general::SetError::kBadValue;
+        // "auto" is what a new user has; the page only shows it, an AI app can put it back.
+        if (!contains(std::vector<std::string>{"auto", "generic", "tw", "hk"}, text)) return general::SetError::kBadValue;
         changed.input_methods.hant_variant = text;
     } else if (path == "languages.order" || path == "languages.cycle" ||
                split_list_path(path, &language, &ticked)) {

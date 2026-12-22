@@ -6,6 +6,7 @@
 
 #include "basic_services.h"
 
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -15,6 +16,7 @@
 #include <shellapi.h>
 
 #include <cxxime/aux_code.h>
+#include <cxxime/control_client.h>
 #include <cxxime/data_path.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/diagnostic_log_path.h>
@@ -22,6 +24,7 @@
 #include <cxxime/input_methods.h>
 #include <cxxime/key_event.h>
 #include <cxxime/lexicon_control.h>
+#include <cxxime/mcp_control.h>
 #include <cxxime/punctuation.h>
 #include <cxxime/server_launcher.h>
 #include <cxxime/update.h>
@@ -253,7 +256,21 @@ public:
         return copied;
     }
 
-    void delete_experience_logs() override { ExperienceLog::delete_all_logs(); }
+    // The install folder holds one folder per version, this program in one of them; zhiyi-mcp.exe is in
+    // the install folder itself, so its path stays the same after an update.
+    std::string mcp_program() override {
+        wchar_t path[MAX_PATH] = {};
+        const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        if (length == 0 || length >= MAX_PATH) return {};
+        const std::filesystem::path install_folder = std::filesystem::path(path).parent_path().parent_path();
+        return wide_to_utf8_path((install_folder / L"zhiyi-mcp.exe").wstring());
+    }
+
+    bool mcp_history(const std::string& request, std::string* answer) override {
+        return send_mcp_request(request, answer, CONTROL_TIMEOUT_MS) == McpAnswer::kAnswered;
+    }
+
+    bool delete_logs() override { return ExperienceLog::delete_all_logs(); }
 
     bool clear_profile_stats() override {
         // zhiyi-server writes the file from its memory: it must forget the counts itself.

@@ -534,14 +534,15 @@ html.dark .btn.danger { color: #ff9a8f; }
   transition: color var(--t-fast);
 }
 .seg button:hover { color: var(--text); }
-.seg button[aria-pressed="true"], .seg button[aria-checked="true"] { color: var(--text); font-weight: 600; }
+.seg button[aria-pressed="true"], .seg button[aria-checked="true"], .seg button[aria-selected="true"] { color: var(--text); font-weight: 600; }
 .seg button + button { position: relative; }
 .seg button + button::before {
   content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; background: var(--divider);
   transition: opacity var(--t-fast);
 }
 .seg button[aria-pressed="true"]::before, .seg button[aria-pressed="true"] + button::before,
-.seg button[aria-checked="true"]::before, .seg button[aria-checked="true"] + button::before { opacity: 0; }
+.seg button[aria-checked="true"]::before, .seg button[aria-checked="true"] + button::before,
+.seg button[aria-selected="true"]::before, .seg button[aria-selected="true"] + button::before { opacity: 0; }
 
 /* Custom select */
 .select {
@@ -691,6 +692,7 @@ html.preload *, html.preload *::before, html.preload *::after { transition: none
 .tile.t-learning { background: linear-gradient(160deg, #55c8ec, #1590c2); }
 .tile.t-models { background: linear-gradient(160deg, #a283ff, #6743e6); }
 .tile.t-advanced { background: linear-gradient(160deg, #8690a2, #4e5769); }
+.tile.t-playground { background: linear-gradient(160deg, #a9cf4a, #64900f); }
 .tile.t-profile { background: linear-gradient(160deg, #ff9f7a, #e5603a); }
 .tile.t-privacy { background: linear-gradient(160deg, #5aa4ff, #1363d8); }
 .tile.t-update { background: linear-gradient(160deg, #48d5a8, #0f9d74); }
@@ -754,7 +756,7 @@ html.opaque .window { backdrop-filter: none; -webkit-backdrop-filter: none; }
   .switch[aria-checked="true"] { background: Highlight; }
   .switch[aria-checked="true"]::after { background: HighlightText; }
   .seg-thumb { background: Highlight; forced-color-adjust: none; }
-  .seg button[aria-pressed="true"], .seg button[aria-checked="true"] { color: HighlightText; forced-color-adjust: none; }
+  .seg button[aria-pressed="true"], .seg button[aria-checked="true"], .seg button[aria-selected="true"] { color: HighlightText; forced-color-adjust: none; }
   .nav-item[aria-current="page"] { outline: 2px solid Highlight; }
   .tile { forced-color-adjust: none; }
   .is-off { opacity: 1; color: GrayText; }

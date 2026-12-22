@@ -34,6 +34,8 @@ C:\Program Files\ZhiyiIME\             安装基目录（首次安装时选择�
 │       ├── wubi86.dict.bin / wubi86.dict.idx
 │       └── pinyin.reverse.idx / wubi86.reverse.idx
 ├── maintenance\install-state.json  生命周期状态（活动 / 待清理版本）
+├── maintenance\zhiyi-mcp-*.old    升级或卸载时正在运行的旧 zhiyi-mcp.exe，下次重启时删除
+├── zhiyi-mcp.exe                  活动版本的 zhiyi-mcp.exe 的副本，AI 软件填这个路径（docs/settings-mcp.md）
 ├── update\                         安装暂存目录（stage）
 ├── .zhiyi-backup\                 安装备份/回滚目录
 └── .zhiyi-install-* / .zhiyi-runtime / .zhiyi-ime-*.pending  安装事务与系统 IME 更新标记

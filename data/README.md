@@ -19,6 +19,7 @@
 | 授权材料 | `licenses/rime-ice-GPL-3.0.txt` | 是 | 雾凇拼音 GPL-3.0-only 完整许可证 |
 | 可审查派生数据 | `symbols.json` | 是 | 从五笔源词典拆出的独立符号分类 |
 | 默认配置 | `default.json`、`themes.json` 等 | 是 | 安装包使用的出厂配置 |
+| AI 可改设置的名单 | `settings_catalog.json` | 是 | AI 软件经 `zhiyi-mcp.exe` 能查看和修改的设置：页面、文字键、可选的值、归哪个方法（`settings/settings_catalog.h` 读它，见 [让 AI 调设置](../docs/settings-mcp.md)）；随安装包分发 |
 | 注音字调表 | `zhuyin-tones.bin` | 是 | 每个字在每个读音上的声调（#62 Z2），由 `tools/build_zhuyin_tones.py` 从 libchewing-data `tsi.csv`（LGPL-2.1+）生成，不要手改；随安装包分发 |
 | 词典源数据 | `jyutping.dict.db.zip` | 是 | 粵拼 SQLite 词典（#62 J1），由 `tools/build_jyutping_dictionary.py` 生成，不要手改；随安装包分发 |
 | 粤语口语表 | `yue_colloquial.txt` | 是 | 粤语口语字词（“粤语口语优先”用），与上面同一次生成，不要手改 |

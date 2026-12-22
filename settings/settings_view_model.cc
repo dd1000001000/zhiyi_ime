@@ -114,6 +114,9 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(experience_program);
     KEEP_PAGE_EDIT(collect_input);
     KEEP_PAGE_EDIT(profile.enabled);
+    KEEP_PAGE_EDIT(diagnostics.trace_mode);
+    KEEP_PAGE_EDIT(mcp.enable);  // the Playground page
+    KEEP_PAGE_EDIT(mcp.methods);
     KEEP_PAGE_EDIT(update_notify);
     KEEP_PAGE_EDIT(autostart);
     KEEP_PAGE_EDIT(laya.rank);

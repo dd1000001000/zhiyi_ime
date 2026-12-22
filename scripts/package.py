@@ -568,6 +568,8 @@ def copy_binaries(
     copy_binary(build_dir, config, "tools/zhiyi_skin", "zhiyi-skin.exe")
     # The scheme authors' tool (docs/schemes.md), next to it.
     copy_binary(build_dir, config, "tools/zhiyi_scheme", "zhiyi-scheme.exe")
+    # The MCP server of the settings (docs/settings-mcp.md); the installer copies it to the install base.
+    copy_binary(build_dir, config, "tools/zhiyi_mcp", "zhiyi-mcp.exe")
     copy_binary(
         build_dir,
         config,
@@ -614,6 +616,8 @@ def copy_config(host_diagnostics: bool) -> None:
     # 注音's keyboard layouts (engine/src/zhuyin_layout.cc, #62 Z1): without it 注音 has no keys.
     shutil.copy2(os.path.join(DATA, "zhuyin_layouts.json"), data_dir)
     print("  zhuyin_layouts.json")
+    shutil.copy2(os.path.join(DATA, "settings_catalog.json"), data_dir)
+    print("  settings_catalog.json")
 
     # English word list: completions in English word mode and exact words in Chinese mode.
     shutil.copy2(os.path.join(DATA, "english.words.tsv"), data_dir)
@@ -815,6 +819,7 @@ def check_debug_crt(config: str) -> None:
         "zhiyi-settings.exe",
         "zhiyi-skin.exe",
         "zhiyi-scheme.exe",
+        "zhiyi-mcp.exe",
         "zhiyi-installer-helper.exe",
     ]:
         path = os.path.join(DIST_DIR, name)
@@ -1163,6 +1168,7 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("  zhiyi-settings.exe      Configuration editor")
     print("  zhiyi-skin.exe          Skin tool (docs/skins.md)")
     print("  zhiyi-scheme.exe        Scheme tool (docs/schemes.md)")
+    print("  zhiyi-mcp.exe           MCP server of the settings (docs/settings-mcp.md)")
     print("  zhiyi-installer-helper.exe  Installer lock preflight")
     print("  data/")
     print("    default.json           Default configuration")

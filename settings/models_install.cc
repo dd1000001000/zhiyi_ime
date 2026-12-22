@@ -104,8 +104,6 @@ struct Throttle {
     }
 };
 
-std::wstring test_state_path() { return widen(local_data_path("voice-gpu.json")); }
-
 }  // namespace
 
 fs::path translator_root() { return fs::path(widen(local_data_dir())) / kTranslatorDir; }
@@ -298,52 +296,6 @@ int time_translator_pages(mt::LlamaServer& server) {
     }
     std::sort(times.begin(), times.end());
     return (std::max)(1, times[times.size() / 2]);
-}
-
-std::string voice_model_id() {
-    voice::InstalledModel installed;
-    return voice::find_installed(&installed) ? "sensevoice-v" + std::to_string(installed.version) : "";
-}
-
-nlohmann::json read_voice_tests() {
-    std::ifstream file{fs::path(test_state_path())};
-    nlohmann::json state = nlohmann::json::parse(file, nullptr, false);
-    if (!state.is_object() || !state.contains("tests") || !state["tests"].is_array()) {
-        state = {{"tests", nlohmann::json::array()}};
-    }
-    return state;
-}
-
-const nlohmann::json* find_voice_test(const nlohmann::json& state, const GpuAdapter& adapter,
-                                      const std::string& model) {
-    if (!state.is_object() || !state.contains("tests") || !state["tests"].is_array()) return nullptr;
-    for (const auto& test : state["tests"]) {
-        if (test.is_object() && test.value("key", "") == adapter.key &&
-            test.value("driver", std::uint64_t{0}) == adapter.driver_version && test.value("model", "") == model) {
-            return &test;
-        }
-    }
-    return nullptr;
-}
-
-void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms, double cpu_ms) {
-    nlohmann::json state = read_voice_tests();
-    auto& tests = state["tests"];
-    tests.erase(std::remove_if(tests.begin(), tests.end(),
-                               [&](const nlohmann::json& test) {
-                                   return test.is_object() && test.value("key", "") == adapter.key;
-                               }),
-                tests.end());
-    tests.push_back({{"key", adapter.key},
-                     {"name", adapter.name},
-                     {"driver", adapter.driver_version},
-                     {"model", model},
-                     {"gpu_ms", gpu_ms},
-                     {"cpu_ms", cpu_ms}});
-    const std::wstring path = test_state_path();
-    CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
-    std::ofstream file{fs::path(path), std::ios::binary | std::ios::trunc};
-    file << state.dump(2) << "\n";
 }
 
 }  // namespace model_install

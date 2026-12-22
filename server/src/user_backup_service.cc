@@ -886,6 +886,8 @@ nlohmann::json take_device_settings(nlohmann::json* config) {
             config->erase(section);
         }
     }
+    // What AI apps may do is switched on by hand on each computer: neither saved nor restored.
+    config->erase("playground");
     return device;
 }
 

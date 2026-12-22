@@ -1272,6 +1272,7 @@ Function CheckFreshInstallBase
         StrCmp $1 "." fresh_install_base_next
         StrCmp $1 ".." fresh_install_base_next
         StrCmp $1 "maintenance" fresh_install_base_next
+        StrCmp $1 "zhiyi-mcp.exe" fresh_install_base_next
         StrCmp $1 "${RUNTIME_MARKER}" fresh_install_base_next
         StrCmp $1 "${RUNTIME_TEMP}" fresh_install_base_next
         StrCmp $1 "${SYSTEM_IME_UPDATE_MARKER}" fresh_install_base_next

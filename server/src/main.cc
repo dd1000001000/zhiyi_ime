@@ -58,6 +58,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
     std::string dict_path;
     std::string config_path;
+    std::wstring instance_mutex = cxxime::kServerInstanceMutex;
+    std::wstring pipe_suffix;
     bool autostart = false;
     if (argv) {
         // --data sets base data directory (overrides compile-time/default path)
@@ -68,6 +70,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         dict_path = get_arg(argc, argv, L"--dict");
         config_path = get_arg(argc, argv, L"--config");
         autostart = has_flag(argc, argv, L"--autostart");
+#ifdef CXXIME_SERVER_TEST_OPTION
+        // --test-user-data <folder>: a server beside the installed one, with its own user data and pipes
+        // (the usual names + "-Test").
+        const std::string user_data = get_arg(argc, argv, L"--test-user-data");
+        if (!user_data.empty()) {
+            cxxime::set_user_data_dir(user_data);
+            pipe_suffix = L"-Test";
+            instance_mutex += pipe_suffix;
+        }
+#endif
         LocalFree(argv);
     }
 
@@ -81,7 +93,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
     // One server per sign-in session: the input method may start it from several programs at
     // once (server_launcher.h).
-    HANDLE instance = CreateMutexW(nullptr, TRUE, cxxime::kServerInstanceMutex);
+    HANDLE instance = CreateMutexW(nullptr, TRUE, instance_mutex.c_str());
     if (!instance || GetLastError() == ERROR_ALREADY_EXISTS ||
         (autostart && autostart_disabled(config_path))) {
         if (instance)
@@ -91,7 +103,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
 
     ServerApp app;
-    if (!app.initialize(dict_path, config_path)) {
+    if (!app.initialize(dict_path, config_path, pipe_suffix)) {
         CloseHandle(instance);
         CoUninitialize();
         return 1;

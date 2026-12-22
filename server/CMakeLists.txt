@@ -99,7 +99,7 @@ if(EXISTS ${LAYA_MODEL_SOURCE_DIR}/tokenizer.json)
     # (engine/src/laya/reranker.h kOneGraphFiles); the next-word one graph comes with
     # next_rows.json (its rows' texts and each language's masks, engine/src/laya/next_words.h); a Lite
     # model's one graph (laya.one.w4.onnx) has its decoder beside it (laya.next.head / step.w4.onnx);
-    # zhen-feather-1206 (as 1127 before it) is one file (laya.feather.onnx). rl_agent_config.json: only the old Laya prompt format.
+    # zhen-feather-1127 and later are one file (laya.feather.onnx). rl_agent_config.json: only the old Laya prompt format.
     foreach(file rl_agent_config.json laya.feather.onnx laya.one.next.slim.onnx laya.one.next.w8.onnx next_rows.json laya.one.w4.onnx
             laya.next.head.w4.onnx laya.next.step.w4.onnx laya.one.fused.int8g.onnx laya.one.int8g.onnx laya.int8g.onnx)
         if(EXISTS ${LAYA_MODEL_SOURCE_DIR}/${file})

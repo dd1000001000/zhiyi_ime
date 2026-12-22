@@ -570,12 +570,25 @@ typed letters (Rime with rime-ice and luna_pinyin, libpinyin, libime, Qingjian a
 Pinyin), readings from pypinyin, OpenCC and librime with the Rime schemas. These only produced
 training rows; none of them is in the model.
 
-Zhiyi zhen-feather-1212 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 1af7d6f,
-the model in the installer since 1.8.2, its ONNX file) is zhen-feather-1206 below with its decoder
-trained further to offer punctuation marks among the next words; its encoder, word-choice head and
-n-gram table are 1206's bit for bit. The new rows were cut from FineWeb-2 web text (cmn_Hani, ODC-By
-1.0) and LCCC-base chat (MIT), plus English rows from the contexts of 1206's English next-word rows,
-next to 1206's usual rows.
+Zhiyi zhen-feather-1222 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 145ecda,
+the model in the installer since 1.9.3, its ONNX file) is zhen-feather-1212 below trained one more
+round as a whole (encoder, word-choice head, n-gram table and decoder), its weights then averaged
+with 1212's (0.7 / 0.3) and the table stored as product quantization again. The round used 1212's
+usual rows, part of the Simplified ones with the tones of their text added (from pypinyin), and new
+Traditional word-choice rows typed in Array 30 and Dayi, cut from FineWeb-2 web text (cmn_Hani,
+ODC-By 1.0). The candidates of the new rows came from the code tables of rime-array
+(https://github.com/rime/rime-array) and, for Dayi, of OpenVanilla's dayi3.cin
+(https://github.com/openvanilla/openvanilla); the Dayi table is not shipped. The new Array 30 and
+Dayi rows have no teacher, their target is the text; the online teacher of the other word-choice
+rows was 1212's own word-choice part. The usual rows' data and teachers are those of 1212 and 1206
+below. These only produced training rows; none of them is in the model.
+
+Zhiyi zhen-feather-1212 (the model in the installer of 1.8.2-1.9.2, its ONNX file; its files stay in
+the history of https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 1af7d6f) is
+zhen-feather-1206 below with its decoder trained further to offer punctuation marks among the next
+words; its encoder, word-choice head and n-gram table are 1206's bit for bit. The new rows were cut
+from FineWeb-2 web text (cmn_Hani, ODC-By 1.0) and LCCC-base chat (MIT), plus English rows from the
+contexts of 1206's English next-word rows, next to 1206's usual rows.
 
 Zhiyi zhen-feather-1206 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M, the model in the
 installer of 1.8.0, its ONNX file) is zhen-feather-1127 in the structure of our own

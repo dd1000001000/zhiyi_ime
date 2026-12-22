@@ -244,7 +244,7 @@ class Reranker {
   const UnifiedVocab* vocab() const { return vocab_.get(); }
   const BpeTokenizer& tokenizer() const { return *tok_; }
   const std::string& load_note() const { return load_note_; }  // how the model was loaded (log)
-  // The graph's name in the ONNX file (zhiyi_feather_1212); empty when it has none.
+  // The graph's name in the ONNX file (zhiyi_feather_1222); empty when it has none.
   const std::string& graph_name() const { return graph_name_; }
   bool on_gpu() const { return gpu_; }
   bool context_cached() const { return one_; }  // the one graph with the context's cache

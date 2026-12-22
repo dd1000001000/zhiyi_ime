@@ -27,8 +27,7 @@ DEST = os.path.join(ROOT, "models", "laya")
 # tokenizer.candidates.json is tokenizer.json with the Metaspace prepend "never" (the engine's
 # BpeTokenizer::encode_no_prepend): not downloaded. No rl_agent_config.json (only the old Laya prompt format read it).
 GRAPH = "laya.feather.onnx"
-# The model commit and each file's SHA-256 are in scripts/deps.lock.json (item "laya-model"; the repository's later
-# commits only renamed it in example.py / README.md; the files are the same).
+# The model commit and each file's SHA-256 are in scripts/deps.lock.json (item "laya-model").
 _MODEL = fetch_deps.item("laya-model")
 HF_URL = _MODEL["url_base"]
 FILES = {f["name"]: f["sha256"] for f in _MODEL["files"]}
@@ -39,11 +38,14 @@ assert GRAPH in FILES
 OLD_FILES = ["laya_decoder.int8.onnx", "laya_decoder_memory.int8.onnx", "laya_decoder_step.int8.onnx",
              "laya.one.next.slim.onnx", "laya.one.w4.onnx", "laya.next.head.w4.onnx", "laya.next.step.w4.onnx",
              "rl_agent_config.json"]
-# The model: 知意 zhen-feather-1212 (= -1206 with its next-word decoder retrained to offer punctuation marks,
-# next_rows.json marks_zh / marks_en), Feather in Mini's structure (pre-trained, then trained jointly): word choice and
-# next words as before (next words with a Chinese word-list start vector, dec_word), composition by the decoder (one
-# encoder run, a beam search over the syllables' characters, re-ranked by the same decoder as a language model); one
-# n-gram memory table (PQ16) inside the graph. Before: 知意 zhen-feather-1127 (1.7.3-), Feather retrained in full (no
+# The model: 知意 zhen-feather-1222 (= -1212 trained one more round as a whole, then averaged with it 0.7 / 0.3: it also
+# reads Simplified pinyin with typed tones, and Array 30 / Dayi codes behind the marks "array:" / "dayi:", none of which
+# the engine sends; the same inputs, outputs, tokenizer, rows and vocabulary files as -1212). Before: -1212 (1.8.2-1.9.2;
+# = -1206 with its next-word decoder retrained to offer punctuation marks, next_rows.json marks_zh / marks_en). All are
+# Feather in Mini's structure (pre-trained, then trained jointly): word choice and next words as before
+# (next words with a Chinese word-list start vector, dec_word), composition by the decoder (one encoder run, a beam
+# search over the syllables' characters, re-ranked by the same decoder as a language model); one n-gram memory
+# table (PQ16) inside the graph. Before: 知意 zhen-feather-1127 (1.7.3-), Feather retrained in full (no
 # pre-training) on new and old rows with Mini's 32k vocabulary and one n-gram table shared by its word choice,
 # composition and next words (PQ16); the word choice / composition / context branch 8-bit, the next-word step and the
 # token table 4-bit; it composed with a continuation head (one character per syllable, char_logits; HF

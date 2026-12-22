@@ -118,7 +118,7 @@ struct LayaRerankStats {
     bool ngram_ready = false;  // laya.ngram loaded with the model
     bool ngram_hant_ready = false;  // laya.ngram_hant loaded (issue #62: while Traditional is ticked or in use)
     bool unloaded = false;     // no scenario uses the model (LayaRerank::configure): it is not loaded
-    // The loaded model's name (its ONNX graph's name, zhiyi_feather_1212; else the graph file's name): the
+    // The loaded model's name (its ONNX graph's name, zhiyi_feather_1222; else the graph file's name): the
     // provider the profile page (issue #78) counts its picks for. Empty while no model is loaded.
     std::string model_name;
 };

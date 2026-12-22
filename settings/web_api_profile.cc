@@ -77,7 +77,7 @@ Json sample_stats() {
         seed = seed * 1664525u + 1013904223u;
         return lo + static_cast<int>((seed >> 8) % static_cast<std::uint32_t>(hi - lo + 1));
     };
-    const char* model = "builtin:zhiyi_feather_1212";
+    const char* model = "builtin:zhiyi_feather_1222";
     Json days = Json::object();
     for (long long day = today - 299; day <= today; ++day) {
         const int weekday = static_cast<int>(((day % 7) + 11) % 7);  // 0 = Monday

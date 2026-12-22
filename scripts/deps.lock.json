@@ -5,11 +5,11 @@
     {
       "name": "laya-model",
       "group": "model",
-      "what": "zhen-feather-1212: word choice, composition and next words in one ONNX file (Apache-2.0)",
-      "url_base": "https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M/resolve/1af7d6f75e24fbde05e37f1b145715e9c7d86b5e/onnx/",
+      "what": "zhen-feather-1222: word choice, composition and next words in one ONNX file (Apache-2.0)",
+      "url_base": "https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M/resolve/145ecdae2271e695c06c612e7259adf372e933a9/onnx/",
       "dest": "models/laya",
       "files": [
-        {"name": "laya.feather.onnx", "sha256": "36df2970dc0748010e7476acbac8cbd4e73fc37706a8e2036ba0672430d08769"},
+        {"name": "laya.feather.onnx", "sha256": "9a0cb12ffc61e00967f4add2563237c0d91cbebeb70d60743a5bccaeae9a6c3b"},
         {"name": "next_rows.json", "sha256": "bb0bd3c29fb60d7306e2a93e4583764e9ce5fc3385f869b9d49b80d66a450416"},
         {"name": "tokenizer.json", "sha256": "c15b29233af2d53707b61d999037bef16433b48a652651521f038220eb4cf814"},
         {"name": "unified_vocab.json", "sha256": "196812c096c7d2a54e5d1be020ca0850601ad21dca849f92dc53a766643cfb53"}

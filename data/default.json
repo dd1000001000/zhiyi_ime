@@ -118,7 +118,8 @@
         "aux_direct_budget_ms": 8,
         "aux_direct_max_keys": 15,
         "later_page_segments": true,
-        "source2_ime_fix": true
+        "source2_ime_fix": true,
+        "server_reply_timeout_ms": 2000
     },
     "tables": {
         "import_max_entries": 1000000,

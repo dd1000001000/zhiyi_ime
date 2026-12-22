@@ -24,13 +24,18 @@ public:
     IpcClient() = default;
     ~IpcClient();
 
-    bool connect(const std::wstring& pipe_name = IPC_PIPE_BASE_NAME, int timeout_ms = 3000);
+    // timeout_ms: how long to wait for a free pipe; reply_timeout_ms: how long one request may take
+    // (0: the same).
+    bool connect(const std::wstring& pipe_name = IPC_PIPE_BASE_NAME, int timeout_ms = 3000,
+                 int reply_timeout_ms = 0);
     void disconnect();
     bool is_connected() const;
     bool ensure_connected();
 
     // `tail`: bytes sent after the struct in the same message (SET_CONTEXT's head); payload_size counts
     // them. Empty for every other request.
+    // A broken pipe is reconnected and the request sent once more. A timeout is not: the server may
+    // still carry the request out, and a key sent twice would be typed twice.
     bool send_request(const IPCRequest& request, IPCResponse& response, std::string_view tail = {});
 
     // High-level methods
@@ -100,6 +105,7 @@ private:
     void* pipe_handle_ = nullptr;
     std::wstring pipe_name_;
     int timeout_ms_ = 3000;
+    int reply_timeout_ms_ = 3000;
 
     int64_t last_ipc_us_ = 0;
 };

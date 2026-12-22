@@ -508,6 +508,7 @@ private:
     void _schedule_caps_lock_refresh();
     bool _ensure_ipc_session();
     bool _recreate_ipc_session_preserving_status();
+    void _replay_typed_keys();
     bool _heartbeat_ipc();
     // Chinese/English, punctuation and width are shared by every program: on focus, show what
     // another program may have switched since this one last had it.
@@ -615,6 +616,15 @@ private:
 
     cxxime::IpcClient _client;
     uint32_t _sessionId = 0;
+    // The keys typed into the current composition, and the session (its _uiSessionGeneration) that
+    // has them. The server drops a session when its pipe closes (a reply that took too long, a
+    // restarted server); _replay_typed_keys types them again into the session that replaces it.
+    struct TypedKey {
+        uint32_t key;
+        uint32_t modifiers;
+    };
+    std::vector<TypedKey> _typedKeys;
+    std::uint64_t _typedKeysSession = 0;
     bool _composing = false;
     // Next words (联想): the candidate window shows the words that may follow the last commit, with
     // no composition (IPCResponse::predicting); digits go to the server, which picks one.

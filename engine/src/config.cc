@@ -666,6 +666,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_int(adv, "aux_direct_max_keys", config.advanced.aux_direct_max_keys);
         load_bool(adv, "later_page_segments", config.advanced.later_page_segments);
         load_bool(adv, "source2_ime_fix", config.advanced.source2_ime_fix);
+        load_int(adv, "server_reply_timeout_ms", config.advanced.server_reply_timeout_ms);
+        config.advanced.server_reply_timeout_ms =
+            std::clamp(config.advanced.server_reply_timeout_ms, 200, 10000);
         normalize_aux_code_values(config.advanced.aux_code_scheme, config.advanced.aux_code_key,
                                   config.advanced.aux_code_match);
         normalize_aux_gather_key(config.advanced.aux_code_key, config.advanced.aux_gather_key);
@@ -1252,6 +1255,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["advanced"]["aux_direct_max_keys"] = config.advanced.aux_direct_max_keys;
     j["advanced"]["later_page_segments"] = config.advanced.later_page_segments;
     j["advanced"]["source2_ime_fix"] = config.advanced.source2_ime_fix;
+    j["advanced"]["server_reply_timeout_ms"] = config.advanced.server_reply_timeout_ms;
 
     j["punctuation"]["keys"] = punctuation_keys_json(config.punctuation);
     j["punctuation"]["zh_hant"]["keys"] = punctuation_keys_json(config.punctuation_hant);

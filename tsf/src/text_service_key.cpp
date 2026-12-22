@@ -439,9 +439,13 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         caret = caret_before_for_spacing(pic, _clientId, context_read, context_text);
     }
 
+    if (!_composing) {
+        _typedKeys.clear();
+    }
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;
     auto process_key = [&]() {
+        _replay_typed_keys();
         ++engine_calls;
         return _client.process_key(
             _sessionId, static_cast<uint32_t>(wParam), modifiers, response, false,
@@ -496,6 +500,13 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
                          (trace.total_us >= diag.slow_total_us);
         }
         _enqueue_trace(trace);
+        // A letter in the middle of a word is kept for _replay_typed_keys at the next key, not
+        // typed into the document next to the composition.
+        if (_composing && letter && (modifiers & (0x02 | 0x04 | 0x08)) == 0) {
+            _typedKeys.push_back({static_cast<uint32_t>(wParam), modifiers});
+            *pfEaten = TRUE;
+            return true;
+        }
         return false;
     }
 
@@ -507,6 +518,11 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
                static_cast<unsigned int>(strnlen_s(response.preedit, sizeof(response.preedit))),
                response.composing);
 
+    if (!response.composing) {
+        _typedKeys.clear();
+    } else if (!status_key) {
+        _typedKeys.push_back({static_cast<uint32_t>(wParam), modifiers});
+    }
     const bool response_applied = _apply_engine_response(pic, response, pfEaten, &trace);
     if (!response_applied && !*pfEaten && wParam < _passThroughKeyUps.size()) {
         _passThroughKeyUps.set(wParam);
@@ -564,6 +580,9 @@ bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;
     auto process_key_up = [&]() {
+        if (_composing) {
+            _replay_typed_keys();
+        }
         ++engine_calls;
         return _client.process_key(
             _sessionId, static_cast<uint32_t>(wParam), modifiers, response, true,

@@ -15,7 +15,7 @@ namespace {
 
 constexpr UINT kIpcHeartbeatIntervalMs = 1500;
 constexpr auto kIpcHeartbeatInterval = std::chrono::milliseconds(kIpcHeartbeatIntervalMs);
-constexpr int kTsfIpcTimeoutMs = 800;
+constexpr int kTsfConnectTimeoutMs = 800;
 constexpr UINT kStatePollFastIntervalMs = 30;
 constexpr unsigned int kEditTargetValidationFailureLimit = 2;
 constexpr UINT kInputIndicatorRefreshRetryDelaysMs[] = {100, 500, 2000, 5000};
@@ -71,7 +71,8 @@ bool TextService::_ensure_ipc_session() {
         return true;
 
     if (!_client.is_connected() &&
-        !_client.connect(cxxime::IPC_PIPE_BASE_NAME, kTsfIpcTimeoutMs)) {
+        !_client.connect(cxxime::IPC_PIPE_BASE_NAME, kTsfConnectTimeoutMs,
+                         _config.advanced.server_reply_timeout_ms)) {
         if (_ipcHealthy) {
             CXXIME_LOG(L"IPC unavailable");
             _enqueue_event_trace("ipc_session", "connect_failed", true);
@@ -175,6 +176,25 @@ void TextService::_refresh_shared_status() {
     cxxime::IPCResponse response = {};
     if (_client.get_status(_sessionId, response) && response.status == cxxime::IPCStatus::OK) {
         _sync_ime_status(response.ime_status);
+    }
+}
+
+void TextService::_replay_typed_keys() {
+    if (_typedKeysSession == _uiSessionGeneration) {
+        return;
+    }
+    _typedKeysSession = _uiSessionGeneration;
+    if (_typedKeys.empty()) {
+        return;
+    }
+    _enqueue_event_trace("ipc_session", "typed_keys_replayed", true);
+    for (const TypedKey& typed : _typedKeys) {
+        // The answers are not used: a commit among them is in the document already, and the key
+        // sent next brings the whole composition back.
+        cxxime::IPCResponse ignored = {};
+        if (!_client.process_key(_sessionId, typed.key, typed.modifiers, ignored)) {
+            return;
+        }
     }
 }
 

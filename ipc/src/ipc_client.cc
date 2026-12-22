@@ -21,14 +21,16 @@ namespace cxxime {
 
 namespace {
 
-bool overlapped_io(HANDLE pipe, bool write, void* buffer, DWORD size,
-                   DWORD timeout_ms, DWORD& bytes_transferred) {
+enum class IoResult { kDone, kFailed, kTimedOut };
+
+IoResult overlapped_io(HANDLE pipe, bool write, void* buffer, DWORD size,
+                       DWORD timeout_ms, DWORD& bytes_transferred) {
     bytes_transferred = 0;
 
     OVERLAPPED ol = {};
     ol.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!ol.hEvent)
-        return false;
+        return IoResult::kFailed;
 
     BOOL ok = write
         ? WriteFile(pipe, buffer, size, nullptr, &ol)
@@ -38,7 +40,7 @@ bool overlapped_io(HANDLE pipe, bool write, void* buffer, DWORD size,
         DWORD err = GetLastError();
         if (err != ERROR_IO_PENDING) {
             CloseHandle(ol.hEvent);
-            return false;
+            return IoResult::kFailed;
         }
 
         DWORD wait = WaitForSingleObject(ol.hEvent, timeout_ms);
@@ -46,13 +48,13 @@ bool overlapped_io(HANDLE pipe, bool write, void* buffer, DWORD size,
             CancelIoEx(pipe, &ol);
             GetOverlappedResult(pipe, &ol, &bytes_transferred, TRUE);
             CloseHandle(ol.hEvent);
-            return false;
+            return wait == WAIT_TIMEOUT ? IoResult::kTimedOut : IoResult::kFailed;
         }
     }
 
     ok = GetOverlappedResult(pipe, &ol, &bytes_transferred, FALSE);
     CloseHandle(ol.hEvent);
-    return ok != FALSE;
+    return ok ? IoResult::kDone : IoResult::kFailed;
 }
 
 } // namespace
@@ -64,10 +66,11 @@ IpcClient::~IpcClient() {
     disconnect();
 }
 
-bool IpcClient::connect(const std::wstring& pipe_name, int timeout_ms) {
+bool IpcClient::connect(const std::wstring& pipe_name, int timeout_ms, int reply_timeout_ms) {
     disconnect();
     pipe_name_ = make_user_pipe_name(pipe_name);
     timeout_ms_ = timeout_ms;
+    reply_timeout_ms_ = reply_timeout_ms > 0 ? reply_timeout_ms : timeout_ms;
 
     // Retry loop: WaitNamedPipeW returns TRUE for ALL waiting threads when
     // ONE pipe instance becomes available, but CreateFileW only succeeds for
@@ -101,7 +104,7 @@ bool IpcClient::try_reconnect() {
     disconnect();
     if (pipe_name_.empty())
         return false;
-    return connect(pipe_name_, timeout_ms_);
+    return connect(pipe_name_, timeout_ms_, reply_timeout_ms_);
 }
 
 void IpcClient::disconnect() {
@@ -145,21 +148,24 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
 
         // No FlushFileBuffers needed for message-mode pipe.
         DWORD bytes_written = 0;
-        if (!overlapped_io(pipe, true, request_wire.data(),
-                           static_cast<DWORD>(request_wire.size()),
-                           static_cast<DWORD>(timeout_ms_), bytes_written) ||
-            bytes_written != static_cast<DWORD>(request_wire.size())) {
+        const IoResult written = overlapped_io(pipe, true, request_wire.data(),
+                                               static_cast<DWORD>(request_wire.size()),
+                                               static_cast<DWORD>(reply_timeout_ms_), bytes_written);
+        if (written != IoResult::kDone || bytes_written != static_cast<DWORD>(request_wire.size())) {
             disconnect();
+            if (written == IoResult::kTimedOut) return false;
             continue;
         }
 
         constexpr size_t kMaxResponseWire = 65536;
         std::vector<uint8_t> response_wire(kMaxResponseWire);
         DWORD bytes_read = 0;
-        if (!overlapped_io(pipe, false, response_wire.data(),
-                           static_cast<DWORD>(response_wire.size()),
-                           static_cast<DWORD>(timeout_ms_), bytes_read)) {
+        const IoResult read = overlapped_io(pipe, false, response_wire.data(),
+                                            static_cast<DWORD>(response_wire.size()),
+                                            static_cast<DWORD>(reply_timeout_ms_), bytes_read);
+        if (read != IoResult::kDone) {
             disconnect();
+            if (read == IoResult::kTimedOut) return false;
             continue;
         }
 

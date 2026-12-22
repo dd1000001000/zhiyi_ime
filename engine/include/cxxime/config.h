@@ -681,6 +681,10 @@ struct Config {
         // Microsoft Pinyin's code while Zhiyi is active (tsf/src/host_compatibility/). Not in
         // Settings.
         bool source2_ime_fix = true;
+        // How long the TSF side waits for the server's answer to one request (200-10000 ms) before it
+        // takes a new session and types the composition's keys again. The program waits with it, so
+        // not much longer. Not in Settings.
+        int server_reply_timeout_ms = 2000;
     };
     AdvancedConfig advanced;
 

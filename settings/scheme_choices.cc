@@ -15,11 +15,14 @@
 #include <json.hpp>
 
 #include <cxxime/aux_table_import.h>
+#include <cxxime/candidate_store.h>
+#include <cxxime/dict.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/safe_zip.h>
 #include <cxxime/scheme_chars.h>
 #include <cxxime/shuangpin_compiler.h>
 #include <cxxime/shuangpin_pack.h>
+#include <cxxime/word_gap.h>
 
 namespace cxxime {
 namespace settings {
@@ -217,10 +220,49 @@ std::string value_at(const std::vector<Choice>& choices, int index, const std::s
                                                                   : configured;
 }
 
+AuxReadings load_aux_readings(const std::string& dict_path, const std::string& shuangpin_root,
+                              const std::vector<std::string>& syllabary) {
+    AuxReadings readings;
+    Dict dict(UserDictKind::PINYIN);
+    if (dict.open_dict(dict_path)) {
+        const CandidateStoreView store = dict.candidate_store();
+        for (std::uint32_t i = 0; i < store.entry_count; ++i) {
+            const CandidateStoreEntry& e = store.entries[i];
+            if (e.text_len > 4 || !candidate_store_range_inside(e.text_offset, e.text_len, store.string_size) ||
+                !candidate_store_range_inside(e.syllable_ids_offset, e.syllable_ids_len, store.string_size)) {
+                continue;
+            }
+            const std::string_view text(store.strings + e.text_offset, e.text_len);
+            std::size_t at = 0;
+            const char32_t character = text.empty() ? 0 : utf8_code_point_at(text, &at);
+            if (at != text.size() || !is_aux_han(character)) continue;
+            readings.syllables[character].emplace_back(store.strings + e.syllable_ids_offset, e.syllable_ids_len);
+        }
+    }
+    std::size_t label = 0;
+    for (const PinyinSchemeDescriptor& scheme : built_in_pinyin_schemes()) {
+        if (scheme.kind != PinyinSchemeKind::kShuangpin || label >= std::size(kShuangpinLabels)) continue;
+        const char* const key = kShuangpinLabels[label++];
+        std::string text, why;
+        SchemeManifest manifest;
+        SchemeReport report;
+        ShuangpinCompiled compiled;
+        SchemeParseOptions options;
+        options.folder_id = scheme.id;
+        if (!read_scheme_json((path_of(shuangpin_root) / path_of(scheme.id)).u8string(), &text, &why) ||
+            !parse_scheme_manifest(text, options, &manifest, &report) ||
+            !compile_shuangpin(manifest.shuangpin, syllabary, {}, &compiled, &report)) {
+            continue;
+        }
+        readings.shuangpin.emplace_back(key, std::move(compiled.codes));
+    }
+    return readings;
+}
+
 ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes_root,
                         const std::vector<std::string>& syllabary, Collision collision,
                         const std::function<bool(const std::wstring&)>& remove_old, int column,
-                        double max_bad_ratio) {
+                        double max_bad_ratio, const std::function<AuxReadings()>& readings) {
     ImportResult result;
     if (schemes_root.empty()) return fail(std::move(result), "scheme.err_not_package");
     const fs::path root = path_of(schemes_root);
@@ -247,7 +289,8 @@ ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes
             return fail(std::move(result), "aux_import.err_read", {fs::path(zip_path).filename().u8string()});
         }
         const std::string file_name = fs::path(zip_path).filename().u8string();
-        const AuxTableImport table = convert_aux_table(bytes, file_name, column, max_bad_ratio);
+        const AuxTableImport table = convert_aux_table(bytes, file_name, column, max_bad_ratio,
+                                                       readings ? readings() : AuxReadings{});
         result.kind = SchemeKind::kAuxCode;
         result.converted = true;
         result.columns = table.columns;
@@ -257,8 +300,17 @@ ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes
         result.chars = table.chars;
         result.skipped = table.skipped;
         result.skipped_examples = table.skipped_examples;
+        result.dropped = table.dropped;
+        result.dropped_examples = table.dropped_examples;
+        result.reading = table.reading;
+        result.no_aux = table.no_aux;
         if (table.needs_column) return fail(std::move(result), {});
         if (!table.ok) return fail(std::move(result), table.error_key, table.error_args);
+        if (table.over_limit > 0) {
+            result.report.warning("scheme.warn_codes_dropped",
+                                  {std::to_string(table.over_limit), std::to_string(AuxCharsLimits{}.max_codes_per_char)},
+                                  "chars.tsv");
+        }
         std::ofstream json(staging / L"scheme.json", std::ios::binary);
         json << table.scheme_json;
         std::ofstream chars(staging / L"chars.tsv", std::ios::binary);

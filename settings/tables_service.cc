@@ -80,11 +80,8 @@ bool clear_compiled(const Places& places, const std::string& id) {
 // the first file's folder keeps that sub-folder (a Rime import_tables "flypy/flypy.primary"), so the
 // copy reads as the original does.
 bool copy_sources(const std::vector<std::string>& files, const std::string& folder, std::vector<std::string>* copied) {
-    const std::size_t slash = files.empty() ? std::string::npos : files.front().find_last_of("\\/");
-    const std::string base = slash == std::string::npos ? std::string() : lower(files.front().substr(0, slash + 1));
     for (const std::string& file : files) {
-        const bool inside = !base.empty() && lower(file).compare(0, base.size(), base) == 0;
-        const std::string target = folder + (inside ? file.substr(base.size()) : file_name(file));
+        const std::string target = folder + table_source_relative_path(files.front(), file);
         std::error_code error;
         fs::create_directories(utf8_fs_path(target).parent_path(), error);
         if (error) return false;
@@ -184,42 +181,71 @@ Inspection inspect(const std::string& path, const TableLimits& limits) {
 
 nlohmann::json preview_json(const Inspection& inspection) {
     if (!inspection.result.ok()) {
-        return {{"error", {{"code", table_source_error_name(inspection.result.error)},
-                           {"detail", inspection.result.detail}}}};
+        nlohmann::json refused = skipped_json(inspection);
+        refused["error"] = {{"code", table_source_error_name(inspection.result.error)},
+                            {"detail", inspection.result.detail}};
+        return refused;
     }
     const TableSource& source = inspection.source;
     nlohmann::json head = nlohmann::json::array();
     for (std::size_t i = 0; i < source.entries.size() && head.size() < 6; ++i) {
         head.push_back(source.entries[i].code + "\t" + source.entries[i].text);
     }
+    nlohmann::json extra_select = nlohmann::json::array();  // [[";", 2], ["'", 3]]
+    for (const auto& [key, candidate] : source.extra_select_keys) extra_select.push_back({std::string(1, key), candidate});
+    const TableScriptGuess guess = guess_table_script(source.entries);
+    nlohmann::json preview = {
+        {"format", table_format_name(source.format)},
+        {"encoding", text_encoding_name(source.encoding)},
+        {"alphabet", source.alphabet},
+        {"maxCodeLen", source.max_code_length},
+        {"entries", source.entries.size()},
+        {"selkey", source.select_keys},
+        {"extraSelect", extra_select},
+        {"name", blocked_name(source.name) ? std::string() : fit_name(source.name)},
+        {"hasRule", source.encoder.has_value()},
+        {"headLines", head},
+        {"scriptGuess", {{"lang", guess.lang},
+                         {"percent", guess.lang == "zh_hant" ? guess.hant_percent : guess.hans_percent}}}};
+    preview.update(skipped_json(inspection));
+    return preview;
+}
+
+nlohmann::json skipped_json(const Inspection& inspection) {
+    const TableSourceError error = inspection.result.error;
+    if (error != TableSourceError::kNone && error != TableSourceError::kTooManyBadLines &&
+        error != TableSourceError::kCodeTooLong && error != TableSourceError::kUnreadable) {
+        return nlohmann::json::object();
+    }
+    const TableSource& source = inspection.source;
     nlohmann::json bad = nlohmann::json::array();
     for (const TableBadLine& line : source.bad_lines) {
         bad.push_back({{"file", line.file}, {"line", line.line}, {"reason", line.reason}});
     }
-    nlohmann::json extra_select = nlohmann::json::array();  // [[";", 2], ["'", 3]]
-    for (const auto& [key, candidate] : source.extra_select_keys) extra_select.push_back({std::string(1, key), candidate});
-    const TableScriptGuess guess = guess_table_script(source.entries);
-    nlohmann::json warnings = nlohmann::json::array();
-    if (source.use_preset_vocabulary) warnings.push_back("use_preset_vocabulary");
-    if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
-    if (source.uncoded_rows > 0) warnings.push_back("uncoded_rows");
-    if (source.outside_rows > 0) warnings.push_back("outside_rows");
-    if (source.algebra_skipped) warnings.push_back("algebra");
-    return {{"format", table_format_name(source.format)},
-            {"encoding", text_encoding_name(source.encoding)},
-            {"alphabet", source.alphabet},
-            {"maxCodeLen", source.max_code_length},
-            {"entries", source.entries.size()},
-            {"selkey", source.select_keys},
-            {"extraSelect", extra_select},
-            {"name", blocked_name(source.name) ? std::string() : source.name},
-            {"hasRule", source.encoder.has_value()},
-            {"headLines", head},
-            {"scriptGuess", {{"lang", guess.lang},
-                             {"percent", guess.lang == "zh_hant" ? guess.hant_percent : guess.hans_percent}}},
-            {"badLines", {{"count", source.bad_line_count}, {"first", bad}}},
+    nlohmann::json warnings = nlohmann::json::array();  // [{code, count}]: how many lines it is about
+    const auto warn = [&](const char* code, std::size_t count) {
+        if (count > 0) warnings.push_back({{"code", code}, {"count", count}});
+    };
+    warn("use_preset_vocabulary", source.use_preset_vocabulary ? 1 : 0);
+    warn("lowered_codes", source.lowered_codes);
+    warn("uncoded_rows", source.uncoded_rows);
+    warn("outside_rows", source.outside_rows);
+    warn("command_rows", source.command_rows);
+    warn("punctuation_rows", source.punctuation_rows);
+    warn("lookup_rows", source.lookup_rows);
+    warn("extra_columns", source.extra_column_rows);
+    warn("algebra", source.algebra_skipped ? 1 : 0);
+    return {{"badLines", {{"count", source.bad_line_count}, {"first", bad}}},
             {"unreadableLines", source.unreadable_lines},
             {"warnings", warnings}};
+}
+
+std::string fit_name(std::string name) {
+    if (name.size() <= input::kMaxTableNameBytes) return name;
+    std::size_t end = input::kMaxTableNameBytes;
+    while (end > 0 && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) --end;  // inside a character
+    name.resize(end);
+    return name;
 }
 
 bool blocked_name(const std::string& name) {
@@ -261,7 +287,7 @@ Imported import_table(const Places& places, const Inspection& inspection, Langua
         if (blocked_name(chosen)) chosen.clear();
     }
     if (chosen.empty()) chosen = fill(default_name, std::to_string(number));
-    chosen.resize((std::min)(chosen.size(), input::kMaxTableNameBytes));
+    chosen = fit_name(std::move(chosen));
 
     TableCompileOptions options;
     options.id = id;
@@ -309,6 +335,8 @@ Imported reimport_table(const Places& places, const ShapeTable& old, const Inspe
         out.error = "copy";
         return out;
     }
+    const nlohmann::json old_meta = read_meta(places, old.id);
+    if (old_meta.is_object()) out.old_max_code_len = file_options(old_meta).max_code_len;
     TableCompileOptions options;
     options.id = old.id;
     options.name = old.name;
@@ -344,7 +372,7 @@ Imported reimport_table(const Places& places, const ShapeTable& old, const Inspe
         return out;
     }
     std::vector<std::string> kept;
-    for (const std::string& path : copied) kept.push_back(current + "\\" + file_name(path));
+    for (const std::string& path : copied) kept.push_back(current + "\\" + path.substr(fresh.size()));  // sub-folders too
     out.ok = true;
     out.table = old;
     out.table.file = "tables/" + old.id + "/source/" + file_name(kept.front());
@@ -394,14 +422,21 @@ void add_table(Config& config, const Imported& imported) {
     flat_from_input_methods(config);
 }
 
-bool update_table(Config& config, const ShapeTable& table) {
-    for (ShapeTable& shape : config.input_methods.shape_tables) {
-        if (shape.id != table.id) continue;
-        shape.file = table.file;
-        shape.schema = table.schema;
-        shape.entries = table.entries;
-        shape.sha256 = table.sha256;
-        config.input_methods.in_user_file = true;
+bool update_table(Config& config, const Imported& imported) {
+    InputMethodsConfig& m = config.input_methods;
+    for (ShapeTable& shape : m.shape_tables) {
+        if (shape.id != imported.table.id) continue;
+        shape.file = imported.table.file;
+        shape.schema = imported.table.schema;
+        shape.entries = imported.table.entries;
+        shape.sha256 = imported.table.sha256;
+        auto& options = options_of(m, shape.lang);
+        const auto own = options.find("table:" + shape.id);
+        // Never changed by the user: the new file's longer codes can be typed to the end.
+        if (own != options.end() && own->second.max_code_len == imported.old_max_code_len) {
+            own->second.max_code_len = imported.options.max_code_len;
+        }
+        m.in_user_file = true;
         return true;
     }
     return false;
@@ -539,15 +574,16 @@ bool export_original(const Places& places, const ShapeTable& table, const std::s
         if (error) *error = exists(main) ? "write" : "missing";
         return false;
     }
-    const fs::path target_folder = utf8_fs_path(out_path).parent_path();
+    // The files it came with, sub-folders (Rime import_tables "flypy/flypy.primary") kept.
+    const fs::path from = utf8_fs_path(main).parent_path();
+    const fs::path to = utf8_fs_path(out_path).parent_path();
     std::error_code fs_error;
-    for (const auto& entry : fs::directory_iterator(utf8_fs_path(main).parent_path(), fs_error)) {
-        const fs::path name = entry.path().filename();
-        if (name == utf8_fs_path(main).filename()) continue;
-        const fs::path target = target_folder / name;
-        if (fs::exists(target, fs_error) || !CopyFileW(entry.path().c_str(), target.c_str(), TRUE)) {
-            if (skipped) ++*skipped;
-        }
+    for (const auto& entry : fs::recursive_directory_iterator(from, fs_error)) {
+        if (entry.is_directory() || entry.path() == utf8_fs_path(main)) continue;
+        const fs::path target = to / entry.path().lexically_relative(from);
+        std::error_code ignored;
+        fs::create_directories(target.parent_path(), ignored);
+        if (!CopyFileW(entry.path().c_str(), target.c_str(), TRUE) && skipped) ++*skipped;  // TRUE: never over a file
     }
     return true;
 }

@@ -9,12 +9,14 @@
 //                       (Dict::set_extension, EnglishLexicon::set_extension).
 // Supported formats: Sogou cell dictionaries (.scel), Rime dictionaries (.dict.yaml: pinyin,
 // Wubi or English), pinyin text exports ('a'li'ba'ba 阿里巴巴, a'li'ba'ba 阿里巴巴 1, 阿里巴巴
-// a li ba ba) and English word lists (a word or phrase per line, optionally a weight).
+// a li ba ba, 阿里巴巴,a li ba ba,100) and English word lists (a word or phrase per line, optionally
+// a weight). Pinyin may carry tone marks, tone digits, ü and Wanxiang's ";aux" letters.
 #ifndef CXXIME_WORD_LIST_H_
 #define CXXIME_WORD_LIST_H_
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -33,6 +35,36 @@ struct WordListWord {
     std::string syllables;  // pinyin as "a:li:ba:ba"; empty: the file has none
     std::string wubi;       // Wubi 86 code; empty: the file has none
     double weight = -1.0;   // the file's own weight or frequency; below 0: none
+    bool one_run = false;   // the pinyin had no separators: `syllables` is one way to split it
+};
+
+// Why a line of the file, or its word, is not imported.
+enum class WordSkipReason {
+    kFormat,      // not a word with its pinyin or weight (columns missing, two words on a line)
+    kUnreadable,  // not text in the file's encoding
+    kLanguage,    // an English line in a Chinese list, or the reverse
+    kNoPinyin,    // no pinyin written (a text list) or none worked out
+    kCode,        // the pinyin or code is not one, or not a syllable per character
+    kText,        // not text a candidate can have (symbols only, too long)
+    kRepeated,    // the file has the word already
+};
+const char* word_skip_name(WordSkipReason reason);  // "format", "unreadable", ...
+
+struct WordSkip {
+    WordSkipReason reason = WordSkipReason::kFormat;
+    std::size_t count = 0;
+    std::string example;  // the first such line
+};
+
+class WordSkips {
+public:
+    void add(WordSkipReason reason, std::string_view line);
+    std::size_t count(WordSkipReason reason) const;
+    std::size_t total() const;
+    const std::vector<WordSkip>& reasons() const { return reasons_; }  // as they first came
+
+private:
+    std::vector<WordSkip> reasons_;
 };
 
 struct WordListSource {
@@ -40,7 +72,11 @@ struct WordListSource {
     WordListLanguage language = WordListLanguage::kChinese;
     std::string name;  // the name the file gives (scel, Rime name:), else empty
     std::vector<WordListWord> words;
-    std::size_t skipped_lines = 0;  // lines or records that are not a word of the list
+    WordSkips skips;  // the lines that are not in `words`
+    // Rime import_tables: the files read beside this one (full paths), and the names of those that
+    // are not in its folder.
+    std::vector<std::string> table_files;
+    std::vector<std::string> missing_tables;
 };
 
 enum class WordListReadError {
@@ -57,12 +93,18 @@ enum class WordListReadError {
 // (Rime's .dict.yaml), .txt, .csv, .tsv. Other files are refused before they are read.
 bool word_list_extension_supported(const std::string& file_name);
 
+// With a Rime dictionary's import_tables, all its files together.
 inline constexpr std::size_t kMaxWordListBytes = 64u * 1024u * 1024u;
 
 WordListReadError read_word_list(const std::wstring& path, WordListSource* source);
-// The same from the file's bytes; `file_name` helps tell the format (extension).
+// The same from the file's bytes; `file_name` helps tell the format (extension). Without a folder,
+// every import_tables name is missing.
 WordListReadError parse_word_list(const std::string& bytes, const std::string& file_name,
                                   WordListSource* source);
+
+// The characters of a Chinese word that a reading has a syllable for: the word without its
+// punctuation ("知意·卡尔" -> "知意卡尔").
+std::string spoken_characters(const std::string& text);
 
 // A resolved entry. Chinese: typed with pinyin when `syllables` is set, with Wubi when `wubi`
 // is set (at least one of them). English: `text` and `frequency` (100 * Zipf, as
@@ -76,12 +118,14 @@ struct WordListEntry {
 };
 
 struct WordListStats {
-    std::size_t read = 0;       // words in the file
+    std::size_t read = 0;       // words in the file, the skipped lines too
     std::size_t added = 0;      // entries kept
     std::size_t existing = 0;   // the system dictionary has them already (left out)
-    std::size_t invalid = 0;    // unusable text or code, or a duplicate
-    std::size_t pinyin = 0;     // entries typed with pinyin
-    std::size_t wubi = 0;       // entries typed with Wubi
+    std::size_t invalid = 0;    // ResolvedWordList::skips.total()
+    // Entries typed with pinyin / Wubi. resolve_word_list counts those the system dictionary types
+    // already that way too (such an entry holds only what is new); a loaded list, only what it holds.
+    std::size_t pinyin = 0;
+    std::size_t wubi = 0;
     std::size_t guessed = 0;    // entries whose pinyin was worked out
 };
 
@@ -94,6 +138,10 @@ struct ResolvedWordList {
     // "# existing=<text>\t<score>" lines, which builds without them skip.
     std::vector<WordListEntry> existing_english;
     WordListStats stats;
+    WordSkips skips;  // resolve_word_list: the source's, then the words that cannot be used
+    // The words that are kept, or known, while the pinyin the file gives them is not used (a syllable
+    // there is not, over 64 letters); only the count and the first one. Not in `skips`.
+    WordSkip unused_pinyin{WordSkipReason::kCode, 0, {}};
 };
 
 // Frequencies given to imported Chinese words: above the dictionary's long tail (weight 100,
@@ -122,7 +170,7 @@ bool parse_word_list_contents(const std::string& contents, ResolvedWordList* lis
 // typed exactly as an imported list's words: the engine ranks them.
 //
 // A line: a Chinese word, optionally followed by its pinyin ("行长 hang zhang", "hang'zhang",
-// "hangzhang", tone marks or numbers dropped); or an English word or phrase as it is
+// "hangzhang", read as an imported list's pinyin); or an English word or phrase as it is
 // ("machine learning"). Empty lines and lines starting with '#' are left out.
 
 inline constexpr char kMyChineseWordListId[] = "my-zh";

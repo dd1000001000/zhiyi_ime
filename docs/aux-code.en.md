@@ -121,17 +121,20 @@ wosmfr     one letter for each of two characters: 我们(sr)
 | Format | Example |
 |---|---|
 | `char=code` (one code a line; a character may have several lines) | `张=gi` |
-| `char<Tab>code`, several codes split by commas; a third column that is not a number is kept as the split hint | `张	gi	弓长` |
-| `char code` (a space between) | `张 gi` |
-| code first: `code=char`, `code<Tab>char`, `code char` | `gi	张` |
-| a Rime `.dict.yaml`: the header from `---` to `...` is skipped, then as above | |
-| a CSV with a header row, one scheme a column, cells `[split ]code`, several codes split by `｜` or by commas in quotes (such as Wanxiang's `aux_code.csv`); the import asks which column | `#,万象,墨奇,自然码` / `张,弓长 gi,弓长 gi,弓长gi` |
+| `char<Tab>code`; the column after the codes that is neither codes nor numbers is kept as the split hint; a column of the character's pinyin is not taken as a code | `张	gi	弓长` |
+| `char code` (a space between) | `张 gi gc` |
+| code first: `code=char`, `code<Tab>char`, `code char`; several characters may follow, split by spaces or tabs (joined ones are a word and not imported) | `gi	张	弡` |
+| a Rime `.dict.yaml`: the header from `---` to `...` is skipped, then as above; the code may also be `pinyin;aux` or `shuangpin[aux` (the character tables of Wanxiang, Moqi and Moran); with several schemes after the `;` the import asks which | `张	zhāng;gi` / `张	vh[gi` |
+| a CSV, one scheme a column, cells `[split ]code` (such as Wanxiang's `aux_code.csv`, or just two columns `char,code`; the header row may be missing); with several columns the import asks which | `#,万象,墨奇,自然码` / `张,弓长 gi,弓长 gi,弓长gi` |
 
+- Several codes of a character may be on one line, split by commas, spaces, `/` or `｜`, or in a column each.
 - Encodings: UTF-8 (BOM or not), UTF-16, GBK / GB18030, Big5, found by themselves. Lines starting with `#` and blank lines are skipped.
 - A code is 1 to 24 letters a-z (upper case is lowered); a character's codes are merged in file order, 16 at most; a code that is the start of another code of the same character (`阿=e` beside `阿=ek`) is dropped, since typing its letters still matches the longer one.
 - Skipped lines: the first column is not one Chinese character (a word, a radical, broken text), or there is no valid code; the message after the import gives the characters read, the lines skipped and an example. A file with more skipped lines than the share in `tables.import_max_bad_ratio` (default 0.05), or with no code at all, is not imported, and the message lists the formats that are.
+- When a line that is read has a code or a character that is not recognized (the `l1` of `张=lz,l1`), or a character has more than 16 codes, the message after the import says how many were left out.
+- When the codes start with the character's reading (full pinyin or one of the six built-in shuangpin schemes, such as Xiaohe's `张	vhgi` = vh + gi), the reading is taken off and the aux code after it kept, and the message says so; characters with only a reading are not imported. When more codes than the share in `tables.import_max_bad_ratio` do not start with it, it is not clear which part is the aux code and the file is not imported; nor is a table of readings only.
 - Sogou-style phrase tables (`code,position=text`, such as `weiehh,1=隈`) are refused: their codes carry the pinyin, so they are not aux-code tables.
-- The result is an ordinary aux-code scheme pack (`scheme.json` + `chars.tsv`) kept with the imported packs (`schemes\aux_code\<id>\`): its id and name come from the file name (an id `aux-` and a number when the name has no Latin letters or digits; a CSV adds the column number to the id and the column name to the name), and the scheme's block shows the original file and format as its source. A name already taken asks, as for a pack, to replace it or keep both. To change codes, use "Open folder" and edit `chars.tsv`, or export, edit and import again.
+- The result is an ordinary aux-code scheme pack (`scheme.json` + `chars.tsv`) kept with the imported packs (`schemes\aux_code\<id>\`): its id and name come from the file name (a name with Chinese characters adds a short number to the id, so that 小鹤 v1 and 自然码 v1 do not clash; the id is `aux-` and a number when the name has no Latin letters or digits; a file with several schemes adds the column number to the id and the column name to the name), and the scheme's block shows the original file and format as its source. A name already taken asks, as for a pack, to replace it or keep both. To change codes, use "Open folder" and edit `chars.tsv`, or export, edit and import again.
 - Zhiyi does not ship these tables; import only tables you have the right to use.
 
 ## Shape codes
@@ -178,7 +181,7 @@ Format: UTF-8 (with or without a BOM), one character a line, `char<TAB>code1,cod
 章	-wz,lz
 ```
 
-Lines that do not parse are skipped; the card shows "N characters read, M lines skipped". We do not ship outside tables (Ziranma, Xiaohe shape codes and the like); use only tables you have the right to use.
+Lines that do not parse are skipped; the card shows "N characters read, M lines skipped" and why; a file that is not UTF-8 cannot be read at all, and the card says that too. We do not ship outside tables (Ziranma, Xiaohe shape codes and the like); use only tables you have the right to use.
 
 ## Settings
 

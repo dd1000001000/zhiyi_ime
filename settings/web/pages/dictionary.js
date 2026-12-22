@@ -76,10 +76,25 @@
 
   // ---- backup (editor_backup.cc): apply first? -> plugins too? -> folder -> export -> open its folder?
   // The backup before an import never takes the model plugins (the import keeps this computer's).
+  // -> the answer of C++, null when it was cancelled or failed
   function exportBackup(forImport, withPlugins) {
     return B.call("backup.export", { forImport: !!forImport, withPlugins: !!withPlugins }).then(function (r) {
-      return r && r.path ? r.path : null;
+      return r && r.path ? r : null;
     }, function (e) { failed(e); return null; });
+  }
+  // What was left out, a line for each reason; "" when nothing was.
+  var PROBLEM_TEXTS = {
+    broken: "backup.problem.broken",
+    bad_lines: "backup.problem.bad_lines",
+    in_use: "backup.problem.in_use",
+    too_large: "backup.problem.too_large",
+    no_room: "backup.problem.no_room",
+    not_written: "backup.problem.not_written",
+  };
+  function leftOut(problems) {
+    return Object.keys(PROBLEM_TEXTS).filter(function (reason) { return problems && problems[reason]; }).map(function (reason) {
+      return named(t(PROBLEM_TEXTS[reason]), { names: problems[reason].join(lang() === "en-US" ? ", " : "、") });
+    }).join("\n");
   }
   // Model plugins can be large: over 50 MB the export asks. -> true / false, null = cancelled
   var ASK_PLUGINS_BYTES = 50 * 1024 * 1024;
@@ -98,9 +113,11 @@
       choosePlugins().then(function (withPlugins) {
         if (withPlugins === null) return null;
         return exportBackup(false, withPlugins);
-      }).then(function (path) {
-        if (!path) return;
-        ask(named(t("backup.exported"), { path: path }), [
+      }).then(function (r) {
+        if (!r) return;
+        var problems = leftOut(r.problems);
+        ask(named(t("backup.exported"), { path: r.path }) +
+          (problems ? "\n\n" + t("backup.export_left_out") + "\n" + problems : ""), [
           { id: "open", text: t("backup.open_folder"), primary: true },
           { id: "close", text: t("backup.close") },
         ]).then(function (id) {
@@ -133,8 +150,15 @@
           if (id === "cancel") return;
           var first = id === "yes" ? exportBackup(true) : Promise.resolve("skipped");
           first.then(function (done) {
-            if (!done) return;  // the backup was cancelled or failed: nothing imported
-            B.call("backup.import").then(imported, failed);
+            if (!done) return null;  // the backup was cancelled or failed: nothing imported
+            var problems = leftOut(done.problems);
+            if (!problems) return true;
+            return ask(t("backup.backup_left_out") + "\n\n" + problems, [
+              { id: "yes", text: t("backup.import_do"), primary: true },
+              { id: "cancel", text: t("button.cancel") },
+            ]).then(function (go) { return go === "yes"; });
+          }).then(function (go) {
+            if (go) B.call("backup.import").then(imported, failed);
           });
         });
       });
@@ -144,7 +168,17 @@
     App().applyResult(r);
     // Items this computer had under the same name were kept; plugins wait to be allowed here.
     var done = r && r.skipped ? named(t("backup.imported_skipped"), { count: r.skipped }) : t("backup.imported");
-    U.toast(r && r.plugins ? done + " " + t("backup.plugins_reconsent") : done);
+    if (r && r.plugins) done += " " + t("backup.plugins_reconsent");
+    var problems = leftOut(r && r.problems);
+    if (!problems) {
+      U.toast(done);
+      return missingPacks(r);
+    }
+    ask(done + "\n\n" + t("backup.import_left_out") + "\n" + problems, [
+      { id: "ok", text: t("button.ok"), primary: true },
+    ]).then(function () { missingPacks(r); });
+  }
+  function missingPacks(r) {
     var missing = (r && r.packsMissing) || [];
     if (!missing.length) return;
     var name = function (code) { var s = t("lang." + code); return s === "lang." + code ? code : s; };

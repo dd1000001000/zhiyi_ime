@@ -1516,6 +1516,20 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     // Before the key is typed as punctuation.
     if (!routed_result) routed_result = process_phrase_gather_key(event, processor_code_key);
 
+    // A table's code key typed with Shift ("a_1"): only where a code of the table goes on with it, else
+    // it is punctuation as always.
+    if (!routed_result && mode_ == InputMode::WUBI && !table_pinyin && context_.is_composing() &&
+        context_.composition_scheme() == scheme_for_mode(mode_) && event.is_shift() && normalized &&
+        is_ascii_digit_or_symbol(*normalized) && table_keys_.is_code(*normalized) &&
+        context_.active_input().size() < table_keys_.full_length &&
+        context_.preedit_cursor() == context_.active_input().size()) {
+        auto* table = dynamic_cast<WubiTranslator*>(translator_.get());
+        if (table && table->has_code(context_.active_input() + *normalized)) {
+            context_.insert_preedit(*normalized);
+            routed_result = ProcessResult::ACCEPTED;
+        }
+    }
+
     if (!routed_result && context_.composition_scheme() != CompositionScheme::kSymbol &&
         context_.composition_scheme() != CompositionScheme::kInlineAscii &&
         context_.composition_scheme() != CompositionScheme::kUvMode &&

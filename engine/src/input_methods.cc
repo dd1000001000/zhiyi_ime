@@ -372,10 +372,6 @@ void drop_unknown_tables(std::map<std::string, TableOptions>& tables, const std:
     }
 }
 
-bool is_builtin_table_id(std::string_view id) {
-    return std::find(kBuiltinTableIds.begin(), kBuiltinTableIds.end(), id) != kBuiltinTableIds.end();
-}
-
 void normalize_list(LanguageList& list, const std::vector<std::string>& known) {
     list.order = known_ids(list.order, known);
     for (const std::string& id : known) {
@@ -677,6 +673,10 @@ std::string_view table_id_of(std::string_view method) {
 
 bool is_table_method(std::string_view method) {
     return method == "wubi" || !table_id_of(method).empty();
+}
+
+bool is_builtin_table_id(std::string_view id) {
+    return std::find(kBuiltinTableIds.begin(), kBuiltinTableIds.end(), id) != kBuiltinTableIds.end();
 }
 
 bool valid_table_id(std::string_view id) {

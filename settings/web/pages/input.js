@@ -432,6 +432,10 @@
   function auxUser() {
     B.call("advanced.auxUser").then(function (r) {
       auxUserText = t("advanced.aux_code_user_status", r.chars || 0, r.skipped || 0);
+      (r.problems || []).forEach(function (p) {
+        var text = t.apply(null, [p.key].concat(p.args));
+        auxUserText += " · " + (text.indexOf(p.file) < 0 ? p.file + ": " : "") + text;
+      });
       fillAuxUser();
     }).catch(function () {});
   }

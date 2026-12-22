@@ -283,17 +283,32 @@ std::uint64_t manual_candidate_order_version() const;
    五笔编码和文件自带的权重。
    - 搜狗细胞词库 `.scel`：UTF-16LE；`0x120` 处是拼音组数和词数，`0x130` 是词库名，`0x1540` 起是音节表，
      `0x2628`（第 5 字节为 `E` 时 `0x26C4`）起按拼音分组存词；每个词后的附加数据前两字节是序号，不当词频；
-     `lue` / `nue` 换成系统的 `lve` / `nve`。
+     拼音按下面“拼音的写法”换成系统的拼法（`lue` → `lve`，`lü` → `lv`）。
    - Rime `.dict.yaml`：按文件头 `columns` 取列；编码含空格（或单字编码是音节）为拼音，1–4 个字母为五笔；
-     多数行是 ASCII 文本时按英文词表读。
-   - 文本：编码自动识别（BOM、无 BOM 的 UTF-16、UTF-8，否则 GBK）；中文行取汉字词和拼音（`'` 或空格分隔，
-     没有分隔时按字数切成音节）及数字权重；英文行取词或短语（单词本 `word,释义` 取第一列）。
+     多数行是 ASCII 文本时按英文词表读。文件头用码表导入的 `read_rime_dict_header`（`table_source.h`）读。
+     `# no comment` 行之后 `#` 开头的行也是词条。`import_tables` 列出的词库按主文件所在文件夹（可带子文件夹，如 `cn_dicts/base`）找 `<名字>.dict.yaml` 一起读，
+     各按自己的 `columns`，合起来不超过 64 MB；找不到的记在 `missing_tables`，预览和“没有词”的提示里列出。
+   - 文本：每行按 Tab（没有 Tab 时按逗号）分列，列可以加引号（CSV）。第一行写了词的列名（词语、
+     simplified、word……）和另一个认得的列名（拼音、词频、释义……）时是表头，略过；表头里有拼音列时只读词、拼音、权重这几列
+     （`read_heading`）。中文行取汉字词和拼音及数字权重，词和拼音之后的列（释义）不读，词后面可以有冒号（`一丁不识: yī dīng bù shí`）；
+     一个词写了几个读音时（`行 123 hang:80% xing:20%`）每个读音一条。英文行取第一列的词或短语，最后一列是数字时作权重，单列行开头
+     或末尾的数字只在多数行都有时当权重（否则是词的一部分，如 iPhone 15）。英文后面跟中文、又不能读作它的拼音的是单词本（`word,释义`）。
+   - 编码（`import_text.h`，快捷短语和我的词表的文件也用它）：UTF-8、UTF-16（两种字节序，有无 BOM）、GB18030、Big5；
+     UTF-8 文件里个别损坏的行单独跳过；只有 CR 的换行也认。
+   - 拼音的写法（`pinyin_syllables`，我的词表同）：`'`、`-`、空格分隔，声调符号（zhī）、声调数字（zhi1，轻声写 5 或 0）、`ü` / `u:`、
+     音节后的 `;辅码`（万象）都认，存成不带声调的 `v` 拼法。没有分隔时按字数切成音节（超过 256 个字母的不切），有几种切法时取系统词典里这个词的
+     读法（济南 jinan → ji nan）。`·`、逗号等标点不占音节。
    - 没有拼音的中文词表返回 `kNoPinyin`，不导入。
+   - 跳过的行按原因计数，各留第一行作例子（`WordSkips`）；对照词典时不能用的词也记在里面，预览和错误提示逐条列出。
+     “文件里有 N 个词”包括这些行，所以 N = 新增 + 已有 + 略过。
 2. `resolve_word_list`（`word_list_resolve.cc`）：对照系统词典得到要导入的条目。
-   - 拼音：每个音节必须在系统音节表里，音节数等于字数；系统词典已有同字同音的词时拼音部分不导入。
+   - 拼音：每个音节必须在系统音节表里，音节数等于字数（标点不算），字母不超过 64 个。文件里的拼音不能用、词却留下来时（只能用五笔打，或系统已有），记在 `unused_pinyin`，预览写出个数和例子。系统词典已有同字同音的词时拼音部分不导入。
    - 没有拼音（五笔词库）：在系统拼音词典里查这个词及其片段，拆成最少、最常用的已知词拼出读音（`guessed_reading`），
      多音字只取一个读音。
    - 五笔：文件没给编码时按五笔 86 组词规则由各字的全码（五笔词典里该字最长的编码）算出；五笔词典已有这个词时不导入五笔部分。
+   - 计数 `pinyin` / `wubi`：新增的词里能用拼音 / 五笔打的，包括系统本来就能那样打的（词条里只存新的那一半）。
+   - 英文：内置英文词表已有的词不算新增，但记作用户列出的词（`existing_english`）；它的分数低于 `english.min_score`、
+     本来不显示时，按用户词表的分数显示（`EnglishLexicon::lookup`）。
    - 词频：两字 `kWordListTwoCharacterFrequency`（1000），三字以上 `kWordListLongWordFrequency`（500），单字 100；
      文件有权重（多数词都有）时按名次在一半到两倍之间分配。英文按 100 × Zipf，默认 400，按名次 300–500。
 3. `write_word_list` / `load_word_list`：知意自己的格式，首行 `# zhiyi-wordlist format=1`，接 `# language=`、`# name=`，
@@ -305,8 +320,8 @@ std::uint64_t manual_candidate_order_version() const;
   原文件的校验和）和 `<编号>.tsv`。设置程序通过控制管道的 `kWordListRequest`（`ipc/include/cxxime/word_list_control.h`）
   列出、预览、导入、启用 / 停用、删除词表和查看推出的读音。
 - 先查后缀（`word_list_extension_supported`：`.scel` `.yaml` `.yml` `.txt` `.csv` `.tsv`；设置程序选文件后先查一次，
-  后台读文件前再查），再查校验和（FNV-1a 加文件大小，同一个文件不导入第二次）和数量（中文、英文各
-  `kMaxWordListsPerLanguage` = 64 份），最后才读文件。名称最多 48 个字，回复（64 KiB 以内）的列表不带原文件名。
+  后台读文件前再查），读文件，再查校验和（FNV-1a 加文件大小，包括 `import_tables` 读到的文件；同一个文件不导入第二次）和数量（中文、英文各
+  `kMaxWordListsPerLanguage` = 64 份）。名称最多 48 个字，回复（64 KiB 以内）的列表不带原文件名。
 - `index.json` 读不出来，或者不在但有词表文件时，按 `*.tsv` 重新生成（全部启用，计数取自词表文件，原文件的校验和
   丢失），损坏的文件改名为 `index.json.damaged`。重新生成也写不进去时返回 `kWordListErrorStorage`，不做任何改动，
   以免写出一个缺了词表的目录。
@@ -314,12 +329,15 @@ std::uint64_t manual_candidate_order_version() const;
   交给 `Dict::set_extension`（拼音、五笔各一份）和 `EnglishLexicon::set_extension`。停用词表里、启用的词表里没有的词
   作为 `withheld` 传入。
 - 删除词表时，只属于它的词的候选偏好（学习记录）一起删除。备份把所有词表放在一项 `wordlists/wordlists.json`
-  里（没有词表时不写），导入时只添加本机没有的词表（编号和原文件的校验和都不同的），超出 64 份的跳过。
+  里（没有词表时不写），导入时只添加本机没有的词表（编号和原文件的校验和都不同的）。
+  这一项最多 64 MB，放不下的词表、读不出来的词表和导入时超出 64 份的词表不带，名字放在结果的 `problems` 里
+  （`user_backup_control.h`），设置程序逐项列出。
 - 我的词表的导出 / 导入（#61，设置程序 `settings/web_api_lists.cc` 的 `my.export` / `my.import`，不经新的管道请求）：
   导出用 `kQueryWords` 每次 200 个取全部，写成“添加词”框的格式（`lists::my_words_export_text`：`#` 说明行，
-  `词 拼音` 或英文词一行，CRLF，UTF-8 无 BOM）；导入把文件（UTF-8 / 带 BOM / UTF-16，不是 UTF-8 时按 GBK）按 `kMaxMyWordLines` 行、
+  `词 拼音` 或英文词一行，CRLF，UTF-8 无 BOM）；导入把文件（编码同词库导入）按 `kMaxMyWordLines` 行、
   `kMaxMyWordTextBytes` 字节分批（`lists::my_words_boxes`），每批一次 `kAddWords`，规则和“添加”完全一样；
-  某一批“没有新词”算跳过，别的错误停下并报告已加入的数目。每批都会重建一次扩展词典。
+  某一批“没有新词”算跳过，别的错误停下并报告已加入的数目。
+  每批带 `more`：只存盘，不重建扩展词典（词表大时一次要几秒），全部加完后的 `kList` 再重建一次。
 
 ### 查询（`engine/include/cxxime/extension_lexicon.h`）
 

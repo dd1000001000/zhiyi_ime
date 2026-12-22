@@ -24,7 +24,7 @@
 
   // Text keys made from a code (settings_web's key scan reads only literal t("…") keys; these are
   // listed in ui.*.json: tables.err_*, tables.format_*, tables.bad_*, tables.warn_*).
-  function coded(kind, code) { return t("tables." + kind + "_" + code); }
+  function coded(kind, code, count) { return t("tables." + kind + "_" + code, count); }
 
   function app() { return window.ZhiyiApp; }
   // Traditional's built-in tables (impl_shape.md §2.8; engine input_methods.cc kBuiltinTableIds) and
@@ -182,6 +182,24 @@
     });
   }
 
+  // What was left out of a file (settings/tables_service.h skipped_json), one text each.
+  function skippedTexts(skipped, refused) {
+    var texts = [];
+    var bad = skipped.badLines || {};
+    if (bad.count) {
+      var lines = (bad.first || []).map(function (b) { return t("tables.pv_bad_line", b.line, coded("bad", b.reason)); }).join(t("tables.list_sep"));
+      texts.push(refused ? t("tables.pv_bad_refused", bad.count, lines) : t("tables.pv_bad", bad.count, lines));
+    }
+    if (skipped.unreadableLines) texts.push(t("tables.pv_unreadable", skipped.unreadableLines));
+    (skipped.warnings || []).forEach(function (w) { texts.push(coded("warn", w.code, w.count)); });
+    return texts;
+  }
+  // A toast, or with something to read a sheet that stays until it is closed.
+  function report(text, notes, kind) {
+    if (notes.length) U.sheet(text, notes.join("\n"), [{ id: "ok", text: t("button.ok"), primary: true }]);
+    else U.toast(text, kind);
+  }
+
   function reimport(ctx) {
     var id = idOf(ctx.method);
     B.call("tables.reimport", { id: id }).then(function (r) {
@@ -189,10 +207,13 @@
       U.toast(t("tables.reimporting"));
       U.trackJob(r.job, null, {
         onDone: function (ok, res) {
-          if (!ok) { U.toast(errorText(res), "error"); return; }
+          var notes = skippedTexts((res && res.skipped) || {}, !ok);
+          if (!ok) { report(errorText(res), notes, "error"); return; }
           app().setView(res.view);
           load(ctx.lang, ctx.method);
-          U.toast(t("tables.reimported", t("tables.entries", res.entries)));
+          var longest = (app().view().values || {})[prefixOf(ctx.lang, ctx.method) + ".max_code_len"];
+          if (res.maxCodeLen > longest) notes.unshift(t("tables.reimported_longer", res.maxCodeLen, longest));
+          report(t("tables.reimported", t("tables.entries", res.entries)), notes);
         },
       });
     }).catch(function (e) { U.toast(errorText(e), "error"); });
@@ -289,8 +310,10 @@
 
   // ---------------------------------------------------------------- import (DESIGN §3.5)
   function previewHtml(preview, lang) {
+    var warning = function (text) { return '<p class="in-twarn">' + esc(text) + "</p>"; };
     if (preview.error) {
-      return '<p class="in-terror">' + esc(coded("err", preview.error.code)) + (preview.error.detail ? " (" + esc(preview.error.detail) + ")" : "") + "</p>";
+      return '<p class="in-terror">' + esc(coded("err", preview.error.code)) + (preview.error.detail ? " (" + esc(preview.error.detail) + ")" : "") + "</p>" +
+        skippedTexts(preview, true).map(warning).join("");
     }
     var line = function (title, value) { return '<div class="in-tpv"><span>' + esc(title) + "</span><span>" + esc(value) + "</span></div>"; };
     var h = line(t("tables.pv_format"), coded("format", preview.format) + " · " + preview.encoding.toUpperCase()) +
@@ -309,17 +332,10 @@
     }
     var guess = preview.scriptGuess || {};
     if (guess.lang && guess.lang !== lang) {
-      h += '<p class="in-twarn">' + esc(t("tables.pv_script", t(guess.lang === "zh_hant" ? "tables.script_hant" : "tables.script_hans"), guess.percent,
-        t(lang === "zh_hant" ? "input.lang_zh_hant" : "input.lang_zh_hans"))) + "</p>";
+      h += warning(t("tables.pv_script", t(guess.lang === "zh_hant" ? "tables.script_hant" : "tables.script_hans"), guess.percent,
+        t(lang === "zh_hant" ? "input.lang_zh_hant" : "input.lang_zh_hans")));
     }
-    var bad = preview.badLines || {};
-    if (bad.count) {
-      h += '<p class="in-twarn">' + esc(t("tables.pv_bad", bad.count, (bad.first || []).slice(0, 5).map(function (b) {
-        return t("tables.pv_bad_line", b.line, coded("bad", b.reason));
-      }).join(t("tables.list_sep")))) + "</p>";
-    }
-    if (preview.unreadableLines) h += '<p class="in-twarn">' + esc(t("tables.pv_unreadable", preview.unreadableLines)) + "</p>";
-    (preview.warnings || []).forEach(function (w) { h += '<p class="in-twarn">' + esc(coded("warn", w)) + "</p>"; });
+    h += skippedTexts(preview, false).map(warning).join("");
     return h;
   }
 

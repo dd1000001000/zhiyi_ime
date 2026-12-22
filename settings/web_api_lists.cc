@@ -454,12 +454,16 @@ public:
         const double max_bad_ratio = draft().tables_import_max_bad_ratio;
         background(
             [path, collision, spelled, root, recycle, column, max_bad_ratio] {
-                return schemes::import_zip(path, root, spelled, collision, recycle, column, max_bad_ratio);
+                const auto readings = [&spelled] {
+                    return schemes::load_aux_readings(data_path("pinyin.dict.bin"),
+                                                      default_shuangpin_roots().builtin, spelled);
+                };
+                return schemes::import_zip(path, root, spelled, collision, recycle, column, max_bad_ratio, readings);
             },
             [path, collision, root, setting, reply, column](Lists& self, const schemes::ImportResult& got) {
                 schemes::ImportResult result = got;
                 if (result.needs_column) {
-                    // A CSV of several aux schemes (rime-wanxiang aux_code.csv): which one.
+                    // A table of several aux schemes (rime-wanxiang aux_code.csv): which one.
                     PendingImport item{path, result.kind, setting};
                     return reply.ok({{"ask", "column"},
                                      {"token", self.token(std::move(item))},
@@ -675,11 +679,13 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
     api.on("phrases.save", [self](const Json& args, const Reply& reply) {
         CustomPhrase phrase;
         if (!phrase_from_json(args.value("phrase", Json()), &phrase)) return reply.fail("bad_request");
-        const std::string problem = lists::phrase_problem(phrase);
-        if (!problem.empty()) return reply.fail("invalid", self->text(problem));
         std::vector<CustomPhrase> phrases;
         if (!lists::read_phrase_file(phrase_file(), &phrases)) return reply.fail("read_failed", self->text("wordlists.error_open"));
         const int index = args.value("index", -1);
+        const bool editing = index >= 0 && static_cast<std::size_t>(index) < phrases.size();
+        const std::string problem =
+            lists::phrase_problem(phrase, editing ? phrases[static_cast<std::size_t>(index)].code : "");
+        if (!problem.empty()) return reply.fail("invalid", self->text(problem));
         if (index >= 0) {
             if (!self->phrase_still_there(phrases, index, args.value("expect", Json()))) {
                 return self->phrase_changed_elsewhere(phrases, reply);
@@ -720,21 +726,37 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
             auto lists = weak.lock();
             if (!lists) return;
             if (!ok) return reply.ok({{"cancelled", true}});
-            std::string bytes;
-            if (!read_bytes(path, &bytes)) return reply.fail("read_failed", lists->text("wordlists.error_open"));
-            PhraseSkips skips;
-            const std::vector<CustomPhrase> read = lists::parse_any_phrase_file(bytes, &skips);
-            if (read.empty()) return reply.fail("format", lists->text("phrases.error_format"));
-            std::vector<CustomPhrase> phrases;
-            if (!lists::read_phrase_file(phrase_file(), &phrases)) {
-                return reply.fail("read_failed", lists->text("wordlists.error_open"));
-            }
-            const std::size_t added = lists::merge_phrases(phrases, read, &skips.over_limit);
-            if (added > 0 && !lists::write_phrase_file(phrase_file(), phrases)) {
-                return reply.fail("save_failed", lists->text("phrases.error_save"));
-            }
-            reply.ok({{"list", lists->phrase_list(phrases)},
-                      {"text", lists::phrases_imported_text(added, read.size(), skips, lists->texts())}});
+            struct File {
+                bool opened = false;
+                std::vector<CustomPhrase> phrases;
+                PhraseSkips skips;
+            };
+            lists->background(
+                [path] {  // a large file takes seconds to read
+                    File file;
+                    std::string bytes;
+                    file.opened = read_bytes(path, &bytes);
+                    if (file.opened) file.phrases = lists::parse_any_phrase_file(bytes, &file.skips);
+                    return file;
+                },
+                // Merged on the window thread, as every other change of phrases.ini.
+                [reply](Lists& self, const File& file) {
+                    if (!file.opened) return reply.fail("read_failed", self.text("wordlists.error_open"));
+                    PhraseSkips skips = file.skips;
+                    if (file.phrases.empty()) {
+                        return reply.fail("format", lists::phrases_not_imported_text(skips, self.texts()));
+                    }
+                    std::vector<CustomPhrase> phrases;
+                    if (!lists::read_phrase_file(phrase_file(), &phrases)) {
+                        return reply.fail("read_failed", self.text("wordlists.error_open"));
+                    }
+                    const std::size_t added = merge_custom_phrases(phrases, file.phrases, &skips.over_limit);
+                    if (added > 0 && !lists::write_phrase_file(phrase_file(), phrases)) {
+                        return reply.fail("save_failed", self.text("phrases.error_save"));
+                    }
+                    reply.ok({{"list", self.phrase_list(phrases)},
+                              {"text", lists::phrases_imported_text(added, file.phrases.size(), skips, self.texts())}});
+                });
         });
     });
 
@@ -845,7 +867,9 @@ void register_words(const std::shared_ptr<Lists>& self) {
             lists->words(r, [reply, path](Lists& self, const Answer& answer) {
                 if (self.server_down(answer, reply)) return;
                 if (!answer.ok) return reply.fail("import_failed", lists::word_list_error_text(answer.result, self.texts()));
-                if (answer.result.list.added == 0) return reply.fail("import_failed", self.text("wordlists.error_nothing_new"));
+                if (answer.result.list.added == 0) {
+                    return reply.fail("import_failed", lists::word_list_nothing_new_text(answer.result.list, self.texts()));
+                }
                 const std::string token = self.token({path, SchemeKind::kShuangpin});
                 reply.ok({{"ask", "preview"},
                           {"token", token},
@@ -1137,6 +1161,7 @@ void register_words(const std::shared_ptr<Lists>& self) {
                     WordListControlRequest r;
                     r.operation = WordListOperation::kAddWords;
                     r.text = box;
+                    r.more = true;  // the kList after the loop makes them typed
                     WordListControlResult result;
                     if (services->word_lists(r, &result)) {
                         for (const MyWordLineInfo& line : result.lines) {

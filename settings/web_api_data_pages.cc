@@ -283,18 +283,20 @@ void DataPages::export_backup(bool for_import, bool with_plugins, const Reply& r
         self->s_->run_async([self, reply, prefix, folder, for_import, with_plugins] {
             const bool server = self->s_->ensure_server();
             std::wstring path;
-            bool exported = false;
+            DataServices::ExportResult exported;
             if (server) {
                 path = self->s_->new_backup_path(folder, prefix);
-                exported = !path.empty() && self->s_->export_backup(path, with_plugins && !for_import);
+                if (!path.empty()) exported = self->s_->export_backup(path, with_plugins && !for_import);
             }
             self->post([self, reply, server, exported, path, for_import] {
                 self->backup_busy_ = false;
                 self->push_view();
                 if (!server) return reply.fail("server", self->text("error.server_unavailable"));
-                if (!exported) return reply.fail("failed", self->text("backup.export_failed"));
+                if (!exported.succeeded) {
+                    return reply.fail("failed", self->text(dictionary::export_error_key(exported.error_code)));
+                }
                 self->exported_ = path;
-                reply.ok({{"path", utf8_of(path)}, {"forImport", for_import}});
+                reply.ok({{"path", utf8_of(path)}, {"forImport", for_import}, {"problems", exported.problems}});
             });
         });
     });
@@ -375,6 +377,7 @@ void DataPages::import_backup(const Reply& reply) {
                       {"strings", host.strings()},
                       {"packsMissing", missing},
                       {"skipped", result.skipped},
+                      {"problems", result.problems},
                       {"plugins", result.plugins}});
         });
     });

@@ -628,7 +628,7 @@
     U.closeDrawer();
     var preview = T.previewHtml({ format: "cin", encoding: "big5", alphabet: "abc", maxCodeLen: 5, entries: 3, selkey: "123", name: "x", hasRule: false,
       headLines: ["a\t日"], scriptGuess: { lang: "zh_hant", percent: 90 }, badLines: { count: 1, first: [{ file: "x.cin", line: 7, reason: "columns" }] },
-      unreadableLines: 0, warnings: ["lowered_codes"] }, "zh_hans");
+      unreadableLines: 0, warnings: [{ code: "lowered_codes", count: 1 }] }, "zh_hans");
     check("tables: preview", preview.indexOf("in-twarn") > 0 && preview.indexOf("7") > 0 && preview.indexOf("日") > 0);
     check("tables: preview of a refused file", T.previewHtml({ error: { code: "pinyin", detail: "" } }, "zh_hans").indexOf(t("tables.err_pinyin")) >= 0);
     setView(real);

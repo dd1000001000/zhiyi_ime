@@ -26,22 +26,24 @@ constexpr char kDictMagic[8] = {'C', 'X', 'D', 'I', 'C', '\x02', '\0', '\0'};
 constexpr std::uint32_t kDictVersion = 2;
 
 bool check_alphabet(const std::string& alphabet, std::string* error) {
-    bool ok = !alphabet.empty() && alphabet.size() < kWubiPrefixIndexAlphabetSize;
+    bool ok = !alphabet.empty() && alphabet.size() < kWubiPrefixIndexAlphabetSizeV3;
     for (std::size_t i = 0; ok && i < alphabet.size(); ++i) {
         ok = alphabet[i] >= '!' && alphabet[i] <= '~' && alphabet.find(alphabet[i]) == i;
     }
-    if (!ok) *error = "alphabet must have 1-31 different printable ASCII keys: " + alphabet;
+    if (!ok) *error = "alphabet must have 1-63 different printable ASCII keys: " + alphabet;
     return ok;
 }
 
-// 5 bits per key, the key's place in the alphabet + 1, first key highest; false for a bad code.
+// The key's place in the alphabet + 1, first key highest; false for a bad code.
 bool pack_code(const std::string& code, const std::string& alphabet, std::uint32_t* packed) {
-    if (code.empty() || code.size() > kWubiPrefixIndexMaxCodeLengthV2) return false;
+    const std::uint32_t bits = wubi_prefix_index_key_bits(alphabet.size());
+    const std::size_t longest = bits == 5 ? kWubiPrefixIndexMaxCodeLengthV2 : kWubiPrefixIndexMaxCodeLengthV3;
+    if (code.empty() || code.size() > longest) return false;
     std::uint32_t value = 0;
     for (char key : code) {
         const std::size_t place = alphabet.find(key);
         if (place == std::string::npos) return false;
-        value = (value << 5) | static_cast<std::uint32_t>(place + 1);
+        value = (value << bits) | static_cast<std::uint32_t>(place + 1);
     }
     *packed = value;
     return true;
@@ -117,7 +119,7 @@ std::string dictionary_bytes(const std::vector<TableSourceEntry>& entries, const
     return out + records + strings;
 }
 
-// The prefix index v2: every prefix of every code, its entries ranked.
+// The prefix index v2 (v3 for more than 31 code keys): every prefix of every code, its entries ranked.
 std::string index_bytes(const std::vector<TableSourceEntry>& entries, const std::vector<std::size_t>& order,
                         const std::string& alphabet, std::uint32_t max_code_length, bool short_code_first) {
     std::vector<std::uint32_t> dict_place(entries.size());
@@ -151,22 +153,24 @@ std::string index_bytes(const std::vector<TableSourceEntry>& entries, const std:
         append(&keys, key);
         for (const std::size_t index : indexes) postings.push_back(dict_place[index]);
     }
+    const bool wide = alphabet.size() >= kWubiPrefixIndexAlphabetSize;
+    const std::uint32_t alphabet_size = wide ? kWubiPrefixIndexAlphabetSizeV3 : kWubiPrefixIndexAlphabetSize;
     WubiPrefixIndexHeader header{};
     std::memcpy(header.magic, kWubiPrefixIndexMagic, sizeof(header.magic));
-    header.version = kWubiPrefixIndexVersion2;
+    header.version = wide ? kWubiPrefixIndexVersion3 : kWubiPrefixIndexVersion2;
     header.header_size = sizeof(WubiPrefixIndexHeader);
     header.dict_entry_count = static_cast<std::uint32_t>(entries.size());
     header.key_count = static_cast<std::uint32_t>(prefixes.size());
     header.posting_count = static_cast<std::uint32_t>(postings.size());
     header.alphabet_offset = sizeof(WubiPrefixIndexHeader);
-    header.keys_offset = header.alphabet_offset + kWubiPrefixIndexAlphabetSize;
+    header.keys_offset = header.alphabet_offset + alphabet_size;
     header.postings_offset = header.keys_offset + static_cast<std::uint32_t>(keys.size());
     header.max_code_length = max_code_length;
     header.file_size = header.postings_offset + static_cast<std::uint32_t>(postings.size() * sizeof(std::uint32_t));
     std::string out;
     append(&out, header);
     std::string alphabet_block = alphabet;
-    alphabet_block.resize(kWubiPrefixIndexAlphabetSize, '\0');
+    alphabet_block.resize(alphabet_size, '\0');
     out += alphabet_block;
     out += keys;
     out.append(reinterpret_cast<const char*>(postings.data()), postings.size() * sizeof(std::uint32_t));
@@ -190,11 +194,6 @@ nlohmann::json encoder_json(const TableEncoder& encoder) {
             {"exclude_patterns", encoder.exclude_patterns},
             {"tail_anchor", encoder.tail_anchor ? nlohmann::json(*encoder.tail_anchor) : nlohmann::json(nullptr)},
             {"stems", std::move(stems)}};
-}
-
-std::string file_name(const std::string& path) {
-    const std::size_t slash = path.find_last_of("\\/");
-    return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
 }  // namespace
@@ -256,7 +255,7 @@ bool write_table(const std::string& output_prefix, const std::vector<TableSource
 
 nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& options) {
     nlohmann::json files = nlohmann::json::array();
-    for (const auto& path : source.files) files.push_back(file_name(path));
+    for (const auto& path : source.files) files.push_back(table_source_relative_path(source.files.front(), path));
     nlohmann::json keynames = nlohmann::json::object();
     for (const auto& [key, name] : source.key_names) keynames[std::string(1, key)] = name;
     nlohmann::json extra_select = nlohmann::json::object();
@@ -300,6 +299,7 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
     if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
     if (source.algebra_skipped) warnings.push_back("algebra");
     if (source.outside_rows > 0) warnings.push_back("outside_rows");
+    if (source.command_rows > 0) warnings.push_back("command_rows");
     return {
         {"id", options.id},
         {"name", options.name.empty() ? source.name : options.name},
@@ -322,7 +322,11 @@ nlohmann::json table_meta(const TableSource& source, const TableCompileOptions& 
          {{"bad_lines", source.bad_line_count},
           {"unreadable_lines", source.unreadable_lines},
           {"uncoded_rows", source.uncoded_rows},
-          {"outside_rows", source.outside_rows}}},
+          {"outside_rows", source.outside_rows},
+          {"command_rows", source.command_rows},
+          {"punctuation_rows", source.punctuation_rows},
+          {"lookup_rows", source.lookup_rows},
+          {"extra_columns", source.extra_column_rows}}},
         {"warnings", std::move(warnings)},
     };
 }

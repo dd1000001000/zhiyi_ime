@@ -237,10 +237,12 @@ std::vector<EnglishWord> EnglishLexicon::lookup(const std::string& code, int lim
     auto it = std::lower_bound(entries_.begin(), entries_.end(), key,
                                [](const Entry& e, const std::string& k) { return e.key < k; });
     for (; it != entries_.end() && it->key.compare(0, key.size(), key) == 0; ++it) {
+        // A rare word the user listed too (rime-ice's en_ext: BibTeX) shows as an imported one does.
+        const int score = it->user_listed && it->score < min_score ? (std::max)(it->score, it->user_score) : it->score;
         if (it->key.size() == key.size()) {
-            if (include_rare_exact || it->score >= min_score) exact.push_back({it->text, it->score, true});
-        } else if (it->score >= min_score) {
-            completions.push_back({it->text, it->score, false});
+            if (include_rare_exact || score >= min_score) exact.push_back({it->text, score, true});
+        } else if (score >= min_score) {
+            completions.push_back({it->text, score, false});
         }
     }
     auto by_score = [](const EnglishWord& a, const EnglishWord& b) { return a.score > b.score; };

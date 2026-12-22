@@ -7,16 +7,23 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <list>
 #include <map>
+#include <set>
 #include <string_view>
 
 #include <windows.h>
 
+#include <cxxime/import_text.h>
 #include <cxxime/segmentor.h>
+#include <cxxime/table_source.h>
+#include <cxxime/utf8_path.h>
 
 namespace cxxime {
 
@@ -42,59 +49,6 @@ std::string utf16le_to_utf8(const char* data, std::size_t bytes) {
         wide[i] = static_cast<wchar_t>(static_cast<unsigned char>(data[2 * i]) |
                                        (static_cast<unsigned char>(data[2 * i + 1]) << 8));
     }
-    return wide_to_utf8(wide.data(), wide.size());
-}
-
-std::string utf16be_to_utf8(const char* data, std::size_t bytes) {
-    std::wstring wide(bytes / 2, L'\0');
-    for (std::size_t i = 0; i < wide.size(); ++i) {
-        wide[i] = static_cast<wchar_t>((static_cast<unsigned char>(data[2 * i]) << 8) |
-                                       static_cast<unsigned char>(data[2 * i + 1]));
-    }
-    return wide_to_utf8(wide.data(), wide.size());
-}
-
-bool valid_utf8(std::string_view text) {
-    return text.empty() ||
-           MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-                               static_cast<int>(text.size()), nullptr, 0) > 0;
-}
-
-// Text files: UTF-8 (with or without BOM), UTF-16 with a BOM or without one (every other
-// byte zero), else GBK (older Chinese Windows programs).
-std::string decode_text(const std::string& bytes) {
-    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
-        static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF) {
-        return bytes.substr(3);
-    }
-    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
-        static_cast<unsigned char>(bytes[1]) == 0xFE) {
-        return utf16le_to_utf8(bytes.data() + 2, bytes.size() - 2);
-    }
-    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFE &&
-        static_cast<unsigned char>(bytes[1]) == 0xFF) {
-        return utf16be_to_utf8(bytes.data() + 2, bytes.size() - 2);
-    }
-    if (bytes.size() >= 4) {
-        std::size_t odd_zero = 0, even_zero = 0;
-        const std::size_t sample = (std::min)(bytes.size() & ~std::size_t{1}, std::size_t{4096});
-        for (std::size_t i = 0; i < sample; i += 2) {
-            even_zero += bytes[i] == '\0' ? 1 : 0;
-            odd_zero += bytes[i + 1] == '\0' ? 1 : 0;
-        }
-        if (odd_zero * 4 > sample / 2 && even_zero == 0) {
-            return utf16le_to_utf8(bytes.data(), bytes.size() & ~std::size_t{1});
-        }
-        if (even_zero * 4 > sample / 2 && odd_zero == 0) {
-            return utf16be_to_utf8(bytes.data(), bytes.size() & ~std::size_t{1});
-        }
-    }
-    if (valid_utf8(bytes)) return bytes;
-    const int size = MultiByteToWideChar(936, 0, bytes.data(), static_cast<int>(bytes.size()),
-                                         nullptr, 0);
-    if (size <= 0) return bytes;
-    std::wstring wide(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(936, 0, bytes.data(), static_cast<int>(bytes.size()), wide.data(), size);
     return wide_to_utf8(wide.data(), wide.size());
 }
 
@@ -160,12 +114,16 @@ bool has_letter(std::string_view s) {
                        [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; });
 }
 
+// Digits with an optional sign, point and exponent; strtod alone also reads "nan", the pinyin of 南.
 bool parse_number(std::string_view s, double* value) {
-    if (s.empty() || s.size() > 24) return false;
-    std::string text(s);
+    if (s.size() > 24 || s.find_first_of("0123456789") == std::string_view::npos ||
+        s.find_first_not_of("0123456789+-.eE") != std::string_view::npos) {
+        return false;
+    }
+    const std::string text(s);
     char* end = nullptr;
     const double v = std::strtod(text.c_str(), &end);
-    if (end != text.c_str() + text.size()) return false;
+    if (end != text.c_str() + text.size() || !std::isfinite(v)) return false;
     *value = v;
     return true;
 }
@@ -181,49 +139,119 @@ const PinyinSegmentor& segmentor() {
     return instance;
 }
 
-// "a'li'ba'ba", "a li ba ba", "a'li ba-ba", "lü" -> "a:li:ba:ba" / "lv"; empty when a part is
-// not a syllable. A run without separators ("alibaba") is split into syllables when exactly
-// `expected` of them spell it (the longest syllable first, as most programs write them).
-std::string pinyin_syllables(std::string_view code, std::size_t expected) {
-    std::string normalized;
-    for (std::size_t i = 0; i < code.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(code[i]);
-        if (code.compare(i, 2, "\xC3\xBC") == 0) {  // ü
-            normalized += 'v';
+// ─── Pinyin ──────────────────────────────────────────────────────────────────
+
+// The ':' of "lu:4" and "nu:e4", where u: is ü (CC-CEDICT), not a separator ("lu:se").
+bool is_umlaut_colon(std::string_view code, std::size_t i) {
+    if (code[i] != ':' || i < 2 || (code[i - 1] | 0x20) != 'u') return false;
+    const char initial = static_cast<char>(code[i - 2] | 0x20);
+    if (initial != 'l' && initial != 'n') return false;
+    std::size_t next = i + 1;
+    if (next < code.size() && (code[next] | 0x20) == 'e') ++next;
+    return next == code.size() || !std::isalpha(static_cast<unsigned char>(code[next]));
+}
+
+// Pinyin as people and programs write it -> plain lowercase letters, with a space between the
+// syllables that were written apart: separators ' - : and spaces, tone marks (zhāng, lǜ), tone
+// digits (zhang1; the neutral tone is 5 or 0), ü, and Wanxiang's aux letters after a syllable (zhī;pd,
+// left out). False when it holds anything else or no letter.
+bool pinyin_letters(std::string_view written, std::string* letters) {
+    static const struct {
+        const char* marked;
+        char letter;
+    } kMarks[] = {
+        {"\xC4\x81", 'a'}, {"\xC3\xA1", 'a'}, {"\xC7\x8E", 'a'}, {"\xC3\xA0", 'a'},  // ā á ǎ à
+        {"\xC4\x93", 'e'}, {"\xC3\xA9", 'e'}, {"\xC4\x9B", 'e'}, {"\xC3\xA8", 'e'},  // ē é ě è
+        {"\xC4\x80", 'a'}, {"\xC3\x81", 'a'}, {"\xC7\x8D", 'a'}, {"\xC3\x80", 'a'},  // Ā Á Ǎ À (names)
+        {"\xC4\x92", 'e'}, {"\xC3\x89", 'e'}, {"\xC4\x9A", 'e'}, {"\xC3\x88", 'e'},  // Ē É Ě È
+        {"\xC5\x8C", 'o'}, {"\xC3\x93", 'o'}, {"\xC7\x91", 'o'}, {"\xC3\x92", 'o'},  // Ō Ó Ǒ Ò
+        {"\xC4\xAB", 'i'}, {"\xC3\xAD", 'i'}, {"\xC7\x90", 'i'}, {"\xC3\xAC", 'i'},  // ī í ǐ ì
+        {"\xC5\x8D", 'o'}, {"\xC3\xB3", 'o'}, {"\xC7\x92", 'o'}, {"\xC3\xB2", 'o'},  // ō ó ǒ ò
+        {"\xC5\xAB", 'u'}, {"\xC3\xBA", 'u'}, {"\xC7\x94", 'u'}, {"\xC3\xB9", 'u'},  // ū ú ǔ ù
+        {"\xC7\x96", 'v'}, {"\xC7\x98", 'v'}, {"\xC7\x9A", 'v'}, {"\xC7\x9C", 'v'},  // ǖ ǘ ǚ ǜ
+        {"\xC3\xBC", 'v'},                                                           // ü
+        {"\xC5\x84", 'n'}, {"\xC5\x88", 'n'}, {"\xC7\xB9", 'n'},                     // ń ň ǹ
+        {"\xE1\xB8\xBF", 'm'},                                                       // ḿ
+    };
+    letters->clear();
+    bool letter = false;
+    for (std::size_t i = 0; i < written.size();) {
+        const unsigned char c = static_cast<unsigned char>(written[i]);
+        if (c < 0x80) {
+            if (std::isalpha(c)) {
+                *letters += static_cast<char>(std::tolower(c));
+                letter = true;
+            } else if (is_umlaut_colon(written, i)) {
+                letters->back() = 'v';
+            } else if (c == '\'' || c == '-' || c == ':' || c == ' ' || c == '\t') {
+                *letters += ' ';
+            } else if (c >= '0' && c <= '5' && !letters->empty() && letters->back() != ' ') {
+                *letters += ' ';  // a tone digit ends its syllable
+            } else if (c == ';' && letter) {
+                i = (std::min)(written.find_first_of(" \t'", i), written.size());
+                continue;
+            } else {
+                return false;
+            }
             ++i;
-        } else if (c == '\'' || c == ' ' || c == '-' || c == '\t' || c == ':') {
-            normalized += ' ';
-        } else if (c < 0x80 && std::isalpha(c)) {
-            normalized += static_cast<char>(std::tolower(c));
-        } else {
-            return {};
+            continue;
         }
+        const auto mark = std::find_if(std::begin(kMarks), std::end(kMarks), [&](const auto& m) {
+            return written.compare(i, std::strlen(m.marked), m.marked) == 0;
+        });
+        if (mark == std::end(kMarks)) return false;
+        *letters += mark->letter;
+        letter = true;
+        i += std::strlen(mark->marked);
     }
+    return letter;
+}
+
+// "lue" and "nue" are lüe and nüe, "lve" and "nve" in the dictionary; the r of huār (花儿) is "er".
+std::string dictionary_spelling(std::string syllable) {
+    if (syllable == "r") return "er";
+    if (syllable == "lue" || syllable == "nue") syllable[1] = 'v';
+    return syllable;
+}
+
+constexpr std::size_t kMaxRunLetters = 256;  // a longer run is no word's pinyin: not split
+
+// The pinyin of a word of `expected` characters: "a'li'ba'ba", "ā lǐ bā bā", "lü" -> "a:li:ba:ba",
+// "lv"; empty when it is not pinyin. A run without separators ("alibaba", "ali-baba") is split into syllables
+// when exactly `expected` of them spell it (the longest syllable first, as most programs write
+// them) and reported in `one_run`.
+std::string pinyin_syllables(std::string_view code, std::size_t expected, bool* one_run = nullptr) {
+    std::string letters;
+    if (!pinyin_letters(code, &letters)) return {};
     std::vector<std::string> parts;
-    for (std::string_view part : tokens(normalized)) {
-        std::string syllable(part);
-        if (syllable == "lue") syllable = "lve";
-        if (syllable == "nue") syllable = "nve";
-        parts.push_back(std::move(syllable));
+    for (std::string_view part : tokens(letters)) {
+        parts.push_back(dictionary_spelling(std::string(part)));
     }
-    if (parts.size() == 1 && expected > 1) {
-        // One run: split it into `expected` syllables (longest first, then backtracking).
-        const std::string run = parts.front();
+    if (parts.size() < expected) {
+        // Too few parts: split the run into `expected` syllables (longest first, then backtracking).
+        std::string run;
+        for (std::string_view part : tokens(letters)) run += part;
+        if (run.size() > kMaxRunLetters) return {};
         std::vector<std::string> split_run;
+        // (position, syllables before it) that lead nowhere: tried once, else the ways to split a
+        // long run double with every few letters.
+        std::set<std::pair<std::size_t, std::size_t>> failed;
         std::function<bool(std::size_t)> walk = [&](std::size_t position) -> bool {
             if (position == run.size()) return split_run.size() == expected;
-            if (split_run.size() == expected) return false;
+            if (split_run.size() == expected || failed.count({position, split_run.size()})) return false;
             for (std::size_t length = (std::min<std::size_t>)(6, run.size() - position); length >= 1; --length) {
-                const std::string syllable = run.substr(position, length);
+                const std::string syllable = dictionary_spelling(run.substr(position, length));
                 if (!segmentor().is_syllable(syllable) && syllable != "yo") continue;
                 split_run.push_back(syllable);
                 if (walk(position + length)) return true;
                 split_run.pop_back();
             }
+            failed.insert({position, split_run.size()});
             return false;
         };
         if (!walk(0)) return {};
         parts = std::move(split_run);
+        if (one_run) *one_run = true;
     }
     std::string out;
     for (const std::string& syllable : parts) {
@@ -233,6 +261,28 @@ std::string pinyin_syllables(std::string_view code, std::size_t expected) {
     }
     return out;
 }
+
+std::size_t syllables_in(const std::string& syllables) {
+    return syllables.empty() ? 0 : 1 + static_cast<std::size_t>(std::count(syllables.begin(), syllables.end(), ':'));
+}
+
+// Every part is a syllable there is.
+bool real_syllables(const std::string& syllables) {
+    if (syllables.empty()) return false;
+    for (std::string_view part : split(syllables, ':')) {
+        if (!segmentor().is_syllable(std::string(part)) && part != "yo") return false;
+    }
+    return true;
+}
+
+// `code` can be the pinyin of `text`: "zhi yi" of 知意, not "look up" of 查阅.
+bool is_reading_of(std::string_view code, std::string_view text) {
+    const std::size_t characters = codepoint_count(spoken_characters(std::string(text)));
+    const std::string syllables = pinyin_syllables(code, characters);
+    return syllables_in(syllables) == characters && real_syllables(syllables);
+}
+
+bool is_unreadable(std::string_view line) { return line.find(kUnreadableText) != std::string_view::npos; }
 
 bool is_wubi_code(std::string_view code) {
     return !code.empty() && code.size() <= 4 &&
@@ -298,10 +348,9 @@ WordListReadError parse_scel(const std::string& b, WordListSource* source) {
         if (length == 0 || p + length > words_offset) break;
         std::string syllable = utf16le_to_utf8(b.data() + p, length);
         p += length;
-        for (char& c : syllable) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (syllable == "lue") syllable = "lve";
-        if (syllable == "nue") syllable = "nve";
-        syllables[index] = std::move(syllable);
+        // Spelled as the dictionary does (lü -> lv); a letter or digit of a mixed word as it is.
+        const std::string spelled = pinyin_syllables(syllable, 1);
+        syllables[index] = spelled.empty() ? syllable : spelled;
     }
     if (syllables.empty()) return WordListReadError::kFormat;
 
@@ -344,286 +393,411 @@ WordListReadError parse_scel(const std::string& b, WordListSource* source) {
                 broken = true;
                 break;
             }
-            if (!known || codepoint_count(text) != pinyin_bytes / 2) {
-                ++source->skipped_lines;
+            if (!known || codepoint_count(spoken_characters(text)) != pinyin_bytes / 2) {
+                source->skips.add(WordSkipReason::kCode, text);
                 continue;
             }
-            source->words.push_back({std::move(text), reading, {}, -1.0});
+            source->words.push_back({std::move(text), reading});
         }
         if (broken) break;
         ++groups;
-        if (declared_words != 0 && source->words.size() + source->skipped_lines >= declared_words) break;
+        if (declared_words != 0 && source->words.size() + source->skips.total() >= declared_words) break;
     }
     return source->words.empty() ? WordListReadError::kNoWords : WordListReadError::kNone;
 }
 
 // ─── Rime dictionary (.dict.yaml) ────────────────────────────────────────────
 
-WordListReadError parse_rime(std::string_view text, WordListSource* source) {
-    source->format = WordListFormat::kRime;
-    std::vector<std::string_view> lines = split_lines(text);
-    std::vector<std::string> columns = {"text", "code", "weight"};
-    std::size_t body = 0;
-    // A YAML header ("---" ... "...") gives the name and the column order.
-    bool header = false;
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        const std::string_view line = trim(lines[i]);
-        if (line.empty() || line[0] == '#') continue;
-        if (line == "---") header = true;
-        break;
+struct RimeRow {
+    std::string_view line, text, code;
+    double weight = -1.0;
+};
+
+// The rows of a dictionary and of its import_tables.
+struct RimeFiles {
+    std::list<std::string> texts;  // what the rows point into
+    std::set<std::string> paths;   // the files read
+    std::uint64_t bytes = 0;
+    std::vector<RimeRow> rows;
+};
+
+// The path of an import_tables name: beside `path` or in a sub-folder (cn_dicts/base), as the
+// shape-table import reads it (table_source.cc); empty for a name that leads elsewhere.
+std::string rime_table_path(const std::string& path, const std::string& table) {
+    const std::size_t slash = path.find_last_of("\\/");
+    if (slash == std::string::npos || table.empty() || table.find("..") != std::string::npos ||
+        table.find(':') != std::string::npos || table[0] == '/' || table[0] == '\\') {
+        return {};
     }
-    if (header) {
-        bool in_columns = false;
-        std::vector<std::string> declared;
-        std::size_t i = 0;
-        for (; i < lines.size(); ++i) {
-            const std::string_view raw = lines[i];
-            const std::string_view line = trim(raw);
-            if (line == "...") break;
-            if (line.empty() || line[0] == '#') continue;
-            if (in_columns) {
-                if (line.size() > 2 && line[0] == '-' && line[1] == ' ' && raw[0] == ' ') {
-                    declared.emplace_back(trim(line.substr(2)));
-                    continue;
-                }
-                in_columns = false;
-            }
-            if (line.rfind("name:", 0) == 0) {
-                std::string_view name = trim(line.substr(5));
-                if (name.size() >= 2 && (name.front() == '"' || name.front() == '\'')) {
-                    name = name.substr(1, name.size() - 2);
-                }
-                source->name = std::string(name);
-            } else if (line == "columns:") {
-                in_columns = true;
-            }
+    std::string file = path.substr(0, slash + 1) + table + ".dict.yaml";
+    std::replace(file.begin(), file.end(), '/', '\\');
+    return file;
+}
+
+// The tables a dictionary imports first, then its own rows, as Rime merges them.
+WordListReadError read_rime_rows(const std::string& path, std::string contents, RimeFiles* files,
+                                 WordListSource* source) {
+    files->texts.push_back(std::move(contents));
+    const std::string& text = files->texts.back();
+    const RimeDictHeader header = read_rime_dict_header(text);
+    if (source->name.empty()) source->name = header.name;  // the chosen file's: it is read first
+    for (const std::string& table : header.import_tables) {
+        const std::string file = rime_table_path(path, table);
+        std::uint64_t size = 0;
+        std::string bytes;
+        if (file.empty() || !file_size_utf8(file, &size)) {
+            source->missing_tables.push_back(table);
+            continue;
         }
-        if (!declared.empty()) columns = declared;
-        body = i < lines.size() ? i + 1 : lines.size();
+        if (!files->paths.insert(file).second) continue;
+        files->bytes += size;
+        if (files->bytes > kMaxWordListBytes) return WordListReadError::kTooLarge;
+        if (!read_text_file_utf8(file, &bytes, kMaxWordListBytes)) return WordListReadError::kOpen;
+        source->table_files.push_back(file);
+        const WordListReadError error = read_rime_rows(file, decode_import_text(bytes), files, source);
+        if (error != WordListReadError::kNone) return error;
     }
+
     const auto column = [&](const char* name) {
-        const auto it = std::find(columns.begin(), columns.end(), name);
-        return it == columns.end() ? std::string::npos : static_cast<std::size_t>(it - columns.begin());
+        const auto it = std::find(header.columns.begin(), header.columns.end(), name);
+        return it == header.columns.end() ? std::string::npos
+                                          : static_cast<std::size_t>(it - header.columns.begin());
     };
     const std::size_t text_column = column("text");
     const std::size_t code_column = column("code");
     const std::size_t weight_column = column("weight");
     if (text_column == std::string::npos) return WordListReadError::kFormat;
-
-    struct Row {
-        std::string_view text, code;
-        double weight = -1.0;
-    };
-    std::vector<Row> rows;
-    std::size_t english = 0, chinese = 0, pinyin_votes = 0, wubi_votes = 0;
-    for (std::size_t i = body; i < lines.size(); ++i) {
+    const std::vector<std::string_view> lines = split_lines(text);
+    bool comments = true;  // until a "# no comment" line: # is text from there on
+    for (std::size_t i = header.body_start; i < lines.size(); ++i) {
         const std::string_view line = lines[i];
-        if (trim(line).empty() || line[0] == '#') continue;
+        if (line == "# no comment") {
+            comments = false;
+            continue;
+        }
+        if (trim(line).empty() || (comments && line[0] == '#')) continue;
+        if (is_unreadable(line)) {
+            source->skips.add(WordSkipReason::kUnreadable, line);
+            continue;
+        }
         const std::vector<std::string_view> fields = split(line, '\t');
-        Row row;
+        RimeRow row;
+        row.line = line;
         row.text = text_column < fields.size() ? trim(fields[text_column]) : std::string_view{};
         if (row.text.empty()) {
-            ++source->skipped_lines;
+            source->skips.add(WordSkipReason::kFormat, line);
             continue;
         }
         if (code_column < fields.size()) row.code = trim(fields[code_column]);
         if (weight_column < fields.size()) {
-            double w = 0;
             std::string_view field = trim(fields[weight_column]);
             if (!field.empty() && field.back() == '%') field.remove_suffix(1);
-            if (parse_number(field, &w)) row.weight = w;
+            parse_number(field, &row.weight);
         }
+        files->rows.push_back(row);
+    }
+    return WordListReadError::kNone;
+}
+
+// `path`: the file (UTF-8), or "" when only its text is there.
+WordListReadError parse_rime(const std::string& path, std::string text, WordListSource* source) {
+    source->format = WordListFormat::kRime;
+    RimeFiles files;
+    files.paths.insert(path);
+    files.bytes = text.size();
+    const WordListReadError error = read_rime_rows(path, std::move(text), &files, source);
+    if (error != WordListReadError::kNone) return error;
+
+    std::size_t english = 0, chinese = 0, pinyin_votes = 0, wubi_votes = 0;
+    for (const RimeRow& row : files.rows) {
         if (is_ascii(row.text)) {
             english += has_letter(row.text) ? 1 : 0;
-        } else {
-            ++chinese;
-            if (!row.code.empty()) {
-                if (row.code.find(' ') != std::string_view::npos ||
-                    (codepoint_count(row.text) == 1 && segmentor().is_syllable(std::string(row.code)))) {
-                    ++pinyin_votes;
-                } else if (is_wubi_code(row.code)) {
-                    ++wubi_votes;
-                }
-            }
+            continue;
         }
-        rows.push_back(row);
+        ++chinese;
+        if (row.code.find(' ') != std::string_view::npos ||
+            (codepoint_count(row.text) == 1 && is_reading_of(row.code, row.text))) {
+            ++pinyin_votes;
+        } else if (is_wubi_code(row.code)) {
+            ++wubi_votes;
+        }
     }
-    if (rows.empty()) return WordListReadError::kNoWords;
-
-    if (english > chinese) {
-        source->language = WordListLanguage::kEnglish;
-        for (const Row& row : rows) {
-            if (!is_ascii(row.text) || !has_letter(row.text)) {
-                ++source->skipped_lines;
+    source->language = english > chinese ? WordListLanguage::kEnglish : WordListLanguage::kChinese;
+    const bool wubi = wubi_votes > pinyin_votes;
+    for (const RimeRow& row : files.rows) {
+        if (is_ascii(row.text) != (source->language == WordListLanguage::kEnglish)) {
+            source->skips.add(WordSkipReason::kLanguage, row.line);
+            continue;
+        }
+        WordListWord word;
+        word.text = std::string(row.text);
+        word.weight = row.weight;
+        if (source->language == WordListLanguage::kEnglish) {
+            if (!has_letter(row.text)) {
+                source->skips.add(WordSkipReason::kText, row.line);
                 continue;
             }
-            source->words.push_back({std::string(row.text), {}, {}, row.weight});
-        }
-    } else {
-        source->language = WordListLanguage::kChinese;
-        const bool wubi = wubi_votes > pinyin_votes;
-        for (const Row& row : rows) {
-            if (is_ascii(row.text)) {
-                ++source->skipped_lines;
+        } else if (wubi) {
+            if (!is_wubi_code(row.code)) {
+                source->skips.add(WordSkipReason::kCode, row.line);
                 continue;
             }
-            WordListWord word{std::string(row.text), {}, {}, row.weight};
-            if (wubi) {
-                if (!is_wubi_code(row.code)) {
-                    ++source->skipped_lines;
-                    continue;
-                }
-                word.wubi = std::string(row.code);
-            } else if (!row.code.empty()) {
-                word.syllables = pinyin_syllables(row.code, codepoint_count(row.text));
-                if (word.syllables.empty()) {
-                    ++source->skipped_lines;
-                    continue;
-                }
+            word.wubi = std::string(row.code);
+        } else if (!row.code.empty()) {
+            word.syllables =
+                pinyin_syllables(row.code, codepoint_count(spoken_characters(word.text)), &word.one_run);
+            if (word.syllables.empty()) {
+                source->skips.add(WordSkipReason::kCode, row.line);
+                continue;
             }
-            // A pinyin dictionary may leave a word's code out (Rime works it out): the reading
-            // is then worked out from the characters (resolve_word_list).
-            source->words.push_back(std::move(word));
         }
+        // A pinyin dictionary may leave a word's code out (Rime works it out): the reading
+        // is then worked out from the characters (resolve_word_list).
+        source->words.push_back(std::move(word));
     }
     return source->words.empty() ? WordListReadError::kNoWords : WordListReadError::kNone;
 }
 
 // ─── Text lists ──────────────────────────────────────────────────────────────
 //
-// Chinese: the word and its pinyin in any order, separated by spaces or tabs, the pinyin with
-// apostrophes or spaces between the syllables, an optional number (weight):
+// Chinese: the word and its pinyin in any order, separated by spaces, tabs or commas, the pinyin
+// with apostrophes or spaces between the syllables, an optional number (weight):
 //   'a'li'ba'ba 阿里巴巴        (Sogou)
 //   a'li'ba'ba 阿里巴巴 1       (QQ)
 //   阿里巴巴	a li ba ba	100
-// English: a word or phrase per line, optionally a weight after a tab or comma.
+//   阿里巴巴,a li ba ba,100     (CSV; after the pinyin there may be the meaning)
+//   阿里巴巴: ā lǐ bā bā
+//   行 123 hang xing            (several readings, maybe with their shares: hang:80%)
+// English: a word or phrase per line, optionally a weight after a tab, comma or space, or before it.
+// A first line that names the columns says where the word and its pinyin are.
 
-// An English line's word: the line, or its first field when the rest is not English (a
-// word book's "abandon,放弃"). Empty when the line is not an English word.
-std::string_view english_field(std::string_view line) {
-    if (is_ascii(line)) return has_letter(line) ? line : std::string_view{};
-    const std::size_t cut = line.find_first_of(",\t");
-    if (cut == std::string_view::npos) return {};
-    const std::string_view first = trim(line.substr(0, cut));
-    if (!is_ascii(first) || !has_letter(first)) return {};
+// A line's fields: at its tabs, or without one at its commas. A field may be in quotes (CSV: "" is
+// a quote, commas inside are text).
+std::vector<std::string> split_fields(std::string_view line) {
+    const char separator = line.find('\t') != std::string_view::npos ? '\t' : ',';
+    std::vector<std::string> fields;
+    std::size_t start = 0;
+    while (true) {
+        std::size_t end = (std::min)(line.find(separator, start), line.size());
+        std::string field(trim(line.substr(start, end - start)));
+        if (start < line.size() && line[start] == '"') {
+            std::string quoted;
+            std::size_t i = start + 1;
+            while (i < line.size() && (line[i] != '"' || (i + 1 < line.size() && line[i + 1] == '"'))) {
+                i += line[i] == '"' ? 2 : 1;
+                quoted += line[i - 1];
+            }
+            // Else a quote that is part of the text.
+            if (i < line.size() && (i + 1 == line.size() || line[i + 1] == separator)) {
+                field = std::string(trim(quoted));
+                end = i + 1;
+            }
+        }
+        fields.push_back(std::move(field));
+        if (end >= line.size()) return fields;
+        start = end + 1;
+    }
+}
+
+// The first line of a table when it names the columns: the word's and another one we know.
+struct Heading {
+    bool found = false;
+    std::vector<std::size_t> columns;  // of the word, its pinyin and its weight, when it names the pinyin's
+};
+Heading read_heading(const std::vector<std::string>& fields) {
+    static const std::set<std::string> kWord = {"词", "词语", "词条", "词组", "单词", "汉字", "简体", "中文",
+                                                "英文", "word", "words", "text", "simplified"};
+    static const std::set<std::string> kPinyin = {"拼音", "读音", "pinyin"};
+    static const std::set<std::string> kWeight = {"词频", "频率", "权重", "weight", "frequency", "freq"};
+    static const std::set<std::string> kOther = {"编码", "释义", "翻译", "code", "translation", "meaning"};
+    std::vector<std::size_t> word, pinyin, weight;
+    std::size_t known = 0;
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        std::string name = fields[i];
+        for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (kWord.count(name)) word.push_back(i);
+        if (kPinyin.count(name)) pinyin.push_back(i);
+        if (kWeight.count(name)) weight.push_back(i);
+        known += kWord.count(name) + kPinyin.count(name) + kWeight.count(name) + kOther.count(name);
+    }
+    Heading heading;
+    heading.found = !word.empty() && known > 1;
+    if (heading.found && !pinyin.empty()) {
+        heading.columns = {word[0], pinyin[0]};
+        if (!weight.empty()) heading.columns.push_back(weight[0]);
+    }
+    return heading;
+}
+
+// An English word, alone or with a weight or its meaning ("abandon,放弃").
+bool is_english_line(const std::vector<std::string>& fields) {
+    if (!is_ascii(fields[0]) || !has_letter(fields[0])) return false;
     // "zhi'yi<TAB>知意" is the pinyin of a Chinese word, not an English word and its meaning.
-    for (std::string_view token : tokens(line.substr(cut + 1))) {
-        if (!is_ascii(token)) {
-            return pinyin_syllables(first, codepoint_count(token)).empty() ? first : std::string_view{};
+    for (std::size_t i = 1; i < fields.size(); ++i) {
+        for (std::string_view token : tokens(fields[i])) {
+            if (!is_ascii(token)) return !is_reading_of(fields[0], token);
         }
     }
-    return first;
+    return true;
+}
+
+// The weight of an English line: its last field, or a number in its only one, after the word
+// ("Los Angeles 30") or before it ("30 Los Angeles"); `word` is then the rest.
+bool english_weight(const std::vector<std::string>& fields, std::string* word, double* weight) {
+    *word = fields[0];
+    if (fields.size() > 1) return parse_number(fields.back(), weight);
+    const std::string_view line = fields[0];
+    const std::size_t last = line.rfind(' ');
+    if (last == std::string_view::npos) return false;
+    if (parse_number(line.substr(last + 1), weight)) {
+        *word = std::string(trim(line.substr(0, last)));
+        return true;
+    }
+    const std::size_t first = line.find(' ');
+    if (!parse_number(line.substr(0, first), weight)) return false;
+    *word = std::string(trim(line.substr(first)));
+    return true;
+}
+
+void read_english_line(std::string_view line, const std::vector<std::string>& fields, bool weighted,
+                       WordListSource* source) {
+    if (!is_ascii(fields[0]) || !has_letter(fields[0])) {
+        source->skips.add(is_ascii(fields[0]) ? WordSkipReason::kFormat : WordSkipReason::kLanguage, line);
+        return;
+    }
+    WordListWord word;
+    const bool has_weight = english_weight(fields, &word.text, &word.weight);
+    // In a list without weights the number is part of the name (iPhone 15).
+    if (has_weight && !weighted && fields.size() == 1) {
+        word.text = fields[0];
+        word.weight = -1.0;
+    }
+    if (!has_letter(word.text)) return source->skips.add(WordSkipReason::kFormat, line);
+    source->words.push_back(std::move(word));
+}
+
+// "hang:92.06%" -> "hang": a reading with its share.
+std::string_view without_share(std::string_view token) {
+    const std::size_t colon = token.rfind(':');
+    double share = 0;
+    const bool shared = colon != std::string_view::npos && token.back() == '%' &&
+                        parse_number(token.substr(colon + 1, token.size() - colon - 2), &share);
+    return shared ? token.substr(0, colon) : token;
+}
+
+void read_chinese_line(std::string_view line, const std::vector<std::string>& fields, WordListSource* source) {
+    WordListWord word;
+    std::string code;
+    std::size_t texts = 0;
+    for (const std::string& field : fields) {
+        // After the word and its reading: a weight, or a note such as the meaning.
+        if (fields.size() > 2 && texts == 1 && is_reading_of(code, word.text)) {
+            parse_number(field, &word.weight);
+            continue;
+        }
+        for (std::string_view token : tokens(field)) {
+            std::string letters;
+            if (parse_number(token, &word.weight)) continue;
+            token = without_share(token);
+            if (is_ascii(token) || pinyin_letters(token, &letters)) {
+                if (!code.empty()) code += ' ';
+                code += std::string(token);
+            } else {
+                if (token.back() == ':') token.remove_suffix(1);  // "阿里巴巴: ā lǐ bā bā"
+                word.text = std::string(token);
+                ++texts;
+            }
+        }
+    }
+    if (texts != 1) {
+        const bool english = texts == 0 && is_ascii(line) && has_letter(line);
+        return source->skips.add(english ? WordSkipReason::kLanguage : WordSkipReason::kFormat, line);
+    }
+    if (code.empty()) return source->skips.add(WordSkipReason::kNoPinyin, line);
+    const std::size_t characters = codepoint_count(spoken_characters(word.text));
+    word.syllables = pinyin_syllables(code, characters, &word.one_run);
+    // Several readings of the word ("行 hang xing", "便便 bian'bian pian'pian"): the word with each.
+    const std::vector<std::string_view> readings = tokens(code);
+    if (syllables_in(word.syllables) > characters &&
+        std::all_of(readings.begin(), readings.end(), [&](std::string_view r) { return is_reading_of(r, word.text); })) {
+        for (const std::string_view reading : readings) {
+            word.syllables = pinyin_syllables(reading, characters, &word.one_run);
+            source->words.push_back(word);
+        }
+        return;
+    }
+    if (word.syllables.empty()) return source->skips.add(WordSkipReason::kCode, line);
+    source->words.push_back(std::move(word));
 }
 
 WordListReadError parse_text(std::string_view text, WordListSource* source) {
-    const std::vector<std::string_view> lines = split_lines(text);
-    std::size_t english = 0, chinese = 0;
-    for (std::string_view line : lines) {
+    std::vector<std::string_view> lines;
+    for (std::string_view line : split_lines(text)) {
         line = trim(line);
         if (line.empty() || line[0] == '#') continue;
-        if (!english_field(line).empty()) {
+        if (is_unreadable(line)) {
+            source->skips.add(WordSkipReason::kUnreadable, line);
+        } else {
+            lines.push_back(line);
+        }
+    }
+    Heading heading;
+    if (!lines.empty()) heading = read_heading(split_fields(lines.front()));
+    if (heading.found) lines.erase(lines.begin());
+    const auto fields_of = [&heading](std::string_view line) {
+        const std::vector<std::string> all = split_fields(line);
+        if (heading.columns.empty()) return all;
+        std::vector<std::string> fields;
+        for (const std::size_t column : heading.columns) fields.push_back(column < all.size() ? all[column] : "");
+        return fields;
+    };
+
+    std::size_t english = 0, chinese = 0, weighted = 0;
+    for (std::string_view line : lines) {
+        const std::vector<std::string> fields = fields_of(line);
+        if (is_english_line(fields)) {
+            std::string word;
+            double weight = 0;
             ++english;
+            weighted += english_weight(fields, &word, &weight) ? 1 : 0;
         } else if (!is_ascii(line)) {
             ++chinese;
         }
     }
-    if (english == 0 && chinese == 0) return WordListReadError::kNoWords;
-
-    if (english > chinese) {
-        source->format = WordListFormat::kEnglishText;
-        source->language = WordListLanguage::kEnglish;
-        for (std::string_view line : lines) {
-            line = trim(line);
-            if (line.empty() || line[0] == '#') continue;
-            const std::string_view field = english_field(line);
-            if (field.empty()) {
-                ++source->skipped_lines;
-                continue;
-            }
-            WordListWord word;
-            if (field.size() != line.size()) {
-                word.text = std::string(field);
-                source->words.push_back(std::move(word));
-                continue;
-            }
-            // "word<TAB>weight", "word,weight", "word weight": the last field when a number.
-            std::string_view body = line;
-            for (const char separator : {'\t', ','}) {
-                const std::size_t at = body.rfind(separator);
-                if (at != std::string_view::npos) {
-                    double w = 0;
-                    if (parse_number(trim(body.substr(at + 1)), &w)) {
-                        word.weight = w;
-                        body = trim(body.substr(0, at));
-                    } else if (separator == ',') {
-                        body = trim(body.substr(0, body.find(',')));  // "word,translation"
-                    }
-                    break;
-                }
-            }
-            if (word.weight < 0) {
-                const std::size_t at = body.rfind(' ');
-                double w = 0;
-                if (at != std::string_view::npos && parse_number(body.substr(at + 1), &w)) {
-                    word.weight = w;
-                    body = trim(body.substr(0, at));
-                }
-            }
-            if (body.empty() || !has_letter(body)) {
-                ++source->skipped_lines;
-                continue;
-            }
-            word.text = std::string(body);
-            source->words.push_back(std::move(word));
-        }
-        return source->words.empty() ? WordListReadError::kNoWords : WordListReadError::kNone;
-    }
-
-    source->format = WordListFormat::kPinyinText;
-    source->language = WordListLanguage::kChinese;
-    std::size_t without_pinyin = 0;
+    const bool is_english = english > chinese;
+    source->format = is_english ? WordListFormat::kEnglishText : WordListFormat::kPinyinText;
+    source->language = is_english ? WordListLanguage::kEnglish : WordListLanguage::kChinese;
     for (std::string_view line : lines) {
+        if (is_english) {
+            read_english_line(line, fields_of(line), weighted * 2 > english, source);
+        } else {
+            read_chinese_line(line, fields_of(line), source);
+        }
+    }
+    if (!source->words.empty()) return WordListReadError::kNone;
+    // A plain list of Chinese words, not a few such lines among others.
+    return source->skips.count(WordSkipReason::kNoPinyin) * 2 > source->skips.total() ? WordListReadError::kNoPinyin
+                                                                                    : WordListReadError::kNoWords;
+}
+
+WordListReadError parse_bytes(const std::string& path, const std::string& bytes, const std::string& file_name,
+                              WordListSource* source) {
+    *source = WordListSource{};
+    if (!word_list_extension_supported(file_name)) return WordListReadError::kExtension;
+    if (bytes.size() > kMaxWordListBytes) return WordListReadError::kTooLarge;
+    const std::string name = lowercase_extension(file_name);
+    if (is_scel(bytes)) return parse_scel(bytes, source);
+    if (ends_with(name, ".scel")) return WordListReadError::kFormat;
+    std::string text = decode_import_text(bytes);
+    if (ends_with(name, ".yaml") || ends_with(name, ".yml")) return parse_rime(path, std::move(text), source);
+    // A Rime dictionary saved under another name still starts with its header.
+    for (std::string_view line : split_lines(std::string_view(text).substr(0, 4096))) {
         line = trim(line);
         if (line.empty() || line[0] == '#') continue;
-        std::string word_text;
-        std::string code;
-        double weight = -1.0;
-        for (std::string_view token : tokens(line)) {
-            double w = 0;
-            if (!is_ascii(token)) {
-                if (!word_text.empty()) {
-                    word_text.clear();  // two words on a line: not a list entry
-                    break;
-                }
-                word_text = std::string(token);
-            } else if (parse_number(token, &w)) {
-                weight = w;
-            } else {
-                if (!code.empty()) code += ' ';
-                code += std::string(token);
-            }
-        }
-        if (word_text.empty()) {
-            ++source->skipped_lines;
-            continue;
-        }
-        if (code.empty()) {
-            ++without_pinyin;
-            continue;
-        }
-        while (!code.empty() && code.front() == '\'') code.erase(code.begin());
-        const std::string syllables = pinyin_syllables(code, codepoint_count(word_text));
-        if (syllables.empty()) {
-            ++source->skipped_lines;
-            continue;
-        }
-        source->words.push_back({std::move(word_text), syllables, {}, weight});
+        if (line == "---") return parse_rime(path, std::move(text), source);
+        break;
     }
-    if (source->words.empty()) {
-        return without_pinyin > 0 ? WordListReadError::kNoPinyin : WordListReadError::kNoWords;
-    }
-    source->skipped_lines += without_pinyin;
-    return WordListReadError::kNone;
+    return parse_text(text, source);
 }
 
 }  // namespace
@@ -636,81 +810,66 @@ bool word_list_extension_supported(const std::string& file_name) {
     return false;
 }
 
+const char* word_skip_name(WordSkipReason reason) {
+    switch (reason) {
+    case WordSkipReason::kUnreadable: return "unreadable";
+    case WordSkipReason::kLanguage: return "language";
+    case WordSkipReason::kNoPinyin: return "no_pinyin";
+    case WordSkipReason::kCode: return "code";
+    case WordSkipReason::kText: return "text";
+    case WordSkipReason::kRepeated: return "repeated";
+    default: return "format";
+    }
+}
+
+void WordSkips::add(WordSkipReason reason, std::string_view line) {
+    for (WordSkip& skip : reasons_) {
+        if (skip.reason == reason) {
+            ++skip.count;
+            return;
+        }
+    }
+    constexpr std::size_t kExampleCharacters = 40;
+    std::string example;
+    std::size_t characters = 0;
+    for (char c : trim(line)) {
+        if ((static_cast<unsigned char>(c) & 0xC0) != 0x80 && ++characters > kExampleCharacters) break;
+        example += c == '\t' ? ' ' : c;
+    }
+    reasons_.push_back({reason, 1, std::move(example)});
+}
+
+std::size_t WordSkips::count(WordSkipReason reason) const {
+    for (const WordSkip& skip : reasons_) {
+        if (skip.reason == reason) return skip.count;
+    }
+    return 0;
+}
+
+std::size_t WordSkips::total() const {
+    std::size_t total = 0;
+    for (const WordSkip& skip : reasons_) total += skip.count;
+    return total;
+}
+
+std::string spoken_characters(const std::string& text) {
+    static const char* const kMarks[] = {"·", "•", "・", "‧", "，", "、", "。", "！", "？", "：", "；", "—",
+                                         "…", "“", "”", "‘", "’", "《", "》", "（", "）", "「", "」", ",", "-"};
+    std::string out = text;
+    for (const std::string_view mark : kMarks) {
+        for (std::size_t at = out.find(mark); at != std::string::npos; at = out.find(mark, at)) {
+            out.erase(at, mark.size());
+        }
+    }
+    return out;
+}
+
 WordListReadError parse_word_list(const std::string& bytes, const std::string& file_name,
                                   WordListSource* source) {
-    *source = WordListSource{};
-    if (!word_list_extension_supported(file_name)) return WordListReadError::kExtension;
-    if (bytes.size() > kMaxWordListBytes) return WordListReadError::kTooLarge;
-    const std::string name = lowercase_extension(file_name);
-    if (is_scel(bytes)) return parse_scel(bytes, source);
-    if (ends_with(name, ".scel")) return WordListReadError::kFormat;
-    const std::string text = decode_text(bytes);
-    if (ends_with(name, ".yaml") || ends_with(name, ".yml")) return parse_rime(text, source);
-    // A Rime dictionary saved under another name still starts with its header.
-    for (std::string_view line : split_lines(std::string_view(text).substr(0, 4096))) {
-        line = trim(line);
-        if (line.empty() || line[0] == '#') continue;
-        if (line == "---") return parse_rime(text, source);
-        break;
-    }
-    return parse_text(text, source);
+    return parse_bytes({}, bytes, file_name, source);
 }
 
 namespace {
-
-// A token of pinyin as people write it: ASCII letters with ' or - between syllables, tone marks
-// (zhāng, lǜ) or tone numbers (zhang1) -> plain lowercase letters ("zhang", "lv"). False when
-// it holds anything else.
-bool plain_pinyin(std::string_view token, std::string* plain) {
-    static const struct {
-        const char* marked;
-        char letter;
-    } kMarks[] = {
-        {"\xC4\x81", 'a'}, {"\xC3\xA1", 'a'}, {"\xC7\x8E", 'a'}, {"\xC3\xA0", 'a'},  // ā á ǎ à
-        {"\xC4\x93", 'e'}, {"\xC3\xA9", 'e'}, {"\xC4\x9B", 'e'}, {"\xC3\xA8", 'e'},  // ē é ě è
-        {"\xC4\xAB", 'i'}, {"\xC3\xAD", 'i'}, {"\xC7\x90", 'i'}, {"\xC3\xAC", 'i'},  // ī í ǐ ì
-        {"\xC5\x8D", 'o'}, {"\xC3\xB3", 'o'}, {"\xC7\x92", 'o'}, {"\xC3\xB2", 'o'},  // ō ó ǒ ò
-        {"\xC5\xAB", 'u'}, {"\xC3\xBA", 'u'}, {"\xC7\x94", 'u'}, {"\xC3\xB9", 'u'},  // ū ú ǔ ù
-        {"\xC7\x96", 'v'}, {"\xC7\x98", 'v'}, {"\xC7\x9A", 'v'}, {"\xC7\x9C", 'v'},  // ǖ ǘ ǚ ǜ
-        {"\xC3\xBC", 'v'},                                                           // ü
-        {"\xC5\x84", 'n'}, {"\xC5\x88", 'n'}, {"\xC7\xB9", 'n'},                     // ń ň ǹ
-        {"\xE1\xB8\xBF", 'm'},                                                       // ḿ
-    };
-    plain->clear();
-    bool letter = false;
-    for (std::size_t i = 0; i < token.size();) {
-        const unsigned char c = static_cast<unsigned char>(token[i]);
-        if (c < 0x80) {
-            if (std::isalpha(c)) {
-                *plain += static_cast<char>(std::tolower(c));
-                letter = true;
-            } else if (c == '\'' || c == '-') {
-                *plain += ' ';
-            } else if (c < '1' || c > '5') {  // a tone number is left out
-                return false;
-            }
-            ++i;
-            continue;
-        }
-        bool matched = false;
-        for (const auto& mark : kMarks) {
-            const std::size_t n = std::strlen(mark.marked);
-            if (token.compare(i, n, mark.marked) == 0) {
-                *plain += mark.letter;
-                letter = true;
-                i += n;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) return false;
-    }
-    return letter;
-}
-
-std::size_t syllables_in(const std::string& syllables) {
-    return syllables.empty() ? 0 : 1 + static_cast<std::size_t>(std::count(syllables.begin(), syllables.end(), ':'));
-}
 
 bool has_ascii_letter(std::string_view s) {
     return std::any_of(s.begin(), s.end(), [](char c) {
@@ -736,8 +895,8 @@ MyWordLine parse_my_word_line(std::string_view line, std::size_t number) {
     for (std::string_view token : tokens(line)) {
         double weight = 0;
         std::string plain;
-        if (is_ascii(token) && parse_number(token, &weight)) continue;  // a frequency: not used
-        if (plain_pinyin(token, &plain)) {
+        if (parse_number(token, &weight)) continue;  // a frequency: not used
+        if (pinyin_letters(token, &plain)) {
             if (!written.empty()) written += ' ';
             written += plain;
             continue;
@@ -764,22 +923,16 @@ MyWordLine parse_my_word_line(std::string_view line, std::size_t number) {
         word.written.append(part.data(), part.size());
     }
     if (word.written.empty()) return word;
-    const std::size_t characters = codepoint_count(word.text);
+    const std::size_t characters = codepoint_count(spoken_characters(word.text));
     word.syllables = pinyin_syllables(word.written, characters);
     if (!word.syllables.empty() && syllables_in(word.syllables) == characters) return word;
     word.syllables.clear();
     // Pinyin, of another number of syllables, or not pinyin at all.
-    const auto real = [](const std::string& syllables) {
-        if (syllables.empty()) return false;
-        for (std::string_view part : split(syllables, ':')) {
-            if (!segmentor().is_syllable(std::string(part)) && part != "yo") return false;
-        }
-        return true;
-    };
     const std::string as_written = pinyin_syllables(word.written, 0);
-    bool other_count = real(as_written) && syllables_in(as_written) != characters;
-    for (std::size_t n = 1; !other_count && n <= 2 * characters + 2; ++n) {
-        other_count = n != characters && real(pinyin_syllables(word.written, n));
+    bool other_count = real_syllables(as_written) && syllables_in(as_written) != characters;
+    const std::size_t most = (std::min)(2 * characters + 2, kMaxRunLetters);
+    for (std::size_t n = 1; !other_count && n <= most; ++n) {
+        other_count = n != characters && real_syllables(pinyin_syllables(word.written, n));
     }
     word.problem = other_count ? MyWordProblem::kSyllableCount : MyWordProblem::kNotPinyin;
     return word;
@@ -827,7 +980,7 @@ WordListReadError read_word_list(const std::wstring& path, WordListSource* sourc
     std::string bytes(static_cast<std::size_t>(size), '\0');
     file.seekg(0);
     if (size > 0 && !file.read(bytes.data(), size)) return WordListReadError::kOpen;
-    return parse_word_list(bytes, utf8_name, source);
+    return parse_bytes(wide_to_utf8_path(path), bytes, utf8_name, source);
 }
 
 }  // namespace cxxime

@@ -23,7 +23,9 @@ constexpr std::size_t kMaxCodeLength = 24;  // scheme.json's max_code_len
 constexpr std::size_t kMaxCodesPerChar = 16;
 constexpr std::size_t kMaxHintChars = 16;
 constexpr std::size_t kNameChars = 40;
-constexpr char kFullWidthBar[] = "\xEF\xBD\x9C";  // ｜, between codes in a wanxiang cell
+constexpr std::size_t kMaxExamples = 3;
+// What separates codes (or characters) in one field, besides ',' ' ' '/' '|'.
+constexpr const char* kWideSeparators[] = {"，", "、", "｜"};
 
 std::string_view trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r')) s.remove_prefix(1);
@@ -73,52 +75,69 @@ bool one_code_point(std::string_view s) {
     return i == s.size() && static_cast<unsigned char>(s[0]) >= 0x80;
 }
 
-// "张" is the key, "gc,zh" the codes: the ones that are codes.
-std::vector<std::string> codes_in(std::string_view field) {
-    std::vector<std::string> codes;
+// The items of a field: "gc,zh", "gc zh", "gc/zh", "gc｜zh".
+std::vector<std::string> items_in(std::string_view field) {
+    std::string text(field);
+    for (const char* wide : kWideSeparators) {
+        const std::string_view mark = wide;
+        for (std::size_t at; (at = text.find(mark)) != std::string::npos;) text.replace(at, mark.size(), ",");
+    }
+    std::vector<std::string> items;
     std::size_t start = 0;
-    while (start <= field.size()) {
-        std::size_t end = field.find(',', start);
-        if (end == std::string_view::npos) end = field.size();
-        const std::string code = code_of(trim(field.substr(start, end - start)));
-        if (!code.empty()) codes.push_back(code);
+    while (start < text.size()) {
+        const std::size_t end = (std::min)(text.find_first_of(", /|", start), text.size());
+        if (end > start) items.push_back(text.substr(start, end - start));
         start = end + 1;
     }
-    return codes;
+    return items;
 }
 
-// A line cut at its separator: tab, else '=', else the first space.
-struct Split {
-    char separator = 0;
-    std::string_view left, right, third;
+// The field's codes, and the items that are none.
+void read_codes(std::string_view field, std::vector<std::string>* codes, std::vector<std::string>* bad) {
+    for (const std::string& item : items_in(field)) {
+        const std::string code = code_of(item);
+        if (code.empty()) bad->push_back(item);
+        else codes->push_back(code);
+    }
+}
+
+bool has_code(std::string_view field) {
+    const std::vector<std::string> items = items_in(field);
+    return std::any_of(items.begin(), items.end(), [](const std::string& item) { return !code_of(item).empty(); });
+}
+
+bool has_character(std::string_view field) {
+    const std::vector<std::string> items = items_in(field);
+    return std::any_of(items.begin(), items.end(), [](const std::string& item) { return one_code_point(item); });
+}
+
+// A line of the table cut into its fields: at the tabs, else at the first '=', else at the spaces.
+struct Row {
+    std::size_t number = 0;  // of the line, from 1
+    std::string_view text;
+    char separator = 0;      // 0: only one field
+    std::vector<std::string_view> fields;
 };
-Split split_line(std::string_view line) {
-    Split split;
-    std::size_t at = line.find('\t');
-    if (at != std::string_view::npos) {
-        split.separator = '\t';
-        split.left = trim(line.substr(0, at));
-        std::string_view rest = line.substr(at + 1);
-        const std::size_t next = rest.find('\t');
-        split.right = trim(rest.substr(0, next));
-        if (next != std::string_view::npos) {
-            rest = rest.substr(next + 1);
-            split.third = trim(rest.substr(0, rest.find('\t')));
-        }
-        return split;
+Row read_row(std::size_t number, std::string_view line) {
+    Row row;
+    row.number = number;
+    row.text = trim(line);
+    if (line.find('\t') != std::string_view::npos) {
+        row.separator = '\t';
+    } else if (row.text.find('=') != std::string_view::npos) {
+        row.separator = '=';
+    } else if (row.text.find(' ') != std::string_view::npos) {
+        row.separator = ' ';
     }
-    const std::string_view t = trim(line);
-    at = t.find('=');
-    if (at == std::string_view::npos) at = t.find(' ');
-    if (at == std::string_view::npos) return split;
-    split.separator = t[at];
-    split.left = trim(t.substr(0, at));
-    split.right = trim(t.substr(at + 1));
-    if (split.separator == ' ') {
-        const std::size_t space = split.right.find(' ');
-        if (space != std::string_view::npos) split.right = split.right.substr(0, space);
+    std::string_view rest = row.separator == '\t' ? line : row.text;
+    while (true) {
+        const bool cut = row.separator && !(row.separator == '=' && !row.fields.empty());
+        const std::size_t end = cut ? rest.find(row.separator) : std::string_view::npos;
+        const std::string_view field = trim(rest.substr(0, end));
+        if (row.separator != ' ' || !field.empty()) row.fields.push_back(field);
+        if (end == std::string_view::npos) return row;
+        rest.remove_prefix(end + 1);
     }
-    return split;
 }
 
 // "weiva,5" of a Sogou phrase table: letters, a comma, a position.
@@ -160,25 +179,27 @@ std::vector<std::string> csv_cells(std::string_view line) {
     return cells;
 }
 
-// A wanxiang cell: "口可 kk", "口可kk", "爫夊vw｜心夊xw", "wp,wy": the trailing letters of each part
-// are its code, what is before the first one its hint.
-void read_cell(std::string cell, std::vector<std::string>* codes, std::string* hint) {
-    for (std::size_t at; (at = cell.find(kFullWidthBar)) != std::string::npos;) cell.replace(at, 3, ",");
-    std::replace(cell.begin(), cell.end(), '|', ',');
-    std::size_t start = 0;
-    while (start <= cell.size()) {
-        std::size_t end = cell.find(',', start);
-        if (end == std::string::npos) end = cell.size();
-        const std::string_view part = trim(std::string_view(cell).substr(start, end - start));
-        std::size_t letters = part.size();
-        while (letters > 0 && is_letter(part[letters - 1])) --letters;
-        const std::string code = code_of(part.substr(letters));
+// A wanxiang cell: "口可 kk", "口可kk", "爫夊vw｜心夊xw", "wp,wy": the trailing letters of each item
+// are a code, what is before the first one its hint. `bad`: the items that should be a code and are not.
+void read_cell(const std::string& cell, std::vector<std::string>* codes, std::string* hint,
+               std::vector<std::string>* bad) {
+    std::size_t first_code = std::string::npos;
+    std::size_t at = 0;
+    for (const std::string& item : items_in(cell)) {
+        at = cell.find(item, at);
+        std::size_t letters = item.size();
+        while (letters > 0 && is_letter(item[letters - 1])) --letters;
+        const std::string code = code_of(std::string_view(item).substr(letters));
         if (!code.empty()) {
             codes->push_back(code);
-            if (hint->empty()) *hint = std::string(trim(part.substr(0, letters)));
+            if (first_code == std::string::npos) first_code = at + letters;
+        } else if (std::any_of(item.begin(), item.end(), is_letter) &&
+                   std::all_of(item.begin(), item.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) {
+            bad->push_back(item);  // "l1"; anything else ("E䒑", ".") belongs to the hint
         }
-        start = end + 1;
+        at += item.size();
     }
+    if (first_code != std::string::npos) *hint = std::string(trim(std::string_view(cell).substr(0, first_code)));
 }
 
 std::string file_stem(std::string_view file_name) {
@@ -189,17 +210,21 @@ std::string file_stem(std::string_view file_name) {
     return stem;
 }
 
-// "ZRM Moran" -> "zrm-moran"; empty when nothing of it fits an id.
+// "ZRM Moran" -> "zrm-moran"; empty when nothing of it fits an id. A name with characters that do
+// not fit gets a part of its hash, so 小鹤 v1 and 自然码 v1 are not both "v1".
 std::string id_of(std::string_view stem) {
     std::string id;
+    bool lost = false;
     for (const char c : stem) {
         if (c >= 'A' && c <= 'Z') id += static_cast<char>(c - 'A' + 'a');
         else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') id += c;
         else if (c == ' ') id += '-';
+        else if (static_cast<unsigned char>(c) >= 0x80) lost = true;
     }
     while (!id.empty() && (id.front() == '.' || id.front() == '-' || id.front() == '_')) id.erase(0, 1);
-    if (id.size() > 56) id.resize(56);
+    if (id.size() > 48) id.resize(48);
     while (!id.empty() && (id.back() == '.' || id.back() == '-')) id.pop_back();
+    if (lost && !id.empty()) id += "-" + sha256_hex(stem).substr(0, 6);
     return valid_scheme_id(id) ? id : std::string();
 }
 
@@ -263,9 +288,307 @@ AuxTableImport fail(AuxTableImport out, std::string key, std::vector<std::string
     return out;
 }
 
+void add_example(std::vector<std::string>* examples, std::size_t number, std::string_view text) {
+    if (examples->size() < kMaxExamples) examples->push_back(std::to_string(number) + ": " + utf8_prefix(text, 40));
+}
+
+// A code or character of a line that is used otherwise: not imported, but told.
+void drop(AuxTableImport* out, const Row& row, const std::vector<std::string>& items) {
+    if (items.empty()) return;
+    out->dropped += items.size();
+    add_example(&out->dropped_examples, row.number, row.text);
+}
+
+void skip(AuxTableImport* out, const Row& row) {
+    ++out->skipped;
+    add_example(&out->skipped_examples, row.number, row.text);
+}
+
+// ---- CSV ----
+
+bool is_csv_row(const std::vector<std::string>& cells) { return cells.size() >= 2 && one_code_point(trim(cells[0])); }
+
+// Whether the lines are a CSV: its first line has a comma and no tab or '=', and the next one starts
+// with one character and a comma. `header`: whether the first line is a header ("字,码", "#,万象,墨奇")
+// and not a character with its codes.
+bool is_csv(const std::vector<std::string_view>& lines, std::size_t* first, bool* header) {
+    for (std::size_t i = *first; i < lines.size(); ++i) {
+        const std::string_view t = trim(lines[i]);
+        if (t.empty()) continue;
+        const std::vector<std::string> cells = csv_cells(t);
+        std::vector<std::string> next;
+        for (std::size_t j = i + 1; j < lines.size() && next.empty(); ++j) {
+            const std::string_view row = trim(lines[j]);
+            if (!row.empty() && row.front() != '#') next = csv_cells(row);
+        }
+        // A line with '#' is a header only when it has the columns of the next one, else a comment.
+        if (t.front() == '#' && (cells.size() < 2 || cells.size() != next.size())) continue;
+        if (cells.size() < 2 || t.find_first_of("\t=") != std::string_view::npos) return false;
+        *first = i;
+        *header = !is_csv_row(cells) || trim(cells[0]) == "字" ||
+                  std::none_of(cells.begin() + 1, cells.end(), [](const std::string& cell) {
+                      const std::string_view value = trim(cell);
+                      return !value.empty() && is_letter(value.back());  // "gc", "弓长gc"
+                  });
+        return *header ? is_csv_row(next) : next.empty() || is_csv_row(next);
+    }
+    return false;
+}
+
+// Reads column `column` of the rows after the header (cells[column + 1] of each).
+void read_csv(const std::vector<Row>& rows, std::size_t column, AuxTableImport* out, Collected* collected) {
+    for (const Row& row : rows) {
+        const std::vector<std::string> cells = csv_cells(row.text);
+        if (column + 1 >= cells.size() || trim(cells[column + 1]).empty()) continue;  // not in this scheme
+        ++out->lines;
+        const char32_t character = han_of(trim(cells[0]));
+        std::vector<std::string> codes, bad;
+        std::string hint;
+        read_cell(cells[column + 1], &codes, &hint, &bad);
+        if (!character || codes.empty()) {
+            skip(out, row);
+            continue;
+        }
+        drop(out, row, bad);
+        collected->add(character, codes, hint);
+    }
+}
+
+// ---- Rime dictionaries with "pinyin;aux" or "shuangpin[aux" as the code ----
+
+bool has_mark(const Row& row) {
+    return row.separator == '\t' && one_code_point(row.fields[0]) &&
+           row.fields[1].find_first_of(";[") != std::string_view::npos;
+}
+
+// "zhāng;gi;gi" -> "gi", "gi": the aux codes after the reading, one scheme each.
+std::vector<std::string_view> marked_codes(const Row& row) {
+    std::vector<std::string_view> parts;
+    if (!has_mark(row)) return parts;
+    std::string_view rest = row.fields[1];
+    for (std::size_t at; (at = rest.find_first_of(";[")) != std::string_view::npos;) {
+        rest.remove_prefix(at + 1);
+        parts.push_back(trim(rest.substr(0, rest.find_first_of(";["))));
+    }
+    while (!parts.empty() && parts.back().empty()) parts.pop_back();  // "gi;" ends with a mark
+    return parts;
+}
+
+void read_marked(const std::vector<Row>& rows, std::size_t column, AuxTableImport* out, Collected* collected) {
+    for (const Row& row : rows) {
+        const std::vector<std::string_view> parts = marked_codes(row);
+        const std::string_view part = column < parts.size() ? parts[column] : std::string_view();
+        if (part.empty() && has_mark(row)) continue;  // not in this scheme
+        ++out->lines;
+        const char32_t character = han_of(row.fields[0]);
+        std::vector<std::string> codes, bad;
+        read_codes(part, &codes, &bad);
+        if (!character || codes.empty()) {
+            skip(out, row);
+            continue;
+        }
+        drop(out, row, bad);
+        collected->add(character, codes, {});
+    }
+}
+
+// ---- Readings (issue #97's audit: tables whose codes carry the pinyin) ----
+
+// One way to type a reading: full pinyin (no scheme) or a shuangpin scheme.
+struct ReadingWay {
+    std::string label;
+    const SchemeCodeMap* scheme = nullptr;
+};
+std::vector<ReadingWay> reading_ways(const AuxReadings& readings) {
+    std::vector<ReadingWay> ways = {{"general.full_pinyin", nullptr}};
+    for (const auto& [label, codes] : readings.shuangpin) ways.push_back({label, &codes});
+    return ways;
+}
+
+// What `character` is typed with that way; empty when its reading is not known.
+std::vector<std::string> spellings_of(char32_t character, const AuxReadings& readings, const ReadingWay& way) {
+    const auto found = readings.syllables.find(character);
+    if (found == readings.syllables.end()) return {};
+    if (!way.scheme) return found->second;
+    std::vector<std::string> spellings;
+    for (const std::string& syllable : found->second) {
+        const auto codes = way.scheme->find(syllable);
+        if (codes != way.scheme->end()) spellings.insert(spellings.end(), codes->second.begin(), codes->second.end());
+    }
+    return spellings;
+}
+
+// How many letters of `code` are the reading: the longest spelling it starts with, or all of them
+// when it is only the start of one (the short codes of 小鹤音形: 我 = w); 0: it does not carry it.
+std::size_t reading_length(const std::string& code, const std::vector<std::string>& spellings) {
+    std::size_t length = 0;
+    for (const std::string& spelling : spellings) {
+        const std::size_t common = (std::min)(code.size(), spelling.size());
+        if (code.compare(0, common, spelling, 0, common) == 0) length = (std::max)(length, common);
+    }
+    return length;
+}
+
+// ---- Lines ----
+
+// Whether field `k` of the rows is a pinyin column: most of its codes are a reading of the character.
+bool is_reading_column(const std::vector<Row>& rows, std::size_t k, const AuxReadings& readings) {
+    for (const ReadingWay& way : reading_ways(readings)) {
+        std::size_t known = 0, same = 0;
+        for (const Row& row : rows) {
+            if (k >= row.fields.size() || row.fields[k].empty()) continue;
+            const std::vector<std::string> spellings = spellings_of(han_of(row.fields[0]), readings, way);
+            if (spellings.empty()) continue;
+            ++known;
+            const std::string code = code_of(row.fields[k]);
+            if (std::find(spellings.begin(), spellings.end(), code) != spellings.end()) ++same;
+        }
+        if (same * 2 > known) return true;
+    }
+    return false;
+}
+
+// Character first: which fields hold the codes, and which one the hint (how the character splits; 0: none).
+struct Columns {
+    std::vector<std::size_t> codes;
+    std::size_t hint = 0;
+};
+Columns find_columns(const std::vector<Row>& rows, const AuxReadings& readings) {
+    Columns columns;
+    std::size_t width = 0;
+    for (const Row& row : rows) width = (std::max)(width, row.fields.size());
+    std::vector<std::size_t> reading;
+    for (std::size_t k = 1; k < width; ++k) {
+        std::size_t filled = 0, codes = 0, numbers = 0;
+        for (const Row& row : rows) {
+            if (k >= row.fields.size() || row.fields[k].empty()) continue;
+            ++filled;
+            if (is_number(row.fields[k])) ++numbers;
+            else if (has_code(row.fields[k])) ++codes;
+        }
+        if (codes * 2 > filled) {
+            if (is_reading_column(rows, k, readings)) reading.push_back(k);
+            else columns.codes.push_back(k);
+        } else if (!columns.codes.empty()) {
+            // The codes end here: a later column of letters is a note ("auto" of rime-moran).
+            if (numbers * 2 <= filled) columns.hint = k;
+            break;
+        }
+    }
+    if (columns.codes.empty()) columns.codes = reading;  // nothing but the reading: refused later
+    if (columns.codes.empty()) columns.codes.push_back(1);
+    return columns;
+}
+
+void read_characters_first(const std::vector<Row>& rows, const AuxReadings& readings, AuxTableImport* out,
+                           Collected* collected) {
+    const Columns columns = find_columns(rows, readings);
+    for (const Row& row : rows) {
+        ++out->lines;
+        std::vector<std::string> codes, bad;
+        for (const std::size_t k : columns.codes) {
+            if (k < row.fields.size()) read_codes(row.fields[k], &codes, &bad);
+        }
+        const char32_t character = han_of(row.fields[0]);
+        if (!character || codes.empty()) {
+            skip(out, row);
+            continue;
+        }
+        drop(out, row, bad);
+        const bool hint = columns.hint > 0 && columns.hint < row.fields.size();
+        collected->add(character, codes, hint ? row.fields[columns.hint] : std::string_view());
+    }
+}
+
+// Code first: every other field holds characters ("lz 〇 㓯 㚹"); a number is a weight.
+void read_codes_first(const std::vector<Row>& rows, AuxTableImport* out, Collected* collected) {
+    for (const Row& row : rows) {
+        ++out->lines;
+        std::vector<std::string> codes, bad;
+        read_codes(row.fields[0], &codes, &bad);
+        std::vector<char32_t> characters;
+        for (std::size_t k = 1; k < row.fields.size(); ++k) {
+            for (const std::string& item : items_in(row.fields[k])) {
+                if (const char32_t character = han_of(item)) characters.push_back(character);
+                else if (!is_number(item)) bad.push_back(item);
+            }
+        }
+        if (codes.empty() || characters.empty()) {
+            skip(out, row);
+            continue;
+        }
+        drop(out, row, bad);
+        for (const char32_t character : characters) collected->add(character, codes, {});
+    }
+}
+
+// ---- Codes that start with the reading ----
+
+// When the codes start with the character's reading (小鹤音形 vhgi = vh + gi), keeps what follows it.
+// Only when all but `max_bad_ratio` of them do; when only most do it is not clear what the codes
+// are: false, `out` holds the error.
+bool remove_readings(const AuxReadings& readings, double max_bad_ratio, AuxTableImport* out, Collected* collected) {
+    ReadingWay best;
+    std::size_t best_fit = 0, total = 0;
+    for (const ReadingWay& way : reading_ways(readings)) {
+        std::size_t fit = 0, known = 0;
+        for (const Collected::Entry& entry : collected->entries) {
+            const std::vector<std::string> spellings = spellings_of(entry.character, readings, way);
+            if (spellings.empty()) continue;
+            known += entry.codes.size();
+            for (const std::string& code : entry.codes) fit += reading_length(code, spellings) > 0 ? 1 : 0;
+        }
+        if (fit > best_fit) {
+            best = way;
+            best_fit = fit;
+            total = known;
+        }
+    }
+    if (best_fit * 2 <= total) return true;  // an ordinary table
+
+    std::vector<Collected::Entry> kept;
+    std::string odd, only;  // an example of a code without the reading, and of one with nothing else
+    std::size_t lost = 0;
+    for (const Collected::Entry& entry : collected->entries) {
+        const std::vector<std::string> spellings = spellings_of(entry.character, readings, best);
+        Collected::Entry left = {entry.character, {}, entry.hint};
+        for (const std::string& code : entry.codes) {
+            const std::size_t length = reading_length(code, spellings);
+            if (length == 0) {
+                ++lost;
+                if (odd.empty()) odd = utf8_of(entry.character) + "=" + code;
+            } else if (length < code.size()) {
+                const std::string rest = code.substr(length);
+                if (std::find(left.codes.begin(), left.codes.end(), rest) == left.codes.end()) left.codes.push_back(rest);
+            } else if (only.empty()) {
+                only = utf8_of(entry.character) + "=" + code;
+            }
+        }
+        if (!left.codes.empty()) kept.push_back(std::move(left));
+    }
+    if (static_cast<double>(total - best_fit) > static_cast<double>(total) * max_bad_ratio) {
+        *out = fail(std::move(*out), "aux_import.err_part_reading",
+                    {std::to_string(best_fit), std::to_string(total), odd});
+        return false;
+    }
+    if (kept.empty()) {
+        *out = fail(std::move(*out), "aux_import.err_only_reading", {only});
+        return false;
+    }
+    if (lost > 0) {
+        out->dropped += lost;
+        if (out->dropped_examples.size() < kMaxExamples) out->dropped_examples.push_back(odd);
+    }
+    out->no_aux = collected->entries.size() - kept.size();
+    out->reading = best.label;
+    collected->entries = std::move(kept);
+    return true;
+}
+
 }  // namespace
 
-AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_name, int column, double max_bad_ratio) {
+AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_name, int column, double max_bad_ratio,
+                                 const AuxReadings& readings) {
     AuxTableImport out;
     TextEncoding encoding = TextEncoding::kUtf8;
     const std::string text = decode_cjk_text(bytes, &encoding);
@@ -290,89 +613,85 @@ AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_n
         break;
     }
 
-    Collected collected;
-    std::string format;
-    const auto skip = [&](std::size_t number, std::string_view line) {
-        ++out.skipped;
-        if (out.skipped_examples.size() < 3) {
-            out.skipped_examples.push_back(std::to_string(number) + ": " + utf8_prefix(line, 40));
-        }
-    };
-
-    // A CSV with a header row: its first line has two commas or more and no tab or '=', and the
-    // next line starts with one character and a comma.
-    std::size_t header = lines.size();
-    for (std::size_t i = first; i < lines.size(); ++i) {
-        if (trim(lines[i]).empty()) continue;
+    bool header = false;
+    const bool csv = !rime && is_csv(lines, &first, &header);
+    const std::size_t first_row = first + (csv && header ? 1 : 0);
+    std::vector<Row> rows;
+    for (std::size_t i = first_row; i < lines.size(); ++i) {
         const std::string_view t = trim(lines[i]);
-        if (!rime && t.find_first_of("\t=") == std::string_view::npos && std::count(t.begin(), t.end(), ',') >= 2) {
-            for (std::size_t j = i + 1; j < lines.size(); ++j) {
-                const std::string_view row = trim(lines[j]);
-                if (row.empty() || row.front() == '#') continue;
-                if (row.find(',') != std::string_view::npos && one_code_point(row.substr(0, row.find(',')))) header = i;
+        if (!t.empty() && t.front() != '#') rows.push_back(read_row(i + 1, lines[i]));
+    }
+
+    // Several aux schemes side by side: a CSV's columns, or the codes after "pinyin;".
+    std::size_t marked = 0, characters = 0, schemes = 0;
+    for (const Row& row : rows) {
+        if (!one_code_point(row.fields[0])) continue;
+        ++characters;
+        if (!has_mark(row)) continue;
+        const std::vector<std::string_view> parts = marked_codes(row);
+        if (!parts.empty() && std::none_of(parts.begin(), parts.end(), has_code)) continue;  // "&nbsp;"
+        ++marked;
+        schemes = (std::max)(schemes, parts.size());
+    }
+    const bool with_reading = !csv && schemes > 0 && marked * 2 > characters;
+    std::vector<std::string> labels;  // of the columns, for the pack's name
+    if (csv) {
+        const std::vector<std::string> cells = csv_cells(trim(lines[first]));
+        for (std::size_t k = 1; k < cells.size(); ++k) {
+            const std::string name = header ? strip_invisible_characters(trim(cells[k])) : std::string();
+            labels.push_back(name.empty() ? std::to_string(k) : name);
+        }
+        out.columns = labels;
+    } else if (with_reading) {
+        // The file does not name them: a number, with a code to tell them apart ("2 (张 gi)").
+        for (std::size_t k = 0; k < schemes; ++k) {
+            labels.push_back(std::to_string(k + 1));
+            out.columns.push_back(labels.back());
+            for (const Row& row : rows) {
+                const std::vector<std::string_view> parts = marked_codes(row);
+                if (k >= parts.size() || parts[k].empty()) continue;
+                out.columns.back() += " (" + std::string(row.fields[0]) + " " + std::string(parts[k]) + ")";
                 break;
             }
         }
-        break;
     }
-    if (header < lines.size()) {
-        const std::vector<std::string> names = csv_cells(trim(lines[header]));
-        for (std::size_t k = 1; k < names.size(); ++k) {
-            const std::string name(trim(names[k]));
-            out.columns.push_back(name.empty() ? std::to_string(k) : strip_invisible_characters(name));
-        }
-        if (column < 0 && out.columns.size() == 1) column = 0;
-        if (column < 0) {
-            out.needs_column = true;
-            return out;
-        }
-        if (static_cast<std::size_t>(column) >= out.columns.size()) {
-            return fail(std::move(out), "aux_import.err_no_codes",
-                        {std::to_string(header + 1), utf8_prefix(trim(lines[header]), 40)});
-        }
-        format = utf8_prefix("csv " + out.columns[static_cast<std::size_t>(column)], 32);
-        for (std::size_t i = header + 1; i < lines.size(); ++i) {
-            const std::string_view t = trim(lines[i]);
-            if (t.empty() || t.front() == '#') continue;
-            const std::vector<std::string> cells = csv_cells(t);
-            const std::size_t at = static_cast<std::size_t>(column) + 1;
-            if (at >= cells.size() || trim(cells[at]).empty()) continue;  // not in this scheme
-            ++out.lines;
-            const char32_t character = han_of(trim(cells[0]));
-            std::vector<std::string> codes;
-            std::string hint;
-            if (character) read_cell(cells[at], &codes, &hint);
-            if (!character || codes.empty()) {
-                skip(i + 1, t);
-                continue;
-            }
-            collected.add(character, codes, hint);
-        }
+    if (column < 0 && out.columns.size() == 1) column = 0;
+    if (column < 0 && !out.columns.empty()) {
+        out.needs_column = true;
+        return out;
+    }
+    if (!out.columns.empty() && static_cast<std::size_t>(column) >= out.columns.size()) {
+        return fail(std::move(out), "aux_import.err_no_codes",
+                    {std::to_string(first + 1), utf8_prefix(trim(lines[first]), 40)});
+    }
+
+    Collected collected;
+    std::string format;
+    if (csv) {
+        format = utf8_prefix("csv " + labels[static_cast<std::size_t>(column)], 32);
+        read_csv(rows, static_cast<std::size_t>(column), &out, &collected);
+    } else if (with_reading) {
+        format = std::string(rime ? "rime " : "") + "char<Tab>pinyin;code";
+        read_marked(rows, static_cast<std::size_t>(column), &out, &collected);
     } else {
         // Lines: which way round (character first or code first) by most lines.
-        std::size_t char_first = 0, code_first = 0, sogou = 0;
+        std::size_t char_first = 0, code_first = 0;
+        std::vector<const Row*> sogou;
         std::map<char, std::size_t> separators;
-        for (std::size_t i = first; i < lines.size(); ++i) {
-            const std::string_view t = trim(lines[i]);
-            if (t.empty() || t.front() == '#') continue;
-            const Split split = split_line(lines[i]);
-            if (!split.separator) continue;
-            if (sogou_code(split.left)) ++sogou;
-            if (one_code_point(split.left) && !codes_in(split.right).empty()) {
+        for (const Row& row : rows) {
+            if (!row.separator) continue;
+            if (sogou_code(row.fields[0])) {
+                sogou.push_back(&row);
+            } else if (one_code_point(row.fields[0]) && std::any_of(row.fields.begin() + 1, row.fields.end(), has_code)) {
                 ++char_first;
-                ++separators[split.separator];
-            } else if (one_code_point(split.right) && !code_of(split.left).empty()) {
+                ++separators[row.separator];
+            } else if (has_code(row.fields[0]) && std::any_of(row.fields.begin() + 1, row.fields.end(), has_character)) {
                 ++code_first;
-                ++separators[split.separator];
+                ++separators[row.separator];
             }
         }
-        if (sogou > char_first && sogou > code_first) {
-            for (std::size_t i = first; i < lines.size(); ++i) {
-                const std::string_view t = trim(lines[i]);
-                if (sogou_code(split_line(t).left)) {
-                    return fail(std::move(out), "aux_import.err_phrase_table", {utf8_prefix(t, 40)});
-                }
-            }
+        if (sogou.size() > char_first && sogou.size() > code_first) {
+            return fail(std::move(out), "aux_import.err_phrase_table", {utf8_prefix(sogou.front()->text, 40)});
         }
         const bool reversed = code_first > char_first;
         char separator = '\t';
@@ -385,50 +704,25 @@ AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_n
         }
         const std::string sep = separator == '\t' ? "<Tab>" : separator == '=' ? "=" : " ";
         format = (rime ? "rime " : "") + (reversed ? "code" + sep + "char" : "char" + sep + "code");
-
-        // A third column that is mostly not a number (Rime's weight) is the hint: how the character splits.
-        std::size_t thirds = 0, hints = 0;
-        for (std::size_t i = first; i < lines.size(); ++i) {
-            const Split split = split_line(lines[i]);
-            if (split.separator != '\t' || split.third.empty()) continue;
-            ++thirds;
-            if (!is_number(split.third)) ++hints;
-        }
-        const bool hint_column = !reversed && hints * 2 > thirds && thirds > 0;
-
-        for (std::size_t i = first; i < lines.size(); ++i) {
-            const std::string_view t = trim(lines[i]);
-            if (t.empty() || t.front() == '#') continue;
-            ++out.lines;
-            const Split split = split_line(lines[i]);
-            const char32_t character = han_of(reversed ? split.right : split.left);
-            const std::vector<std::string> codes = reversed ? codes_in(split.left) : codes_in(split.right);
-            if (!split.separator || !character || codes.empty()) {
-                skip(i + 1, t);
-                continue;
-            }
-            collected.add(character, codes, hint_column ? split.third : std::string_view());
+        if (reversed) {
+            read_codes_first(rows, &out, &collected);
+        } else {
+            read_characters_first(rows, readings, &out, &collected);
         }
     }
 
     if (collected.entries.empty()) {
-        std::size_t number = 0;
-        std::string_view example;
-        for (std::size_t i = first; i < lines.size() && example.empty(); ++i) {
-            const std::string_view t = trim(lines[i]);
-            if (!t.empty() && t.front() != '#') {
-                number = i + 1;
-                example = t;
-            }
-        }
-        if (example.empty()) return fail(std::move(out), "aux_import.err_empty");
-        return fail(std::move(out), "aux_import.err_no_codes", {std::to_string(number), utf8_prefix(example, 40)});
+        if (rows.empty()) return fail(std::move(out), "aux_import.err_empty");
+        return fail(std::move(out), "aux_import.err_no_codes",
+                    {std::to_string(rows.front().number), utf8_prefix(rows.front().text, 40)});
     }
 
     if (static_cast<double>(out.skipped) > static_cast<double>(out.lines) * max_bad_ratio) {
         return fail(std::move(out), "aux_import.err_bad_lines",
                     {std::to_string(out.skipped), std::to_string(out.lines), out.skipped_examples.front()});
     }
+
+    if (!remove_readings(readings, max_bad_ratio, &out, &collected)) return out;
 
     // A code that starts another code of the character is dropped ("e" beside "ek"); 16 at most.
     std::set<char> letters;
@@ -441,7 +735,9 @@ AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_n
             const bool prefix = std::any_of(entry.codes.begin(), entry.codes.end(), [&](const std::string& other) {
                 return other.size() > code.size() && other.compare(0, code.size(), code) == 0;
             });
-            if (!prefix && kept.size() < kMaxCodesPerChar) kept.push_back(code);
+            if (prefix) continue;
+            if (kept.size() < kMaxCodesPerChar) kept.push_back(code);
+            else ++out.over_limit;
         }
         chars += utf8_of(entry.character) + "\t";
         for (std::size_t k = 0; k < kept.size(); ++k) {
@@ -465,15 +761,15 @@ AuxTableImport convert_aux_table(std::string_view bytes, std::string_view file_n
     out.id = id_of(stem);
     if (out.id.empty()) out.id = "aux-" + hash.substr(0, 8);
     std::string name = strip_invisible_characters(stem);
-    if (column >= 0) {
+    if (out.columns.size() > 1) {
         out.id += "-" + std::to_string(column + 1);
-        name = out.columns[static_cast<std::size_t>(column)] + " (" + name + ")";
+        name = labels[static_cast<std::size_t>(column)] + " (" + name + ")";
     }
     if (trim(name).empty()) name = out.id;
     out.name = utf8_prefix(name, kNameChars);
 
     nlohmann::ordered_json options = {{"encoding", out.encoding}};
-    if (column >= 0) options["column"] = out.columns[static_cast<std::size_t>(column)];
+    if (!labels.empty()) options["column"] = labels[static_cast<std::size_t>(column)];
     nlohmann::ordered_json aux = {{"alphabet", std::string(letters.begin(), letters.end())},
                                   {"max_code_len", longest},
                                   {"data", "chars.tsv"}};

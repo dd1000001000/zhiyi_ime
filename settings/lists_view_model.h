@@ -143,19 +143,18 @@ std::string phrase_code(const std::string& typed);
 // The text as phrases.ini keeps it: LF lines, no trailing blank lines or spaces.
 std::string phrase_text(const std::string& typed);
 // Why a phrase cannot be saved ("" = it can): phrases.err_code (is_valid_custom_phrase_code, not starting
-// with u or v, which start U and V mode), phrases.err_position (1..9), phrases.err_text (empty),
+// with u or v, which start U and V mode; `code_before`: the code of the phrase edited, which an import
+// may have given such a start and which may stay), phrases.err_position (1..9), phrases.err_text (empty),
 // phrases.err_too_long.
-std::string phrase_problem(const CustomPhrase& phrase);
+std::string phrase_problem(const CustomPhrase& phrase, const std::string& code_before = {});
 
 // Rime's custom_phrase.txt when it reads more phrases, else Sogou's phrases.ini; `skips`: what that
 // format's parser left out.
 std::vector<CustomPhrase> parse_any_phrase_file(const std::string& bytes, PhraseSkips* skips = nullptr);
-// Adds the phrases of `read` that are not there yet (same letters and text), up to
-// kMaxCustomPhrases (`over_limit` counts on for those past it); the number added.
-std::size_t merge_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read,
-                          std::size_t* over_limit = nullptr);
 // What an import says: phrases read and added, then the entries skipped by reason, if any (#97).
 std::string phrases_imported_text(std::size_t added, std::size_t read, const PhraseSkips& skips, const Text& text);
+// The same for a file no phrase could be read from.
+std::string phrases_not_imported_text(const PhraseSkips& skips, const Text& text);
 // Sogou's phrases.ini in UTF-16LE with its BOM (as Sogou writes it), or Rime's custom_phrase.txt
 // (`rime`), whose leaves out multi-line and date phrases (`skipped`).
 std::string export_phrases(const std::vector<CustomPhrase>& phrases, bool rime, std::size_t* skipped);
@@ -185,7 +184,10 @@ std::string word_list_change_error(const WordListControlResult& result, const st
 // {mine: {present, enabled, count, detail}, lists: [{id, name, enabled, detail, guessed, format}]}
 // (My words' two lists make one row).
 nlohmann::json word_lists_json(const std::vector<WordListInfo>& lists, const Text& text);
-// The question before an import (wordlists.preview with the file's numbers).
+// No word of the file to import: the dictionaries have them all, or why the others cannot be used.
+std::string word_list_nothing_new_text(const WordListInfo& list, const Text& text);
+// The question before an import (wordlists.preview with the file's numbers), then why lines were
+// left out.
 std::string word_list_preview_text(const WordListInfo& list, const Text& text);
 // The words whose reading was worked out, as the Win32 message box listed them.
 std::string guessed_words_text(const WordListInfo& list,
@@ -213,8 +215,7 @@ std::string set_reading_error_text(const WordListControlResult& result, const Te
 // lists them (newest first, Chinese before English): the file has each language oldest first,
 // so an import adds them in the order they were added.
 std::string my_words_export_text(const std::vector<MyWordInfo>& words, const std::string& header);
-// A file's bytes as the box's text: UTF-8 (BOM dropped), UTF-16 with its BOM, else GBK (a file
-// saved as "ANSI"); LF line ends.
+// A file's bytes as the box's text (decode_import_text), LF line ends.
 std::string my_words_file_text(const std::string& bytes);
 // That text in boxes one Add takes (at most kMaxMyWordLines word lines and kMaxMyWordTextBytes
 // each, comments and empty lines left out); `too_long`: lines longer than a box, not sent.

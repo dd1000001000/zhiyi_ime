@@ -130,14 +130,19 @@ public:
         return dictionary::backup_file_path(folder, prefix, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
                                             [](const std::wstring& path) { return exists(path); });
     }
-    bool export_backup(const std::wstring& path, bool with_plugins) override {
+    ExportResult export_backup(const std::wstring& path, bool with_plugins) override {
         const std::uint32_t components =
             with_plugins ? kPortableUserBackupComponents
                          : kPortableUserBackupComponents &
                                ~user_backup_component_flag(UserBackupComponent::kPlugins);
         UserBackupControlResult result;
-        return UserBackupControlClient(kBackupTimeoutMs).export_backup(utf8_of(path), components, &result) &&
-               result.succeeded;
+        ExportResult out;
+        out.succeeded =
+            UserBackupControlClient(kBackupTimeoutMs).export_backup(utf8_of(path), components, &result) &&
+            result.succeeded;
+        out.error_code = result.error_code;
+        out.problems = std::move(result.problems);
+        return out;
     }
     std::uint64_t plugins_size() override {
         std::uint64_t size = 0;
@@ -165,6 +170,7 @@ public:
         out.succeeded = result.succeeded;
         out.error_code = result.error_code;
         out.skipped = result.skipped_count;
+        out.problems = std::move(result.problems);
         out.plugins = (result.summary.components & user_backup_component_flag(UserBackupComponent::kPlugins)) != 0;
         return out;
     }
@@ -309,10 +315,12 @@ class TestDataServices final : public RealDataServices {
 public:
     bool ensure_server() override { return true; }
     bool clear_learning() override { return true; }
-    bool export_backup(const std::wstring& path, bool) override {
+    ExportResult export_backup(const std::wstring& path, bool) override {
         std::ofstream file(fs::path(path), std::ios::binary | std::ios::trunc);
         file << "zhiyi settings test-mode backup\n";
-        return static_cast<bool>(file);
+        ExportResult result;
+        result.succeeded = static_cast<bool>(file);
+        return result;
     }
     BackupSummary inspect_backup(const std::wstring& path) override {
         BackupSummary summary;

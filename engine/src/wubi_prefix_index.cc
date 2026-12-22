@@ -20,32 +20,33 @@ namespace {
 
 // A packed code is valid when it has 1..max_code_length keys, each 1..alphabet_size.
 bool valid_packed_code(uint32_t packed, uint32_t alphabet_size, uint32_t max_code_length) {
+    const uint32_t bits = wubi_prefix_index_key_bits(alphabet_size);
     uint32_t length = 0;
     while (packed != 0) {
-        const uint32_t key = packed & 0x1f;
+        const uint32_t key = packed & ((1u << bits) - 1);
         if (key == 0 || key > alphabet_size || ++length > max_code_length) {
             return false;
         }
-        packed >>= 5;
+        packed >>= bits;
     }
     return length != 0;
 }
 
-// v2's alphabet block: 1-31 different printable ASCII keys, then only NULs.
-bool read_alphabet(const char* block, std::string* alphabet) {
+// v2's and v3's alphabet block: different printable ASCII keys, fewer than `size`, then only NULs.
+bool read_alphabet(const char* block, uint32_t size, std::string* alphabet) {
     std::string keys;
     size_t place = 0;
-    for (; place < kWubiPrefixIndexAlphabetSize && block[place] != '\0'; ++place) {
+    for (; place < size && block[place] != '\0'; ++place) {
         const char key = block[place];
         if (key < '!' || key > '~' || keys.find(key) != std::string::npos) {
             return false;
         }
         keys.push_back(key);
     }
-    if (keys.empty() || keys.size() >= kWubiPrefixIndexAlphabetSize) {
+    if (keys.empty() || keys.size() >= size) {
         return false;
     }
-    for (; place < kWubiPrefixIndexAlphabetSize; ++place) {
+    for (; place < size; ++place) {
         if (block[place] != '\0') {
             return false;
         }
@@ -78,15 +79,18 @@ bool validate_index(const char* data, size_t size, uint32_t expected_dict_entry_
             return false;
         }
         *alphabet = kWubiPrefixIndexV1Alphabet;
-    } else if (header->version == kWubiPrefixIndexVersion2) {
+    } else if (header->version == kWubiPrefixIndexVersion2 || header->version == kWubiPrefixIndexVersion3) {
+        const bool wide = header->version == kWubiPrefixIndexVersion3;
+        const uint32_t alphabet_size = wide ? kWubiPrefixIndexAlphabetSizeV3 : kWubiPrefixIndexAlphabetSize;
         if (header->max_code_length == 0 ||
-            header->max_code_length > kWubiPrefixIndexMaxCodeLengthV2 ||
+            header->max_code_length > (wide ? kWubiPrefixIndexMaxCodeLengthV3 : kWubiPrefixIndexMaxCodeLengthV2) ||
             header->alphabet_offset != sizeof(WubiPrefixIndexHeader) ||
-            size < sizeof(WubiPrefixIndexHeader) + kWubiPrefixIndexAlphabetSize ||
-            !read_alphabet(data + header->alphabet_offset, alphabet)) {
+            size < sizeof(WubiPrefixIndexHeader) + alphabet_size ||
+            !read_alphabet(data + header->alphabet_offset, alphabet_size, alphabet) ||
+            wide != (alphabet->size() >= kWubiPrefixIndexAlphabetSize)) {  // the size decides the key bits
             return false;
         }
-        expected_keys_offset += kWubiPrefixIndexAlphabetSize;
+        expected_keys_offset += alphabet_size;
     } else {
         return false;
     }
@@ -192,19 +196,20 @@ void WubiPrefixIndex::unload() {
     max_code_length_ = 0;
 }
 
-// A code's packed number: each key's place in the alphabet + 1, 5 bits each, first key highest.
+// A code's packed number: each key's place in the alphabet + 1, first key highest.
 bool WubiPrefixIndex::pack_code(std::string_view code, uint32_t* packed) const {
     if (code.empty() || code.size() > max_code_length_) {
         return false;
     }
 
+    const uint32_t bits = wubi_prefix_index_key_bits(alphabet_.size());
     uint32_t value = 0;
     for (char key : code) {
         const size_t place = alphabet_.find(key);
         if (place == std::string::npos) {
             return false;
         }
-        value = (value << 5) | static_cast<uint32_t>(place + 1);
+        value = (value << bits) | static_cast<uint32_t>(place + 1);
     }
     *packed = value;
     return true;

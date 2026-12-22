@@ -91,7 +91,7 @@ public:
         case WordListOperation::kPreviewWords:
             return client.preview_words(request.text, result);
         case WordListOperation::kAddWords:
-            return client.add_words(request.text, result);
+            return client.add_words(request.text, result, request.more);
         case WordListOperation::kQueryWords:
             return client.query_words(request.query, request.offset, request.limit, result);
         case WordListOperation::kSetReading:

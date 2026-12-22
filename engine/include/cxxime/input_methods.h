@@ -244,6 +244,7 @@ std::string_view table_id_of(std::string_view method);
 bool is_table_method(std::string_view method);  // "wubi" or "table:<id>"
 // An id an imported table can have: 1-64 of a-z, 0-9 and _, not a built-in table's.
 bool valid_table_id(std::string_view id);
+bool is_builtin_table_id(std::string_view id);  // cangjie5, ... (kBuiltinTableIds)
 // A new imported table's id from its file name ("Tiger Code.dict.yaml" -> "tiger_code"): lower
 // case, a-z / 0-9 / _ only (other characters become _), "table" when nothing is left, a number
 // added when `taken` (or a built-in table) has it. Never changed afterwards.

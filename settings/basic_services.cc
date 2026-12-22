@@ -213,6 +213,7 @@ public:
         out.present = tables.present;
         out.chars = tables.chars;
         out.skipped = tables.skipped;
+        out.problems = tables.problems;
         return out;
     }
 

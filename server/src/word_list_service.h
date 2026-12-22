@@ -13,6 +13,7 @@
 #include <string>
 
 #include <cxxime/dict.h>
+#include <cxxime/user_backup_control.h>
 
 class SessionManager;
 
@@ -34,9 +35,13 @@ void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi);
 // Backups (user_backup_service.cc): every kept list in one JSON document, empty when there is
 // none; a backup's document checked before anything is imported; and its lists merged in (the
 // ones this computer does not have, by id), applied at once.
-std::string snapshot_word_lists();
+// The document is at most `max_size` bytes; a list that does not fit or read is left out and
+// named in *problems. A backup's list that is damaged, does not fit or cannot be written likewise.
+std::string snapshot_word_lists(std::size_t max_size = cxxime::kMaxUserBackupEntrySize,
+                                cxxime::UserBackupProblems* problems = nullptr);
 bool validate_word_lists_backup(const std::string& contents);
 void merge_word_lists_backup(SessionManager* sessions, const std::string& contents,
-                             std::size_t* imported, std::size_t* skipped);
+                             std::size_t* imported, std::size_t* skipped,
+                             cxxime::UserBackupProblems* problems = nullptr);
 
 #endif  // CXXIME_SERVER_WORD_LIST_SERVICE_H_

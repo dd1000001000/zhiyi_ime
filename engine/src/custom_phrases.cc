@@ -3,38 +3,18 @@
 #include <cxxime/custom_phrases.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <optional>
+#include <unordered_set>
 
-#include <windows.h>
+#include <cxxime/import_text.h>
 
 namespace cxxime {
 
 namespace {
-
-std::string wide_to_utf8(const std::wstring& wide) {
-    if (wide.empty()) return {};
-    const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-                                         nullptr, 0, nullptr, nullptr);
-    std::string out(static_cast<std::size_t>((std::max)(0, size)), '\0');
-    if (size > 0) {
-        WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), size,
-                            nullptr, nullptr);
-    }
-    return out;
-}
-
-std::wstring code_page_to_wide(std::string_view bytes, UINT code_page, DWORD flags) {
-    if (bytes.empty()) return {};
-    const int size = MultiByteToWideChar(code_page, flags, bytes.data(), static_cast<int>(bytes.size()),
-                                         nullptr, 0);
-    if (size <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(code_page, flags, bytes.data(), static_cast<int>(bytes.size()), out.data(), size);
-    return out;
-}
 
 std::vector<std::string> split_lines(const std::string& text) {
     std::vector<std::string> lines;
@@ -59,34 +39,68 @@ std::string lower_ascii(std::string_view text) {
     return out;
 }
 
+constexpr char kPhraseFileHeading[] = "; 知意输入法快捷短语";
+
+// Letters in either case, then at most one kGatherCodeMark (a code of any length).
+bool is_letter_code(std::string_view code) {
+    if (!code.empty() && code.back() == kGatherCodeMark) code.remove_suffix(1);
+    return !code.empty() && std::all_of(code.begin(), code.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    });
+}
+
+std::string trim_spaces(std::string_view text) {
+    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+    return std::string(text);
+}
+
 // "code,place=rest": the code (lowercase), the place and the rest; false for any other line.
-bool parse_header(const std::string& line, std::string* code, int* position, std::string* rest) {
-    std::size_t i = 0;
-    while (i < line.size() && ((line[i] >= 'a' && line[i] <= 'z') || (line[i] >= 'A' && line[i] <= 'Z'))) ++i;
-    if (i == 0) return false;
-    if (i < line.size() && line[i] == kGatherCodeMark) ++i;
-    if (i >= line.size() || line[i] != ',') return false;
-    std::size_t j = i + 1;
-    long number = 0;
-    while (j < line.size() && line[j] >= '0' && line[j] <= '9') {
-        number = (std::min)(number * 10 + (line[j] - '0'), 1000L);
-        ++j;
+// `any_code`: the code may be one we cannot have (ab1, ab;, ;b) and spaces may stand around the
+// "," and the "=".
+bool parse_header(const std::string& line, bool any_code, std::string* code, int* position, std::string* rest) {
+    const std::size_t comma = line.find(',');
+    const std::size_t equals = line.find('=');
+    if (comma == std::string::npos || equals == std::string::npos || equals < comma) return false;
+    std::string written = line.substr(0, comma);
+    std::string place = line.substr(comma + 1, equals - comma - 1);
+    *rest = line.substr(equals + 1);
+    if (any_code) {
+        written = trim_spaces(written);
+        if (!place.empty() && place.back() == ' ') *rest = rest->substr((std::min)(rest->find_first_not_of(' '), rest->size()));
+        place = trim_spaces(place);
+        if (written.empty() || !std::all_of(written.begin(), written.end(), [](char c) { return c > ' ' && c <= '~'; })) {
+            return false;
+        }
+    } else if (!is_letter_code(written)) {
+        return false;
     }
-    if (j == i + 1 || j >= line.size() || line[j] != '=') return false;
-    *code = lower_ascii(std::string_view(line).substr(0, i));
+    if (place.empty() || place.find_first_not_of("0123456789") != std::string::npos) return false;
+    const long number = std::strtol(place.c_str(), nullptr, 10);
+    *code = lower_ascii(written);
     *position = static_cast<int>((std::clamp)(number, 1L, static_cast<long>(kMaxCustomPhrasePosition)));
-    *rest = line.substr(j + 1);
     return true;
 }
 
+// A line inside a phrase that would not be read back as one.
+bool needs_escape(const std::string& line, bool first) {
+    std::string code, rest;
+    int position = 0;
+    return line.empty() ? first
+                        : line[0] == ';' || line[0] == '\\' || line == kUnreadableText ||
+                              parse_header(line, true, &code, &position, &rest);
+}
+
+// The same phrase: code and text.
+std::string phrase_key(const CustomPhrase& phrase) { return phrase.code + '\n' + phrase.text; }
+
 // Adds the phrase to `out`; false (counted in `skips`) when it is not one.
 bool finish_phrase(CustomPhrase& phrase, std::vector<CustomPhrase>& out, PhraseSkips& skips) {
-    while (!phrase.text.empty() && (phrase.text.back() == '\n' || phrase.text.back() == ' ')) {
-        phrase.text.pop_back();
-    }
+    // Empty lines at the end only separate entries; a space there belongs to the phrase ("o(≧∩≦)o ").
+    while (!phrase.text.empty() && phrase.text.back() == '\n') phrase.text.pop_back();
     if (!is_valid_custom_phrase_code(phrase.code)) {
         ++skips.bad_code;
-    } else if (phrase.text.empty() || phrase.text.size() > kMaxCustomPhraseBytes) {
+    } else if (is_blank_custom_phrase(phrase.text) || phrase.text.size() > kMaxCustomPhraseBytes) {
         ++skips.bad_text;
     } else if (out.size() >= kMaxCustomPhrases) {
         ++skips.over_limit;
@@ -182,51 +196,49 @@ std::tm shift_days(const std::tm& t, int days) {
 
 }  // namespace
 
-std::string decode_phrase_file(std::string_view bytes) {
-    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
-        static_cast<unsigned char>(bytes[1]) == 0xFE) {
-        std::wstring wide(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / 2);
-        return wide_to_utf8(wide);
-    }
-    if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
-        static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF) {
-        return std::string(bytes.substr(3));
-    }
-    if (bytes.empty() || !code_page_to_wide(bytes, CP_UTF8, MB_ERR_INVALID_CHARS).empty()) {
-        return std::string(bytes);
-    }
-    return wide_to_utf8(code_page_to_wide(bytes, 936, 0));  // GBK
-}
-
 bool is_valid_custom_phrase_code(std::string_view code) {
     if (code.size() > kMaxCustomPhraseCodeBytes) return false;
     if (!code.empty() && code.back() == kGatherCodeMark) code.remove_suffix(1);
     return !code.empty() && std::all_of(code.begin(), code.end(), [](char ch) { return ch >= 'a' && ch <= 'z'; });
 }
 
-std::vector<CustomPhrase> parse_custom_phrases(std::string_view bytes, PhraseSkips* skips) {
+bool is_blank_custom_phrase(std::string_view text) {
+    return text.find_first_not_of(" \r\n") == std::string_view::npos;
+}
+
+std::vector<CustomPhrase> parse_custom_phrases(std::string_view bytes, PhraseSkips* skips, bool imported) {
     PhraseSkips skipped;
     std::vector<CustomPhrase> out;
     std::optional<CustomPhrase> open;
-    for (const std::string& line : split_lines(decode_phrase_file(bytes))) {
-        if (!line.empty() && line[0] == ';') continue;  // a comment
+    bool escaped = false;         // the file has kPhraseEscapeLine
+    std::size_t open_lines = 0;   // lines of `open` so far
+    for (std::string line : split_lines(decode_import_text(bytes))) {
+        escaped = escaped || line == kPhraseEscapeLine;
+        if (line.rfind(kPhraseFileHeading, 0) == 0) imported = false;  // written by us
         CustomPhrase header;
         std::string rest;
-        if (parse_header(line, &header.code, &header.position, &rest)) {
+        const bool is_header = parse_header(line, imported && !escaped, &header.code, &header.position, &rest);
+        if (!is_header && !line.empty() && line[0] == ';') continue;  // a comment
+        if (is_header) {
             if (open) finish_phrase(*open, out, skipped);
+            open_lines = rest.empty() ? 0 : 1;
             header.text = std::move(rest);
             open = std::move(header);
             continue;
+        }
+        if (line == kUnreadableText) {  // it may have been an entry: what follows is not this phrase's
+            if (open) finish_phrase(*open, out, skipped);
+            open.reset();
         }
         if (!open) {  // before any entry
             if (!line.empty()) ++skipped.bad_row;
             continue;
         }
         // A line of a phrase written on several: after "code,place=" or the lines before it.
-        if (!open->text.empty() || !line.empty()) {
-            if (!open->text.empty()) open->text += '\n';
-            open->text += line;
-        }
+        if (line.empty() && open_lines == 0) continue;
+        if (escaped && !line.empty() && line[0] == '\\') line.erase(0, 1);
+        if (open_lines++ > 0) open->text += '\n';
+        open->text += line;
     }
     if (open) finish_phrase(*open, out, skipped);
     if (skips) *skips = skipped;
@@ -237,8 +249,8 @@ std::vector<CustomPhrase> parse_rime_custom_phrases(std::string_view bytes, Phra
     PhraseSkips skipped;
     // Each code's rows, codes in the order they first come.
     std::vector<std::string> codes;
-    std::map<std::string, std::vector<std::pair<long, std::string>>> rows;
-    for (const std::string& line : split_lines(decode_phrase_file(bytes))) {
+    std::map<std::string, std::vector<std::pair<double, std::string>>> rows;
+    for (const std::string& line : split_lines(decode_import_text(bytes))) {
         // Blank lines, comments and YAML's document marks are no rows.
         if (line.empty() || line[0] == '#' || line == "---" || line == "...") continue;
         const std::size_t tab = line.find('\t');
@@ -254,7 +266,8 @@ std::vector<CustomPhrase> parse_rime_custom_phrases(std::string_view bytes, Phra
             ++skipped.bad_code;
             continue;
         }
-        const long weight = tab2 == std::string::npos ? 0 : std::strtol(line.c_str() + tab2 + 1, nullptr, 10);
+        double weight = tab2 == std::string::npos ? 0 : std::strtod(line.c_str() + tab2 + 1, nullptr);
+        if (std::isnan(weight)) weight = 0;  // sorting needs numbers
         if (rows.find(code) == rows.end()) codes.push_back(code);
         rows[code].emplace_back(weight, line.substr(0, tab));
     }
@@ -276,20 +289,49 @@ std::vector<CustomPhrase> parse_rime_custom_phrases(std::string_view bytes, Phra
     return out;
 }
 
-std::string serialize_custom_phrases(const std::vector<CustomPhrase>& phrases) {
-    std::string out =
-        "; 知意输入法快捷短语，格式同搜狗输入法：编码,位置=短语\r\n"
-        "; 位置 1-9；短语写在多行时，等号后换行；# 开头的短语填入日期时间，如 #$year年$month月$day日\r\n";
-    for (const CustomPhrase& phrase : phrases) {
-        out += phrase.code + "," + std::to_string(phrase.position) + "=";
-        if (phrase.text.find('\n') != std::string::npos) out += "\r\n";
-        for (char ch : phrase.text) {
-            if (ch == '\n') out += "\r\n";
-            else out += ch;
+std::size_t merge_custom_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read,
+                                 std::size_t* over_limit) {
+    std::unordered_set<std::string> known;
+    for (const CustomPhrase& phrase : into) known.insert(phrase_key(phrase));
+    std::size_t added = 0;
+    for (const CustomPhrase& phrase : read) {
+        if (known.count(phrase_key(phrase))) continue;
+        if (into.size() >= kMaxCustomPhrases) {
+            if (over_limit) ++*over_limit;
+            continue;
         }
-        out += "\r\n";
+        known.insert(phrase_key(phrase));
+        into.push_back(phrase);
+        ++added;
     }
-    return out;
+    return added;
+}
+
+std::string serialize_custom_phrases(const std::vector<CustomPhrase>& phrases) {
+    bool escape = false;
+    std::string entries;
+    for (const CustomPhrase& phrase : phrases) {
+        entries += phrase.code + "," + std::to_string(phrase.position) + "=";
+        const std::vector<std::string> lines = split_lines(phrase.text);
+        if (lines.size() == 1) {
+            entries += phrase.text + "\r\n";
+            continue;
+        }
+        entries += "\r\n";
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (needs_escape(lines[i], i == 0)) {
+                escape = true;
+                entries += '\\';
+            }
+            entries += lines[i] + "\r\n";
+        }
+    }
+    std::string out =
+        std::string(kPhraseFileHeading) +
+        "，格式同搜狗输入法：编码,位置=短语\r\n"
+        "; 位置 1-9；短语写在多行时，等号后换行；# 开头的短语填入日期时间，如 #$year年$month月$day日\r\n";
+    if (escape) out += std::string(kPhraseEscapeLine) + "\r\n";
+    return out + entries;
 }
 
 std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phrases,

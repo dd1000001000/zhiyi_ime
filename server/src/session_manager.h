@@ -126,6 +126,14 @@ public:
     std::shared_ptr<cxxime::Dict> jyutping_pinyin_dict();
     // The Traditional pinyin dictionary (or 粵拼's) when it is open now; never opens it.
     std::shared_ptr<cxxime::Dict> open_language_dict(bool jyutping) const;
+    // The open table (table_for) with the user file `file_name` ("learning_wubi_hant.tsv",
+    // "tables\\cangjie5.order.tsv"), and what of the user that file holds; null dict: none.
+    struct OpenTableFile {
+        std::shared_ptr<cxxime::Dict> dict;
+        cxxime::LexiconResource resource = cxxime::LexiconResource::kUserLexicon;
+    };
+    OpenTableFile open_table_file(const std::string& file_name) const;
+    std::vector<std::shared_ptr<cxxime::Dict>> open_table_dicts() const;
     // Issue #76: a table method other than Simplified Wubi 86, opened the first time it is asked
     // for (an imported table compiled into its cache first when that is missing or stale); null
     // when it cannot be (logged once), and the method is then skipped like Wubi without its
@@ -477,13 +485,16 @@ public:
                             std::map<std::string, std::string>* files);
     // Whether every file holds valid contents for its name (nothing is changed).
     bool validate_user_data(const std::map<std::string, std::string>& files) const;
+    // *skipped_count: lines that cannot be used. *failed: the files that could not be merged.
     void merge_user_data(const std::map<std::string, std::string>& files,
-                         std::size_t* imported_count, std::size_t* skipped_count);
+                         std::size_t* imported_count, std::size_t* skipped_count,
+                         std::vector<std::string>* failed = nullptr);
     bool freeze_and_save_candidate_preferences();
     // Issue #62: whether the dictionary of a Traditional pinyin or 粵拼 user file (user_pinyin_hant.tsv,
-    // learning_jyutping.tsv, ...) is open now (merge_user_data then merges into it).
+    // learning_jyutping.tsv, ...) or of a table's (learning_wubi_hant.tsv, tables\cangjie5.user.tsv)
+    // is open now (merge_user_data then merges into it).
     bool user_file_dictionary_open(const std::string& file_name);
-    // Issue #62: the open Traditional pinyin and 粵拼 dictionaries write what they hold to their user
+    // Issue #62: the open Traditional pinyin and 粵拼 dictionaries and tables write what they hold to their user
     // files (a backup reads those files).
     bool save_language_user_data();
     bool close_english_learning();

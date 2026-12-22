@@ -103,7 +103,7 @@ wosmfr     one letter for each of two characters: 我们(sr)
 |---|---|
 | `char=code` (one code a line; a character may have several lines) | `张=gi` |
 | `char<Tab>code`, several codes split by commas; a third column that is not a number is kept as the split hint | `张	gi	弓长` |
-| `char code` (a space between) | `张 gi` |
+| `char code` (a space between), more codes may follow | `张 gi gc` |
 | code first: `code=char`, `code<Tab>char`, `code char` | `gi	张` |
 | a Rime `.dict.yaml`: the header from `---` to `...` is skipped, then as above | |
 | a CSV with a header row, one scheme a column, cells `[split ]code`, several codes split by `｜` or by commas in quotes (such as Wanxiang's `aux_code.csv`); the import asks which column | `#,万象,墨奇,自然码` / `张,弓长 gi,弓长 gi,弓长gi` |

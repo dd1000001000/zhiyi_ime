@@ -1229,6 +1229,31 @@ std::shared_ptr<cxxime::Dict> SharedResources::open_language_dict(bool jyutping)
     return jyutping ? jyutping_dict : hant_dict;
 }
 
+SharedResources::OpenTableFile SharedResources::open_table_file(const std::string& file_name) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& [name, slot] : tables) {  // "<language>/<method>"
+        const std::size_t slash = name.find('/');
+        const auto language = cxxime::parse_language_id(name.substr(0, slash));
+        if (!slot.table || !language) continue;
+        const cxxime::TableUserFiles files = cxxime::table_user_files(*language, name.substr(slash + 1));
+        const auto& dict = slot.table->dict;
+        if (file_name == files.user) return {dict, cxxime::LexiconResource::kUserLexicon};
+        if (file_name == files.learning) return {dict, cxxime::LexiconResource::kCandidatePreference};
+        if (file_name == files.order) return {dict, cxxime::LexiconResource::kManualCandidateOrder};
+        if (file_name == files.disabled) return {dict, cxxime::LexiconResource::kDisabledSystemLexicon};
+    }
+    return {};
+}
+
+std::vector<std::shared_ptr<cxxime::Dict>> SharedResources::open_table_dicts() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::vector<std::shared_ptr<cxxime::Dict>> dicts;
+    for (const auto& [name, slot] : tables) {
+        if (slot.table) dicts.push_back(slot.table->dict);
+    }
+    return dicts;
+}
+
 std::shared_ptr<cxxime::Dict> SharedResources::jyutping_pinyin_dict() {
     std::lock_guard<std::mutex> load_lock(hant_load_mutex);
     std::shared_ptr<const cxxime::EngineRuntimeState> current;
@@ -4218,7 +4243,11 @@ bool SessionManager::validate_user_data(const std::map<std::string, std::string>
 }
 
 void SessionManager::merge_user_data(const std::map<std::string, std::string>& files,
-                                     std::size_t* imported_count, std::size_t* skipped_count) {
+                                     std::size_t* imported_count, std::size_t* skipped_count,
+                                     std::vector<std::string>* failed) {
+    const auto failed_file = [&](const std::string& name) {
+        if (failed) failed->push_back(name);
+    };
     std::size_t imported = 0;
     std::size_t skipped = 0;
     bool changed = false;
@@ -4226,11 +4255,14 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
         std::lock_guard<std::mutex> reload_lock(reload_mutex_);
         const SharedResourceSnapshot resources = shared_.snapshot();
         const LexiconDataFile* file = find_lexicon_data_file(item.first);
+        const SharedResources::OpenTableFile table =
+            file ? SharedResources::OpenTableFile{} : shared_.open_table_file(item.first);
         // Traditional pinyin's and 粵拼's files go into the dictionary still open (a method unticked
         // keeps it open until a reload, and it would write over the file then); null: not open.
         const bool language_pinyin =
             file && file->script == cxxime::Language::kHant && file->kind == cxxime::UserDictKind::PINYIN;
         const auto dict = !resources.runtime ? nullptr
+                          : table.dict ? table.dict
                           : language_pinyin ? shared_.open_language_dict(file->jyutping)
                           : file && file->script == cxxime::Language::kHant
                               ? shared_.dict_for(file->kind, file->script)  // null: not in use
@@ -4245,7 +4277,7 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
             if (learning && learning->merge_contents_and_save(item.second, &count)) {
                 imported += count;
             } else {
-                ++skipped;
+                failed_file(item.first);
             }
             continue;
         }
@@ -4256,7 +4288,7 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
                 imported += count;
                 changed = changed || count != 0;
             } else {
-                ++skipped;
+                failed_file(item.first);
             }
             continue;
         }
@@ -4266,13 +4298,13 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
             if (dict && dict->typo_suppressions().merge_contents_and_save(item.second, &count)) {
                 imported += count;
             } else {
-                ++skipped;
+                failed_file(item.first);
             }
             continue;
         }
-        bool ready = file && dict;
+        bool ready = (file || table.dict) && dict;
         if (ready) {
-            switch (file->resource) {
+            switch (file ? file->resource : table.resource) {
             case cxxime::LexiconResource::kUserLexicon:
                 ready = dict->merge_user_dict_contents(item.second, &merged);
                 break;
@@ -4292,7 +4324,7 @@ void SessionManager::merge_user_data(const std::map<std::string, std::string>& f
             skipped += merged.skipped_count;
             changed = changed || merged.imported_count != 0;
         } else {
-            skipped += merged.imported_count + merged.skipped_count + 1;
+            failed_file(item.first);
         }
     }
 
@@ -4328,7 +4360,8 @@ bool SessionManager::freeze_and_save_candidate_preferences() {
 
 bool SessionManager::user_file_dictionary_open(const std::string& file_name) {
     const LexiconDataFile* file = find_lexicon_data_file(file_name);
-    return file && file->script == cxxime::Language::kHant && file->kind == cxxime::UserDictKind::PINYIN &&
+    if (!file) return shared_.open_table_file(file_name).dict != nullptr;
+    return file->script == cxxime::Language::kHant && file->kind == cxxime::UserDictKind::PINYIN &&
            shared_.open_language_dict(file->jyutping) != nullptr;
 }
 
@@ -4338,6 +4371,7 @@ bool SessionManager::save_language_user_data() {
     for (const bool jyutping : {false, true}) {
         if (const auto dict = shared_.open_language_dict(jyutping)) saved = save_dict_user_data(*dict) && saved;
     }
+    for (const auto& dict : shared_.open_table_dicts()) saved = save_dict_user_data(*dict) && saved;
     return saved;
 }
 

@@ -72,7 +72,14 @@ struct UserBackupEntry {
     std::string contents;
     std::wstring file;
     std::uint64_t size = 0;
+    // Said of the entry in the manifest; versions before 1.9.3 do not read it. On
+    // "config/settings.json" kWholeSettingsNote; on "files/skins/<id>/skin.json" the name the user
+    // gave the skin (skins\.names.json).
+    std::string note;
 };
+
+// The settings file has every setting changed on that computer: one it lacks was at its default.
+constexpr char kWholeSettingsNote[] = "whole";
 
 struct UserBackupSummary {
     std::uint32_t format_version = 0;
@@ -97,8 +104,8 @@ bool user_backup_component_for_path(const std::string& path, UserBackupComponent
 bool user_backup_is_file_path(const std::string& path);
 // "files/skins/blue/skin.json" -> L"skins\blue\skin.json" (where it goes under a folder).
 std::wstring user_backup_file_relative_path(const std::string& path);
-// Written to `path`.tmp and renamed. The "files/" entries are read from disk as they are written;
-// one that changed since it was listed fails the backup.
+// Written to `path`.tmp and renamed. The "files/" entries are read from disk once, as they are
+// written: one another program is writing to goes in as it was read.
 bool write_user_backup_archive(const std::wstring& path,
                                const std::vector<UserBackupEntry>& entries,
                                UserBackupSummary* summary, unsigned long* error_code = nullptr);

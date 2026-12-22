@@ -1,7 +1,7 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 //
 // Modified by Zhiyi IME Contributors: English learning data, privacy choices kept per
-// computer, all-or-nothing import; the folders of imported schemes and tables, skins and model
+// computer, items that cannot be used left out and named; the folders of imported schemes and tables, skins and model
 // plugins, and Traditional Chinese's user data (#62: one backup to move to another computer).
 
 #include "phrase_service.h"
@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -29,10 +30,12 @@
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/scheme_package.h>
 #include <cxxime/shuangpin_pack.h>
+#include <cxxime/skin_manage.h>
 #include <cxxime/skin_package.h>
 #include <cxxime/table_source.h>
 #include <cxxime/user_backup.h>
 #include <cxxime/user_backup_control.h>
+#include <cxxime/user_data_merge.h>
 #include <cxxime/user_lexicon.h>
 
 #include "config_write_coordinator.h"
@@ -72,9 +75,8 @@ constexpr UserDataMapping kUserDataMappings[] = {
 };
 
 // Traditional Chinese's own user data (#62). Taken from the disk (what an open dictionary holds is
-// saved first); imported through the dictionary (merged like the files above) when the
-// Traditional pinyin or 粵拼 one is open, else only where this computer has none. Empty ones are
-// left out of a backup.
+// saved first); imported through the dictionary when it is open, else merged into the file the
+// same way. Empty ones are left out of a backup.
 struct HantDataFile {
     const char* archive_path;
     const char* file_name;
@@ -110,18 +112,86 @@ constexpr HantDataFile kHantDataFiles[] = {
      cxxime::UserBackupComponent::kDisabledSystemLexicon, cxxime::UserDictKind::PINYIN},
 };
 
-bool valid_hant_data(const HantDataFile& file, const std::string& contents) {
-    switch (file.component) {
+using cxxime::UserBackupProblems;
+
+void add_problem(UserBackupProblems* problems, const char* reason, const std::string& name) {
+    (*problems)[reason].push_back(name);
+}
+
+void add_bad_lines(UserBackupProblems* problems, const std::string& name, std::size_t lines) {
+    if (lines != 0) {
+        add_problem(problems, cxxime::kBackupBadLines, name + " (" + std::to_string(lines) + ")");
+    }
+}
+
+// A file edited by hand may start with a BOM, which the readers take for part of the first line.
+std::string without_bom(const std::string& contents) {
+    return contents.compare(0, 3, "\xEF\xBB\xBF") == 0 ? contents.substr(3) : contents;
+}
+
+bool valid_user_data(cxxime::UserBackupComponent component, cxxime::UserDictKind kind,
+                     const std::string& contents) {
+    switch (component) {
     case cxxime::UserBackupComponent::kUserLexicon:
-        return cxxime::UserLexicon::validate_contents(contents, file.kind);
+        return cxxime::UserLexicon::validate_contents(contents, kind);
     case cxxime::UserBackupComponent::kCandidateOrder:
-        return cxxime::ManualCandidateOrder::validate_contents(contents, file.kind);
+        return cxxime::ManualCandidateOrder::validate_contents(contents, kind);
     case cxxime::UserBackupComponent::kLearning:
         return cxxime::CandidatePreference::validate_contents(contents);
     case cxxime::UserBackupComponent::kDisabledSystemLexicon:
         return cxxime::DisabledSystemLexicon::validate_contents(contents);
     default:
         return false;
+    }
+}
+
+cxxime::LexiconResource resource_of(cxxime::UserBackupComponent component) {
+    switch (component) {
+    case cxxime::UserBackupComponent::kCandidateOrder:
+        return cxxime::LexiconResource::kManualCandidateOrder;
+    case cxxime::UserBackupComponent::kLearning:
+        return cxxime::LexiconResource::kCandidatePreference;
+    case cxxime::UserBackupComponent::kDisabledSystemLexicon:
+        return cxxime::LexiconResource::kDisabledSystemLexicon;
+    default:
+        return cxxime::LexiconResource::kUserLexicon;
+    }
+}
+
+// A user file for a backup: without the lines that cannot be used (versions before 1.9.3 refuse
+// a whole backup over one).
+std::string usable_user_data(const std::string& name, cxxime::UserBackupComponent component,
+                             cxxime::UserDictKind kind, const std::string& file_contents,
+                             UserBackupProblems* problems) {
+    std::string contents = without_bom(file_contents);
+    if (valid_user_data(component, kind, contents)) return contents;
+    cxxime::UserDataMergeResult usable;
+    if (!cxxime::merge_lexicon_resource_contents(resource_of(component), kind, "", contents,
+                                                 &usable)) {
+        add_problem(problems, cxxime::kBackupBroken, name);
+        return {};
+    }
+    add_bad_lines(problems, name, usable.skipped_count);
+    return usable.imported_count == 0 ? std::string() : usable.contents;
+}
+
+// Merges `contents` into the user file `name` whose dictionary is not open, as the dictionary does.
+bool merge_closed_user_file(const std::string& name, cxxime::UserBackupComponent component,
+                            cxxime::UserDictKind kind, const std::string& contents,
+                            cxxime::UserDataMergeResult* merged) {
+    const std::string path = cxxime::user_data_path(name.c_str());
+    const auto merge = [&](auto file) {
+        return file->load(path) && file->merge_contents_and_save(contents, merged);
+    };
+    switch (resource_of(component)) {
+    case cxxime::LexiconResource::kManualCandidateOrder:
+        return merge(std::make_unique<cxxime::ManualCandidateOrder>(kind));
+    case cxxime::LexiconResource::kCandidatePreference:
+        return merge(std::make_unique<cxxime::CandidatePreference>(kind));
+    case cxxime::LexiconResource::kDisabledSystemLexicon:
+        return merge(std::make_unique<cxxime::DisabledSystemLexicon>(kind));
+    default:
+        return merge(std::make_unique<cxxime::UserLexicon>(kind));
     }
 }
 
@@ -152,23 +222,35 @@ std::vector<std::string> text_lines(const std::string& contents) {
     return lines;
 }
 
-// "code<Tab>text" of a words line (a weight column dropped); "" for a comment or empty line.
+bool is_utf8(const std::string& text) {
+    return text.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                                               static_cast<int>(text.size()), nullptr, 0) > 0;
+}
+
+// "code<Tab>text" of a words line (a weight column dropped); "" for a comment, an empty line or
+// one that is not a word.
 std::string word_key(const std::string& line) {
-    if (line.empty() || line[0] == '#') return {};
+    if (line.empty() || line[0] == '#' || !is_utf8(line)) return {};
     const std::size_t tab = line.find('\t');
     if (tab == std::string::npos || tab == 0 || tab + 1 >= line.size()) return {};
     return line.substr(0, line.find('\t', tab + 1));
 }
 
-bool valid_words_file(const std::string& contents) {
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, contents.data(),
-                            static_cast<int>(contents.size()), nullptr, 0) <= 0) {
-        return false;
+// A words file for a backup: without the lines that are not words (as usable_user_data).
+std::string usable_words(const std::string& name, const std::string& contents,
+                         UserBackupProblems* problems) {
+    std::string usable;
+    std::size_t bad_lines = 0;
+    for (const std::string& line : text_lines(without_bom(contents))) {
+        const bool comment = line.empty() || (line[0] == '#' && is_utf8(line));
+        if (comment || !word_key(line).empty()) {
+            usable += line + '\n';
+        } else {
+            ++bad_lines;
+        }
     }
-    for (const std::string& line : text_lines(contents)) {
-        if (!line.empty() && line[0] != '#' && word_key(line).empty()) return false;
-    }
-    return true;
+    add_bad_lines(problems, name, bad_lines);
+    return usable;
 }
 
 // `mine` with the words of `theirs` it lacks added at the end; *added counts them.
@@ -302,7 +384,8 @@ std::vector<FolderEntry> list_folder(const std::wstring& folder) {
 }
 
 // The table id of an item of tables\: the folder <id>\ or a user file <id>.user.tsv, .learning.tsv,
-// .order.tsv, .disabled.tsv, .words.tsv (settings/tables_service.h); "" for anything else.
+// .order.tsv, .disabled.tsv, .words.tsv (settings/tables_service.h); "" for anything else. A
+// built-in table (cangjie5, ...) has user files only.
 std::string table_item_id(const FolderEntry& item) {
     if (item.folder) {
         return cxxime::valid_table_id(item.name) ? item.name : std::string();
@@ -311,7 +394,7 @@ std::string table_item_id(const FolderEntry& item) {
     const std::string id = item.name.substr(0, dot);
     const std::string kind = dot == std::string::npos ? std::string() : item.name.substr(dot);
     for (const char* known : {".user.tsv", ".learning.tsv", ".order.tsv", ".disabled.tsv", ".words.tsv"}) {
-        if (kind == known && cxxime::valid_table_id(id)) {
+        if (kind == known && (cxxime::valid_table_id(id) || cxxime::is_builtin_table_id(id))) {
             return id;
         }
     }
@@ -349,92 +432,94 @@ std::vector<FolderEntry> folder_items(const std::wstring& folder, FolderItems it
     return taken;
 }
 
-// Adds the files of `path` (a file, or a folder and everything in it) as "files/" entries.
+// Why the file at `path` cannot go into a backup; null when it can. Read shared for writing: a
+// running plugin may have its log open.
+const char* file_problem(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return GetLastError() == ERROR_SHARING_VIOLATION ? cxxime::kBackupInUse
+                                                         : cxxime::kBackupBroken;
+    }
+    LARGE_INTEGER size = {};
+    const bool sized = GetFileSizeEx(file, &size) != FALSE;
+    CloseHandle(file);
+    if (!sized) return cxxime::kBackupBroken;
+    return static_cast<std::uint64_t>(size.QuadPart) > cxxime::kMaxUserBackupFileSize
+               ? cxxime::kBackupTooLarge
+               : nullptr;
+}
+
+// Adds the files of `path` (a file, or a folder and everything in it) as "files/" entries. `name`
+// is the path under the user data folder.
 void add_folder_files(const BackupFolder& folder, const std::wstring& path,
-                      const std::string& archive_path, bool is_folder,
-                      std::vector<cxxime::UserBackupEntry>* entries) {
+                      const std::string& archive_path, const std::string& name, bool is_folder,
+                      std::vector<cxxime::UserBackupEntry>* entries, UserBackupProblems* problems) {
     if (!is_folder) {
         cxxime::UserBackupComponent component;
-        // A name the format does not take (one Windows itself would not make) is left out.
-        if (cxxime::user_backup_component_for_path(archive_path, &component)) {
-            cxxime::UserBackupEntry entry;
-            entry.component = folder.component;
-            entry.path = archive_path;
-            entry.file = path;
-            entries->push_back(std::move(entry));
+        // A name the format does not take is one Windows itself would not make, or too long.
+        const char* problem = cxxime::user_backup_component_for_path(archive_path, &component)
+                                  ? file_problem(path)
+                                  : cxxime::kBackupBroken;
+        if (problem) {
+            add_problem(problems, problem, name);
+            return;
         }
+        cxxime::UserBackupEntry entry;
+        entry.component = folder.component;
+        entry.path = archive_path;
+        entry.file = path;
+        entries->push_back(std::move(entry));
         return;
     }
     for (const FolderEntry& entry : list_folder(path)) {
         add_folder_files(folder, path + L"\\" + utf8_to_wide(entry.name),
-                         archive_path + "/" + entry.name, entry.folder, entries);
+                         archive_path + "/" + entry.name, name + "\\" + entry.name, entry.folder,
+                         entries, problems);
     }
 }
 
-// The folders' files for a backup of `components`.
-std::vector<cxxime::UserBackupEntry> snapshot_folder_files(std::uint32_t components) {
-    std::vector<cxxime::UserBackupEntry> entries;
-    for (const BackupFolder& folder : kBackupFolders) {
-        if (!includes(components, folder.component)) {
-            continue;
-        }
-        const std::wstring root = user_folder(folder.folder);
-        for (const FolderEntry& item : folder_items(root, folder.items)) {
-            add_folder_files(folder, root + L"\\" + utf8_to_wide(item.name),
-                             folder.archive_prefix + item.name, item.folder, &entries);
-        }
+// Whether an item of `root` (one of kBackupFolders, or its copy in the staging folder) loads as it
+// would in place. An imported table's source: table_loads.
+bool valid_folder_item(const BackupFolder& folder, const std::wstring& root,
+                       const FolderEntry& item) {
+    const std::string root_utf8 = wide_to_utf8(root);
+    const std::string path = root_utf8 + "\\" + item.name;
+    std::string error;
+    switch (folder.items) {
+    case FolderItems::kTables:
+        return !table_item_id(item).empty();
+    case FolderItems::kAuxUserFiles:  // lines that do not parse are skipped when read
+        return !item.folder;
+    case FolderItems::kSchemeFolders: {
+        std::string text;
+        cxxime::SchemeParseOptions options;
+        options.folder_id = item.name;
+        cxxime::SchemeManifest manifest;
+        cxxime::SchemeReport report;
+        const cxxime::SchemeKind kind = std::string(folder.folder) == "schemes\\shuangpin"
+                                            ? cxxime::SchemeKind::kShuangpin
+                                            : cxxime::SchemeKind::kAuxCode;
+        return item.folder && cxxime::valid_scheme_id(item.name) &&
+               cxxime::read_scheme_json(path, &text, &error) &&
+               cxxime::parse_scheme_manifest(text, options, &manifest, &report) &&
+               manifest.kind == kind;
     }
-    return entries;
+    case FolderItems::kSkinFolders:
+        return item.folder && cxxime::valid_skin_id(item.name) &&
+               cxxime::load_skin_folder(path).ok();
+    case FolderItems::kPluginFolders: {
+        cxxime::plugin::Manifest manifest;
+        return item.folder &&
+               cxxime::plugin::load_manifest(root_utf8, item.name, &manifest, &error);
+    }
+    }
+    return false;
 }
 
-// Every skin, plugin and scheme the import put in `staging` loads as it would once in place.
-bool valid_folder_items(const std::wstring& staging) {
-    for (const BackupFolder& folder : kBackupFolders) {
-        const std::wstring root = staging + L"\\" + utf8_to_wide(folder.folder);
-        const std::string root_utf8 = wide_to_utf8(root);
-        for (const FolderEntry& item : list_folder(root)) {
-            const std::string path = root_utf8 + "\\" + item.name;
-            bool valid = true;
-            std::string error;
-            switch (folder.items) {
-            case FolderItems::kTables:  // the tables' sources: plan_tables
-                valid = !table_item_id(item).empty();
-                break;
-            case FolderItems::kAuxUserFiles:  // lines that do not parse are skipped when read
-                valid = !item.folder;
-                break;
-            case FolderItems::kSchemeFolders: {
-                std::string text;
-                cxxime::SchemeParseOptions options;
-                options.folder_id = item.name;
-                cxxime::SchemeManifest manifest;
-                cxxime::SchemeReport report;
-                const cxxime::SchemeKind kind =
-                    std::string(folder.folder) == "schemes\\shuangpin" ? cxxime::SchemeKind::kShuangpin
-                                                                         : cxxime::SchemeKind::kAuxCode;
-                valid = item.folder && cxxime::valid_scheme_id(item.name) &&
-                        cxxime::read_scheme_json(path, &text, &error) &&
-                        cxxime::parse_scheme_manifest(text, options, &manifest, &report) &&
-                        manifest.kind == kind;
-                break;
-            }
-            case FolderItems::kSkinFolders:
-                valid = item.folder && cxxime::valid_skin_id(item.name) &&
-                        cxxime::load_skin_folder(path).ok();
-                break;
-            case FolderItems::kPluginFolders: {
-                cxxime::plugin::Manifest manifest;
-                valid = item.folder &&
-                        cxxime::plugin::load_manifest(root_utf8, item.name, &manifest, &error);
-                break;
-            }
-            }
-            if (!valid) {
-                return false;
-            }
-        }
-    }
-    return true;
+std::string folder_item_name(const BackupFolder& folder, const std::string& item) {
+    return std::string(folder.folder) + "\\" + item;
 }
 
 // The imported tables of a backup (#76) that come in: a table is its "shape_tables" entry, its
@@ -443,7 +528,6 @@ struct TablesPlan {
     std::set<std::string> taken;  // ids that come in
     std::set<std::string> kept;   // ids this computer has: its table stays, with its settings
     nlohmann::json entries = nlohmann::json::array();  // the backup's "shape_tables" entries of `taken`
-    std::size_t skipped = 0;      // tables in the backup that do not come in
 };
 
 // The "shape_tables" of a settings JSON; an empty array when it has none or cannot be read.
@@ -464,10 +548,10 @@ std::string table_entry_id(const nlohmann::json& entry) {
                                                                       : std::string();
 }
 
-// A "shape_tables" path of table `id` ("tables/<id>/source/<name>") in `staging`; "" when the
-// path is not one, or is not there.
-std::wstring staged_table_file(const std::wstring& staging, const std::string& id,
-                               const nlohmann::json& path) {
+// A "shape_tables" path of table `id` ("tables/<id>/source/<name>") under `root` (the user data
+// folder, or an import's staging folder); "" when the path is not one, or is not there.
+std::wstring table_file(const std::wstring& root, const std::string& id,
+                        const nlohmann::json& path) {
     const std::string prefix = "tables/" + id + "/source/";
     if (!path.is_string()) {
         return {};
@@ -479,7 +563,7 @@ std::wstring staged_table_file(const std::wstring& staging, const std::string& i
         return {};
     }
     std::replace(relative.begin(), relative.end(), '/', '\\');
-    const std::wstring file = staging + L"\\" + utf8_to_wide(relative);
+    const std::wstring file = root + L"\\" + utf8_to_wide(relative);
     const DWORD attributes = GetFileAttributesW(file.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)
                ? file
@@ -489,17 +573,129 @@ std::wstring staged_table_file(const std::wstring& staging, const std::string& i
 const cxxime::UserBackupEntry* find_entry(const cxxime::UserBackupArchive& archive,
                                           const char* path);
 
-// Which of the tables the import put in `staging` come in: those with a "shape_tables" entry in
-// the backup's settings and an id this computer does not have (in its settings or under tables\).
-// False when one that would come in does not read (its entry's files missing, or not a table).
-bool plan_tables(const cxxime::UserBackupArchive& archive, const std::wstring& staging,
-                 const std::string& local_config, std::uint32_t components, TablesPlan* plan) {
+// Whether the source of table `id` under `root` reads, with its entry in `entries` ("shape_tables")
+// and the limits of `config`.
+bool table_loads(const std::wstring& root, const std::string& id, const nlohmann::json& entries,
+                 const cxxime::Config& config, nlohmann::json* found) {
+    const auto entry = std::find_if(entries.begin(), entries.end(), [&](const nlohmann::json& e) {
+        return table_entry_id(e) == id;
+    });
+    if (entry == entries.end()) {
+        return false;
+    }
+    const std::wstring file = table_file(root, id, entry->value("file", nlohmann::json()));
+    const nlohmann::json schema = entry->value("schema", nlohmann::json(""));
+    const std::wstring schema_file = schema == "" ? std::wstring() : table_file(root, id, schema);
+    cxxime::TableSource source;
+    if (file.empty() || (schema != "" && schema_file.empty()) ||
+        !cxxime::read_table_source(wide_to_utf8(file), wide_to_utf8(schema_file),
+                                   cxxime::table_limits(config), &source)
+             .ok()) {
+        return false;
+    }
+    if (found) {
+        *found = *entry;
+    }
+    return true;
+}
+
+// The package's settings with the user's over them.
+cxxime::Config config_with(const std::string& user_config) {
+    cxxime::Config config;
+    config.load(cxxime::data_path("default.json"));
+    if (!user_config.empty()) {
+        config.load_user_json(user_config);
+    }
+    return config;
+}
+
+// The folders' files for a backup of `components`. An item an import would not take is left out
+// and named in *problems.
+std::vector<cxxime::UserBackupEntry> snapshot_folder_files(std::uint32_t components,
+                                                           const std::string& user_config,
+                                                           UserBackupProblems* problems) {
+    std::vector<cxxime::UserBackupEntry> entries;
+    for (const BackupFolder& folder : kBackupFolders) {
+        if (!includes(components, folder.component)) {
+            continue;
+        }
+        const std::wstring root = user_folder(folder.folder);
+        const std::vector<FolderEntry> items = folder_items(root, folder.items);
+        std::set<std::string> broken;  // by item name; the tables' by id
+        if (folder.items == FolderItems::kTables) {
+            const std::wstring user_data = std::filesystem::path(root).parent_path().wstring();
+            const nlohmann::json tables = shape_tables_of(user_config);
+            const cxxime::Config config = config_with(user_config);
+            std::set<std::string> ids;
+            for (const FolderEntry& item : items) ids.insert(table_item_id(item));
+            for (const std::string& id : ids) {
+                if (!cxxime::is_builtin_table_id(id) &&
+                    !table_loads(user_data, id, tables, config, nullptr)) {
+                    broken.insert(id);
+                }
+            }
+        } else {
+            for (const FolderEntry& item : items) {
+                if (!valid_folder_item(folder, root, item)) broken.insert(item.name);
+            }
+        }
+        for (const std::string& item : broken) {
+            add_problem(problems, cxxime::kBackupBroken, folder_item_name(folder, item));
+        }
+        for (const FolderEntry& item : items) {
+            const bool table = folder.items == FolderItems::kTables;
+            if (broken.count(table ? table_item_id(item) : item.name) != 0) {
+                continue;
+            }
+            add_folder_files(folder, root + L"\\" + utf8_to_wide(item.name),
+                             folder.archive_prefix + item.name, folder_item_name(folder, item.name),
+                             item.folder, &entries, problems);
+        }
+    }
+    if (includes(components, cxxime::UserBackupComponent::kSkins)) {
+        const std::string skins = cxxime::user_data_path("skins");
+        for (const auto& [id, name] : cxxime::read_skin_names({skins, {}})) {
+            for (cxxime::UserBackupEntry& entry : entries) {
+                if (entry.path == "files/skins/" + id + "/skin.json") entry.note = name;
+            }
+        }
+    }
+    return entries;
+}
+
+// Takes the items of the import that do not load out of `staging` and names them in *problems.
+void remove_broken_items(const std::wstring& staging, std::uint32_t components,
+                         UserBackupProblems* problems) {
+    for (const BackupFolder& folder : kBackupFolders) {
+        const std::wstring root = staging + L"\\" + utf8_to_wide(folder.folder);
+        for (const FolderEntry& item : list_folder(root)) {
+            if (!includes(components, folder.component) || valid_folder_item(folder, root, item)) {
+                continue;
+            }
+            std::error_code error;
+            std::filesystem::remove_all(root + L"\\" + utf8_to_wide(item.name), error);
+            add_problem(problems, cxxime::kBackupBroken, folder_item_name(folder, item.name));
+        }
+    }
+}
+
+const cxxime::UserBackupEntry* find_entry(const cxxime::UserBackupArchive& archive,
+                                          const char* path);
+
+// Which of the tables the import put in `staging` come in: those that read, with a "shape_tables"
+// entry in the backup's settings and an id this computer does not have (in its settings or under
+// tables\). One that does not read is named in *problems.
+TablesPlan plan_tables(const cxxime::UserBackupArchive& archive, const std::wstring& staging,
+                       const std::string& local_config, std::uint32_t components,
+                       UserBackupProblems* problems) {
+    TablesPlan plan;
     if (!includes(components, cxxime::UserBackupComponent::kTables)) {
-        return true;
+        return plan;
     }
     std::set<std::string> staged;
     for (const FolderEntry& item : list_folder(staging + L"\\tables")) {
-        staged.insert(table_item_id(item));
+        const std::string id = table_item_id(item);
+        if (!cxxime::is_builtin_table_id(id)) staged.insert(id);  // else: merge_builtin_table_files
     }
     std::set<std::string> local;
     for (const nlohmann::json& entry : shape_tables_of(local_config)) {
@@ -511,50 +707,36 @@ bool plan_tables(const cxxime::UserBackupArchive& archive, const std::wstring& s
     const auto* settings = find_entry(archive, "config/settings.json");
     const nlohmann::json entries =
         settings ? shape_tables_of(settings->contents) : nlohmann::json::array();
-    // The limits this computer loads its tables with (table_files.cc): the defaults, then the
-    // user's settings when they read.
-    cxxime::Config config;
-    config.load(cxxime::data_path("default.json"));
-    if (!local_config.empty()) {
-        config.load_user_json(local_config);
+    // The limits the tables are loaded with here afterwards: the backup's settings may have
+    // raised tables.import_max_entries for one of them.
+    cxxime::Config config = config_with(local_config);
+    if (settings && includes(components, cxxime::UserBackupComponent::kSettings)) {
+        config.load_user_json(settings->contents);
     }
     for (const std::string& id : staged) {
-        const auto entry = std::find_if(entries.begin(), entries.end(), [&](const nlohmann::json& e) {
-            return table_entry_id(e) == id;
-        });
-        if (id.empty() || entry == entries.end() || local.count(id) != 0) {
-            if (local.count(id) != 0) {
-                plan->kept.insert(id);
-            }
-            ++plan->skipped;
-            continue;
+        nlohmann::json entry;
+        if (local.count(id) != 0) {
+            plan.kept.insert(id);
+        } else if (table_loads(staging, id, entries, config, &entry)) {
+            plan.taken.insert(id);
+            plan.entries.push_back(std::move(entry));
+        } else {
+            add_problem(problems, cxxime::kBackupBroken, "tables\\" + id);
         }
-        const std::wstring file = staged_table_file(staging, id, entry->value("file", nlohmann::json()));
-        const nlohmann::json schema = entry->value("schema", nlohmann::json(""));
-        const std::wstring schema_file =
-            schema == "" ? std::wstring() : staged_table_file(staging, id, schema);
-        cxxime::TableSource source;
-        if (file.empty() || (schema != "" && schema_file.empty()) ||
-            !cxxime::read_table_source(wide_to_utf8(file), wide_to_utf8(schema_file),
-                                       cxxime::table_limits(config), &source)
-                 .ok()) {
-            return false;
-        }
-        plan->taken.insert(id);
-        plan->entries.push_back(*entry);
     }
-    return true;
+    return plan;
 }
 
 // Moves the import's items from `staging` into place; one whose name is taken there is skipped
 // (this computer's stays: delete it first to take the backup's). Under tables\ only the items of
 // `tables.taken` move (their ids are not here: they all move). *moved are the items moved, as
-// {from, to}, for put_back; *moved_count counts them, a table once. False when an item of a
-// taken table did not move.
+// {from, to}, for put_back; *moved_count counts them, a table once. One that does not move for
+// another reason is named in *problems; false when it is a taken table's.
 bool move_folder_items(const std::wstring& staging, std::uint32_t components,
                        const TablesPlan& tables,
                        std::vector<std::pair<std::wstring, std::wstring>>* moved,
-                       std::size_t* moved_count, std::size_t* skipped) {
+                       std::size_t* moved_count, std::size_t* skipped,
+                       UserBackupProblems* problems) {
     bool tables_moved = true;
     for (const BackupFolder& folder : kBackupFolders) {
         if (!includes(components, folder.component)) {
@@ -565,21 +747,23 @@ bool move_folder_items(const std::wstring& staging, std::uint32_t components,
         const std::wstring to = user_folder(folder.folder);
         for (const FolderEntry& item : list_folder(from)) {
             if (table_folder && tables.taken.count(table_item_id(item)) == 0) {
-                continue;  // counted in tables.skipped
+                continue;  // kept, or a built-in table's (merge_builtin_table_files)
             }
             const std::wstring name = utf8_to_wide(item.name);
             const std::wstring source = from + L"\\" + name;
             const std::wstring destination = to + L"\\" + name;
             std::error_code error;
             std::filesystem::create_directories(to, error);
-            if (GetFileAttributesW(destination.c_str()) == INVALID_FILE_ATTRIBUTES &&
-                MoveFileExW(source.c_str(), destination.c_str(), 0)) {
+            const bool here = GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES;
+            if (!here && MoveFileExW(source.c_str(), destination.c_str(), 0)) {
                 moved->emplace_back(source, destination);
                 *moved_count += table_folder ? 0 : 1;
             } else if (table_folder) {
                 tables_moved = false;
-            } else {
+            } else if (here) {
                 ++*skipped;
+            } else {
+                add_problem(problems, cxxime::kBackupNotWritten, folder_item_name(folder, item.name));
             }
         }
     }
@@ -609,10 +793,11 @@ void remove_staging_folder(const std::wstring& staging) {
     }
 }
 
-// A file of the user data folder; missing = empty. False when it cannot be read.
-bool read_user_file(const char* name, std::string* contents) {
+// A whole file; missing = empty. False when it cannot be read.
+bool read_whole_file(const std::wstring& path, std::string* contents) {
     contents->clear();
-    HANDLE file = CreateFileW(user_folder(name).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
@@ -629,6 +814,10 @@ bool read_user_file(const char* name, std::string* contents) {
     }
     CloseHandle(file);
     return succeeded;
+}
+
+bool read_user_file(const char* name, std::string* contents) {
+    return read_whole_file(user_folder(name), contents);
 }
 
 // Writes a file of the user data folder through a temporary file and a rename.
@@ -748,6 +937,33 @@ const cxxime::UserBackupEntry* find_entry(const cxxime::UserBackupArchive& archi
     return found == archive.entries.end() ? nullptr : &*found;
 }
 
+// Adds a null for every key of `local` that `patch` lacks: merged into `local`, it gives `patch`.
+void remove_other_keys(const nlohmann::json& local, nlohmann::json* patch) {
+    for (const auto& [key, value] : local.items()) {
+        if (!patch->contains(key)) {
+            (*patch)[key] = nullptr;
+        } else if (value.is_object() && (*patch)[key].is_object()) {
+            remove_other_keys(value, &(*patch)[key]);
+        }
+    }
+}
+
+// This computer's settings that a whole backup's replace: not the ones that stay on the
+// computer, its tables and their settings.
+nlohmann::json replaced_settings(const std::string& local_config) {
+    nlohmann::json local = nlohmann::json::parse(local_config);
+    take_device_settings(&local);
+    local.erase("shape_tables");
+    if (local.contains("methods") && local["methods"].is_object()) {
+        for (auto& language : local["methods"]) {
+            for (const nlohmann::json& table : shape_tables_of(local_config)) {
+                if (language.is_object()) language.erase("table:" + table_entry_id(table));
+            }
+        }
+    }
+    return local;
+}
+
 // The settings to merge in. "shape_tables" is merged by id (a merge patch would replace the
 // list): this computer's tables, then the backup's that come in (`tables`); a table this computer
 // has keeps its own settings (methods.<language>.table:<id>).
@@ -776,6 +992,9 @@ bool make_config_patch(const cxxime::UserBackupArchive& archive, std::uint32_t c
                 if (!portable.contains(key)) {
                     imported[key] = nullptr;
                 }
+            }
+            if (entry->note == cxxime::kWholeSettingsNote) {
+                remove_other_keys(replaced_settings(local_config), &imported);
             }
             if (imported.contains("methods") && imported["methods"].is_object()) {
                 for (auto& language : imported["methods"]) {
@@ -823,7 +1042,7 @@ make_entries(const std::string& config_json, const std::map<std::string, std::st
         }
         if (includes(components, cxxime::UserBackupComponent::kSettings)) {
             entries.push_back({cxxime::UserBackupComponent::kSettings, "config/settings.json",
-                               std::move(portable)});
+                               std::move(portable), {}, 0, cxxime::kWholeSettingsNote});
         }
         if (includes(components, cxxime::UserBackupComponent::kDeviceSettings)) {
             entries.push_back({cxxime::UserBackupComponent::kDeviceSettings, "config/device.json",
@@ -862,35 +1081,165 @@ bool required_entries_present(const cxxime::UserBackupArchive& archive, std::uin
                        });
 }
 
-std::map<std::string, std::string> selected_user_data(const cxxime::UserBackupArchive& archive,
-                                                      std::uint32_t components) {
-    std::map<std::string, std::string> files;
+// The settings with `patch` merged in load on top of the package defaults.
+bool valid_config_patch(const std::string& local_config, const std::string& patch) {
+    nlohmann::json merged = nlohmann::json::parse(local_config.empty() ? "{}" : local_config);
+    merged.merge_patch(nlohmann::json::parse(patch));
+    cxxime::Config config;
+    return config.load(cxxime::data_path("default.json")) && config.load_user_json(merged.dump());
+}
+
+cxxime::UserDictKind kind_of(const UserDataMapping& mapping) {
+    return std::string(mapping.file_name).find("wubi") != std::string::npos
+               ? cxxime::UserDictKind::WUBI
+               : cxxime::UserDictKind::PINYIN;
+}
+
+// The user data of `components` as it is now, by file name. False when it cannot be saved; what
+// cannot be read or used is left out and named in *problems.
+bool snapshot_user_data(SessionManager* sessions, std::uint32_t components,
+                        std::map<std::string, std::string>* files, UserBackupProblems* problems) {
     for (const UserDataMapping& mapping : kUserDataMappings) {
         if (!includes(components, mapping.component)) {
             continue;
         }
-        const auto* entry = find_entry(archive, mapping.archive_path);
-        if (entry) {
-            files[mapping.file_name] = entry->contents;
+        const std::string name = mapping.file_name;
+        std::map<std::string, std::string> one;
+        if (sessions->snapshot_user_data({name}, &one)) {
+            (*files)[name] = std::move(one[name]);
+            continue;
+        }
+        std::string contents;
+        const bool read = read_user_file(mapping.file_name, &contents);
+        if (read && sessions->validate_user_data({{name, contents}})) {
+            return false;  // the file is good: what is in memory could not be saved
+        }
+        if (read && ends_with(name, ".tsv")) {
+            (*files)[name] =
+                usable_user_data(name, mapping.component, kind_of(mapping), contents, problems);
+        } else {
+            add_problem(problems, cxxime::kBackupBroken, name);
+            (*files)[name].clear();
         }
     }
-    return files;
+    return true;
 }
 
-std::vector<std::string> selected_user_data_names(std::uint32_t components) {
-    std::vector<std::string> names;
-    for (const UserDataMapping& mapping : kUserDataMappings) {
-        if (includes(components, mapping.component)) {
-            names.push_back(mapping.file_name);
+// What an import did with the user data files.
+struct UserDataImport {
+    std::size_t imported = 0;
+    std::size_t skipped = 0;  // files with nothing new
+    UserBackupProblems* problems = nullptr;
+};
+
+// Merges a backup's file into a dictionary that is open.
+void merge_into_open(SessionManager* sessions, const std::string& name, const std::string& contents,
+                     UserDataImport* import) {
+    std::size_t imported = 0;
+    std::size_t bad_lines = 0;
+    std::vector<std::string> failed;
+    sessions->merge_user_data({{name, without_bom(contents)}}, &imported, &bad_lines, &failed);
+    import->imported += imported;
+    add_bad_lines(import->problems, name, bad_lines);
+    if (!failed.empty()) {
+        add_problem(import->problems, cxxime::kBackupNotWritten, name);
+    }
+}
+
+// Merges a backup's file of a dictionary that is opened when first used (Traditional's, a table's).
+void merge_user_file(SessionManager* sessions, const std::string& name,
+                     cxxime::UserBackupComponent component, cxxime::UserDictKind kind,
+                     const std::string& contents, UserDataImport* import) {
+    if (sessions->user_file_dictionary_open(name)) {
+        merge_into_open(sessions, name, contents, import);
+        return;
+    }
+    cxxime::UserDataMergeResult merged;
+    if (!merge_closed_user_file(name, component, kind, without_bom(contents), &merged)) {
+        add_problem(import->problems, cxxime::kBackupNotWritten, name);
+        return;
+    }
+    import->imported += merged.imported_count;
+    add_bad_lines(import->problems, name, merged.skipped_count);
+}
+
+// Adds a backup's words (造词) to the words file `name`; an open table reads the file again.
+void merge_words_file(const std::string& name, const std::string& contents, UserDataImport* import) {
+    const std::string words = usable_words(name, contents, import->problems);
+    std::string current;
+    std::size_t added = 0;
+    if (!read_user_file(name.c_str(), &current)) {
+        add_problem(import->problems, cxxime::kBackupNotWritten, name);
+        return;
+    }
+    const std::string merged = merge_words(current, words, &added);
+    if (added == 0) {
+        ++import->skipped;
+    } else if (write_user_file(name.c_str(), merged)) {
+        ++import->imported;
+    } else {
+        add_problem(import->problems, cxxime::kBackupNotWritten, name);
+    }
+}
+
+// The user files of the built-in tables (tables\cangjie5.learning.tsv, ...) the import put in
+// `staging`: every computer has these tables, so they are merged.
+void merge_builtin_table_files(SessionManager* sessions, const std::wstring& staging,
+                               UserDataImport* import) {
+    const std::pair<const char*, cxxime::UserBackupComponent> kinds[] = {
+        {".user.tsv", cxxime::UserBackupComponent::kUserLexicon},
+        {".learning.tsv", cxxime::UserBackupComponent::kLearning},
+        {".order.tsv", cxxime::UserBackupComponent::kCandidateOrder},
+        {".disabled.tsv", cxxime::UserBackupComponent::kDisabledSystemLexicon},
+    };
+    const std::wstring folder = staging + L"\\tables";
+    for (const FolderEntry& item : list_folder(folder)) {
+        if (!cxxime::is_builtin_table_id(table_item_id(item))) {
+            continue;
+        }
+        const std::string name = "tables\\" + item.name;
+        std::string contents;
+        if (!read_whole_file(folder + L"\\" + utf8_to_wide(item.name), &contents)) {
+            add_problem(import->problems, cxxime::kBackupTooLarge, name);
+            continue;
+        }
+        if (contents.empty()) {
+            continue;
+        }
+        std::error_code error;
+        std::filesystem::create_directories(user_folder("tables"), error);
+        if (ends_with(name, ".words.tsv")) {
+            merge_words_file(name, contents, import);
+            continue;
+        }
+        for (const auto& [suffix, component] : kinds) {
+            if (ends_with(name, suffix)) {
+                merge_user_file(sessions, name, component, cxxime::UserDictKind::WUBI, contents,
+                                import);
+            }
         }
     }
-    return names;
 }
 
-// Settings a user config may hold: they load on top of the package defaults.
-bool valid_config_patch(const std::string& patch) {
-    cxxime::Config config;
-    return config.load(cxxime::data_path("default.json")) && config.load_user_json(patch);
+// Gives the skins that came in (`moved`, move_folder_items) the names the user had given them.
+void restore_skin_names(const cxxime::UserBackupArchive& archive,
+                        const std::vector<std::pair<std::wstring, std::wstring>>& moved,
+                        UserBackupProblems* problems) {
+    const std::string skins = cxxime::user_data_path("skins");
+    for (const cxxime::UserBackupEntry& entry : archive.entries) {
+        const std::string prefix = "files/skins/";
+        if (entry.note.empty() || entry.path.compare(0, prefix.size(), prefix) != 0) {
+            continue;
+        }
+        const std::string id =
+            entry.path.substr(prefix.size(), entry.path.find('/', prefix.size()) - prefix.size());
+        const std::wstring folder = user_folder("skins") + L"\\" + utf8_to_wide(id);
+        const bool came_in = std::any_of(moved.begin(), moved.end(),
+                                         [&](const auto& item) { return item.second == folder; });
+        if (came_in && !cxxime::rename_user_skin({skins, {}}, id, entry.note).ok) {
+            add_problem(problems, cxxime::kBackupNotWritten, "skins\\.names.json");
+        }
+    }
 }
 
 } // namespace
@@ -931,7 +1280,7 @@ bool UserBackupService::handle_request(const std::string& payload, std::string* 
             result.error_code = ERROR_ACCESS_DENIED;
             return cxxime::encode_user_backup_result(result, response_payload);
         }
-        result.succeeded = export_backup(path, request.components, &result.summary, &error);
+        result.succeeded = export_backup(path, request.components, &result, &error);
         result.error_code = result.succeeded
                                 ? ERROR_SUCCESS
                                 : (error == ERROR_SUCCESS ? ERROR_INVALID_DATA : error);
@@ -942,8 +1291,9 @@ bool UserBackupService::handle_request(const std::string& payload, std::string* 
         return cxxime::encode_user_backup_result(result, response_payload);
     }
 
-    // Import: everything requested must be in the backup and valid, or nothing is applied. The
-    // folders' files are unpacked to a staging folder first and checked there.
+    // Import: a damaged archive or settings that are refused import nothing; else an item that
+    // cannot be used is left out and named, and the rest comes in. The folders' files are unpacked
+    // to a staging folder first and checked there.
     const std::wstring staging = empty_staging_folder();
     if (staging.empty()) {
         result.error_code = ERROR_CANNOT_MAKE;
@@ -985,7 +1335,6 @@ void UserBackupService::import_backup(const std::wstring& path,
         return;
     }
     std::string local_config;
-    TablesPlan tables;
     if (includes(request->components, cxxime::UserBackupComponent::kSettings) ||
         includes(request->components, cxxime::UserBackupComponent::kTables)) {
         if (!config_writer_->snapshot_user_config(&local_config, &error)) {
@@ -993,44 +1342,29 @@ void UserBackupService::import_backup(const std::wstring& path,
             return;
         }
     }
-    const bool tables_valid =
-        plan_tables(archive, staging, local_config, request->components, &tables);
+    remove_broken_items(staging, request->components, &result->problems);
+    const TablesPlan tables =
+        plan_tables(archive, staging, local_config, request->components, &result->problems);
     const bool import_config =
         includes(request->components, cxxime::UserBackupComponent::kSettings) ||
         includes(request->components, cxxime::UserBackupComponent::kDeviceSettings) ||
         !tables.taken.empty();
     std::string config_patch;
-    const auto imported_data = selected_user_data(archive, request->components);
-    const bool hant_data_valid = std::all_of(
-        std::begin(kHantDataFiles), std::end(kHantDataFiles), [&](const HantDataFile& file) {
-            const auto* entry = find_entry(archive, file.archive_path);
-            return !entry || valid_hant_data(file, entry->contents);
-        });
-    const bool words_valid = std::all_of(
-        std::begin(kWordsFiles), std::end(kWordsFiles), [&](const WordsFile& file) {
-            const auto* entry = find_entry(archive, file.archive_path);
-            return !entry || valid_words_file(entry->contents);
-        });
-    if (!tables_valid ||
-        (import_config &&
-         (!make_config_patch(archive, request->components, local_config, tables, &config_patch) ||
-          !valid_config_patch(config_patch))) ||
-        !session_manager_->validate_user_data(imported_data) || !hant_data_valid || !words_valid ||
-        (word_lists && !validate_word_lists_backup(word_lists->contents)) ||
-        (phrases && !validate_custom_phrases_backup(phrases->contents)) ||
-        !valid_folder_items(staging)) {
+    if (import_config &&
+        (!make_config_patch(archive, request->components, local_config, tables, &config_patch) ||
+         !valid_config_patch(local_config, config_patch))) {
         result->error_code = ERROR_INVALID_DATA;
         return;
     }
 
     // The folders' items first, so that a skin or scheme the settings choose is there when they
     // are applied; then the settings in one change (all taken or none; if not, the items go back
-    // out), then the user data, which was checked.
+    // out), then the user data.
     std::vector<std::pair<std::wstring, std::wstring>> moved;
     std::size_t moved_items = 0;
-    std::size_t skipped_items = tables.skipped;
+    std::size_t skipped_items = tables.kept.size();
     if (!move_folder_items(staging, request->components, tables, &moved, &moved_items,
-                           &skipped_items)) {
+                           &skipped_items, &result->problems)) {
         put_back(moved);
         result->error_code = ERROR_CANNOT_MAKE;
         return;
@@ -1053,32 +1387,31 @@ void UserBackupService::import_backup(const std::wstring& path,
             }
         }
     }
-    std::size_t imported_data_count = 0;
-    std::size_t skipped_data_count = 0;
-    if (!imported_data.empty()) {
-        session_manager_->merge_user_data(imported_data, &imported_data_count, &skipped_data_count);
+    restore_skin_names(archive, moved, &result->problems);
+    UserDataImport data;
+    data.problems = &result->problems;
+    for (const UserDataMapping& mapping : kUserDataMappings) {
+        const auto* entry = includes(request->components, mapping.component)
+                                ? find_entry(archive, mapping.archive_path)
+                                : nullptr;
+        if (!entry || entry->contents.empty()) {
+            continue;
+        }
+        // The dictionaries take the lines they can use; the other files are read as a whole.
+        if (!ends_with(mapping.file_name, ".tsv") &&
+            !session_manager_->validate_user_data({{mapping.file_name, entry->contents}})) {
+            add_problem(data.problems, cxxime::kBackupBroken, mapping.file_name);
+            continue;
+        }
+        merge_into_open(session_manager_, mapping.file_name, entry->contents, &data);
     }
     for (const HantDataFile& file : kHantDataFiles) {
         const auto* entry = includes(request->components, file.component)
                                 ? find_entry(archive, file.archive_path)
                                 : nullptr;
-        if (!entry) {
-            continue;
-        }
-        if (session_manager_->user_file_dictionary_open(file.file_name)) {
-            std::size_t imported = 0;
-            std::size_t skipped = 0;
-            session_manager_->merge_user_data({{file.file_name, entry->contents}}, &imported, &skipped);
-            imported_data_count += imported;
-            skipped_data_count += skipped;
-            continue;
-        }
-        std::string current;
-        if (read_user_file(file.file_name, &current) && current.empty() &&
-            write_user_file(file.file_name, entry->contents)) {
-            ++imported_data_count;
-        } else {
-            ++skipped_data_count;
+        if (entry) {
+            merge_user_file(session_manager_, file.file_name, file.component, file.kind,
+                            entry->contents, &data);
         }
     }
     for (const WordsFile& file : kWordsFiles) {
@@ -1086,58 +1419,43 @@ void UserBackupService::import_backup(const std::wstring& path,
             includes(request->components, cxxime::UserBackupComponent::kUserLexicon)
                 ? find_entry(archive, file.archive_path)
                 : nullptr;
-        std::string current;
-        std::size_t added = 0;
-        if (!entry || !read_user_file(file.file_name, &current)) {
-            skipped_data_count += entry ? 1 : 0;
-            continue;
+        if (entry) {
+            merge_words_file(file.file_name, entry->contents, &data);
         }
-        const std::string merged = merge_words(current, entry->contents, &added);
-        if (added == 0) {
-            ++skipped_data_count;
-        } else if (write_user_file(file.file_name, merged)) {
-            ++imported_data_count;
-        } else {
-            ++skipped_data_count;
-        }
+    }
+    if (includes(request->components, cxxime::UserBackupComponent::kTables)) {
+        merge_builtin_table_files(session_manager_, staging, &data);
     }
     if (word_lists) {
-        merge_word_lists_backup(session_manager_, word_lists->contents, &imported_data_count,
-                                &skipped_data_count);
+        merge_word_lists_backup(session_manager_, word_lists->contents, &data.imported,
+                                &data.skipped, data.problems);
     }
     if (phrases) {
-        std::size_t added = 0;
-        if (merge_custom_phrases_backup(phrases->contents, &added)) imported_data_count += added;
+        merge_custom_phrases_backup(phrases->contents, &data.imported, data.problems);
     }
-    result->imported_count += imported_data_count + moved_items;
-    result->skipped_count += skipped_data_count + skipped_items;
+    result->imported_count += data.imported + moved_items;
+    result->skipped_count += data.skipped + skipped_items;
     result->succeeded = true;
     result->error_code = ERROR_SUCCESS;
 }
 
 bool UserBackupService::export_backup(const std::wstring& path, std::uint32_t components,
-                                      cxxime::UserBackupSummary* summary, unsigned long* error) {
+                                      cxxime::UserBackupControlResult* result,
+                                      unsigned long* error) {
+    UserBackupProblems* problems = &result->problems;
     std::string snapshot_config;
     std::map<std::string, std::string> current_user_data;
-    const auto user_data_names = selected_user_data_names(components);
     const bool needs_config = includes(components, cxxime::UserBackupComponent::kSettings) ||
-                              includes(components, cxxime::UserBackupComponent::kDeviceSettings);
+                              includes(components, cxxime::UserBackupComponent::kDeviceSettings) ||
+                              includes(components, cxxime::UserBackupComponent::kTables);
     if ((needs_config && !config_writer_->snapshot_user_config(&snapshot_config, error)) ||
-        (!user_data_names.empty() &&
-         !session_manager_->snapshot_user_data(user_data_names, &current_user_data))) {
+        !snapshot_user_data(session_manager_, components, &current_user_data, problems)) {
         return false;
     }
     auto entries = make_entries(snapshot_config, current_user_data, components);
-    if (!entries.empty() && includes(components, cxxime::UserBackupComponent::kWordLists)) {
-        std::string word_lists = snapshot_word_lists();
-        if (!word_lists.empty()) {  // none: left out, the backup reads in older versions
-            entries.push_back({cxxime::UserBackupComponent::kWordLists, "wordlists/wordlists.json",
-                               std::move(word_lists)});
-        }
-    }
     if (!entries.empty() && includes(components, cxxime::UserBackupComponent::kPhrases)) {
-        std::string phrases = snapshot_custom_phrases();
-        if (!phrases.empty()) {  // as the word lists
+        std::string phrases = snapshot_custom_phrases(problems);
+        if (!phrases.empty()) {  // none: left out, the backup reads in older versions
             entries.push_back({cxxime::UserBackupComponent::kPhrases, "phrases/phrases.ini",
                                std::move(phrases)});
         }
@@ -1151,9 +1469,11 @@ bool UserBackupService::export_backup(const std::wstring& path, std::uint32_t co
         }
         std::string contents;
         if (!read_user_file(file.file_name, &contents)) {
-            return false;
+            add_problem(problems, cxxime::kBackupBroken, file.file_name);
+            continue;
         }
-        if (!contents.empty()) {  // as the word lists
+        contents = usable_user_data(file.file_name, file.component, file.kind, contents, problems);
+        if (!contents.empty()) {  // as the phrases
             entries.push_back({file.component, file.archive_path, std::move(contents)});
         }
     }
@@ -1163,17 +1483,33 @@ bool UserBackupService::export_backup(const std::wstring& path, std::uint32_t co
         }
         std::string contents;
         if (!read_user_file(file.file_name, &contents)) {
-            return false;
+            add_problem(problems, cxxime::kBackupBroken, file.file_name);
+            continue;
         }
-        if (!contents.empty()) {  // as the word lists
+        contents = usable_words(file.file_name, contents, problems);
+        if (!contents.empty()) {  // as the phrases
             entries.push_back({cxxime::UserBackupComponent::kUserLexicon, file.archive_path,
                                std::move(contents)});
         }
     }
+    if (!entries.empty() && includes(components, cxxime::UserBackupComponent::kWordLists)) {
+        // Last of the entries held in memory: the lists get the room the others leave.
+        std::uint64_t used = 0;
+        for (const cxxime::UserBackupEntry& entry : entries) used += entry.contents.size();
+        const std::uint64_t room =
+            cxxime::kMaxUserBackupArchiveSize - (std::min)(used, cxxime::kMaxUserBackupArchiveSize);
+        std::string word_lists = snapshot_word_lists(
+            static_cast<std::size_t>((std::min)(room, cxxime::kMaxUserBackupEntrySize)), problems);
+        if (!word_lists.empty()) {  // as the phrases
+            entries.push_back({cxxime::UserBackupComponent::kWordLists, "wordlists/wordlists.json",
+                               std::move(word_lists)});
+        }
+    }
     if (!entries.empty()) {
-        std::vector<cxxime::UserBackupEntry> files = snapshot_folder_files(components);
+        std::vector<cxxime::UserBackupEntry> files =
+            snapshot_folder_files(components, snapshot_config, problems);
         entries.insert(entries.end(), std::make_move_iterator(files.begin()),
                        std::make_move_iterator(files.end()));
     }
-    return !entries.empty() && cxxime::write_user_backup_archive(path, entries, summary, error);
+    return !entries.empty() && cxxime::write_user_backup_archive(path, entries, &result->summary, error);
 }

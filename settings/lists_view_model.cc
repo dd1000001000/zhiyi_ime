@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include <cxxime/config_skin.h>
+#include <cxxime/import_text.h>
 #include <cxxime/word_list.h>
 
 namespace cxxime {
@@ -482,8 +483,9 @@ std::string phrase_text(const std::string& typed) {
     return out;
 }
 
-std::string phrase_problem(const CustomPhrase& phrase) {
-    if (!is_valid_custom_phrase_code(phrase.code) || phrase.code[0] == 'u' || phrase.code[0] == 'v') {
+std::string phrase_problem(const CustomPhrase& phrase, const std::string& code_before) {
+    const bool starts_mode = phrase.code[0] == 'u' || phrase.code[0] == 'v';
+    if (!is_valid_custom_phrase_code(phrase.code) || (starts_mode && phrase.code != code_before)) {
         return "phrases.err_code";
     }
     if (phrase.position < 1 || phrase.position > kMaxCustomPhrasePosition) return "phrases.err_position";
@@ -495,33 +497,16 @@ std::string phrase_problem(const CustomPhrase& phrase) {
 std::vector<CustomPhrase> parse_any_phrase_file(const std::string& bytes, PhraseSkips* skips) {
     PhraseSkips sogou_skips;
     PhraseSkips rime_skips;
-    std::vector<CustomPhrase> sogou = parse_custom_phrases(bytes, &sogou_skips);
+    std::vector<CustomPhrase> sogou = parse_custom_phrases(bytes, &sogou_skips, true);
     std::vector<CustomPhrase> rime = parse_rime_custom_phrases(bytes, &rime_skips);
-    const bool is_rime = rime.size() > sogou.size();
+    // With as many phrases (none, say), the format that has more of the lines right.
+    const bool is_rime =
+        rime.size() != sogou.size() ? rime.size() > sogou.size() : rime_skips.bad_row < sogou_skips.bad_row;
     if (skips) *skips = is_rime ? rime_skips : sogou_skips;
     return is_rime ? rime : sogou;
 }
 
-std::size_t merge_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read,
-                          std::size_t* over_limit) {
-    std::size_t added = 0;
-    for (const CustomPhrase& phrase : read) {
-        const bool known = std::any_of(into.begin(), into.end(), [&](const CustomPhrase& p) {
-            return p.code == phrase.code && p.text == phrase.text;
-        });
-        if (known) continue;
-        if (into.size() >= kMaxCustomPhrases) {
-            if (over_limit) ++*over_limit;
-            continue;
-        }
-        into.push_back(phrase);
-        ++added;
-    }
-    return added;
-}
-
-std::string phrases_imported_text(std::size_t added, std::size_t read, const PhraseSkips& skips, const Text& text) {
-    const std::string imported = fill(text("phrases.imported"), {{"added", number(added)}, {"read", number(read)}});
+static std::string with_phrase_skips(const std::string& imported, const PhraseSkips& skips, const Text& text) {
     if (skips.total() == 0) return imported;
     const std::pair<std::size_t, const char*> counts[] = {{skips.bad_code, "phrases.skip_code"},
                                                           {skips.bad_text, "phrases.skip_text"},
@@ -535,6 +520,17 @@ std::string phrases_imported_text(std::size_t added, std::size_t read, const Phr
     }
     return fill(text("phrases.imported_skipped"),
                 {{"imported", imported}, {"count", number(skips.total())}, {"reasons", reasons}});
+}
+
+std::string phrases_imported_text(std::size_t added, std::size_t read, const PhraseSkips& skips, const Text& text) {
+    return with_phrase_skips(
+        fill(text("phrases.imported"), {{"added", number(added)}, {"read", number(read)}}), skips, text);
+}
+
+std::string phrases_not_imported_text(const PhraseSkips& skips, const Text& text) {
+    // Only lines of no phrase at all: another kind of file, whose lines are not worth counting.
+    const bool phrase_file = skips.total() > skips.bad_row;
+    return with_phrase_skips(text("phrases.error_format"), phrase_file ? skips : PhraseSkips{}, text);
 }
 
 std::string export_phrases(const std::vector<CustomPhrase>& phrases, bool rime, std::size_t* skipped) {
@@ -613,6 +609,23 @@ nlohmann::json phrase_rows(const std::vector<CustomPhrase>& phrases, const Text&
 
 // ---------------------------------------------------------------- word lists
 
+// Why words are left out, with an example of each reason, and the tables a Rime dictionary names
+// that were not found; "" when there is nothing to say.
+static std::string left_out_text(const WordListInfo& list, const Text& text) {
+    std::string out;
+    if (!list.skips.empty()) out += "\n\n" + text("wordlists.skips");
+    for (const WordListSkipInfo& skip : list.skips) {
+        out += kBullet + fill(text("wordlists.skip_line"), {{"reason", text("wordlists.skip_" + skip.reason)},
+                                                            {"count", number(skip.count)},
+                                                            {"example", one_line(skip.example)}});
+    }
+    if (!list.missing_tables.empty()) {
+        out += "\n\n" + text("wordlists.missing_tables");
+        for (const std::string& table : list.missing_tables) out += kBullet + one_line(table);
+    }
+    return out;
+}
+
 std::string word_list_error_text(const WordListControlResult& result, const Text& text) {
     switch (result.error_code) {
     case kWordListErrorDuplicate:
@@ -627,13 +640,13 @@ std::string word_list_error_text(const WordListControlResult& result, const Text
     case kWordListErrorFormat:
         return text("wordlists.error_format");
     case kWordListErrorNoWords:
-        return text("wordlists.error_no_words");
+        return text("wordlists.error_no_words") + left_out_text(result.list, text);
     case kWordListErrorNoPinyin:
         return text("wordlists.error_no_pinyin");
     case kWordListErrorTooLarge:
         return text("wordlists.error_too_large");
     case kWordListErrorNothingNew:
-        return text("wordlists.error_nothing_new");
+        return word_list_nothing_new_text(result.list, text);
     case ERROR_OPEN_FAILED:
         return text("wordlists.error_open");
     default:
@@ -694,6 +707,14 @@ nlohmann::json word_lists_json(const std::vector<WordListInfo>& lists, const Tex
             {"lists", out_lists}};
 }
 
+std::string word_list_nothing_new_text(const WordListInfo& list, const Text& text) {
+    if (list.invalid == 0 && list.missing_tables.empty()) return text("wordlists.error_nothing_new");
+    return fill(text("wordlists.error_none_usable"), {{"read", number(list.read)},
+                                                      {"existing", number(list.existing)},
+                                                      {"invalid", number(list.invalid)}}) +
+           left_out_text(list, text);
+}
+
 std::string word_list_preview_text(const WordListInfo& list, const Text& text) {
     std::string typing;
     if (list.language == "en") {
@@ -710,7 +731,8 @@ std::string word_list_preview_text(const WordListInfo& list, const Text& text) {
                                             {"added", number(list.added)},
                                             {"existing", number(list.existing)},
                                             {"invalid", number(list.invalid)},
-                                            {"typing", typing}});
+                                            {"typing", typing}}) +
+           left_out_text(list, text);
 }
 
 std::string guessed_words_text(const WordListInfo& list,
@@ -880,46 +902,7 @@ std::string my_words_export_text(const std::vector<MyWordInfo>& words, const std
     return out;
 }
 
-std::string my_words_file_text(const std::string& bytes) {
-    std::string utf8;
-    const bool le = bytes.size() >= 2 && bytes[0] == '\xFF' && bytes[1] == '\xFE';
-    const bool be = bytes.size() >= 2 && bytes[0] == '\xFE' && bytes[1] == '\xFF';
-    if (le || be) {
-        std::wstring wide;
-        for (std::size_t i = 2; i + 1 < bytes.size(); i += 2) {
-            const unsigned char a = static_cast<unsigned char>(bytes[i]), b = static_cast<unsigned char>(bytes[i + 1]);
-            wide += static_cast<wchar_t>(le ? (a | (b << 8)) : ((a << 8) | b));
-        }
-        if (!wide.empty()) {
-            const int length = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
-                                                   nullptr, nullptr);
-            utf8.assign(static_cast<std::size_t>((std::max)(0, length)), '\0');
-            if (length > 0) {
-                WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), length,
-                                    nullptr, nullptr);
-            }
-        }
-    } else {
-        utf8 = bytes.compare(0, 3, "\xEF\xBB\xBF") == 0 ? bytes.substr(3) : bytes;
-        // Not UTF-8: a file saved as "ANSI" by an older Notepad or another Chinese program (GBK),
-        // as the engine reads an imported word list (word_list_read.cc decode_text).
-        if (!utf8.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(),
-                                                 static_cast<int>(utf8.size()), nullptr, 0) <= 0) {
-            const int count = MultiByteToWideChar(936, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-            if (count > 0) {
-                std::wstring wide(static_cast<std::size_t>(count), L'\0');
-                MultiByteToWideChar(936, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), count);
-                const int length = WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, nullptr, 0, nullptr, nullptr);
-                std::string converted(static_cast<std::size_t>((std::max)(0, length)), '\0');
-                if (length > 0) {
-                    WideCharToMultiByte(CP_UTF8, 0, wide.data(), count, converted.data(), length, nullptr, nullptr);
-                }
-                utf8 = std::move(converted);
-            }
-        }
-    }
-    return word_box_text(utf8);
-}
+std::string my_words_file_text(const std::string& bytes) { return word_box_text(decode_import_text(bytes)); }
 
 std::vector<std::string> my_words_boxes(const std::string& text, std::size_t* too_long) {
     std::vector<std::string> boxes;

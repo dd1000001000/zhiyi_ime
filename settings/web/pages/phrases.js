@@ -100,7 +100,7 @@
         // The Win32 dialog's rule, to keep Save off; C++ checks again (phrases.save).
         var check = function () {
           var c = code.value.toLowerCase();
-          ok.disabled = !(/^[a-z]+\/?$/.test(c) && c.length <= 32 && c[0] !== "u" && c[0] !== "v" && text.value.replace(/[\n\r ]+$/, "") !== "");
+          ok.disabled = !(/^[a-z]+\/?$/.test(c) && c.length <= 32 && (!/^[uv]/.test(c) || (r && c === r.code)) && text.value.replace(/[\n\r ]+$/, "") !== "");
         };
         code.addEventListener("input", function () {
           var at = code.selectionStart;

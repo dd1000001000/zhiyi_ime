@@ -115,15 +115,7 @@ bool merge_custom_phrases_backup(const std::string& contents, std::size_t* impor
     std::string current;
     std::vector<cxxime::CustomPhrase> phrases;
     if (read_file(custom_phrases_path(), &current)) phrases = cxxime::parse_custom_phrases(current);
-    std::size_t added = 0;
-    for (cxxime::CustomPhrase& phrase : cxxime::parse_custom_phrases(contents)) {
-        const bool known = std::any_of(phrases.begin(), phrases.end(), [&](const cxxime::CustomPhrase& p) {
-            return p.code == phrase.code && p.text == phrase.text;
-        });
-        if (known || phrases.size() >= cxxime::kMaxCustomPhrases) continue;
-        phrases.push_back(std::move(phrase));
-        ++added;
-    }
+    const std::size_t added = cxxime::merge_custom_phrases(phrases, cxxime::parse_custom_phrases(contents));
     if (imported) *imported = added;
     if (added == 0) return true;
     if (!write_file(custom_phrases_path(), cxxime::serialize_custom_phrases(phrases))) return false;

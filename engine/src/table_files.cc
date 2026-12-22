@@ -175,7 +175,8 @@ bool imported_table_cache_current(const ShapeTable& table, bool short_code_first
         read.value("short_code_first", !short_code_first) != short_code_first) {
         return false;
     }
-    // The sources it was compiled from, all next to the table's file (Settings copies them there).
+    // The sources it was compiled from, named from the folder of the table's file (Settings copies
+    // them there, sub-folders kept).
     std::vector<std::string> paths;
     const auto source_info = read.find("source");
     if (source_info == read.end() || !source_info->is_object()) return false;

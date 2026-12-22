@@ -86,9 +86,10 @@ bool private_use(wchar_t c) { return c >= 0xE000 && c <= 0xF8FF; }
 // Hong Kong characters so; they would show as blanks).
 CodePageReading read_code_page(std::string_view bytes, UINT code_page, bool no_private_use = false) {
     CodePageReading reading;
+    const char line_end = bytes.find('\n') == std::string_view::npos ? '\r' : '\n';  // old Mac files: only CR
     std::size_t start = 0;
     while (start <= bytes.size()) {
-        std::size_t end = bytes.find('\n', start);
+        std::size_t end = bytes.find(line_end, start);
         const bool last = end == std::string_view::npos;
         if (last) end = bytes.size();
         const std::string_view line = bytes.substr(start, end - start);
@@ -349,6 +350,12 @@ std::vector<std::string> apply_algebra(const std::vector<AlgebraRule>& rules, st
 
 bool is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
+// Characters typed with Shift: with nothing composed they type punctuation, never start a code
+// (Engine::process_key takes them as code keys inside a code only).
+bool needs_shift(char key) { return std::string_view("~!@#$%^&*()_+{}|:\"<>?").find(key) != std::string_view::npos; }
+
+using Fields = std::vector<std::string_view>;
+
 class Collector {
 public:
     explicit Collector(TableSource* source) : source_(source) {}
@@ -368,85 +375,76 @@ public:
         }
     }
 
-    // One data line: a code and its texts in order (one, or several as "code text text ..." has).
-    // Returns false when it was bad.
-    bool add(const std::string& file, std::size_t line, std::string_view raw_code,
-             const std::vector<std::string_view>& raw_texts, std::string_view weight) {
+    // One data line: its codes (nearly always one) and their texts in order (one, or several as
+    // "code text text ..." has). A code or text that cannot be used is left out and the line counted
+    // as a bad one; the rest of the line is kept.
+    void add(const std::string& file, std::size_t line, const Fields& raw_codes, const Fields& raw_texts,
+             std::string_view weight) {
         ++source_->data_lines;
-        const std::string_view code_view = trim(raw_code);
-        std::vector<std::string_view> texts;
+        const char* problem = nullptr;  // the first one
+        const auto leave_out = [&](const char* reason) {
+            if (problem == nullptr) problem = reason;
+        };
+        Fields texts;
         for (const std::string_view raw : raw_texts) {
             const std::string_view text = trim(raw);
             if (text.find(kReplacementUtf8) != std::string_view::npos) {
-                bad(file, line, "unreadable");
-                return false;
+                leave_out("unreadable");
+            } else if (text.size() > kTableMaxTextBytes) {
+                leave_out("text");
+            } else if (!text.empty()) {
+                texts.push_back(text);
             }
-            if (text.size() > kTableMaxTextBytes) {
-                bad(file, line, "text");
-                return false;
-            }
-            if (!text.empty()) texts.push_back(text);
         }
-        if (code_view.find(kReplacementUtf8) != std::string_view::npos) {
-            bad(file, line, "unreadable");
-            return false;
-        }
-        if (code_view.empty() || texts.empty()) {
-            bad(file, line, code_view.empty() ? "columns" : "text");
-            return false;
-        }
-        if (code_view.find(' ') != std::string_view::npos) ++pinyin_like_;
-        const std::vector<std::string> spellings =
-            algebra_.empty() ? std::vector<std::string>{std::string(code_view)} : apply_algebra(algebra_, std::string(code_view));
-        bool added = false;
+        const std::size_t entries_before = source_->entries.size();
+        bool partial = false;  // read under one of the codes, as it should be
         bool outside = false;
-        for (const std::string& spelling : spellings) {
-            std::string code;
-            for (char c : spelling) {
-                if (c < '!' || c > '~') {
-                    bad(file, line, "code_chars");
-                    return false;
-                }
-                code.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+        std::size_t too_long = 0;
+        for (const std::string_view raw : raw_codes) {
+            const std::string_view code = trim(raw);
+            if (code.empty()) {
+                leave_out("columns");
+            } else if (code.find(kReplacementUtf8) != std::string_view::npos) {
+                leave_out("unreadable");
+            } else if (texts.empty()) {
+                leave_out("text");
+            } else {
+                if (code.find(' ') != std::string_view::npos) ++pinyin_like_;
+                const char* reason = add_code(file, line, code, texts, weight, &outside, &too_long);
+                if (reason != nullptr) leave_out(reason);
+                else partial = partial || source_->entries.size() > entries_before;
             }
-            if (code.size() > kTableMaxCodeLength) {
-                ++too_long_;
-                longest_ = (std::max)(longest_, code.size());
-                bad(file, line, "code_length");
-                return false;
-            }
-            if (declared_length_ > 0 && code.size() > declared_length_) {  // 二笔's pinyin helper rows
-                bad(file, line, "code_length");
-                return false;
-            }
-            if (!fits_alphabet(code)) {  // a key the table does not declare: Rime cannot type it either
-                outside = true;
-                continue;
-            }
-            add_entry(file, line, std::move(code), spelling, texts, weight);
-            added = true;
         }
-        if (!added && outside) {
+        const bool added = source_->entries.size() > entries_before;
+        if (problem != nullptr) {
+            bad(file, line, problem);
+            if (partial) {
+                ++partial_lines_;
+            } else if (too_long > 0) {
+                ++too_long_;
+                longest_ = (std::max)(longest_, too_long);
+            }
+        } else if (!added && outside) {
             if (source_->outside_rows++ == 0) first_outside_ = file + ":" + std::to_string(line);
         }
-        return true;
     }
 
-    bool add(const std::string& file, std::size_t line, std::string_view code, std::string_view text,
+    void add(const std::string& file, std::size_t line, std::string_view code, std::string_view text,
              std::string_view weight) {
-        return add(file, line, code, std::vector<std::string_view>{text}, weight);
+        add(file, line, Fields(1, code), Fields(1, text), weight);
     }
 
     // After the last line, the codes are final:
     // 1. Codes that differ only by case keep one spelling (all lower case if the table has it, else
     //    the first); the others are bad lines ("case").
-    // 2. A key that is not a letter and only one-key codes use maps a punctuation key (.cin's
-    //    ", ，"): those rows are left out, the key stays punctuation.
-    // 3. Over 31 code keys, and codes use select keys (行列's w0-w9 symbol groups): those rows are
+    // 2. Codes that start with a key that needs Shift ("?a") cannot be typed: bad lines ("shift").
+    // 3. A key that is not a letter and only one-key codes use (or that needs Shift) maps a
+    //    punctuation key (.cin's ", ，"): those rows are left out, the key stays punctuation.
+    // 4. Over 31 code keys, and codes use select keys (行列's w0-w9 symbol groups): those rows are
     //    bad lines ("selkey").
-    // 4. A key that is not a letter and no code uses is no code key (an alphabet or %keyname may
+    // 5. A key that is not a letter and no code uses is no code key (an alphabet or %keyname may
     //    list more than the codes use).
-    // 5. key_binder's select keys against the codes (code keys win): a key that codes use after
+    // 6. key_binder's select keys against the codes (code keys win): a key that codes use after
     //    their first key is dropped; one that only starts codes (;q quick symbols) is both: it picks
     //    while candidates show.
     void finish() {
@@ -458,12 +456,16 @@ public:
                 return mixed->second != (lower_seen_.count(code) ? code : spellings_[code]);
             }, "case", &case_rows_);
         }
+        drop_entries([&](std::size_t i) {
+            const std::string& code = source_->entries[i].code;
+            return code.size() > 1 && needs_shift(code[0]);
+        }, "shift", &shift_rows_);
         std::string& alphabet = source_->alphabet;
         KeyUse use = key_use();
         bool dropped = false;
         for (const char key : alphabet) {
             const auto k = static_cast<unsigned char>(key);
-            if (!is_letter(key) && use.any[k] && !use.long_code[k]) {
+            if (!is_letter(key) && use.any[k] && (!use.long_code[k] || needs_shift(key))) {
                 drop_entries([&](std::size_t i) { return source_->entries[i].code.size() == 1 &&
                                                          source_->entries[i].code[0] == key; }, nullptr, nullptr);
                 dropped = true;
@@ -496,9 +498,41 @@ public:
     std::size_t too_long() const { return too_long_; }
     std::size_t longest() const { return longest_; }
     std::size_t case_rows() const { return case_rows_; }
+    std::size_t shift_rows() const { return shift_rows_; }
+    std::size_t partial_lines() const { return partial_lines_; }  // bad lines of which something was read
     const std::string& first_outside() const { return first_outside_; }
 
 private:
+    // One code of a line with the line's texts, in each spelling speller/algebra makes of it. Returns
+    // why a spelling was left out (nullptr: none was); *outside: it uses a key the table does not declare.
+    const char* add_code(const std::string& file, std::size_t line, std::string_view code_view, const Fields& texts,
+                         std::string_view weight, bool* outside, std::size_t* too_long) {
+        const std::vector<std::string> spellings =
+            algebra_.empty() ? std::vector<std::string>{std::string(code_view)} : apply_algebra(algebra_, std::string(code_view));
+        const char* problem = nullptr;
+        for (const std::string& spelling : spellings) {
+            if (std::any_of(spelling.begin(), spelling.end(), [](char c) { return c < '!' || c > '~'; })) {
+                problem = "code_chars";
+                continue;
+            }
+            std::string code = spelling;
+            for (char& c : code) {
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            }
+            if (code.size() > kTableMaxCodeLength) {
+                *too_long = (std::max)(*too_long, code.size());
+                problem = "code_length";
+            } else if (declared_length_ > 0 && code.size() > declared_length_) {  // 二笔's pinyin helper rows
+                problem = "code_length";
+            } else if (!fits_alphabet(code)) {  // a key the table does not declare: Rime cannot type it either
+                *outside = true;
+            } else {
+                add_entry(file, line, std::move(code), spelling, texts, weight);
+            }
+        }
+        return problem;
+    }
+
     bool fits_alphabet(const std::string& code) {
         for (char key : code) {
             if (source_->alphabet.find(key) != std::string::npos) continue;
@@ -510,7 +544,7 @@ private:
 
     // Codes that differ only by case ("Ab" and "ab") are one code here: finish() keeps one spelling.
     void add_entry(const std::string& file, std::size_t line, std::string code, const std::string& spelling,
-                   const std::vector<std::string_view>& texts, std::string_view weight) {
+                   const Fields& texts, std::string_view weight) {
         const auto [place, inserted] = spellings_.emplace(code, spelling);
         const bool lowered = spelling != code;
         if (!inserted && place->second != spelling) {
@@ -579,6 +613,8 @@ private:
     std::size_t too_long_ = 0;
     std::size_t longest_ = 0;
     std::size_t case_rows_ = 0;
+    std::size_t shift_rows_ = 0;
+    std::size_t partial_lines_ = 0;
     std::string first_outside_;
     bool case_clash_ = false;
     std::unordered_map<std::string, std::string> spellings_;  // code -> its first spelling
@@ -723,36 +759,96 @@ void add_code_line(Collector* collector, const std::string& name, std::size_t li
         const std::size_t start = texts.front().data() - line.data();
         texts = {line.substr(start, texts.back().data() + texts.back().size() - line.data() - start)};
     }
-    collector->add(name, line_number, fields.empty() ? std::string_view() : fields.front(), texts, weight);
+    collector->add(name, line_number, Fields(1, fields.empty() ? std::string_view() : fields.front()), texts, weight);
 }
 
-// Plain text: code<Tab>text[<Tab>weight], code text [text ...] [weight] (add_code_line); text<Tab>code
-// when the file mostly has a non-ASCII first column and an ASCII second one. # starts a comment line.
+// The parts of a field between commas.
+Fields split_commas(std::string_view field) {
+    Fields parts;
+    while (true) {
+        const std::size_t comma = field.find(',');
+        parts.push_back(field.substr(0, comma));
+        if (comma == std::string_view::npos) return parts;
+        field.remove_prefix(comma + 1);
+    }
+}
+
+// The lines of a file with the text first: "text code [code ...] [weight]" ("工 a aaaa"), tab or
+// space separated; the codes may be joined by commas too ("a,aaaa").
+class TextFirstLines {
+public:
+    // Before any line is read: the first code of each, and the keys those use.
+    void see(std::string_view text, std::string_view first_code) {
+        first_codes_.insert(std::string(text) + '\t' + std::string(first_code));
+        for (const char key : first_code) {
+            if (!is_letter(key) && mark_keys_.find(key) == std::string::npos) mark_keys_.push_back(key);
+        }
+        // A code that starts or ends with a comma: a code key (行列), not between codes.
+        if (first_code.front() == ',' || first_code.back() == ',') comma_is_key_ = true;
+    }
+    void add(Collector* collector, const std::string& name, std::size_t line_number, std::string_view line) const {
+        const bool tabs = line.find('\t') != std::string_view::npos;
+        const Fields fields = tabs ? split_tabs(line) : split_words(line);
+        Fields codes = codes_of(fields.size() > 1 ? fields[1] : std::string_view());
+        std::string_view weight;
+        for (std::size_t i = 2; i < fields.size(); ++i) {
+            const std::string_view field = trim(fields[i]);
+            if (looks_like_weight(field)) {
+                if (weight.empty()) weight = field;
+                continue;
+            }
+            for (const std::string_view code : codes_of(field)) {
+                // Else a note ("弓长", "U+5F20"), or a code with a line of its own, whose place in the
+                // file it keeps ("工 a aaaa" and "工 aaaa aaaa" in 98 五笔's files).
+                if (looks_like_code(code) && first_codes_.count(std::string(fields[0]) + '\t' + std::string(code)) == 0) {
+                    codes.push_back(code);
+                }
+            }
+        }
+        collector->add(name, line_number, codes, Fields(1, fields[0]), weight);
+    }
+
+private:
+    Fields codes_of(std::string_view field) const { return comma_is_key_ ? Fields(1, field) : split_commas(field); }
+    bool looks_like_code(std::string_view field) const {
+        return !field.empty() && std::all_of(field.begin(), field.end(), [&](char key) {
+            return is_letter(key) || mark_keys_.find(key) != std::string::npos;
+        });
+    }
+
+    std::unordered_set<std::string> first_codes_;  // "text<Tab>code"
+    std::string mark_keys_;  // the keys that are not letters
+    bool comma_is_key_ = false;
+};
+
+// Plain text: code<Tab>text[<Tab>weight], code text [text ...] [weight] (add_code_line); the text
+// first (TextFirstLines) when the file mostly has a non-ASCII first column and an ASCII second one.
+// # starts a comment line.
 void read_plain(const std::string& text, const std::string& name, Collector* collector) {
     const auto lines = split_lines(text);
     std::size_t code_first = 0;
     std::size_t text_first = 0;
+    TextFirstLines text_first_lines;
     for (const std::string_view raw : lines) {
         const std::string_view line = trim(raw);
         if (line.empty() || line.front() == '#') continue;
         const auto words = split_words(line);
         if (words.size() < 2) continue;
         if (all_ascii(words[0]) && !all_ascii(words[1])) ++code_first;
-        if (!all_ascii(words[0]) && all_ascii(words[1])) ++text_first;
+        if (!all_ascii(words[0]) && all_ascii(words[1])) {
+            ++text_first;
+            text_first_lines.see(words[0], words[1]);
+        }
     }
     const bool text_before_code = text_first > code_first;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const std::string_view line = trim(lines[i]);
         if (line.empty() || line.front() == '#') continue;
-        if (!text_before_code) {
+        if (text_before_code) {
+            text_first_lines.add(collector, name, i + 1, line);
+        } else {
             add_code_line(collector, name, i + 1, line);
-            continue;
         }
-        // text code [weight]
-        const bool tabs = line.find('\t') != std::string_view::npos;
-        const auto fields = tabs ? split_tabs(line) : split_words(line);
-        collector->add(name, i + 1, fields.size() > 1 ? fields[1] : std::string_view(), fields[0],
-                       fields.size() > 2 ? fields[2] : std::string_view());
     }
 }
 
@@ -854,7 +950,7 @@ bool read_sectioned(const std::string& text, const std::string& name, TableSourc
                 if (word.front() != '$') texts.push_back(word);
             }
             if (texts.empty()) continue;
-            collector->add(name, i + 1, code, texts, {});
+            collector->add(name, i + 1, Fields(1, code), texts, {});
             continue;
         }
         if (line.front() == '#' || line.front() == ';') continue;
@@ -1385,11 +1481,11 @@ TableLimits table_limits(const Config& config) {
     return limits;
 }
 
-std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding, std::size_t* unreadable_lines,
-                            double utf8_bad_ratio) {
-    TextEncoding unused = TextEncoding::kUtf8;
-    if (encoding == nullptr) encoding = &unused;
-    if (unreadable_lines != nullptr) *unreadable_lines = 0;
+namespace {
+
+// decode_cjk_text without its line ends.
+std::string decode_bytes(std::string_view bytes, TextEncoding* encoding, std::size_t* unreadable_lines,
+                         double utf8_bad_ratio) {
     const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(bytes[i]); };
     if (bytes.size() >= 3 && byte(0) == 0xEF && byte(1) == 0xBB && byte(2) == 0xBF) {
         *encoding = TextEncoding::kUtf8Bom;
@@ -1449,6 +1545,19 @@ std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding, std:
     *encoding = chosen->encoding;
     if (unreadable_lines != nullptr) *unreadable_lines = chosen->reading.failed;
     return wide_to_utf8(chosen->reading.text.data(), chosen->reading.text.size());
+}
+
+}  // namespace
+
+std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding, std::size_t* unreadable_lines,
+                            double utf8_bad_ratio) {
+    TextEncoding unused = TextEncoding::kUtf8;
+    if (encoding == nullptr) encoding = &unused;
+    if (unreadable_lines != nullptr) *unreadable_lines = 0;
+    std::string text = decode_bytes(bytes, encoding, unreadable_lines, utf8_bad_ratio);
+    // Old Mac files end their lines with CR alone.
+    if (text.find('\n') == std::string::npos) std::replace(text.begin(), text.end(), '\r', '\n');
+    return text;
 }
 
 TableSourceResult read_table_source(const std::string& path, const std::string& schema_path,
@@ -1530,7 +1639,10 @@ TableSourceResult read_table_source(const std::string& path, const std::string& 
     // Rows that differ from others only by case are skipped too (Rime cannot type capitals either:
     // 行列's Shift emoji, hime 簡易's capital codes); when they are most rows, the table is case-sensitive.
     if (collector.case_rows() * 2 > source->data_lines) return fail(TableSourceError::kCaseSensitive, file_name(path));
-    const std::size_t bad_lines = source->bad_line_count - collector.case_rows();
+    // Lines read in part and rows whose code needs Shift do not count either: the rest of the table
+    // is good, and the preview tells of them.
+    const std::size_t bad_lines =
+        source->bad_line_count - collector.case_rows() - collector.shift_rows() - collector.partial_lines();
     const double counted_lines = static_cast<double>(source->data_lines - source->outside_rows - collector.case_rows());
     if (static_cast<double>(bad_lines) > limits.max_bad_ratio * counted_lines) {
         if (collector.too_long() * 2 > bad_lines) {
@@ -1606,6 +1718,12 @@ TableScriptGuess guess_table_script(const std::vector<TableSourceEntry>& entries
     if (hans_only >= 2 * hant_only && guess.hans_percent >= 5) guess.lang = "zh_hans";
     if (hant_only >= 2 * hans_only && guess.hant_percent >= 5) guess.lang = "zh_hant";
     return guess;
+}
+
+std::string table_source_relative_path(const std::string& main, const std::string& file) {
+    const std::string folder = directory_of(main);
+    const bool inside = !folder.empty() && lower_ascii(file).compare(0, folder.size(), lower_ascii(folder)) == 0;
+    return inside ? file.substr(folder.size()) : file_name(file);
 }
 
 std::string table_sources_sha256(const std::vector<std::string>& paths) {

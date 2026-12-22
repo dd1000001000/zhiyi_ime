@@ -83,6 +83,8 @@ std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phras
                                           std::size_t* skipped = nullptr);
 // Whether `code` can be a phrase's: letters a-z, then at most one kGatherCodeMark.
 bool is_valid_custom_phrase_code(std::string_view code);
+// Nothing but spaces and line ends: no phrase.
+bool is_blank_custom_phrase(std::string_view text);
 
 // `text` with the date and time filled in when it starts with # (the # dropped); else as it is.
 // "#[+N]" / "#[-N]" right after the # (N 0 .. kMaxCustomPhraseDayOffset) fills them for N days

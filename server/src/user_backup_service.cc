@@ -571,7 +571,12 @@ std::wstring table_file(const std::wstring& root, const std::string& id,
 }
 
 const cxxime::UserBackupEntry* find_entry(const cxxime::UserBackupArchive& archive,
-                                          const char* path);
+                                          const char* path) {
+    const auto found =
+        std::find_if(archive.entries.begin(), archive.entries.end(),
+                     [&](const cxxime::UserBackupEntry& entry) { return entry.path == path; });
+    return found == archive.entries.end() ? nullptr : &*found;
+}
 
 // Whether the source of table `id` under `root` reads, with its entry in `entries` ("shape_tables")
 // and the limits of `config`.
@@ -678,9 +683,6 @@ void remove_broken_items(const std::wstring& staging, std::uint32_t components,
         }
     }
 }
-
-const cxxime::UserBackupEntry* find_entry(const cxxime::UserBackupArchive& archive,
-                                          const char* path);
 
 // Which of the tables the import put in `staging` come in: those that read, with a "shape_tables"
 // entry in the backup's settings and an id this computer does not have (in its settings or under
@@ -927,14 +929,6 @@ bool split_config(const std::string& config_json, std::string* portable, std::st
     } catch (const nlohmann::json::exception&) {
         return false;
     }
-}
-
-const cxxime::UserBackupEntry* find_entry(const cxxime::UserBackupArchive& archive,
-                                          const char* path) {
-    const auto found =
-        std::find_if(archive.entries.begin(), archive.entries.end(),
-                     [&](const cxxime::UserBackupEntry& entry) { return entry.path == path; });
-    return found == archive.entries.end() ? nullptr : &*found;
 }
 
 // Adds a null for every key of `local` that `patch` lacks: merged into `local`, it gives `patch`.

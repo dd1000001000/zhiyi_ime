@@ -87,7 +87,8 @@ bool needs_escape(const std::string& line, bool first) {
     std::string code, rest;
     int position = 0;
     return line.empty() ? first
-                        : line[0] == ';' || line[0] == '\\' || parse_header(line, true, &code, &position, &rest);
+                        : line[0] == ';' || line[0] == '\\' || line == kUnreadableText ||
+                              parse_header(line, true, &code, &position, &rest);
 }
 
 // The same phrase: code and text.
@@ -95,12 +96,11 @@ std::string phrase_key(const CustomPhrase& phrase) { return phrase.code + '\n' +
 
 // Adds the phrase to `out`; false (counted in `skips`) when it is not one.
 bool finish_phrase(CustomPhrase& phrase, std::vector<CustomPhrase>& out, PhraseSkips& skips) {
-    while (!phrase.text.empty() && (phrase.text.back() == '\n' || phrase.text.back() == ' ')) {
-        phrase.text.pop_back();
-    }
+    // Empty lines at the end only separate entries; a space there belongs to the phrase ("o(≧∩≦)o ").
+    while (!phrase.text.empty() && phrase.text.back() == '\n') phrase.text.pop_back();
     if (!is_valid_custom_phrase_code(phrase.code)) {
         ++skips.bad_code;
-    } else if (phrase.text.empty() || phrase.text.size() > kMaxCustomPhraseBytes) {
+    } else if (is_blank_custom_phrase(phrase.text) || phrase.text.size() > kMaxCustomPhraseBytes) {
         ++skips.bad_text;
     } else if (out.size() >= kMaxCustomPhrases) {
         ++skips.over_limit;
@@ -200,6 +200,10 @@ bool is_valid_custom_phrase_code(std::string_view code) {
     if (code.size() > kMaxCustomPhraseCodeBytes) return false;
     if (!code.empty() && code.back() == kGatherCodeMark) code.remove_suffix(1);
     return !code.empty() && std::all_of(code.begin(), code.end(), [](char ch) { return ch >= 'a' && ch <= 'z'; });
+}
+
+bool is_blank_custom_phrase(std::string_view text) {
+    return text.find_first_not_of(" \r\n") == std::string_view::npos;
 }
 
 std::vector<CustomPhrase> parse_custom_phrases(std::string_view bytes, PhraseSkips* skips, bool imported) {

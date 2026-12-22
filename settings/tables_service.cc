@@ -222,13 +222,19 @@ nlohmann::json skipped_json(const Inspection& inspection) {
     for (const TableBadLine& line : source.bad_lines) {
         bad.push_back({{"file", line.file}, {"line", line.line}, {"reason", line.reason}});
     }
-    nlohmann::json warnings = nlohmann::json::array();
-    if (source.use_preset_vocabulary) warnings.push_back("use_preset_vocabulary");
-    if (source.lowered_codes > 0) warnings.push_back("lowered_codes");
-    if (source.uncoded_rows > 0) warnings.push_back("uncoded_rows");
-    if (source.outside_rows > 0) warnings.push_back("outside_rows");
-    if (source.command_rows > 0) warnings.push_back("command_rows");
-    if (source.algebra_skipped) warnings.push_back("algebra");
+    nlohmann::json warnings = nlohmann::json::array();  // [{code, count}]: how many lines it is about
+    const auto warn = [&](const char* code, std::size_t count) {
+        if (count > 0) warnings.push_back({{"code", code}, {"count", count}});
+    };
+    warn("use_preset_vocabulary", source.use_preset_vocabulary ? 1 : 0);
+    warn("lowered_codes", source.lowered_codes);
+    warn("uncoded_rows", source.uncoded_rows);
+    warn("outside_rows", source.outside_rows);
+    warn("command_rows", source.command_rows);
+    warn("punctuation_rows", source.punctuation_rows);
+    warn("lookup_rows", source.lookup_rows);
+    warn("extra_columns", source.extra_column_rows);
+    warn("algebra", source.algebra_skipped ? 1 : 0);
     return {{"badLines", {{"count", source.bad_line_count}, {"first", bad}}},
             {"unreadableLines", source.unreadable_lines},
             {"warnings", warnings}};

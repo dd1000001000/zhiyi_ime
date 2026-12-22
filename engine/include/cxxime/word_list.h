@@ -122,8 +122,10 @@ struct WordListStats {
     std::size_t added = 0;      // entries kept
     std::size_t existing = 0;   // the system dictionary has them already (left out)
     std::size_t invalid = 0;    // ResolvedWordList::skips.total()
-    std::size_t pinyin = 0;     // entries typed with pinyin
-    std::size_t wubi = 0;       // entries typed with Wubi
+    // Entries typed with pinyin / Wubi. resolve_word_list counts those the system dictionary types
+    // already that way too (such an entry holds only what is new); a loaded list, only what it holds.
+    std::size_t pinyin = 0;
+    std::size_t wubi = 0;
     std::size_t guessed = 0;    // entries whose pinyin was worked out
 };
 
@@ -137,6 +139,9 @@ struct ResolvedWordList {
     std::vector<WordListEntry> existing_english;
     WordListStats stats;
     WordSkips skips;  // resolve_word_list: the source's, then the words that cannot be used
+    // The words that are kept, or known, while the pinyin the file gives them is not used (a syllable
+    // there is not, over 64 letters); only the count and the first one. Not in `skips`.
+    WordSkip unused_pinyin{WordSkipReason::kCode, 0, {}};
 };
 
 // Frequencies given to imported Chinese words: above the dictionary's long tail (weight 100,

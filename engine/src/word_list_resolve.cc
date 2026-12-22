@@ -319,7 +319,7 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         const std::size_t characters = codepoint_offsets(spoken).size() - 1;
         WordListEntry entry;
         entry.text = word.text;
-        bool existing = false;
+        bool pinyin_known = false, wubi_known = false;  // the system dictionary has it already
 
         std::string syllables = word.syllables;
         bool guessed = false;
@@ -334,9 +334,10 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
             syllables.clear();
             guessed = false;
         }
+        const bool pinyin_unused = syllables.empty() && !word.syllables.empty();
         if (!syllables.empty()) {
             if (resolver.pinyin_has(word.text, syllables)) {
-                existing = true;
+                pinyin_known = true;
             } else {
                 entry.syllables = syllables;
                 entry.guessed_reading = guessed;
@@ -348,13 +349,18 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         std::string code = word.wubi.empty() ? resolver.wubi_code(spoken) : word.wubi;
         if (!code.empty()) {
             if (resolver.wubi_has_text(word.text)) {
-                existing = true;
+                wubi_known = true;
             } else {
                 entry.wubi = code;
             }
         }
+        const bool existing = pinyin_known || wubi_known;
+        const bool kept = !entry.syllables.empty() || !entry.wubi.empty();
+        if (pinyin_unused && (kept || existing) && list.unused_pinyin.count++ == 0) {
+            list.unused_pinyin.example = word.text + " " + spaced(word.syllables);
+        }
 
-        if (entry.syllables.empty() && entry.wubi.empty()) {
+        if (!kept) {
             if (existing) {
                 ++list.stats.existing;
             } else if (word.syllables.empty() && word.wubi.empty()) {
@@ -373,8 +379,8 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         if (ranks[i] >= 0 && characters > 1) {
             entry.frequency = static_cast<int>(std::lround(base * std::pow(2.0, 1.0 - 2.0 * ranks[i])));
         }
-        list.stats.pinyin += entry.syllables.empty() ? 0 : 1;
-        list.stats.wubi += entry.wubi.empty() ? 0 : 1;
+        list.stats.pinyin += pinyin_known || !entry.syllables.empty() ? 1 : 0;
+        list.stats.wubi += wubi_known || !entry.wubi.empty() ? 1 : 0;
         list.stats.guessed += entry.guessed_reading ? 1 : 0;
         list.entries.push_back(std::move(entry));
     }

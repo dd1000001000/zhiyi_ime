@@ -24,7 +24,7 @@
 
   // Text keys made from a code (settings_web's key scan reads only literal t("…") keys; these are
   // listed in ui.*.json: tables.err_*, tables.format_*, tables.bad_*, tables.warn_*).
-  function coded(kind, code) { return t("tables." + kind + "_" + code); }
+  function coded(kind, code, count) { return t("tables." + kind + "_" + code, count); }
 
   function app() { return window.ZhiyiApp; }
   // Traditional's built-in tables (impl_shape.md §2.8; engine input_methods.cc kBuiltinTableIds) and
@@ -191,7 +191,7 @@
       texts.push(refused ? t("tables.pv_bad_refused", bad.count, lines) : t("tables.pv_bad", bad.count, lines));
     }
     if (skipped.unreadableLines) texts.push(t("tables.pv_unreadable", skipped.unreadableLines));
-    (skipped.warnings || []).forEach(function (w) { texts.push(coded("warn", w)); });
+    (skipped.warnings || []).forEach(function (w) { texts.push(coded("warn", w.code, w.count)); });
     return texts;
   }
   // A toast, or with something to read a sheet that stays until it is closed.

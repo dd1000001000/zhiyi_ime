@@ -42,7 +42,8 @@ public:
     // The words (text, score) of the user's enabled English word lists (word_list.h): they
     // complete as the list's own words do, but are never offered as spelling corrections.
     // Empty: the list alone. `listed` (F2 rev 7): the user's words the list has already (same text):
-    // they change nothing but a sentence's word (sentence_word), which takes the user's score.
+    // a sentence's word (sentence_word) takes the user's score, and so does a word too rare to be
+    // shown otherwise (lookup's min_score).
     static void set_extension(std::vector<std::pair<std::string, int>> words,
                               std::vector<std::pair<std::string, int>> listed = {});
     // english.words.tsv alone (what an imported list is compared with).
@@ -83,7 +84,7 @@ private:
         int score = 0;
         bool imported = false;  // from a user word list (set_extension)
         // F2 rev 7: the user listed this very text too (set_extension's `listed`): a sentence reads it as
-        // a user word, with the higher of `score` and `user_score`; nothing else changes.
+        // a user word, with the higher of `score` and `user_score`, and lookup shows it when it is rare.
         bool user_listed = false;
         int user_score = 0;
     };

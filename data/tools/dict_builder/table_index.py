@@ -12,6 +12,8 @@ dev/design/issue62/phase1/impl_shape.md §2.2:
     in the source files.
   - <id>.json: the table's properties for the engine and the settings (alphabet, max_code_length,
     keynames, selkey, entries, options_from_file, encoder rules for 造词).
+Version 3 (more than 31 code keys) is written for imported tables only, by the C++ compiler
+(engine/src/wubi_prefix_index_format.h).
 
 Entries come in file order as (code, text, weight); same code and text twice keep one entry with the
 higher weight at the first place.

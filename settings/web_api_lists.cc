@@ -1161,6 +1161,7 @@ void register_words(const std::shared_ptr<Lists>& self) {
                     WordListControlRequest r;
                     r.operation = WordListOperation::kAddWords;
                     r.text = box;
+                    r.more = true;  // the kList after the loop makes them typed
                     WordListControlResult result;
                     if (services->word_lists(r, &result)) {
                         for (const MyWordLineInfo& line : result.lines) {

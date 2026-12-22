@@ -153,8 +153,8 @@ bool is_umlaut_colon(std::string_view code, std::size_t i) {
 
 // Pinyin as people and programs write it -> plain lowercase letters, with a space between the
 // syllables that were written apart: separators ' - : and spaces, tone marks (zhāng, lǜ), tone
-// digits (zhang1), ü, and Wanxiang's aux letters after a syllable (zhī;pd, left out). False when
-// it holds anything else or no letter.
+// digits (zhang1; the neutral tone is 5 or 0), ü, and Wanxiang's aux letters after a syllable (zhī;pd,
+// left out). False when it holds anything else or no letter.
 bool pinyin_letters(std::string_view written, std::string* letters) {
     static const struct {
         const char* marked;
@@ -185,7 +185,7 @@ bool pinyin_letters(std::string_view written, std::string* letters) {
                 letters->back() = 'v';
             } else if (c == '\'' || c == '-' || c == ':' || c == ' ' || c == '\t') {
                 *letters += ' ';
-            } else if (c >= '1' && c <= '5' && !letters->empty() && letters->back() != ' ') {
+            } else if (c >= '0' && c <= '5' && !letters->empty() && letters->back() != ' ') {
                 *letters += ' ';  // a tone digit ends its syllable
             } else if (c == ';' && letter) {
                 i = (std::min)(written.find_first_of(" \t'", i), written.size());
@@ -214,6 +214,8 @@ std::string dictionary_spelling(std::string syllable) {
     return syllable;
 }
 
+constexpr std::size_t kMaxRunLetters = 256;  // a longer run is no word's pinyin: not split
+
 // The pinyin of a word of `expected` characters: "a'li'ba'ba", "ā lǐ bā bā", "lü" -> "a:li:ba:ba",
 // "lv"; empty when it is not pinyin. A run without separators ("alibaba", "ali-baba") is split into syllables
 // when exactly `expected` of them spell it (the longest syllable first, as most programs write
@@ -229,10 +231,14 @@ std::string pinyin_syllables(std::string_view code, std::size_t expected, bool* 
         // Too few parts: split the run into `expected` syllables (longest first, then backtracking).
         std::string run;
         for (std::string_view part : tokens(letters)) run += part;
+        if (run.size() > kMaxRunLetters) return {};
         std::vector<std::string> split_run;
+        // (position, syllables before it) that lead nowhere: tried once, else the ways to split a
+        // long run double with every few letters.
+        std::set<std::pair<std::size_t, std::size_t>> failed;
         std::function<bool(std::size_t)> walk = [&](std::size_t position) -> bool {
             if (position == run.size()) return split_run.size() == expected;
-            if (split_run.size() == expected) return false;
+            if (split_run.size() == expected || failed.count({position, split_run.size()})) return false;
             for (std::size_t length = (std::min<std::size_t>)(6, run.size() - position); length >= 1; --length) {
                 const std::string syllable = dictionary_spelling(run.substr(position, length));
                 if (!segmentor().is_syllable(syllable) && syllable != "yo") continue;
@@ -240,6 +246,7 @@ std::string pinyin_syllables(std::string_view code, std::size_t expected, bool* 
                 if (walk(position + length)) return true;
                 split_run.pop_back();
             }
+            failed.insert({position, split_run.size()});
             return false;
         };
         if (!walk(0)) return {};
@@ -923,7 +930,8 @@ MyWordLine parse_my_word_line(std::string_view line, std::size_t number) {
     // Pinyin, of another number of syllables, or not pinyin at all.
     const std::string as_written = pinyin_syllables(word.written, 0);
     bool other_count = real_syllables(as_written) && syllables_in(as_written) != characters;
-    for (std::size_t n = 1; !other_count && n <= 2 * characters + 2; ++n) {
+    const std::size_t most = (std::min)(2 * characters + 2, kMaxRunLetters);
+    for (std::size_t n = 1; !other_count && n <= most; ++n) {
         other_count = n != characters && real_syllables(pinyin_syllables(word.written, n));
     }
     word.problem = other_count ? MyWordProblem::kSyllableCount : MyWordProblem::kNotPinyin;

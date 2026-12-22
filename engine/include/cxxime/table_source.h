@@ -59,8 +59,10 @@ struct TableLimits {
 constexpr std::uint64_t kTableMaxBytesPerEntry = 64;
 TableLimits table_limits(const Config& config);
 
-constexpr std::size_t kTableMaxCodeLength = 6;  // the prefix index packs 5 bits per key
-constexpr std::size_t kTableMaxAlphabet = 31;   // packed value 0 means "no key"
+constexpr std::size_t kTableMaxCodeLength = 6;  // the prefix index packs a code in 30 bits: 5 a key,
+constexpr std::size_t kTableNarrowAlphabet = 31;  // or 6 a key for a table with more keys than this,
+constexpr std::size_t kTableWideCodeLength = 5;   // whose codes have at most 5 keys
+constexpr std::size_t kTableMaxAlphabet = 63;     // packed value 0 means "no key"
 constexpr std::size_t kTableMaxTextBytes = 64;
 constexpr std::size_t kTableBadLinesKept = 5;  // the preview lists the first five
 
@@ -74,7 +76,8 @@ struct TableBadLine {
     std::string file;  // the file name (not the path)
     std::size_t line = 0;  // 1-based
     // "columns", "code_chars", "code_length", "text", "unreadable", "case" (differs from another
-    // code only by case), "selkey" (uses a select key; only when there are over 31 code keys),
+    // code only by case), "selkey" (uses a select key; only when there are over 31 code keys and
+    // few codes use one),
     // "shift" (starts with a key typed with Shift, which types punctuation there)
     std::string reason;
 };
@@ -102,7 +105,7 @@ enum class TableSourceError {
     kNotATable,       // no data lines at all / unknown layout
     kPinyin,          // a pinyin dictionary: codes with spaces, or Rime columns without code
     kCaseSensitive,   // most rows are codes that differ from others only by case
-    kTooManyKeys,     // more than 31 different code keys (detail: the count)
+    kTooManyKeys,     // more than 63 different code keys, or more than 31 with 6-key codes (detail: the count)
     kCodeTooLong,     // most bad lines are codes over 6 keys (detail: the longest)
     kTooManyBadLines, // over max_bad_ratio, or most rows outside the code keys (detail: file:line)
     kUnreadable,      // over max_bad_ratio, mostly lines the code page cannot read (detail: their count)
@@ -144,6 +147,9 @@ struct TableSource {
     std::size_t lowered_codes = 0;           // codes with capitals, read in lower case
     std::size_t uncoded_rows = 0;            // Rime rows without a code (left to the encoder), skipped
     std::size_t command_rows = 0;            // rows with a command (the date, a program to open) left out: "$yyyy年"
+    std::size_t punctuation_rows = 0;        // rows whose code is one punctuation key, left out: the key types punctuation
+    std::size_t lookup_rows = 0;             // rows that look characters up (极点's /strokes, fcitx's @pinyin) or list symbols (zz)
+    std::size_t extra_column_rows = 0;       // plain text, the text first: rows with a later column of pinyin or notes, not read
     std::size_t outside_rows = 0;            // rows whose code uses a key outside the declared code keys, skipped
 };
 

@@ -168,6 +168,9 @@ json info_json(const WordListInfo& info, bool file_read) {
         for (const WordListSkipInfo& skip : info.skips) skips.push_back({skip.reason, skip.count, skip.example});
         object["skips"] = std::move(skips);
         object["missing_tables"] = info.missing_tables;
+        if (info.unused_pinyin.count > 0) {
+            object["unused_pinyin"] = {info.unused_pinyin.count, info.unused_pinyin.example};
+        }
     }
     return object;
 }
@@ -193,6 +196,10 @@ WordListInfo parse_info(const json& object) {
                               skip.at(2).get<std::string>()});
     }
     info.missing_tables = object.value("missing_tables", std::vector<std::string>{});
+    if (object.contains("unused_pinyin")) {
+        info.unused_pinyin.count = object["unused_pinyin"].at(0).get<std::uint64_t>();
+        info.unused_pinyin.example = object["unused_pinyin"].at(1).get<std::string>();
+    }
     return info;
 }
 
@@ -207,6 +214,7 @@ bool encode_word_list_request(const WordListControlRequest& request, std::string
     if (needs_id(request.operation)) object["id"] = request.id;
     if (request.operation == WordListOperation::kSetEnabled) object["enabled"] = request.enabled;
     if (needs_text(request.operation)) object["text"] = request.text;
+    if (request.more) object["more"] = true;
     if (request.operation == WordListOperation::kQueryWords) {
         object["query"] = request.query;
         object["offset"] = request.offset;
@@ -247,6 +255,7 @@ bool decode_word_list_request(const std::string& payload, WordListControlRequest
         parsed.id = object.value("id", std::string{});
         parsed.enabled = object.value("enabled", true);
         parsed.text = object.value("text", std::string{});
+        parsed.more = object.value("more", false);
         parsed.query = object.value("query", std::string{});
         parsed.offset = object.value("offset", std::size_t{0});
         parsed.limit = object.value("limit", std::size_t{0});
@@ -420,10 +429,11 @@ bool WordListControlClient::preview_words(const std::string& text, WordListContr
     return execute(request, result);
 }
 
-bool WordListControlClient::add_words(const std::string& text, WordListControlResult* result) const {
+bool WordListControlClient::add_words(const std::string& text, WordListControlResult* result, bool more) const {
     WordListControlRequest request;
     request.operation = WordListOperation::kAddWords;
     request.text = text;
+    request.more = more;
     return execute(request, result);
 }
 

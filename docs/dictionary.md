@@ -349,7 +349,9 @@ Python 格式: `"<IIIIi"`
 - postings：这个前缀下的全部词条，码短的在前（`short_code_first`），同码长按权重降序，再按源文件里的先后；同码同字只留一条
 - 同名 `.json` 记码元、`max_code_length`、键名（倉頡 a→日，行列 q→1↑）、文件里的选项、Rime 造词规则（`encoder`，连同 stem 列的构词码 `encoder.stems`：字 → 构词码，造词时代替字的编码）、条数和来源 SHA-256
 - 内置表的运行时文件：`tables/<id>.dict.bin / .dict.idx / .json`，清单可选角色 `table_<id>_dict / _index / _meta`
-- 读：`WubiPrefixIndex` 按 `version` 分两支——v1 照旧只认 a–z、最长 4、`alphabet_offset = 0`；v2 校验码元表（1–31 个不重复的可打印 ASCII，之后全是 0）和每个 key 的码元值、码长；`Dict::alphabet()` / `Dict::max_code_length()` 给出索引头里的值（没有索引时按五笔 86：a–z、4）
+- 第 3 版只用于码元超过 31 个的导入码表（大易），只有 C++ 写：每个码元 6 bit，`max_code_length` 1–5，码元表 64 字节
+  （32–63 个码元），`keys_offset = 112`，其余同 v2。码元不超过 31 个的表仍写 v2
+- 读：`WubiPrefixIndex` 按 `version` 分支——v1 照旧只认 a–z、最长 4、`alphabet_offset = 0`；v2 校验码元表（1–31 个不重复的可打印 ASCII，之后全是 0）和每个 key 的码元值、码长；`Dict::alphabet()` / `Dict::max_code_length()` 给出索引头里的值（没有索引时按五笔 86：a–z、4）
 - `wubi_prefix_index.py` 的 `build(..., alphabet=, max_code_length=)`（命令行 `build_runtime_dictionary.py --code-alphabet / --max-code-length`）：默认值（a–z、4）写 v1，和加参数前逐字节相同；其它值写 v2
 - 导入的码表在用户机器上用 C++ 编（没有 Python）：`cxxime/table_source.h` 读文件，`cxxime/table_compiler.h` 写上面三种文件，
   和 `table_index.py` 的 `write_table` 对同一份条目逐字节相同（`table_compiler_test` 守着）。每个文件先写临时名再
@@ -365,9 +367,9 @@ Python 格式: `"<IIIIi"`
   - 坏行（缺列、编码有空格或非 ASCII、编码超过 6 码、码元不在声明的码元里、字词空或超过 64 字节）跳过并计数，记前 5 行的
     行号；坏行超过 `tables.import_max_bad_ratio`（默认 5%）、没有可用条目、去重后条数超过 `tables.import_max_entries`
     （默认 100 万）、文件合计超过“条数上限 × 64 字节”、编码多数带空格或 Rime 没有 `code` 列（拼音词库）、编码只差大小写、
-    码元超过 31 个时整表拒收。编码里的大写字母读成小写
+    码元超过 63 个（或超过 31 个又有 6 码的编码）时整表拒收。编码里的大写字母读成小写
   - `.json` 另记 `format`、`encoding`、`source.files`、`options_from_file`（文件定的选字键、最长码长、唯一自动上屏）、
-    `script_guess`（抽 2000 个单字按两张常用字表猜简繁）、`skipped`、`warnings`；Rime `sort: original` 的表权重全记 0（按文件顺序）
+    `script_guess`（抽 2000 个单字按两张常用字表猜简繁）、`skipped`（各种跳过的行数）、`warnings`；Rime `sort: original` 的表权重全记 0（按文件顺序）
 
 #### 码表造词（#76）
 

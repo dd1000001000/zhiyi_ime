@@ -489,7 +489,7 @@ std::string phrase_problem(const CustomPhrase& phrase, const std::string& code_b
         return "phrases.err_code";
     }
     if (phrase.position < 1 || phrase.position > kMaxCustomPhrasePosition) return "phrases.err_position";
-    if (phrase.text.empty()) return "phrases.err_text";
+    if (is_blank_custom_phrase(phrase.text)) return "phrases.err_text";
     if (phrase.text.size() > kMaxCustomPhraseBytes) return "phrases.err_too_long";
     return {};
 }
@@ -618,6 +618,10 @@ static std::string left_out_text(const WordListInfo& list, const Text& text) {
         out += kBullet + fill(text("wordlists.skip_line"), {{"reason", text("wordlists.skip_" + skip.reason)},
                                                             {"count", number(skip.count)},
                                                             {"example", one_line(skip.example)}});
+    }
+    if (list.unused_pinyin.count > 0) {
+        out += "\n\n" + fill(text("wordlists.unused_pinyin"), {{"count", number(list.unused_pinyin.count)},
+                                                               {"example", one_line(list.unused_pinyin.example)}});
     }
     if (!list.missing_tables.empty()) {
         out += "\n\n" + text("wordlists.missing_tables");

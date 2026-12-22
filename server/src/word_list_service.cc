@@ -338,8 +338,13 @@ std::vector<cxxime::WordListSkipInfo> skip_infos(const cxxime::WordSkips& skips)
 constexpr std::size_t kMaxNameCharacters = 48;
 constexpr std::size_t kMaxFileNameCharacters = 64;
 
+// Words were added that apply_locked has not given to the dictionaries yet
+// (WordListControlRequest::more). Guarded by store_mutex().
+bool g_words_waiting = false;
+
 // Caller holds store_mutex().
 void apply_locked(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
+    g_words_waiting = false;
     cxxime::ExtensionWords words;
     std::vector<std::string> disabled_texts;
     std::unordered_set<std::string> enabled_texts;
@@ -771,6 +776,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
 
     switch (request.operation) {
     case cxxime::WordListOperation::kList:
+        if (g_words_waiting) apply_locked(pinyin.get(), wubi.get());
         result.succeeded = true;
         break;
 
@@ -823,6 +829,8 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         info.imported_at = local_time_text();
         fill_counts(list, &info);
         info.skips = skip_infos(list.skips);
+        info.unused_pinyin.count = list.unused_pinyin.count;
+        info.unused_pinyin.example = first_characters(list.unused_pinyin.example, kMaxNameCharacters);
         if (request.operation == cxxime::WordListOperation::kPreview) {
             result.succeeded = true;
             break;
@@ -960,7 +968,11 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             load_index(&lists);
             break;
         }
-        apply_locked(pinyin.get(), wubi.get());
+        if (request.more) {
+            g_words_waiting = true;
+        } else {
+            apply_locked(pinyin.get(), wubi.get());
+        }
         result.succeeded = true;
         break;
     }

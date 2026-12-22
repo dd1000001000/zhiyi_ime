@@ -66,6 +66,9 @@ struct WordListControlRequest {
     std::string id;
     bool enabled = true;
     std::string text;            // kPreviewWords / kAddWords: the box's text
+    // kAddWords: more boxes follow (a file's words), so the words are kept but typed only after the
+    // next kList: loading every list again for each box takes seconds.
+    bool more = false;
     std::string query;           // kQueryWords: text or pinyin a word has ("" all)
     std::size_t offset = 0;      // kQueryWords
     std::size_t limit = 0;       // kQueryWords: at most kMaxMyWordsPage
@@ -101,6 +104,7 @@ struct WordListInfo {
     // import_tables of a Rime dictionary that are not beside it (the first kMaxMissingTables).
     std::vector<WordListSkipInfo> skips;
     std::vector<std::string> missing_tables;
+    WordListSkipInfo unused_pinyin;  // words that come in, or are known, without the file's pinyin
     // The imported file's checksum (kept by the server, not sent): the same file is not
     // imported twice.
     std::string source_hash;
@@ -159,7 +163,8 @@ public:
     bool remove(const std::string& id, WordListControlResult* result) const;
     bool guessed(const std::string& id, WordListControlResult* result) const;
     bool preview_words(const std::string& text, WordListControlResult* result) const;
-    bool add_words(const std::string& text, WordListControlResult* result) const;
+    // `more`: WordListControlRequest::more.
+    bool add_words(const std::string& text, WordListControlResult* result, bool more = false) const;
     bool query_words(const std::string& query, std::size_t offset, std::size_t limit,
                      WordListControlResult* result) const;
     bool set_reading(const MyWordInfo& word, const std::string& pinyin,

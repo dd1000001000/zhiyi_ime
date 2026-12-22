@@ -19,6 +19,7 @@
 
 #include <cxxime/config.h>
 #include <cxxime/scheme_chars.h>
+#include <cxxime/segmentor.h>
 #include <cxxime/utf8_path.h>
 
 namespace cxxime {
@@ -181,6 +182,13 @@ bool ends_with_lower(std::string_view s, std::string_view suffix) {
 
 bool all_ascii(std::string_view s) {
     return std::all_of(s.begin(), s.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+}
+
+std::string lower_ascii(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return s;
 }
 
 std::string unquote(std::string_view value) {
@@ -457,7 +465,12 @@ public:
                 longest_ = (std::max)(longest_, too_long);
             }
         } else if (!added && outside) {
-            if (source_->outside_rows++ == 0) first_outside_ = file + ":" + std::to_string(line);
+            const std::string_view code = trim(raw_codes.front());
+            if (raw_codes.size() == 1 && code.size() == 1 && !is_letter(code[0])) {
+                ++source_->punctuation_rows;  // ", ，" of a .cin, a key %keyname does not list (finish, 3)
+            } else if (source_->outside_rows++ == 0) {
+                first_outside_ = file + ":" + std::to_string(line);
+            }
         }
     }
 
@@ -466,20 +479,24 @@ public:
         add(file, line, Fields(1, code), Fields(1, text), weight);
     }
 
+    // A line with a later column that is not read (TextFirstLines).
+    void add_extra_column_row() { ++source_->extra_column_rows; }
+
     // After the last line, the codes are final:
     // 1. Codes that differ only by case keep one spelling (all lower case if the table has it, else
     //    the first); the others are bad lines ("case").
     // 2. Codes that start with a key that needs Shift ("?a") cannot be typed: bad lines ("shift").
     // 3. A key that is not a letter and only one-key codes use (or that needs Shift) maps a
     //    punctuation key (.cin's ", ，"): those rows are left out, the key stays punctuation.
-    // 4. Over 31 code keys, and codes use select keys (行列's w0-w9 symbol groups): those rows are
-    //    bad lines ("selkey").
+    // 4. Over 31 code keys, and a few codes use select keys (行列's w0-w9 symbol groups): those rows
+    //    are bad lines ("selkey") and the keys select. When more than max_bad_ratio of them do, the
+    //    keys are code keys (大易's digits).
     // 5. A key that is not a letter and no code uses is no code key (an alphabet or %keyname may
     //    list more than the codes use).
     // 6. key_binder's select keys against the codes (code keys win): a key that codes use after
     //    their first key is dropped; one that only starts codes (;q quick symbols) is both: it picks
     //    while candidates show.
-    void finish() {
+    void finish(double max_bad_ratio) {
         if (case_clash_) {
             drop_entries([&](std::size_t i) {
                 const auto mixed = mixed_.find(i);
@@ -499,7 +516,8 @@ public:
             const auto k = static_cast<unsigned char>(key);
             if (!is_letter(key) && use.any[k] && (!use.long_code[k] || needs_shift(key))) {
                 drop_entries([&](std::size_t i) { return source_->entries[i].code.size() == 1 &&
-                                                         source_->entries[i].code[0] == key; }, nullptr, nullptr);
+                                                         source_->entries[i].code[0] == key; }, nullptr,
+                             &source_->punctuation_rows);
                 dropped = true;
             }
         }
@@ -508,10 +526,13 @@ public:
         const auto used_keys = static_cast<std::size_t>(std::count_if(alphabet.begin(), alphabet.end(), [&](char key) {
             return use.any[static_cast<unsigned char>(key)];
         }));
-        if (used_keys > kTableMaxAlphabet && !select.empty()) {
-            drop_entries([&](std::size_t i) {
-                return source_->entries[i].code.find_first_of(select) != std::string::npos;
-            }, "selkey", nullptr);
+        const auto uses_select_key = [&](const TableSourceEntry& entry) {
+            return entry.code.find_first_of(select) != std::string::npos;
+        };
+        if (used_keys > kTableNarrowAlphabet &&
+            static_cast<double>(std::count_if(source_->entries.begin(), source_->entries.end(), uses_select_key)) <=
+                max_bad_ratio * static_cast<double>(source_->entries.size())) {
+            drop_entries([&](std::size_t i) { return uses_select_key(source_->entries[i]); }, "selkey", nullptr);
             use = key_use();
         }
         alphabet.erase(std::remove_if(alphabet.begin(), alphabet.end(), [&](char key) {
@@ -611,12 +632,13 @@ private:
         return use;
     }
 
-    // Leaves out the entries `drop` picks (by index); with a reason, each of their lines is a bad line.
+    // Leaves out the entries `drop` picks (by index) and counts their lines; with a reason, each of
+    // those is a bad line.
     template <class Pick>
     void drop_entries(Pick drop, const char* reason, std::size_t* count) {
         std::vector<TableSourceEntry> kept;
         std::vector<std::pair<std::size_t, std::size_t>> kept_origins;
-        std::pair<std::size_t, std::size_t> last_bad = {SIZE_MAX, 0};
+        std::pair<std::size_t, std::size_t> last_dropped = {SIZE_MAX, 0};
         std::unordered_map<std::size_t, std::string> kept_mixed;
         for (std::size_t i = 0; i < source_->entries.size(); ++i) {
             if (!drop(i)) {
@@ -626,11 +648,10 @@ private:
                 kept_origins.push_back(origins_[i]);
                 continue;
             }
-            if (reason != nullptr && origins_[i] != last_bad) {
-                last_bad = origins_[i];
-                bad(files_[origins_[i].first], origins_[i].second, reason);
-                if (count != nullptr) ++*count;
-            }
+            if (origins_[i] == last_dropped) continue;
+            last_dropped = origins_[i];
+            if (reason != nullptr) bad(files_[origins_[i].first], origins_[i].second, reason);
+            if (count != nullptr) ++*count;
         }
         source_->entries = std::move(kept);
         origins_ = std::move(kept_origins);
@@ -805,8 +826,21 @@ Fields split_commas(std::string_view field) {
     }
 }
 
+// `code` is written as the pinyin of `text`: a syllable per character, without tones ("gong", "zhongguo").
+bool looks_like_pinyin_of(std::string_view text, std::string_view code) {
+    static PinyinSegmentor segmentor;
+    const auto characters = std::count_if(
+        text.begin(), text.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+    const std::vector<std::string> syllables = segmentor.segment_best(lower_ascii(std::string(code)));
+    return static_cast<std::ptrdiff_t>(syllables.size()) == characters &&
+           std::all_of(syllables.begin(), syllables.end(), [](const std::string& s) { return segmentor.is_syllable(s); });
+}
+
 // The lines of a file with the text first: "text code [code ...] [weight]" ("工 a aaaa"), tab or
-// space separated; the codes may be joined by commas too ("a,aaaa").
+// space separated; the codes may be joined by commas too ("a,aaaa"). A later column can also be the
+// pinyin or an English note ("工 aaaa gong work"), made of the same letters as codes: the codes of one
+// text mostly start with the same key (a short code and the full one), so a column where most do not,
+// or where most are the pinyin, is not read.
 class TextFirstLines {
 public:
     // Before any line is read: the first code of each, and the keys those use.
@@ -818,11 +852,26 @@ public:
         // A code that starts or ends with a comma: a code key (行列), not between codes.
         if (first_code.front() == ',' || first_code.back() == ',') comma_is_key_ = true;
     }
+    // Then, still before any line is added: what the later columns hold.
+    void count_columns(std::string_view line) {
+        const Fields fields = fields_of(line);
+        if (fields.size() < 3 || trim(fields[1]).empty()) return;
+        const char first_key = lower_ascii(std::string(trim(fields[1]))).front();
+        for (std::size_t i = 2; i < fields.size(); ++i) {
+            for (const std::string_view code : codes_of(trim(fields[i]))) {
+                if (!looks_like_code(code)) continue;
+                Column& column = columns_[i];
+                ++column.values;
+                if (lower_ascii(std::string(code)).front() == first_key) ++column.same_key;
+                if (looks_like_pinyin_of(trim(fields[0]), code)) ++column.pinyin;
+            }
+        }
+    }
     void add(Collector* collector, const std::string& name, std::size_t line_number, std::string_view line) const {
-        const bool tabs = line.find('\t') != std::string_view::npos;
-        const Fields fields = tabs ? split_tabs(line) : split_words(line);
+        const Fields fields = fields_of(line);
         Fields codes = codes_of(fields.size() > 1 ? fields[1] : std::string_view());
         std::string_view weight;
+        bool not_read = false;
         for (std::size_t i = 2; i < fields.size(); ++i) {
             const std::string_view field = trim(fields[i]);
             if (looks_like_weight(field)) {
@@ -830,17 +879,23 @@ public:
                 continue;
             }
             for (const std::string_view code : codes_of(field)) {
-                // Else a note ("弓长", "U+5F20"), or a code with a line of its own, whose place in the
-                // file it keeps ("工 a aaaa" and "工 aaaa aaaa" in 98 五笔's files).
-                if (looks_like_code(code) && first_codes_.count(std::string(fields[0]) + '\t' + std::string(code)) == 0) {
+                if (code.empty()) continue;
+                if (!looks_like_code(code) || !holds_codes(i)) {  // a note ("弓长", "U+5F20", "gong")
+                    not_read = true;
+                } else if (first_codes_.count(std::string(fields[0]) + '\t' + std::string(code)) == 0) {
                     codes.push_back(code);
-                }
+                }  // else it has a line of its own, whose place in the file it keeps ("工 a aaaa" and
+                   // "工 aaaa aaaa" in 98 五笔's files)
             }
         }
+        if (not_read) collector->add_extra_column_row();
         collector->add(name, line_number, codes, Fields(1, fields[0]), weight);
     }
 
 private:
+    static Fields fields_of(std::string_view line) {
+        return line.find('\t') != std::string_view::npos ? split_tabs(line) : split_words(line);
+    }
     Fields codes_of(std::string_view field) const { return comma_is_key_ ? Fields(1, field) : split_commas(field); }
     bool looks_like_code(std::string_view field) const {
         return !field.empty() && std::all_of(field.begin(), field.end(), [&](char key) {
@@ -848,6 +903,19 @@ private:
         });
     }
 
+    bool holds_codes(std::size_t i) const {
+        const auto found = columns_.find(i);
+        if (found == columns_.end()) return false;
+        const Column& column = found->second;
+        return column.same_key * 2 >= column.values && column.pinyin * 2 <= column.values;
+    }
+
+    struct Column {  // of the values made of code keys only
+        std::size_t values = 0;
+        std::size_t same_key = 0;  // start with the key the line's first code starts with
+        std::size_t pinyin = 0;    // are the pinyin of the text
+    };
+    std::map<std::size_t, Column> columns_;
     std::unordered_set<std::string> first_codes_;  // "text<Tab>code"
     std::string mark_keys_;  // the keys that are not letters
     bool comma_is_key_ = false;
@@ -884,6 +952,12 @@ void read_plain(const std::string& text, const std::string& name, Collector* col
         }
     }
     const bool text_before_code = text_first > code_first;
+    if (text_before_code) {
+        for (const std::string_view raw : lines) {
+            const std::string_view line = without_group(trim(raw));
+            if (!line.empty() && !is_plain_comment(line)) text_first_lines.count_columns(line);
+        }
+    }
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const std::string_view line = trim(lines[i]);
         if (line.empty() || is_plain_comment(line)) continue;
@@ -935,13 +1009,6 @@ void add_word_rule(TableSource* source, std::string_view name, std::string_view 
     source->encoder->rules.push_back(std::move(rule));
 }
 
-std::string lower_ascii(std::string s) {
-    for (char& c : s) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return s;
-}
-
 // A table with a header and a data section: fcitx ("KeyCode=", "Length=", "Prompt=&" key names,
 // "ConstructPhrase=^" stems, "Pinyin=@" pinyin rows skipped, [Rule], then [Data]; or the Chinese
 // 键码 / 码长 / 提示 / 构词 / 拼音 / [组词规则] / [数据]), 小小输入法 ("name=", "key=", "len=",
@@ -979,20 +1046,25 @@ bool read_sectioned(const std::string& text, const std::string& name, TableSourc
                 stems[std::string(words[1])].push_back(lower_ascii(std::string(code.substr(1))));
                 continue;
             }
-            if (pinyin != 0 && code[0] == pinyin) continue;
+            if (pinyin != 0 && code[0] == pinyin) {
+                ++source->lookup_rows;
+                continue;
+            }
             if (section != "[text]") {
                 add_code_line(collector, name, i + 1, line);
                 continue;
             }
             // 极点: "/hspn..." rows look characters up by strokes: no table entries. ~ ^ ! mark rare,
             // user and 联想 words.
-            if (code.front() == '/' || (!symbol_lead.empty() && starts_with(code, symbol_lead))) continue;
+            if (code.front() == '/' || (!symbol_lead.empty() && starts_with(code, symbol_lead))) {
+                ++source->lookup_rows;
+                continue;
+            }
             std::vector<std::string_view> texts;
             for (std::string_view word : std::vector<std::string_view>(words.begin() + 1, words.end())) {
                 if (word.size() > 1 && (word.front() == '~' || word.front() == '^' || word.front() == '!')) word.remove_prefix(1);
                 texts.push_back(word);
             }
-            if (texts.empty()) continue;
             collector->add(name, i + 1, Fields(1, code), texts, {});
             continue;
         }
@@ -1682,12 +1754,14 @@ TableSourceResult read_table_source(const std::string& path, const std::string& 
         }
     }
 
-    collector.finish();
+    collector.finish(limits.max_bad_ratio);
     if (source->format == TableFormat::kCin) source->lowered_codes = 0;  // capitals are .cin's usual way
     source->select_keys = select_keys_without_codes(source->select_keys, source->alphabet);
     if (source->data_lines == 0) return fail(TableSourceError::kNotATable, file_name(path));
     if (collector.pinyin_like() * 2 > source->data_lines) return fail(TableSourceError::kPinyin, file_name(path));
-    if (source->alphabet.size() > kTableMaxAlphabet) {
+    if (source->alphabet.size() > kTableMaxAlphabet ||
+        (source->alphabet.size() > kTableNarrowAlphabet &&
+         source->max_code_length > static_cast<int>(kTableWideCodeLength))) {
         return fail(TableSourceError::kTooManyKeys, std::to_string(source->alphabet.size()));
     }
     // Rows outside the declared code keys are skipped as Rime does (自然码's "hu,,og" lookups);

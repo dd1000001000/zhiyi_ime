@@ -43,7 +43,9 @@ std::string size_text(std::uint64_t bytes);
 // "2026-10-07T06:30:00Z" -> "2026-10-07 14:30" in this computer's time zone; the text as it is when it is
 // not in that form.
 std::string local_time_text(const std::string& utc);
-// The ui.*.json key for a failed import: the pipe failed (`sent` false), or the server's error code.
+// The ui.*.json key for a failed export, by the server's error code.
+const char* export_error_key(std::uint32_t error_code);
+// The same for a failed import; `sent` false: the pipe failed.
 const char* import_error_key(bool sent, std::uint32_t error_code);
 // Translations the imported settings ask for whose pack is not on this computer: [{source, target}].
 nlohmann::json missing_packs(const Config& config,

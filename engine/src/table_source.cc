@@ -839,8 +839,9 @@ bool looks_like_pinyin_of(std::string_view text, std::string_view code) {
 // The lines of a file with the text first: "text code [code ...] [weight]" ("工 a aaaa"), tab or
 // space separated; the codes may be joined by commas too ("a,aaaa"). A later column can also be the
 // pinyin or an English note ("工 aaaa gong work"), made of the same letters as codes: the codes of one
-// text mostly start with the same key (a short code and the full one), so a column where most do not,
-// or where most are the pinyin, is not read.
+// text mostly start with the same key (a short code and the full one) or have the same length (the
+// codes of a character's other readings, "阿 aaek eeek"), so a column where neither holds, or where
+// most are the pinyin, is not read.
 class TextFirstLines {
 public:
     // Before any line is read: the first code of each, and the keys those use.
@@ -856,13 +857,15 @@ public:
     void count_columns(std::string_view line) {
         const Fields fields = fields_of(line);
         if (fields.size() < 3 || trim(fields[1]).empty()) return;
-        const char first_key = lower_ascii(std::string(trim(fields[1]))).front();
+        const Fields first_codes = codes_of(trim(fields[1]));
+        const std::string first_code = lower_ascii(std::string(first_codes.front()));
         for (std::size_t i = 2; i < fields.size(); ++i) {
             for (const std::string_view code : codes_of(trim(fields[i]))) {
                 if (!looks_like_code(code)) continue;
                 Column& column = columns_[i];
                 ++column.values;
-                if (lower_ascii(std::string(code)).front() == first_key) ++column.same_key;
+                if (lower_ascii(std::string(code)).front() == first_code.front()) ++column.same_key;
+                if (code.size() == first_code.size()) ++column.same_length;
                 if (looks_like_pinyin_of(trim(fields[0]), code)) ++column.pinyin;
             }
         }
@@ -907,13 +910,15 @@ private:
         const auto found = columns_.find(i);
         if (found == columns_.end()) return false;
         const Column& column = found->second;
-        return column.same_key * 2 >= column.values && column.pinyin * 2 <= column.values;
+        const bool like_first = column.same_key * 2 >= column.values || column.same_length * 4 >= column.values * 3;
+        return like_first && column.pinyin * 2 <= column.values;
     }
 
     struct Column {  // of the values made of code keys only
         std::size_t values = 0;
         std::size_t same_key = 0;  // start with the key the line's first code starts with
-        std::size_t pinyin = 0;    // are the pinyin of the text
+        std::size_t same_length = 0;  // as long as the line's first code
+        std::size_t pinyin = 0;       // are the pinyin of the text
     };
     std::map<std::size_t, Column> columns_;
     std::unordered_set<std::string> first_codes_;  // "text<Tab>code"

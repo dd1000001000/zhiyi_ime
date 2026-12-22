@@ -82,8 +82,8 @@
   command line tool checks and previews them ([skins](docs/skins.en.md)).
 - **Self-learning**: words you use move up; Backspace right after a commit undoes what it learned.
 - **Backup and transfer**: export all settings, the lexicon and the learning records to one file and
-  import it on another computer or after reinstalling; nothing is imported from an incomplete or
-  damaged backup.
+  import it on another computer or after reinstalling; nothing is imported from a damaged backup,
+  and an item that cannot be used is skipped and named.
 - **Optional start at sign-in**: the background service can start the first time you switch to
   Zhiyi IME instead.
 - **Automatic updates**: Settings checks for a new version when it opens and installs it in one click;

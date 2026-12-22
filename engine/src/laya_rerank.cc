@@ -1728,7 +1728,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     for (size_t k = 0; k < idx.size(); ++k) corrected[k] = reads_corrected(result.entries[idx[k]]);
 
     // laya.unfinished_penalty: beside a word typed in full, one whose last syllable is not (国家 for
-    // "guoji") or typed by initials.
+    // "guoji") or typed by initials. Not the shuangpin bridge's: keys typed as initials nearly always read as
+    // two syllables in full too (哈哈哈哈, not 行行, for xiaohe "hhhh").
     std::vector<bool> unfinished(idx.size(), false);
     if (options.finished && lc.unfinished_penalty > 0.0) {
         bool any_finished = false;
@@ -1736,7 +1737,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             const Candidate& c = result.entries[idx[k]].candidate;
             const bool finished = options.finished(c);
             any_finished = any_finished || finished;
-            unfinished[k] = !finished && !c.learned && !corrected[k] && c.source == CandidateSource::kPinyin;
+            unfinished[k] = !finished && !c.learned && !c.shuangpin_bridge && !corrected[k] &&
+                            c.source == CandidateSource::kPinyin;
         }
         if (!any_finished) unfinished.assign(idx.size(), false);
     }
@@ -1801,7 +1803,6 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
         auto scored = s.cache_scores.find(key);
         if (scored != s.cache_scores.end()) order_scores = scored->second;
     }
-    if (options.scores && order_scores.size() != texts.size()) order.clear();  // ranked without them
     double model_ms = -1.0;  // the model ran (not the cache): its time, for the Profile page (issue #78)
     if (order.empty()) {
         try {
@@ -1858,10 +1859,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                 s.cache_scores.clear();
             }
             s.cache[key] = order;
-            if (options.scores) {
-                s.cache_scores[key] = mixed;
-                order_scores = std::move(mixed);
-            }
+            s.cache_scores[key] = mixed;
+            order_scores = std::move(mixed);
         } catch (const std::exception& e) {
             laya_log(L"inference failed: " + laya::utf8_to_wide(e.what()));
             return false;
@@ -1882,11 +1881,27 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             break;
         }
     }
+    // The word that would have been the pick but for laya.unfinished_penalty (国家): right behind the pick, on
+    // the page even when the engine's own order had it further down.
+    std::string held_back;
+    if (!unfinished[top]) {
+        const auto next = std::find_if(order.begin(), order.end(), [&](size_t k) { return unfinished[k]; });
+        if (next != order.end() && order_scores[*next] + lc.unfinished_penalty > order_scores[top]) {
+            held_back = texts[*next];
+        }
+    }
     size_t at = idx[0];
     if (top != 0) {
         at = place_word_pick(config, result.entries, idx[0], idx[top], any_exact ? options.spells_exactly : nullptr);
         std::lock_guard<std::mutex> lk(s.mu);
         ++s.stats.reordered;
+    }
+    if (!held_back.empty()) {
+        const auto behind = result.entries.begin() + static_cast<std::ptrdiff_t>(at) + 1;
+        const auto held = std::find_if(behind, result.entries.end(), [&](const CandidateEntry& entry) {
+            return entry.candidate.text == held_back && !entry.candidate.pinned;
+        });
+        if (held != result.entries.end()) std::rotate(behind, held, held + 1);
     }
     Candidate& recommended = result.entries[at].candidate;
     recommended.recommended = true;

@@ -1218,6 +1218,16 @@ std::string scheme_import_done_text(const schemes::ImportResult& result, bool ch
         if (!result.skipped_examples.empty()) {
             out += kBullet + fill(text("aux_import.skipped_example"), {{"0", result.skipped_examples.front()}});
         }
+        if (result.dropped > 0) {
+            out += kBullet + fill(text("aux_import.dropped"), {{"0", number(result.dropped)},
+                                                                {"1", result.dropped_examples.front()}});
+        }
+        if (!result.reading.empty()) {
+            out += kBullet + fill(text("aux_import.reading_removed"), {{"0", text(result.reading)}});
+            if (result.no_aux > 0) {
+                out += kBullet + fill(text("aux_import.no_aux"), {{"0", number(result.no_aux)}});
+            }
+        }
     }
     std::size_t shown = 0;
     for (const SchemeIssue& issue : result.report.issues()) {

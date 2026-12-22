@@ -18,9 +18,11 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <cxxime/keyboard_shortcut.h>
 #include <cxxime/punct_types.h>
+#include <cxxime/scheme_package.h>
 
 #include "hotkey_check.h"
 
@@ -81,6 +83,7 @@ public:
         bool present = false;
         std::size_t chars = 0;
         std::size_t skipped = 0;
+        std::vector<SchemeIssue> problems;
     };
     virtual AuxUserTables aux_user_tables() { return {}; }
 

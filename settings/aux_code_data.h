@@ -10,6 +10,9 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
+
+#include <cxxime/scheme_package.h>
 
 namespace cxxime {
 namespace settings {
@@ -37,11 +40,13 @@ const char* value_at(const char* const (&values)[N], int index) {
     return index >= 0 && index < static_cast<int>(N) ? values[index] : values[0];
 }
 
-// The user's tables in `directory`: aux_user.tsv and aux_user.<scheme>.tsv together.
+// The user's tables in `directory`: aux_user.tsv and aux_user.<scheme>.tsv together, read as the
+// engine reads them (scheme_chars.h).
 struct UserTables {
     bool present = false;      // at least one of them is there
     std::size_t chars = 0;     // lines read
     std::size_t skipped = 0;   // lines that did not parse
+    std::vector<SchemeIssue> problems;  // a file that cannot be read (not UTF-8), why lines were skipped
 };
 UserTables read_user_tables(const std::string& directory);
 

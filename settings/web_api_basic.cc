@@ -33,7 +33,7 @@
 //       {lang?, keys, key, column} -> {keys, table, changed}  OK sets the language's path with config.set
 //   punct.copy {lang, from} -> {keys, table, changed}   "Copy from…": the draft's table of `from`
 //       as keys of `lang`
-//   advanced.auxUser -> {present, chars, skipped};  advanced.openAuxFolder
+//   advanced.auxUser -> {present, chars, skipped, problems: [{key, args, file}]};  advanced.openAuxFolder
 //   privacy.openLogs;  privacy.deleteLogs  (the page confirms first)
 //   profile.clear  the Profile page's counts (issue #78; the Privacy page confirms first)
 //   update.check -> {update};  update.download -> {job} (job.progress {done, total, status},
@@ -717,7 +717,11 @@ void register_basic_handlers(WebApi& api) {
     // ---- advanced: the user's aux-code tables
     api.on("advanced.auxUser", [self](const nlohmann::json&, const WebBridge::Reply& reply) {
         const BasicServices::AuxUserTables tables = self->services->aux_user_tables();
-        reply.ok({{"present", tables.present}, {"chars", tables.chars}, {"skipped", tables.skipped}});
+        nlohmann::json problems = nlohmann::json::array();
+        for (const SchemeIssue& issue : tables.problems) {
+            problems.push_back({{"key", issue.key}, {"args", issue.args}, {"file", issue.where}});
+        }
+        reply.ok({{"present", tables.present}, {"chars", tables.chars}, {"skipped", tables.skipped}, {"problems", problems}});
     });
     const auto open_folder = [self](BasicServices::Folder folder) {
         return [self, folder](const nlohmann::json&, const WebBridge::Reply& reply) {

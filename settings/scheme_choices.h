@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include <cxxime/aux_table_import.h>
 #include <cxxime/scheme_package.h>
 
 namespace cxxime {
@@ -69,7 +70,11 @@ struct ImportResult {
     std::string format, encoding;
     std::size_t chars = 0, skipped = 0;
     std::vector<std::string> skipped_examples;
-    // A CSV with several schemes and no `column`: their names; nothing done, import again with one.
+    std::size_t dropped = 0;  // codes and characters left out of lines that were read
+    std::vector<std::string> dropped_examples;
+    std::string reading;      // the pinyin taken off the codes: the ui.*.json key of how it was written
+    std::size_t no_aux = 0;   // characters whose codes were only that
+    // A table with several schemes and no `column`: their names; nothing done, import again with one.
     bool needs_column = false;
     std::vector<std::string> columns;
     std::string ref() const { return "custom:" + id; }
@@ -77,8 +82,8 @@ struct ImportResult {
 
 // Imports the pack in `zip_path` (scheme.json [+ chars.tsv] [+ LICENSE.txt] at its root or in one
 // folder) into kind_folder(schemes_root, kind)\<id>. A file that is not a zip is read as a plain
-// aux-code table (convert_aux_table; `column`: a CSV's column, `max_bad_ratio`: the config's
-// tables.import_max_bad_ratio) and installed as the pack it makes.
+// aux-code table (convert_aux_table; `column`: the scheme of several, `max_bad_ratio`: the config's
+// tables.import_max_bad_ratio; `readings`: called for such a file only) and installed as the pack it makes.
 // `syllabary`: the full pinyin syllables for
 // compiling a shuangpin pack (empty: the compile is skipped). The zip is read with SafeZip into a
 // staging folder of our own under `schemes_root`, which is removed afterwards. A pack replaced
@@ -86,7 +91,12 @@ struct ImportResult {
 ImportResult import_zip(const std::wstring& zip_path, const std::string& schemes_root,
                         const std::vector<std::string>& syllabary, Collision collision = Collision::kFail,
                         const std::function<bool(const std::wstring&)>& remove_old = {}, int column = -1,
-                        double max_bad_ratio = 0.05);
+                        double max_bad_ratio = 0.05, const std::function<AuxReadings()>& readings = {});
+
+// The characters' readings from the pinyin dictionary `dict_path` (pinyin.dict.bin) and the codes of
+// the built-in shuangpin schemes in `shuangpin_root`. What cannot be read is left empty.
+AuxReadings load_aux_readings(const std::string& dict_path, const std::string& shuangpin_root,
+                              const std::vector<std::string>& syllabary);
 
 // The first "<id>-2", "<id>-3"... (the id cut to fit 64 characters) with no imported pack of
 // `kind`; empty when none up to 99 is free.

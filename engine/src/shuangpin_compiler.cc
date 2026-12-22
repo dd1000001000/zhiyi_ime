@@ -645,7 +645,7 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
     }
 
     // Coverage: every syllable typed. Imported: zero-initial ones filled by double_first (or the
-    // fixed key), the rest listed; under 95%, or no finals to fall back on, is an error.
+    // fixed key), the rest listed as not typed; under 95%, or no finals to fall back on, is an error.
     // Only a scheme with finals is filled: the default codes are made from its finals, and a
     // scheme of syllables alone has nothing to make them from (§3.3: it must list every one).
     // Zero-initial by the standard initials, not the scheme's (it may not write them all).
@@ -671,11 +671,23 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
                (!spec.has_finals || total == 0 ||
                 static_cast<double>(total - missing.size()) < kMinImportedCoverage * static_cast<double>(total))) {
         report->error("scheme.err_missing", {std::to_string(missing.size()), join(missing)});
-    } else if (!missing.empty() || !out->filled.empty()) {
-        std::vector<std::string> listed = out->filled;
-        for (std::string& s : listed) s += "=" + encoded[s].codes.front();
-        listed.insert(listed.end(), missing.begin(), missing.end());
-        report->warning("scheme.warn_missing", {std::to_string(listed.size()), join(listed)});
+    } else {
+        if (!out->filled.empty()) {
+            std::vector<std::string> listed = out->filled;
+            for (std::string& s : listed) s += "=" + encoded[s].codes.front();
+            report->warning("scheme.warn_filled", {std::to_string(listed.size()), join(listed)});
+        }
+        if (!missing.empty()) {
+            // These cannot be typed: name the finals to add too.
+            std::set<std::string> finals;
+            for (const std::string& s : missing) {
+                const std::string final = s.substr(standard_initial_of(s).size());
+                finals.insert(final.empty() ? "syllables." + s : "finals." + final);
+            }
+            report->warning("scheme.warn_missing",
+                            {std::to_string(missing.size()),
+                             join(missing) + " (" + join(std::vector<std::string>(finals.begin(), finals.end())) + ")"});
+        }
     }
 
     // Collisions: only two spellings of one reading, or what the scheme declared. A group of
@@ -833,6 +845,14 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
     }
     if (out->erhua_key != 'r') {
         report->warning("scheme.warn_erhua", {out->erhua_key ? std::string(1, out->erhua_key) : std::string()});
+    }
+
+    // The ü spellings stand for uan, un, ue when both have the same keys (lve is typed with ue's key).
+    for (const auto& [v, u] : {std::pair<const char*, const char*>{"van", "uan"}, {"vn", "un"}, {"ve", "ue"}}) {
+        const auto v_keys = encoder.finals().find(v), u_keys = encoder.finals().find(u);
+        if (used_finals.count(v) && u_keys != encoder.finals().end() && v_keys->second == u_keys->second) {
+            used_finals.insert(u);
+        }
     }
 
     // Mappings that nothing used (the old strict check's "unreachable"), as a warning.

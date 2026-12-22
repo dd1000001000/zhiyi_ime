@@ -454,12 +454,16 @@ public:
         const double max_bad_ratio = draft().tables_import_max_bad_ratio;
         background(
             [path, collision, spelled, root, recycle, column, max_bad_ratio] {
-                return schemes::import_zip(path, root, spelled, collision, recycle, column, max_bad_ratio);
+                const auto readings = [&spelled] {
+                    return schemes::load_aux_readings(data_path("pinyin.dict.bin"),
+                                                      default_shuangpin_roots().builtin, spelled);
+                };
+                return schemes::import_zip(path, root, spelled, collision, recycle, column, max_bad_ratio, readings);
             },
             [path, collision, root, setting, reply, column](Lists& self, const schemes::ImportResult& got) {
                 schemes::ImportResult result = got;
                 if (result.needs_column) {
-                    // A CSV of several aux schemes (rime-wanxiang aux_code.csv): which one.
+                    // A table of several aux schemes (rime-wanxiang aux_code.csv): which one.
                     PendingImport item{path, result.kind, setting};
                     return reply.ok({{"ask", "column"},
                                      {"token", self.token(std::move(item))},

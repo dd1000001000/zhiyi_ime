@@ -610,6 +610,9 @@ struct Config {
         double compose_lm_weight_hant = 0.3;
         int compose_beam = 8;
         int compose_sentences = 8;
+        // Issue #96: such a model also writes sentences while an aux code is typed after the pinyin, their last
+        // character one with that code. Not in Settings: a way to turn it off.
+        bool compose_in_aux = true;
     };
     LayaConfig laya;
     int laya_candidate_count() const {
@@ -667,7 +670,7 @@ struct Config {
         bool aux_code_show = false;    // a single character's code after it in the list
         // Issue #93 (docs/aux-code.md), shuangpin only. aux_direct: an odd key count also reads
         // as the code and one aux letter at the end (vfj = zhen + j); its best candidates go in after
-        // the first. aux_gather_key ("/" or "`", never aux_code_key): typed after two aux
+        // the first. aux_gather_key ("/", "`" or ",", never aux_code_key): typed after two aux
         // letters it reads them as the last syllable's code (Xiaohe shape vfjb/). Off by default.
         bool aux_direct = false;
         std::string aux_gather_key = "/";

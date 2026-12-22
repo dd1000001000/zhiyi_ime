@@ -18,6 +18,8 @@ namespace aux_data {
 // The combo items of advanced.aux_code_key and _match, in combo order; the first is the default
 // (config.h). The scheme is a dropdown by id (scheme_choices.h, F8).
 inline constexpr const char* kKeyValues[] = {"`", "/"};
+// The items of aux_gather_key (issue #93; "," #97): the lead key in use is left out of the list.
+inline constexpr const char* kGatherKeyValues[] = {"`", "/", ","};
 inline constexpr const char* kMatchValues[] = {"last", "any"};
 
 // The item of `value` (0, the default, for anything else).

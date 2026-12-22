@@ -138,6 +138,8 @@ public:
         const AuxPlainComposition* aux_plain_in = nullptr;  // F1: the plain sentences to reuse ...
         AuxPlainComposition* aux_plain_out = nullptr;       // ... and to keep (the aux pool's head)
         bool paging = false;                 // the paging pool's (translate_paging)
+        // Issue #96: the aux codes inside the letters (those past them are not looked at); null: none.
+        const SlotAuxConstraint* slots = nullptr;
     };
     CandidatePage translate_page(const std::string& pinyin, int page_index = 0,
                                  int page_size = 9, QueryTrace* trace = nullptr,
@@ -207,7 +209,18 @@ private:
     std::vector<Candidate> compose_typed_spans(const std::string& input, size_t max_results,
                                                const QueryBudget* budget,
                                                SpanScorer* scorer = nullptr,
-                                               const std::vector<size_t>* slot_offsets = nullptr) const;
+                                               const std::vector<size_t>* slot_offsets = nullptr,
+                                               const SlotAuxConstraint* slots = nullptr) const;
+    // Issue #96, the aux codes inside the input (request.slots). translate_with_slots: translate() for them.
+    // Full pinyin reads a separator where each stands (with_mark_separators), taken out of the result again,
+    // so what is consumed and learned is as without codes; shuangpin keeps the readings that end a syllable
+    // there (the full-pinyin bridge a token). No typo correction. A code no character has is the error state (TranslationResult::aux_error).
+    TranslationResult translate_with_slots(const TranslationRequest& request);
+    // Whether every code stands at the end of a syllable that has a character with it.
+    bool slots_have_characters(const std::string& input, const SlotAuxConstraint& slots) const;
+    // Whether the list for `request` has nothing with its last code. A code may have characters under a reading
+    // the lists do not use (zhen as zhe + n: 懦), which slots_have_characters does not tell.
+    bool list_misses_slots(const TranslationRequest& request, const TranslationResult& result) const;
     QueryCacheVersions query_cache_versions() const;
     bool lookup_query_cache(const std::string& input, int page_index, int candidate_offset,
                             int page_size, const QueryCacheVersions& versions,
@@ -277,7 +290,7 @@ private:
     // deleted only partitions it again. Kept by (input, dictionary versions) when complete (no
     // deadline).
     struct AuxPool {
-        std::string input;
+        std::string input;  // with the codes inside it (slots_key)
         QueryCacheVersions versions;
         uint64_t sequence = 0;
         std::vector<Candidate> head;
@@ -288,8 +301,8 @@ private:
     };
     // The pool of `input`, from the cache or built (`from_cache` tells which); valid until the
     // next call. `budget`: its deadline only (null: no budget at all).
-    const AuxPool* aux_pool(const std::string& input, const QueryBudget* budget, QueryTrace* trace,
-                            bool* from_cache);
+    const AuxPool* aux_pool(const std::string& input, const SlotAuxConstraint& slots, const QueryBudget* budget,
+                            QueryTrace* trace, bool* from_cache);
     // The pool's rest (see AuxPool): kCovered when every reading of the input is one syllable and
     // its words are in (head or rest); kUncovered when some reading is not (the pool takes the
     // full scan); kDeadline when the deadline passed.
@@ -345,7 +358,9 @@ private:
     // Shuangpin (shuangpin_source.cc): translate(); the scheme's own list from its first candidate
     // (a paging pool as asked), through the reading gate; the gate itself, which drops the entries
     // whose reading the keys typed cannot spell and returns how many of the first `head` it dropped.
-    TranslationResult translate_shuangpin(const TranslationRequest& request);
+    // `slots_error` (translate_with_slots): the scheme reads no character for a code inside the input, the
+    // error state unless a reading of the bridge has one.
+    TranslationResult translate_shuangpin(const TranslationRequest& request, bool slots_error = false);
     TranslationResult shuangpin_scheme_list(const TranslationRequest& request);
     std::size_t keep_spellable_readings(const std::string& input, std::vector<CandidateEntry>& entries,
                                         std::size_t head = 0) const;
@@ -357,7 +372,7 @@ private:
     // translate_page reads the whole letters by those syllables only.
     std::vector<std::size_t> required_bounds_;
     // The scheme's list and the readings' lists merged (false: the input is not bridged).
-    bool bridge_translate(const TranslationRequest& request, TranslationResult& result);
+    bool bridge_translate(const TranslationRequest& request, bool slots_error, TranslationResult& result);
     // Issue #64 step 1: the list as typed with the typo readings' candidates added (false: the input
     // reads as typed or is not corrected).
     bool typo_translate(const TranslationRequest& request, TranslationResult& result);

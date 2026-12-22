@@ -628,7 +628,7 @@
     { id: "aux-direct", title: "input.aux_direct", desc: "input.aux_direct_hint", path: "methods.zh_hans.shuangpin.aux_direct",
       keywords: "辅助码 直接辅助码 双拼 万象 direct aux code shuangpin" },
     { id: "aux-gather", title: "input.aux_gather_key", desc: "input.aux_gather_key_hint", path: "methods.zh_hans.shuangpin.aux_gather_key",
-      options: ["advanced.aux_code_key_backtick", "advanced.aux_code_key_slash"], keywords: "辅助码 聚拢键 斜杠 反引号 双拼 gather key aux code" },
+      options: ["advanced.aux_code_key_backtick", "advanced.aux_code_key_slash", "advanced.aux_code_key_comma"], keywords: "辅助码 聚拢键 斜杠 反引号 逗号 双拼 gather key aux code" },
     { id: "aux-user", title: "advanced.aux_code_user", options: ["advanced.aux_code_user_open"], keywords: "辅助码 我的码表 码表 aux_user.tsv auxiliary code" },
     { id: "shift-letter", title: "input.shift_letter", desc: "input.shift_letter_hint", path: "methods.zh_hans.full.shift_letter",
       options: ["input.shift_letter_english", "input.shift_letter_capital"], keywords: "shift 大写 大写字母 英文 capital letter uppercase" },

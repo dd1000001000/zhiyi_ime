@@ -231,7 +231,7 @@ TranslationResult PinyinTranslator::shuangpin_scheme_list(const TranslationReque
     return list;
 }
 
-TranslationResult PinyinTranslator::translate_shuangpin(const TranslationRequest& request) {
+TranslationResult PinyinTranslator::translate_shuangpin(const TranslationRequest& request, bool slots_error) {
     // F1 aux state: its page as built (the matching block counted on it), gated in place. Its words
     // come from the same sources, so this rarely drops one (and then the page is one short).
     if (request.aux.on()) {
@@ -244,9 +244,10 @@ TranslationResult PinyinTranslator::translate_shuangpin(const TranslationRequest
     // Shuangpin + jianpin: keys typed alone read through full pinyin too (the bridge).
     if (bridge_ && request.policy.allow_partial_selection) {
         TranslationResult bridged;
-        if (bridge_translate(request, bridged)) return bridged;
+        if (bridge_translate(request, slots_error, bridged)) return bridged;
     }
     TranslationResult list = shuangpin_scheme_list(request);
+    list.aux_error = slots_error;
     if (request.paging > 0) return list;  // the paging pool: a list, not a page
 
     // The page the request asks for.

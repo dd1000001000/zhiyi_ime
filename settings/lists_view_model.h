@@ -142,16 +142,20 @@ inline constexpr std::size_t kMaxPhraseRows = 150;
 std::string phrase_code(const std::string& typed);
 // The text as phrases.ini keeps it: LF lines, no trailing blank lines or spaces.
 std::string phrase_text(const std::string& typed);
-// Why a phrase cannot be saved ("" = it can): phrases.err_code (letters, 1..32, not starting with
-// u or v, which start U and V mode), phrases.err_position (1..9), phrases.err_text (empty),
+// Why a phrase cannot be saved ("" = it can): phrases.err_code (is_valid_custom_phrase_code, not starting
+// with u or v, which start U and V mode), phrases.err_position (1..9), phrases.err_text (empty),
 // phrases.err_too_long.
 std::string phrase_problem(const CustomPhrase& phrase);
 
-// Rime's custom_phrase.txt when it reads more phrases, else Sogou's phrases.ini.
-std::vector<CustomPhrase> parse_any_phrase_file(const std::string& bytes);
+// Rime's custom_phrase.txt when it reads more phrases, else Sogou's phrases.ini; `skips`: what that
+// format's parser left out.
+std::vector<CustomPhrase> parse_any_phrase_file(const std::string& bytes, PhraseSkips* skips = nullptr);
 // Adds the phrases of `read` that are not there yet (same letters and text), up to
-// kMaxCustomPhrases; the number added.
-std::size_t merge_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read);
+// kMaxCustomPhrases (`over_limit` counts on for those past it); the number added.
+std::size_t merge_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read,
+                          std::size_t* over_limit = nullptr);
+// What an import says: phrases read and added, then the entries skipped by reason, if any (#97).
+std::string phrases_imported_text(std::size_t added, std::size_t read, const PhraseSkips& skips, const Text& text);
 // Sogou's phrases.ini in UTF-16LE with its BOM (as Sogou writes it), or Rime's custom_phrase.txt
 // (`rime`), whose leaves out multi-line and date phrases (`skipped`).
 std::string export_phrases(const std::vector<CustomPhrase>& phrases, bool rime, std::size_t* skipped);

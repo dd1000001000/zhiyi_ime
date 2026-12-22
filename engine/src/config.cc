@@ -241,7 +241,7 @@ void normalize_aux_code_values(std::string& scheme, std::string& key, std::strin
 }
 
 void normalize_aux_gather_key(const std::string& key, std::string& gather) {
-    if (gather != "`" && gather != "/") gather = Config::AdvancedConfig{}.aux_gather_key;
+    if (gather != "`" && gather != "/" && gather != ",") gather = Config::AdvancedConfig{}.aux_gather_key;
     if (gather == key) gather = key == "/" ? "`" : "/";
 }
 
@@ -618,6 +618,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.laya.compose_beam = std::clamp(config.laya.compose_beam, 1, 64);
         load_int(l, "compose_sentences", config.laya.compose_sentences);
         config.laya.compose_sentences = std::clamp(config.laya.compose_sentences, 1, 64);
+        load_bool(l, "compose_in_aux", config.laya.compose_in_aux);
         // The same for the rank prior: 0.4 was the default until schema 1.1, which turned it off.
         // Applied once: a file saved since then (schema 1.1 or later) keeps what it says.
         const Config::LayaConfig laya_defaults;
@@ -1236,6 +1237,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["laya"]["compose_lm_weight_hant"] = config.laya.compose_lm_weight_hant;
     j["laya"]["compose_beam"] = config.laya.compose_beam;
     j["laya"]["compose_sentences"] = config.laya.compose_sentences;
+    j["laya"]["compose_in_aux"] = config.laya.compose_in_aux;
     j["laya"]["english_freq_weight"] = config.laya.english_freq_weight;
     j["laya"]["english_correction_weight"] = config.laya.english_correction_weight;
 

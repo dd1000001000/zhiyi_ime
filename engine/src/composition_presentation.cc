@@ -8,7 +8,40 @@
 #include <cxxime/input_limits.h>
 #include <cxxime/pinyin_resource.h>
 
+#include "pinyin_path_filter.h"
+
 namespace cxxime {
+
+namespace {
+
+// The active input as shown: the codes inside it (#96) and, with `boundaries` (sorted), an apostrophe between
+// the syllables.
+struct ActiveText {
+    std::string text;
+    // Where the input's byte (or its end) is in `text`: before and after the apostrophe there; both right after
+    // a code there.
+    std::vector<std::size_t> before;
+    std::vector<std::size_t> after;
+};
+
+ActiveText active_text(const ActiveSegment& active, const std::vector<std::size_t>* boundaries) {
+    ActiveText shown;
+    const std::string& input = active.input;
+    for (std::size_t at = 0; at <= input.size(); ++at) {
+        const AuxMark* mark = active.mark_at(at);
+        if (mark) shown.text += mark->text();
+        shown.before.push_back(shown.text.size());
+        const bool boundary = boundaries && at > 0 && at < input.size() && input[at - 1] != '\'' &&
+                              (mark ? input[at] != '\''
+                                    : std::binary_search(boundaries->begin(), boundaries->end(), at));
+        if (boundary) shown.text += '\'';
+        shown.after.push_back(mark ? shown.before.back() : shown.text.size());
+        if (at < input.size()) shown.text += input[at];
+    }
+    return shown;
+}
+
+} // namespace
 
 bool CompositionPresentation::fits_transport() const {
     return logical_preedit.size() < kCandidateTextCapacity &&
@@ -46,9 +79,10 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
     // before them (the character before the caret is not shown).
     presentation.logical_preedit = state.converted_text(WordSpacing{spaced_words, {}});
     presentation.converted_prefix_bytes = presentation.logical_preedit.size();
-    presentation.logical_preedit += state.active().input;
+    const ActiveText plain = active_text(state.active(), nullptr);
+    presentation.logical_preedit += plain.text;
     presentation.preview_preedit = presentation.logical_preedit;
-    presentation.cursor_bytes = presentation.converted_prefix_bytes + state.active().cursor;
+    presentation.cursor_bytes = presentation.converted_prefix_bytes + plain.after[state.active().cursor];
 
     std::vector<std::size_t> boundaries;
     const std::string& active_input = state.active().input;
@@ -80,7 +114,7 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
         while (at < active_input.size()) {
             std::size_t end = at + 1;
             if (!is_upper(active_input[at])) {
-                while (end < active_input.size() && !is_upper(active_input[end])) ++end;
+                while (end < active_input.size() && !is_upper(active_input[end]) && !state.active().mark_at(end)) ++end;
                 const SegmentResult part = pinyin_resources->segment(active_input.substr(at, end - at), nullptr, options);
                 const auto path = std::find_if(part.paths.begin(), part.paths.end(), [&](const SegmentedPath& candidate) {
                     std::size_t consumed = 0;
@@ -104,8 +138,23 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
         options.fuzzy_groups = fuzzy_groups;
         options.enable_terminal_completion = terminal_completion;
         options.collect_path_metadata = true;
-        const SegmentResult segmented =
-            pinyin_resources->segment(state.active().input, nullptr, options);
+        // #96: every reading ends a syllable at each code inside the input: full pinyin reads a separator
+        // there, a shuangpin reading that does not is left out.
+        std::vector<std::size_t> marks;
+        for (const AuxMark& mark : state.active().aux_marks) marks.push_back(mark.at);
+        const bool shuangpin = pinyin_resources->kind() == PinyinSchemeKind::kShuangpin;
+        const MarkedInput marked =
+            with_mark_separators(active_input, shuangpin ? std::vector<std::size_t>{} : marks);
+        std::size_t focus = marked.from_plain(focused_input_bytes);
+        const SegmentResult segmented = pinyin_resources->segment(marked.text, nullptr, options);
+        const auto ends_at = [](const SegmentedPath& candidate, std::size_t at) {
+            std::size_t consumed = 0;
+            for (uint16_t length : candidate.input_lengths) {
+                consumed += length;
+                if (consumed >= at) break;
+            }
+            return consumed == at;
+        };
         std::vector<std::string> preferred_path;
         std::size_t begin = 0;
         while (begin < preferred_syllables.size()) {
@@ -126,20 +175,12 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
             for (uint16_t length : candidate.input_lengths) {
                 consumed += length;
             }
-            return consumed == state.active().input.size();
+            return consumed == marked.text.size() &&
+                   (!shuangpin || std::all_of(marks.begin(), marks.end(),
+                                              [&](std::size_t at) { return ends_at(candidate, at); }));
         };
         auto contains_focus_boundary = [&](const SegmentedPath& candidate) {
-            if (focused_input_bytes >= state.active().input.size()) {
-                return true;
-            }
-            std::size_t consumed = 0;
-            for (std::size_t index = 0; index + 1 < candidate.input_lengths.size(); ++index) {
-                consumed += candidate.input_lengths[index];
-                if (consumed == focused_input_bytes) {
-                    return true;
-                }
-            }
-            return false;
+            return focus >= marked.text.size() || (focus > 0 && ends_at(candidate, focus));
         };
         auto is_natural = [&](const SegmentedPath& candidate) {
             return has_consistent_metadata(candidate) &&
@@ -152,14 +193,14 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
                             candidate.syllables.begin())) {
                 return false;
             }
-            if (focused_input_bytes >= state.active().input.size()) {
+            if (focus >= marked.text.size()) {
                 return preferred_path.size() == candidate.syllables.size();
             }
             std::size_t consumed = 0;
             for (std::size_t index = 0; index < preferred_path.size(); ++index) {
                 consumed += candidate.input_lengths[index];
             }
-            return consumed == focused_input_bytes;
+            return consumed == focus;
         };
         auto path = std::find_if(segmented.paths.begin(), segmented.paths.end(),
                                  [&](const SegmentedPath& candidate) {
@@ -186,8 +227,8 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
                                            contains_focus_boundary(candidate);
                                 });
         }
-        if (path == segmented.paths.end() && focused_input_bytes < state.active().input.size()) {
-            focused_input_bytes = state.active().input.size();
+        if (path == segmented.paths.end() && focus < marked.text.size()) {
+            focused_input_bytes = active_input.size();
             path = std::find_if(segmented.paths.begin(), segmented.paths.end(), is_natural);
             if (path == segmented.paths.end()) {
                 path = std::find_if(segmented.paths.begin(), segmented.paths.end(),
@@ -198,7 +239,7 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
             std::size_t boundary = 0;
             for (std::size_t index = 0; index + 1 < path->input_lengths.size(); ++index) {
                 boundary += path->input_lengths[index];
-                boundaries.push_back(boundary);
+                boundaries.push_back(marked.to_plain(boundary));
             }
         }
     }
@@ -207,29 +248,17 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
     boundaries.erase(std::remove_if(boundaries.begin(), boundaries.end(),
                                     [&](std::size_t at) { return at >= aux_begin; }),
                      boundaries.end());
-    presentation.display_preedit.reserve(presentation.logical_preedit.size() + boundaries.size());
-    presentation.display_preedit.append(presentation.logical_preedit, 0,
-                                        presentation.converted_prefix_bytes);
-    for (std::size_t index = 0; index < state.active().input.size(); ++index) {
-        if (std::binary_search(boundaries.begin(), boundaries.end(), index) &&
-            state.active().input[index - 1] != '\'') {
-            presentation.display_preedit.push_back('\'');
-        }
-        presentation.display_preedit.push_back(state.active().input[index]);
-    }
+    ActiveText shown = active_text(state.active(), show_syllable_boundaries ? &boundaries : nullptr);
 
     // F1 aux state: the lead key and the letters follow the pinyin (aux_suffix_bytes).
     const std::string aux_suffix = state.aux_suffix();
-    if (presentation.display_preedit.size() + aux_suffix.size() >= kCandidateTextCapacity) {
-        boundaries.clear();
-        presentation.display_preedit = presentation.logical_preedit;
+    if (presentation.converted_prefix_bytes + shown.text.size() + aux_suffix.size() >= kCandidateTextCapacity) {
+        shown = plain;
     }
+    presentation.display_preedit =
+        presentation.logical_preedit.substr(0, presentation.converted_prefix_bytes) + shown.text;
     auto mapped_active_offset = [&](std::size_t offset, bool include_boundary) {
-        const auto end = include_boundary
-                             ? std::upper_bound(boundaries.begin(), boundaries.end(), offset)
-                             : std::lower_bound(boundaries.begin(), boundaries.end(), offset);
-        return presentation.converted_prefix_bytes + offset +
-               static_cast<std::size_t>(end - boundaries.begin());
+        return presentation.converted_prefix_bytes + (include_boundary ? shown.after : shown.before)[offset];
     };
 
     focused_input_bytes = (std::min)(focused_input_bytes, state.active().input.size());
@@ -249,8 +278,10 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
         presentation.preview_preedit += aux_suffix;
         presentation.display_preedit += aux_suffix;
         presentation.aux_suffix_bytes = aux_suffix.size();
-        presentation.cursor_bytes = presentation.logical_preedit.size();
-        presentation.display_cursor_bytes = presentation.display_preedit.size();
+        if (state.active().cursor == active_input.size()) {  // else moved back into the pinyin (#96)
+            presentation.cursor_bytes = presentation.logical_preedit.size();
+            presentation.display_cursor_bytes = presentation.display_preedit.size();
+        }
     } else if (aux_begin < active_input.size()) {
         // The uppercase aux letters are already the end of all three texts (ASCII, no boundary in them).
         presentation.aux_suffix_bytes = active_input.size() - aux_begin;

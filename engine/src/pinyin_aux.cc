@@ -22,6 +22,7 @@
 #include "pinyin_path_filter.h"
 #include "pinyin_query_key.h"
 #include "pinyin_translator_internal.h"
+#include "slot_aux.h"
 
 namespace cxxime {
 
@@ -63,7 +64,7 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
     trace->topk_truncated = false;
     trace->composition_truncated = false;
     bool from_cache = false;
-    const AuxPool* pool = aux_pool(request.input, request.budget, trace, &from_cache);
+    const AuxPool* pool = aux_pool(request.input, request.slots, request.budget, trace, &from_cache);
     bool complete = pool->complete;
     // Letters typed and an input that composes (only a pool that is the whole list: a pool of
     // homophones reads the input as one syllable, which composes no sentence): the whole list
@@ -72,12 +73,13 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
     // from the pool), kept by the code when composed without the model. Otherwise the pool alone.
     const std::vector<Candidate>* head = &pool->head;
     std::vector<Candidate> constrained;
+    const std::string cache_input = slots_key(request.input, request.slots);
     if (!aux.aux.empty() && pool->whole && pool->plain.ran) {
         const std::uint64_t table_version = aux.table_version();
         AuxCacheEntry* cached = nullptr;
         if (!request.span_scorer) {
             for (auto& entry : aux_cache_) {
-                if (entry.input == request.input && entry.aux == aux.aux && entry.scheme == aux.scheme &&
+                if (entry.input == cache_input && entry.aux == aux.aux && entry.scheme == aux.scheme &&
                     entry.mode == aux.mode && entry.table_version == table_version &&
                     entry.versions == pool->versions) {
                     cached = &entry;
@@ -98,6 +100,7 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
             PageOptions options;
             options.span_scorer = request.span_scorer;
             options.aux = &aux;
+            options.slots = &request.slots;
             options.aux_plain_in = &pool->plain;
             constrained = translate_page(request.input, 0, kAuxFullScanPool, trace,
                                          request.budget ? &budget : nullptr, request.scratch, 0, true, options)
@@ -115,7 +118,7 @@ TranslationResult PinyinTranslator::translate_aux(const TranslationRequest& requ
                     aux_cache_.erase(oldest);
                 }
                 AuxCacheEntry entry;
-                entry.input = request.input;
+                entry.input = cache_input;
                 entry.aux = aux.aux;
                 entry.scheme = aux.scheme;
                 entry.mode = aux.mode;
@@ -153,6 +156,7 @@ TranslationResult PinyinTranslator::translate_aux_full_scan(const TranslationReq
     PageOptions options;
     options.span_scorer = request.span_scorer;
     options.aux = &request.aux;
+    options.slots = &request.slots;
     QueryTrace trace;
     CandidatePage page = translate_page(request.input, 0, kAuxFullScanPool, &trace, nullptr, nullptr, 0, true, options);
     std::vector<const Candidate*> list;
@@ -194,11 +198,13 @@ TranslationResult PinyinTranslator::aux_page(const TranslationRequest& request,
 }
 
 const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& input,
+                                                            const SlotAuxConstraint& slots,
                                                             const QueryBudget* budget,
                                                             QueryTrace* trace, bool* from_cache) {
     const QueryCacheVersions versions = query_cache_versions();
+    const std::string cache_input = slots_key(input, slots);
     for (auto& pool : aux_pool_cache_) {
-        if (pool.input == input && pool.versions == versions) {
+        if (pool.input == cache_input && pool.versions == versions) {
             pool.sequence = ++aux_pool_sequence_;
             *from_cache = true;
             return &pool;
@@ -209,7 +215,7 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
     QueryTrace local_trace;
     if (!trace) trace = &local_trace;
     AuxPool pool;
-    pool.input = input;
+    pool.input = cache_input;
     pool.versions = versions;
     // The ordinary list's first `size` candidates: no code, no model, the runtime paths (as the
     // full scan: neither the Top-N index nor the query cache); its plain sentences kept for the codes.
@@ -221,6 +227,7 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
         pool.plain = AuxPlainComposition{};
         PageOptions options;
         options.aux_plain_out = &pool.plain;
+        options.slots = &slots;
         QueryBudget page_budget;
         if (budget) {
             page_budget = size >= kAuxFullScanPool
@@ -247,7 +254,9 @@ const PinyinTranslator::AuxPool* PinyinTranslator::aux_pool(const std::string& i
         pool.whole = true;
     } else if (complete) {
         const QueryDeadline no_deadline;
-        switch (add_aux_homophones(input, budget ? budget->deadline : no_deadline, pool)) {
+        // Around a code inside the input (issue #96) no reading is one syllable.
+        switch (slots.on() ? AuxRest::kUncovered
+                           : add_aux_homophones(input, budget ? budget->deadline : no_deadline, pool)) {
         case AuxRest::kCovered:
             break;
         case AuxRest::kUncovered:

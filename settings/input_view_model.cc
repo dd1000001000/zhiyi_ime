@@ -68,8 +68,8 @@ const std::vector<Field>& fields_of(MethodKind kind) {
         fields.insert(fields.end(), pinyin_fields().begin(), pinyin_fields().end());
         // Issue #93: direct aux codes and the gather key (never the lead key: set_method_path).
         fields.push_back({"aux_direct", FieldKind::kBool, {}});
-        fields.push_back({"aux_gather_key", FieldKind::kEnum, {std::begin(aux_data::kKeyValues),
-                                                                     std::end(aux_data::kKeyValues)}});
+        fields.push_back({"aux_gather_key", FieldKind::kEnum, {std::begin(aux_data::kGatherKeyValues),
+                                                                     std::end(aux_data::kGatherKeyValues)}});
         return fields;
     }();
     // A shape-code table's 13 options (issue #76, docs/settings-guide.md "码表"; mix_pinyin comes

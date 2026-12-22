@@ -492,23 +492,49 @@ std::string phrase_problem(const CustomPhrase& phrase) {
     return {};
 }
 
-std::vector<CustomPhrase> parse_any_phrase_file(const std::string& bytes) {
-    std::vector<CustomPhrase> sogou = parse_custom_phrases(bytes);
-    std::vector<CustomPhrase> rime = parse_rime_custom_phrases(bytes);
-    return rime.size() > sogou.size() ? rime : sogou;
+std::vector<CustomPhrase> parse_any_phrase_file(const std::string& bytes, PhraseSkips* skips) {
+    PhraseSkips sogou_skips;
+    PhraseSkips rime_skips;
+    std::vector<CustomPhrase> sogou = parse_custom_phrases(bytes, &sogou_skips);
+    std::vector<CustomPhrase> rime = parse_rime_custom_phrases(bytes, &rime_skips);
+    const bool is_rime = rime.size() > sogou.size();
+    if (skips) *skips = is_rime ? rime_skips : sogou_skips;
+    return is_rime ? rime : sogou;
 }
 
-std::size_t merge_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read) {
+std::size_t merge_phrases(std::vector<CustomPhrase>& into, const std::vector<CustomPhrase>& read,
+                          std::size_t* over_limit) {
     std::size_t added = 0;
     for (const CustomPhrase& phrase : read) {
         const bool known = std::any_of(into.begin(), into.end(), [&](const CustomPhrase& p) {
             return p.code == phrase.code && p.text == phrase.text;
         });
-        if (known || into.size() >= kMaxCustomPhrases) continue;
+        if (known) continue;
+        if (into.size() >= kMaxCustomPhrases) {
+            if (over_limit) ++*over_limit;
+            continue;
+        }
         into.push_back(phrase);
         ++added;
     }
     return added;
+}
+
+std::string phrases_imported_text(std::size_t added, std::size_t read, const PhraseSkips& skips, const Text& text) {
+    const std::string imported = fill(text("phrases.imported"), {{"added", number(added)}, {"read", number(read)}});
+    if (skips.total() == 0) return imported;
+    const std::pair<std::size_t, const char*> counts[] = {{skips.bad_code, "phrases.skip_code"},
+                                                          {skips.bad_text, "phrases.skip_text"},
+                                                          {skips.bad_row, "phrases.skip_row"},
+                                                          {skips.over_limit, "phrases.skip_limit"}};
+    std::string reasons;
+    for (const auto& [count, key] : counts) {
+        if (count == 0) continue;
+        if (!reasons.empty()) reasons += text("phrases.skip_separator");
+        reasons += fill(text(key), {{"count", number(count)}});
+    }
+    return fill(text("phrases.imported_skipped"),
+                {{"imported", imported}, {"count", number(skips.total())}, {"reasons", reasons}});
 }
 
 std::string export_phrases(const std::vector<CustomPhrase>& phrases, bool rime, std::size_t* skipped) {

@@ -81,6 +81,9 @@ struct Candidate {
     // Issue #62 zhuyin: its characters do not take the first tone a Space typed (filter_zhuyin_tones);
     // the model's word choice takes zhuyin.space_tone_penalty off it. Engine only: never sent over IPC.
     bool off_space_tone = false;
+    // Issue #96, set only while aux codes stand inside the input: the byte of the input each character's
+    // syllable ends at. Engine only: never sent over IPC.
+    std::vector<uint16_t> typed_ends;
     // Learning mode: the translation shown after the candidate (encoded senses,
     // candidate_presentation.h); set for the candidate window only.
     std::string gloss;

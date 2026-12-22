@@ -154,6 +154,31 @@ std::string without_separators(const std::string& input) {
     return letters;
 }
 
+MarkedInput with_mark_separators(const std::string& input, const std::vector<std::size_t>& marks) {
+    MarkedInput marked;
+    std::size_t begin = 0;
+    for (const std::size_t at : marks) {
+        if (at == 0 || at >= input.size() || input[at - 1] == '\'' || input[at] == '\'') continue;
+        marked.text.append(input, begin, at - begin);
+        marked.inserted.push_back(marked.text.size());
+        marked.text += '\'';
+        begin = at;
+    }
+    marked.text.append(input, begin, std::string::npos);
+    return marked;
+}
+
+std::size_t MarkedInput::from_plain(std::size_t at) const {
+    for (const std::size_t separator : inserted) {
+        if (separator <= at) ++at;
+    }
+    return at;
+}
+
+std::size_t MarkedInput::to_plain(std::size_t at) const {
+    return at - static_cast<std::size_t>(std::lower_bound(inserted.begin(), inserted.end(), at) - inserted.begin());
+}
+
 bool respects_separators(const std::string& input, const std::string& syllables) {
     if (syllables.empty() || input.find('\'') == std::string::npos) {
         return true;

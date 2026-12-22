@@ -47,6 +47,43 @@ struct AuxConstraint {
     std::uint64_t table_version() const { return table ? table->version() : 0; }
 };
 
+// Issue #96: an aux code typed inside the input, for the character whose syllable ends at the byte `at` (before
+// the separators typed there).
+struct SlotAux {
+    std::size_t at = 0;
+    std::string code;  // a-z
+};
+
+// The codes of one translation (ActiveSegment::aux_marks). Unlike AuxConstraint, which orders the list, they are
+// binding: a candidate whose character there lacks the code is not listed. The last-character match, whatever
+// advanced.aux_code_match says: the place names the character.
+struct SlotAuxConstraint {
+    std::shared_ptr<const AuxCodeTable> table;
+    AuxScheme scheme = AuxScheme::kComponents;
+    std::vector<SlotAux> marks;  // by rising `at`
+
+    bool on() const { return table != nullptr && !marks.empty(); }
+    // For the caches; empty when off.
+    std::string key() const {
+        if (!on()) return {};
+        std::string key;
+        for (const SlotAux& mark : marks) key += std::to_string(mark.at) + ':' + mark.code + ',';
+        return key + '#' + std::to_string(static_cast<int>(scheme)) + '#' + std::to_string(table->version());
+    }
+    // The codes of the bytes [begin, end) read as an input of their own.
+    SlotAuxConstraint part(std::size_t begin, std::size_t end) const {
+        SlotAuxConstraint part{table, scheme, {}};
+        for (const SlotAux& mark : marks) {
+            if (begin < mark.at && mark.at <= end) part.marks.push_back({mark.at - begin, mark.code});
+        }
+        return part;
+    }
+    SlotAuxConstraint within(std::size_t size) const { return part(0, size); }
+};
+
+// The codes each syllable's character must have, a list a syllable (empty: any character).
+using SlotCodeList = std::vector<std::vector<std::string>>;
+
 struct TranslationRequest {
     CompositionScheme scheme = CompositionScheme::kPinyin;
     std::string input;
@@ -68,6 +105,8 @@ struct TranslationRequest {
     SpanScorer* span_scorer = nullptr;
     // F1: off (both flags false) for every input outside the aux state; then nothing changes.
     AuxConstraint aux;
+    // Issue #96: the codes inside the input (off: none).
+    SlotAuxConstraint slots;
     // Issue #57 (later_pages.h): the later pages' query of long pinyin. The single characters of the
     // first syllable are looked up first, with a scan budget and a limit of their own
     // (kMaxFirstSyllableCharCount), outside the 32 parts taken in turn. Off for every first page.
@@ -125,7 +164,8 @@ struct TranslationResult {
     // V mode: the candidates are labelled and chosen with a, b, c ... (its digits are input).
     bool letter_labels = false;
     // F1 aux state: no candidate matches the typed aux letters (the matching block is empty) while
-    // the list is not. The list is then the tail, nothing is highlighted, and Space, digits and
+    // the list is not; or (issue #96) no character has the code typed inside the input. The list is
+    // then the tail (#96: the parts before that code), nothing is highlighted, and Space, digits and
     // punctuation commit nothing (Context and Engine read context.translation().aux_error).
     bool aux_error = false;
     // F1 aux state: the first aux_block_size entries match (the matching block); the translator

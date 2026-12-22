@@ -123,6 +123,8 @@ void register_input_handlers(WebApi& api) {
         // The lead key's items say what it types on this keyboard (web_api_basic.cc, the same list).
         const nlohmann::json lead_keys =
             options.contains("advanced.aux_code_key") ? options["advanced.aux_code_key"] : nlohmann::json();
+        const nlohmann::json gather_keys =
+            options.contains("advanced.aux_gather_key") ? options["advanced.aux_gather_key"] : nlohmann::json();
         nlohmann::json aux_status = nlohmann::json::object();
         for (Language language : input::shown_languages(hant)) {
             for (const std::string& method : input::methods_of(draft, language)) {
@@ -138,11 +140,11 @@ void register_input_handlers(WebApi& api) {
                 options[prefix + "aux_code_scheme"] =
                     scheme_choices_json(self->host().scheme_choices(SchemeKind::kAuxCode, aux_scheme));
                 if (!lead_keys.is_null()) options[prefix + "aux_code_key"] = lead_keys;
-                // Issue #93 (shuangpin): the gather key's items are the lead keys but the one in use.
+                // Issue #93 (shuangpin): the gather key's items, but the lead key in use.
                 const nlohmann::json lead = input::value(draft, prefix + "aux_code_key", hant);
-                if (!lead_keys.is_null() && input::value(draft, prefix + "aux_gather_key", hant).is_string()) {
+                if (!gather_keys.is_null() && input::value(draft, prefix + "aux_gather_key", hant).is_string()) {
                     nlohmann::json gather = nlohmann::json::array();
-                    for (const auto& item : lead_keys) {
+                    for (const auto& item : gather_keys) {
                         if (item.value("v", std::string()) != lead) gather.push_back(item);
                     }
                     options[prefix + "aux_gather_key"] = std::move(gather);

@@ -79,7 +79,7 @@
   }
   function load() { return B.call("phrases.list").then(shown, failed); }
 
-  // The add / edit drawer: code (letters, lower-cased), position 1..9, the text (many lines).
+  // The add / edit drawer: code (letters, lower-cased, "/" at the end for the gather key), position 1..9, the text (many lines).
   function edit(r) {
     var editing = !!r;
     var position = r ? r.position : 1;
@@ -100,7 +100,7 @@
         // The Win32 dialog's rule, to keep Save off; C++ checks again (phrases.save).
         var check = function () {
           var c = code.value.toLowerCase();
-          ok.disabled = !(/^[a-z]{1,32}$/.test(c) && c[0] !== "u" && c[0] !== "v" && text.value.replace(/[\n\r ]+$/, "") !== "");
+          ok.disabled = !(/^[a-z]+\/?$/.test(c) && c.length <= 32 && c[0] !== "u" && c[0] !== "v" && text.value.replace(/[\n\r ]+$/, "") !== "");
         };
         code.addEventListener("input", function () {
           var at = code.selectionStart;

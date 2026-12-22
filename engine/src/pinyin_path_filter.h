@@ -3,6 +3,7 @@
 #ifndef CXXIME_PINYIN_PATH_FILTER_H_
 #define CXXIME_PINYIN_PATH_FILTER_H_
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,18 @@ bool is_repeated_short_code_path(const std::string& input, const SegmentedPath& 
 // The input without its syllable separators ("xi'an" -> "xian"): the code the learned words, the
 // user's candidate order and the user dictionary are kept under.
 std::string without_separators(const std::string& input);
+// Issue #96: full pinyin with a separator at every mark (AuxMark::at, rising, inside the input): a mark cuts
+// the syllables as a typed apostrophe does (xian`..gan is not xiang'an).
+struct MarkedInput {
+    std::string text;
+    std::vector<std::size_t> inserted;  // where the separators added are in `text`; those typed are not listed
+
+    // A byte offset of the plain input in `text` and back; at a mark, after its separator.
+    std::size_t from_plain(std::size_t at) const;
+    std::size_t to_plain(std::size_t at) const;
+};
+// None is added where one was typed.
+MarkedInput with_mark_separators(const std::string& input, const std::vector<std::size_t>& marks);
 // Whether `syllables` (a:b:c) read the input with every typed separator between two syllables,
 // each syllable typed in full (ü as v) or by its initial: a learned word kept under the letters
 // alone (显示 for "xianshi") does not answer "xi'anshi". True when the input has no separator or

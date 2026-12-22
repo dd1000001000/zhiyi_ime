@@ -18,6 +18,10 @@
 // Pinyin read as 日期 / 时间 / 星期 (riqi, rq, shijian, shij, sj, xq ...) brings up the date, time
 // and weekday built in, unless the user has a phrase for the same letters; the / menu has them
 // too. Committing one learns nothing (CandidateSource::kPhrase).
+//
+// A code may end in one "/" (issue #97, as Rime's custom_phrase.txt writes them): "jmzz/,1=踺" is
+// offered when the gather key (docs/aux-code.md; "/" where the method has none) is pressed after
+// jmzz, never for jmzz alone. The "/" stands for that key whichever key it is set to.
 #ifndef CXXIME_CUSTOM_PHRASES_H_
 #define CXXIME_CUSTOM_PHRASES_H_
 
@@ -34,22 +38,32 @@ inline constexpr int kMaxCustomPhrasePosition = 9;
 inline constexpr std::size_t kMaxCustomPhrases = 100000;
 inline constexpr std::size_t kMaxCustomPhraseBytes = 30000 * 3;  // 30,000 Chinese characters
 inline constexpr std::size_t kMaxCustomPhraseCodeBytes = 32;
+inline constexpr char kGatherCodeMark = '/';  // a code's last character: the gather key pressed
 inline constexpr int kMaxCustomPhraseDayOffset = 3650;  // "#[+N]" / "#[-N]": N days, about 10 years
 
 struct CustomPhrase {
-    std::string code;  // lowercase letters
+    std::string code;  // lowercase letters, then kGatherCodeMark or nothing
     int position = 1;  // 1 .. kMaxCustomPhrasePosition
     std::string text;  // UTF-8; lines joined by "\n"; # first: filled with the date and time
+};
+
+// The entries of a phrase file that were not read, by reason (issue #97: an import says so).
+struct PhraseSkips {
+    std::size_t bad_row = 0;     // not in the format (no code column, text before any entry)
+    std::size_t bad_code = 0;    // is_valid_custom_phrase_code refuses the code
+    std::size_t bad_text = 0;    // empty or longer than kMaxCustomPhraseBytes
+    std::size_t over_limit = 0;  // past kMaxCustomPhrases
+    std::size_t total() const { return bad_row + bad_code + bad_text + over_limit; }
 };
 
 // The bytes of a phrase file as UTF-8: UTF-8 (with or without a BOM), UTF-16LE with its BOM
 // (as Sogou writes it), else GBK.
 std::string decode_phrase_file(std::string_view bytes);
-// Sogou's phrases.ini, decoded or not; entries that do not parse are skipped.
-std::vector<CustomPhrase> parse_custom_phrases(std::string_view bytes);
+// Sogou's phrases.ini, decoded or not; entries that do not parse are skipped (counted in `skips`).
+std::vector<CustomPhrase> parse_custom_phrases(std::string_view bytes, PhraseSkips* skips = nullptr);
 // Rime's custom_phrase.txt (text<Tab>code<Tab>weight): each code's phrases placed 1, 2, ... by
-// weight, highest first.
-std::vector<CustomPhrase> parse_rime_custom_phrases(std::string_view bytes);
+// weight, highest first. Rows that do not parse are skipped (counted in `skips`).
+std::vector<CustomPhrase> parse_rime_custom_phrases(std::string_view bytes, PhraseSkips* skips = nullptr);
 // phrases.ini text (UTF-8, CRLF), the entries in order.
 std::string serialize_custom_phrases(const std::vector<CustomPhrase>& phrases);
 // Rime's custom_phrase.txt (UTF-8): text<Tab>code<Tab>weight, a place's weight 10 - place so
@@ -57,7 +71,7 @@ std::string serialize_custom_phrases(const std::vector<CustomPhrase>& phrases);
 // date variables: those are left out and counted in `skipped`.
 std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phrases,
                                           std::size_t* skipped = nullptr);
-// Whether `code` can be a phrase's letters.
+// Whether `code` can be a phrase's: letters a-z, then at most one kGatherCodeMark.
 bool is_valid_custom_phrase_code(std::string_view code);
 
 // `text` with the date and time filled in when it starts with # (the # dropped); else as it is.

@@ -42,8 +42,8 @@
 //     libchewing_data|rime_cantonese|wordshk|cc_by_4|lgpl_2_1}
 //   events: keys.captured {slot, ...capture}, update.state {update}, update.prompt {version,
 //           current, notes} (the automatic check found a version: the page asks in a sheet)
-//   view: values of the paths above, options["advanced.aux_code_key"] (the aux-code lead keys every
-//         pinyin method's panel lists, web_api_input.cc), update {...}, startPage
+//   view: values of the paths above, options["advanced.aux_code_key"] and ["advanced.aux_gather_key"]
+//         (the aux-code lead and gather keys a pinyin method's panel lists, web_api_input.cc), update {...}, startPage
 
 #include "web_api.h"
 #include "web_api_pages.h"
@@ -504,27 +504,29 @@ void register_basic_handlers(WebApi& api) {
 
     api.add_view_part([self](nlohmann::json& view) {
         self->start_up();
-        // The aux lead key's items say what the key types on this keyboard when that is not the US
-        // character (editor_advanced_panel.cc key_label).
+        // The aux lead key's and gather key's items say what the key types on this keyboard when that is
+        // not the US character (editor_advanced_panel.cc key_label).
         const struct {
             const char* value;
             const char* key;
             unsigned int vk;
             wchar_t us;
-        } lead_keys[] = {{"`", "advanced.aux_code_key_backtick", VK_OEM_3, L'`'},
-                         {"/", "advanced.aux_code_key_slash", VK_OEM_2, L'/'}};
+        } aux_keys[] = {{"`", "advanced.aux_code_key_backtick", VK_OEM_3, L'`'},
+                        {"/", "advanced.aux_code_key_slash", VK_OEM_2, L'/'},
+                        {",", "advanced.aux_code_key_comma", VK_OEM_COMMA, L','}};
         nlohmann::json items = nlohmann::json::array();
-        for (const auto& lead : lead_keys) {
-            nlohmann::json item = {{"v", lead.value}, {"key", lead.key}};
-            const wchar_t typed = self->services->typed_character(lead.vk);
-            if (typed != 0 && typed != lead.us) {
+        for (const auto& key : aux_keys) {
+            nlohmann::json item = {{"v", key.value}, {"key", key.key}};
+            const wchar_t typed = self->services->typed_character(key.vk);
+            if (typed != 0 && typed != key.us) {
                 char utf8[8] = {};
                 const int n = WideCharToMultiByte(CP_UTF8, 0, &typed, 1, utf8, sizeof(utf8), nullptr, nullptr);
                 if (n > 0) item["typed"] = std::string(utf8, n);
             }
             items.push_back(std::move(item));
         }
-        view["options"]["advanced.aux_code_key"] = std::move(items);
+        view["options"]["advanced.aux_code_key"] = {items[0], items[1]};  // the comma only gathers (#97)
+        view["options"]["advanced.aux_gather_key"] = std::move(items);
         auto regions = nlohmann::json::array();
         for (const auto& region : kFuzzyRegions) {
             regions.push_back({{"label", region.label}, {"mask", region.mask}});

@@ -722,19 +722,19 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
             if (!ok) return reply.ok({{"cancelled", true}});
             std::string bytes;
             if (!read_bytes(path, &bytes)) return reply.fail("read_failed", lists->text("wordlists.error_open"));
-            const std::vector<CustomPhrase> read = lists::parse_any_phrase_file(bytes);
+            PhraseSkips skips;
+            const std::vector<CustomPhrase> read = lists::parse_any_phrase_file(bytes, &skips);
             if (read.empty()) return reply.fail("format", lists->text("phrases.error_format"));
             std::vector<CustomPhrase> phrases;
             if (!lists::read_phrase_file(phrase_file(), &phrases)) {
                 return reply.fail("read_failed", lists->text("wordlists.error_open"));
             }
-            const std::size_t added = lists::merge_phrases(phrases, read);
+            const std::size_t added = lists::merge_phrases(phrases, read, &skips.over_limit);
             if (added > 0 && !lists::write_phrase_file(phrase_file(), phrases)) {
                 return reply.fail("save_failed", lists->text("phrases.error_save"));
             }
             reply.ok({{"list", lists->phrase_list(phrases)},
-                      {"text", lists::fill(lists->text("phrases.imported"),
-                                           {{"added", std::to_string(added)}, {"read", std::to_string(read.size())}})}});
+                      {"text", lists::phrases_imported_text(added, read.size(), skips, lists->texts())}});
         });
     });
 

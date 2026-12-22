@@ -88,17 +88,16 @@ bool Context::enter_inline_ascii(bool preserve_origin) {
         return false;
     }
     if (preserve_origin) {
-        composition_origin_ =
-            CompositionOrigin{composition_scheme(), active_input(), preedit_cursor()};
+        composition_origin_ = composition_.active();
     } else {
         composition_origin_.reset();
     }
-    // F1: the lead key and the letters become text first (the origin is the pinyin alone). They
-    // always fit (checked on the way in, design §3.1); if not, they are dropped and logged.
-    if (aux_active() && !composition_.aux_to_text()) {
+    // F1: the aux codes' keys become text first. They always fit (checked on the way in, design
+    // §3.1); if not, they are dropped and logged.
+    if (composition_.active().has_codes() && !composition_.aux_to_text()) {
         assert(false && "aux code does not fit as text");
         CXXIME_LOG(L"Context::enter_inline_ascii: aux code does not fit, dropped");
-        composition_.clear_aux();
+        composition_.clear_codes();
     }
     if (!composition_.set_scheme(CompositionScheme::kInlineAscii)) {
         return false;
@@ -112,25 +111,19 @@ bool Context::restore_composition_origin() {
     if (composition_scheme() != CompositionScheme::kInlineAscii || !composition_origin_) {
         return false;
     }
-    const CompositionOrigin origin = *composition_origin_;
-    const bool original_input_restored = active_input() == origin.input;
+    const ActiveSegment origin = *composition_origin_;
+    const bool original_input_restored = active_input() == origin.typed_text();
     if (!original_input_restored &&
         (origin.scheme == CompositionScheme::kSymbol || origin.scheme == CompositionScheme::kUvMode ||
          origin.scheme == CompositionScheme::kTablePinyin ||
          !is_resumable_ime_code(active_input()))) {
         return false;
     }
-    const std::size_t edited_cursor = preedit_cursor();
-    if (!composition_.set_scheme(origin.scheme)) {
+    if (original_input_restored ? !composition_.restore_active(origin)
+                                : !composition_.set_scheme(origin.scheme)) {
         return false;
     }
     composition_origin_.reset();
-    const std::size_t cursor = original_input_restored
-                                   ? (std::min)(origin.cursor, active_input().size())
-                                   : edited_cursor;
-    if (!composition_.set_active_input(active_input(), cursor)) {
-        return false;
-    }
     commit_source_ = CommitSource::kRawCode;
     return true;
 }
@@ -325,8 +318,7 @@ CommitLearningPlan learning_plan;
                 finalized = true;
                 generated_learning_plan = true;
             } else if (action->consumed_input_bytes < active_input().size()) {
-                // Never in the aux state: its list has no partial candidates (confirming a part
-                // would drop the code).
+                // Never in the aux state: its list has no partial candidates.
                 assert(!aux_active());
                 CompositionState next = composition_;
                 learning_plan = make_partial_raw_learning_plan(composition_, *action);

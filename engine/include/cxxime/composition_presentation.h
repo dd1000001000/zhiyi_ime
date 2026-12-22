@@ -34,6 +34,8 @@ struct CompositionPresentation {
     bool fits_transport() const;
 };
 
+// Issue #96: the codes inside the input show where they were typed, with a boundary after them
+// ("zhen`js'xian"), and cut the syllables as an apostrophe does.
 CompositionPresentation derive_composition_presentation(const CompositionState& state);
 // `word_boundaries` (F2 中英混输, optional): where the highlighted candidate separates the active
 // input (TextSelectionAction::preedit_boundaries); when given and not empty they replace the

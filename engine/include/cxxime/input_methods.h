@@ -275,7 +275,8 @@ const std::vector<std::string>& builtin_methods(Language language);
 uint16_t fuzzy_groups_of(const nlohmann::json& names);
 nlohmann::json fuzzy_group_names(uint16_t groups);
 void normalize_aux_code_values(std::string& scheme, std::string& key, std::string& match);
-// Issue #93: the gather key is "/" or "`" and never the lead key `key` (the other one then).
+// Issue #93: the gather key is "/", "`" or "," (#97) and never the lead key `key` (then the other of
+// "/" and "`").
 void normalize_aux_gather_key(const std::string& key, std::string& gather);
 
 } // namespace cxxime

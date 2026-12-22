@@ -466,6 +466,13 @@ int AuxCodeTable::match_character(char32_t character, std::string_view aux, AuxS
     return best;
 }
 
+bool AuxCodeTable::has_code_starting_with(std::string_view prefix, AuxScheme scheme) const {
+    const auto& codes = schemes_[static_cast<int>(scheme)].codes;
+    return std::any_of(codes.begin(), codes.end(), [&](const std::pair<std::uint32_t, std::uint8_t>& code) {
+        return std::string_view(text_.data() + code.first, code.second).substr(0, prefix.size()) == prefix;
+    });
+}
+
 AuxMatch AuxCodeTable::match(std::string_view text, std::string_view aux, AuxScheme scheme,
                              AuxMatchMode mode) const {
     AuxMatch result;

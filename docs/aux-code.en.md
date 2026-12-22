@@ -21,17 +21,40 @@ ma`mz       马 (a single-part character: its initial m + its first stroke, turn
 - The aux letters are shown after the pinyin (the composition reads `zhang`gc`).
 - A matching candidate shows the aux letters you typed in parentheses, only those, in the case you typed them: `shiR` gives 是(R) 时(R), `` shi`r `` gives 是(r); a word shows the letters alone, `shijianMR` gives 时间(MR). A candidate that already shows a fuzzy-pinyin reading keeps one pair of parentheses, the reading first: 是(shi · R) (when both do not fit, the aux letters alone). Candidates that do not match, the sentence with the letters themselves (是R) and the state where nothing matches show no aux letters (with "show the code after single-character candidates" on, such single characters still show their first code).
 
+## Aux codes inside a sentence
+
+After an aux code you can go on with the pinyin without committing first (#96). The code belongs to the character of the syllable before it, and only characters with that code come there:
+
+```
+zhen`jsxian            针线 (针 = js)
+zhen`jzzi              镇子
+wo`sgmen`rm            我们, a code for both characters
+vf`jsxm                针线 (Xiaohe shuangpin)
+zhen`j`zi              镇子: the code is not full, the lead key again ends it
+```
+
+- **When a code ends**: when it has the scheme's full length (2 letters for the built-in components scheme, 8 for strokes); or when no character's code goes on with the next letter, which then starts the next syllable; or when you press the lead key again. With Wubi, strokes, your own table and imported schemes without a fixed length, a code that is not full usually needs the lead key again.
+- A sentence can have several codes, and one more at its end. Words, sentences, candidates for a part of the input and the sentences the model writes all keep to them; what does not match is not listed. Full pinyin and every shuangpin scheme, Simplified and Traditional alike.
+- A code inside a sentence always belongs to the one character before it, whatever "Which character" is set to.
+- Picking the first words keeps the codes after them. Only the pinyin is learned, as without codes.
+- With codes inside, no English words, emoji, custom phrases or dates are listed and the pinyin is not corrected.
+- Uppercase letters (Shift) inside a sentence stay letters; only at the end are they an aux code.
+- The shuangpin gather key works inside a sentence too: `vfjs/xm` (see [Shuangpin direct aux codes](#shuangpin-direct-aux-codes)).
+
 ## Keys
 
 | Key | What it does |
 |---|---|
 | Space, number keys | Commit a candidate (when something matches, the first one is a match) |
-| Backspace | Delete the last aux letter; once they are gone, the next one deletes the lead key and you are back in plain pinyin |
+| Letters | After a full code the next letter starts the next syllable (with Shift too, read as lower case) |
+| Backspace | Delete the letter before the cursor, of a code inside the sentence too; once a code's letters are gone, the next one deletes the lead key and you are back in plain pinyin |
+| `←`, Home | Move the cursor back into the pinyin; the code stays |
 | Enter | Commit the letters as typed (lead key and aux letters included, e.g. `zhang`gc`) |
 | Esc | Cancel the whole input |
-| `;`, `'`, the lead key again | Do nothing inside aux codes |
+| The lead key again | Ends the code, so you can go on with the pinyin; does nothing before the first code letter |
+| `;`, `'` | Do nothing inside aux codes |
 
-**When nothing matches**, the list stays (in its usual order) but greys, and Space, number keys and punctuation **commit nothing**, so a mistyped code never commits a wrong character; press Backspace and fix it. Enter still commits the typed letters, and clicking a candidate commits it.
+**When nothing matches**, the list stays (in its usual order) but greys, and Space, number keys and punctuation **commit nothing**, so a mistyped code never commits a wrong character; press Backspace and fix it. Enter still commits the typed letters, and clicking a candidate commits it. The same when no character has a code inside the sentence: the text from the last code on takes the error colour, and only the parts before the code that fails are listed (greyed).
 
 While this is on, the lead key no longer commits `·` (backtick) or `/` while you type; outside of typing nothing changes.
 
@@ -45,8 +68,10 @@ vfjb/      two letters, then the gather key: vf + aux jb, only the matching char
 wovfjb/    after a sentence too: the last syllable takes the two letters (我镇)
 ```
 
-- **One letter**: with an odd number of keys the last letter is also read as an aux code (the keys before it as shuangpin). The usual reading's first candidate stays first; the aux reading's best 1-2 candidates (characters or words) go 2nd and 3rd; the rest as before, so plain typing keeps its first candidate. Picking one of them takes all the keys. Only the last letter: for a syllable inside a sentence use the lead key or uppercase letters.
-- **Two letters + gather key**: the gather key is the slash `/` by default, the backtick `` ` `` when the lead key is `/`; the two are never the same. It needs two letters (the code) and at least two shuangpin keys before them; then it works as the lead key does: matches first, greyed and Space commits nothing when none match. Backspace puts the two letters back into the code, Enter commits what was typed (`vfjb/`), more letters are ignored. Anywhere else the key does what it did.
+- **One letter**: with an odd number of keys the last letter is also read as an aux code (the keys before it as shuangpin). The usual reading's first candidate stays first; the aux reading's best 1-2 candidates (characters or words) go 2nd and 3rd; the rest as before, so plain typing keeps its first candidate. Picking one of them takes all the keys. Only the last letter: for a syllable inside a sentence use the lead key or the gather key.
+- **Two letters + gather key**: the gather key is the slash `/` by default, the backtick `` ` `` when the lead key is `/`; it can also be the comma `,`, and is never the lead key. It needs two letters (the code) and at least two shuangpin keys before them; then it works as the lead key does: matches first, greyed and Space commits nothing when none match. Backspace puts the two letters back into the code, Enter commits what was typed (`vfjb/`), more letters are the next syllable (`vfjb/zi`). Anywhere else the key does what it did.
+- **The comma as the gather key**: it gathers only in the places above; elsewhere it commits and types a comma as always. But a comma after four or more keys of ordinary shuangpin (two syllables) gathers too; when nothing matches, the list greys and Backspace goes back. After a gathered code with matches, and after an aux code typed with the lead key, a comma commits the candidate and types a comma.
+- A custom phrase's code may end in the gather key (`jmzz/`): it is offered when the gather key is pressed after `jmzz`, before the matching characters, and never for `jmzz` alone. The phrase file always writes `/`, whichever key is set ([custom phrases](custom-phrases.md#以聚拢键结尾的编码), in Chinese).
 - `;` is never an aux letter (a final in Microsoft and Sogou shuangpin); an input that already has the lead key or uppercase aux letters gets no direct reading.
 - The aux scheme chosen in Settings is used. Two-letter schemes (Xiaohe shape, Ziranma aux and others, added with "Import…") work best; the built-in components scheme works too; Wubi and strokes have codes of any length and are not recommended.
 - The extra reading on each odd key takes at most `advanced.aux_direct_budget_ms` ms (8); past it that key shows the usual page. Past `advanced.aux_direct_max_keys` keys (15) there is no extra reading (long sentences rarely finish it in time and rarely change the page).
@@ -127,10 +152,11 @@ Lines that do not parse are skipped; the card shows "N characters read, M lines 
 | Which character | `advanced.aux_code_match`: `last` the last character, `any` any character | `last` |
 | Show the code after single-character candidates | `advanced.aux_code_show`: a character's first code after it, also without aux codes typed | off |
 | Direct aux codes (shuangpin only) | `advanced.aux_direct` | off |
-| Gather key (shuangpin only) | `advanced.aux_gather_key`: `/` or `` ` ``, never the lead key (the other one then) | `/` |
+| Gather key (shuangpin only) | `advanced.aux_gather_key`: `/`, `` ` `` or `,`, never the lead key (the other one then) | `/` |
 | (not in Settings) candidates put in for one letter | `advanced.aux_direct_slots`: 0-3 | 2 |
 | (not in Settings) time of the one-letter reading per key | `advanced.aux_direct_budget_ms`: ms, 0-100, 0 = the key's own deadline only | 8 |
 | (not in Settings) most keys for the one-letter reading | `advanced.aux_direct_max_keys`: no reading past it, 0 = no limit | 15 |
+| (not in Settings) the model writes sentences with the codes | `laya.compose_in_aux`: when off, the model writes no sentence while there is an aux code | on |
 
 Since 1.9 the settings window writes each pinyin method's own copy: `methods.<language>.<method>.` plus the name above without `advanced.` (such as `methods.zh_hans.full.aux_code_key`). The `advanced.*` keys above are 1.8's: while the config file has no `methods`, every method reads them.
 

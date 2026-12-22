@@ -208,6 +208,9 @@ public:
     // the table.
     std::vector<std::string_view> codes(char32_t character, AuxScheme scheme) const;
 
+    // Whether any character has a code in the scheme that starts with `prefix`.
+    bool has_code_starting_with(std::string_view prefix, AuxScheme scheme) const;
+
     // Whether `text` (UTF-8) matches the typed letters `aux`: a character picked by `mode` has a
     // code starting with them. An empty `aux` matches everything. Text without a Chinese
     // character, letters other than a-z, or a character without a code in the scheme: no match.

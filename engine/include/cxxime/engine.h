@@ -397,9 +397,11 @@ private:
                                            uint32_t paging_effort, bool later_pages);
     // Appends the literal sentence of `text` to `sentence` (lowercase parts converted by the
     // translator, the first covering candidate each, else as typed; uppercase letters as they are,
-    // an English word for engine.auto_space: 用 PPT 做).
-    void append_literal_letters(SpacedText& sentence, CompositionScheme scheme, const std::string& text,
-                                const QueryDeadline& deadline);
+    // an English word for engine.auto_space: 用 PPT 做). A part with aux codes in it (issue #96) is never
+    // put as typed, which would lose them: kUnread, or kCodeError when no character has one of its codes.
+    enum class LiteralRead { kRead, kUnread, kCodeError };
+    LiteralRead append_literal_letters(SpacedText& sentence, CompositionScheme scheme, const std::string& text,
+                                const SlotAuxConstraint& slots, const QueryDeadline& deadline);
     // Issue #57 §3.2b: the page after the page shown, from Context::paging_state (later_pages.h). Pinyin
     // and Wubi PageDown come here past the deadline too: a page seq holds is shown, a pool to build is
     // counted as cut (so the next PageDown builds it without the deadline).
@@ -537,10 +539,11 @@ private:
                           const std::function<bool(const Candidate&)>& spells_exactly);
     // A compose plugin's say in `result`, in the same place (the sentences of the page, and the
     // validated sentences the plugin wrote itself, in the order of its scores).
-    // `aux` (F1 aux state): the plugin's own sentences that do not match are left out.
+    // `request`: the plugin's own sentences that do not match its aux code (F1) or lack a code inside
+    // the input (request.slots, issue #96) are left out.
     void compose_with_plugin(const CompositionState& state, TranslationResult& result,
                              const std::function<bool(const Candidate&)>& spells_exactly,
-                             const AuxConstraint* aux = nullptr);
+                             const TranslationRequest& request);
     // What a plugin is asked about the entries `compared` of `result` (plugin_rank.h). `role` (kRank or
     // kCompose) says whose number of characters before the caret it gets (F4: role_chars, exactly that many).
     std::shared_ptr<PluginRankQuery> make_plugin_query(const CompositionState& state,
@@ -587,6 +590,24 @@ private:
     // The custom phrases, and the built-in date / time when `builtin_dates` (MethodTraits), for the
     // typed letters, as slot requests.
     std::vector<SlotRequest> phrase_requests(const std::string& input, bool builtin_dates);
+    // The user's phrases with exactly this code, each taking `input_bytes` of the input.
+    std::vector<SlotRequest> user_phrase_requests(const std::string& code, std::size_t input_bytes);
+    // Issue #97, phrases whose code ends in the gather key (kGatherCodeMark). Whether the user has one
+    // for the typed letters `input`.
+    bool has_gather_phrase(const std::string& input) const;
+    // The key that reads them (phrase_gather_vk_), and the keys while they show; nothing when the key
+    // goes on as usual. `method_key`: the method takes the key itself (the aux gather, a table's code).
+    std::optional<ProcessResult> process_phrase_gather_key(const KeyEvent& event, bool method_key);
+    // Those of a gathered composition in their order (its aux letters belong to the code); none otherwise.
+    std::vector<CandidateEntry> gathered_phrase_entries(const CompositionState& state);
+    // The page while only they show (ActiveSegment::phrase_gathered).
+    TranslationResult translate_gathered_phrases(const CompositionState& state, int page_size, int page_index,
+                                                 int page_offset);
+    // They lead the F1 aux page of a gathered code, whether or not they match it.
+    void lead_with_gathered_phrases(const CompositionState& state, int limit, TranslationResult& result);
+    // The gather key of the method in use: shuangpin's aux_gather_key; "/" in the others ("`" while "/"
+    // is their lead key).
+    uint32_t phrase_gather_vk_ = 0;
     std::vector<SymbolCategory> time_symbol_categories(const std::string& input);
     // Issue #62 P18: text written for Simplified that has no Traditional data of its own (built-in
     // dates, V mode numbers) as the language types it: in Traditional converted, in the user's

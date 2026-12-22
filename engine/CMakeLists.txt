@@ -41,6 +41,7 @@ add_library(cxxime-engine STATIC
     src/reading_match.cc
     src/pinyin_composer.cc
     src/pinyin_path_filter.cc
+    src/slot_aux.cc
     src/pinyin_partial_candidates.cc
     src/pinyin_translator.cc
     src/pinyin_aux.cc

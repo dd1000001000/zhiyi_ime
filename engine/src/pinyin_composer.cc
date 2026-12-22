@@ -13,6 +13,8 @@
 #include <cxxime/query_budget.h>
 #include <cxxime/translation_result.h>
 
+#include "slot_aux.h"
+
 namespace cxxime {
 
 namespace {
@@ -21,7 +23,7 @@ struct SpanMemoEntry {
     std::vector<uint32_t> ids;
     std::vector<Candidate> candidates;
     bool has_prefix = false;
-    bool aux_constrained = false;  // the last syllable's span under an aux code (its matches only)
+    std::string codes;  // the aux codes of its syllables (codes_key): the matches only; empty: none
 };
 
 struct SpanEdge {
@@ -107,10 +109,10 @@ bool result_better(const ComposedResult& left, const ComposedResult& right) {
 }
 
 SpanMemoEntry* find_memo(std::vector<SpanMemoEntry>& memo, const std::vector<uint32_t>& ids,
-                         size_t start, size_t end, bool aux_constrained = false) {
+                         size_t start, size_t end, const std::string& codes) {
     const size_t count = end - start;
     for (auto& entry : memo) {
-        if (entry.ids.size() == count && entry.aux_constrained == aux_constrained &&
+        if (entry.ids.size() == count && entry.codes == codes &&
             std::equal(entry.ids.begin(), entry.ids.end(), ids.begin() + start)) {
             return &entry;
         }
@@ -190,20 +192,6 @@ void offer_result(std::vector<ComposedResult>& results, ComposedResult result, s
     if (result_better(result, results[worst])) {
         results[worst] = std::move(result);
     }
-}
-
-std::vector<std::string> utf8_characters(const std::string& text) {
-    std::vector<std::string> out;
-    for (size_t i = 0; i < text.size();) {
-        size_t n = 1;
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        if (c >= 0xF0) n = 4;
-        else if (c >= 0xE0) n = 3;
-        else if (c >= 0xC0) n = 2;
-        out.push_back(text.substr(i, n));
-        i += n;
-    }
-    return out;
 }
 
 struct SequentialHypothesis {
@@ -326,10 +314,19 @@ std::vector<Candidate>
 PinyinComposer::compose(const std::string& input, const std::vector<CompositionPath>& paths,
                         size_t requested_candidates, const QueryDeadline& query_deadline,
                         const CompositionLimits& limits, CompositionStats& stats,
-                        SpanScorer* scorer, const AuxConstraint* aux) const {
+                        SpanScorer* scorer, const AuxConstraint* aux, const SlotAuxConstraint* slots) const {
     stats = CompositionStats{};
-    // Auxiliary codes: the last syllable's words must end with a matching character.
+    // Auxiliary codes: the last syllable's and those typed inside the input.
     const bool aux_constrained = aux && aux->table && !aux->aux.empty();
+    SlotAuxConstraint coded;
+    if (slots) {
+        coded.table = slots->table;
+        coded.scheme = slots->scheme;
+    }
+    if (aux_constrained) {
+        coded.table = aux->table;
+        coded.scheme = aux->scheme;
+    }
     // The scorer's model calls (prepare) move the deadline back by the time they take: the
     // search keeps the budget a composition without the model has (a key's deadline would
     // otherwise go to the model on the CPU, and the beam stop before any sentence).
@@ -351,6 +348,8 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
     SpanLookupLimits aux_lookup_limits = lookup_limits;
     aux_lookup_limits.max_candidates_per_range =
         (std::max)(limits.max_candidates_per_range, kAuxSpanCandidates);
+    // A single character under a code: every reading of its syllable (each is looked up once).
+    const SpanLookupLimits character_limits = every_character_limits();
     SpanLookupStats lookup_stats;
     std::vector<SpanMemoEntry> memo;
     memo.reserve(limits.max_range_queries);
@@ -438,6 +437,10 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
             continue;
         }
 
+        SlotCodeList codes = path.slot_codes ? *path.slot_codes : SlotCodeList();
+        codes.resize(ids.size());
+        if (aux_constrained) codes.back().push_back(aux->aux);
+
         std::vector<SpanEdge> edges;
         edges.reserve(span_capacity);
         std::vector<std::vector<uint32_t>> edges_by_start(ids.size());
@@ -447,24 +450,23 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                                         ? start + 1
                                         : ids.size();
             for (size_t end = start + 1; end <= last_end; ++end) {
-                const bool constrained = aux_constrained && end == ids.size();
-                SpanMemoEntry* memo_entry = find_memo(memo, ids, start, end, constrained);
+                const std::string span_codes = codes_key(codes, start, end - start);
+                const bool constrained = !span_codes.empty();
+                SpanMemoEntry* memo_entry = find_memo(memo, ids, start, end, span_codes);
                 if (!memo_entry) {
                     SpanMemoEntry entry;
                     entry.ids.assign(ids.begin() + start, ids.begin() + end);
-                    entry.aux_constrained = constrained;
+                    entry.codes = span_codes;
+                    SpanLookupStats character_stats;  // apart: no part of the words' scan budget
+                    const bool character = constrained && end - start == 1;
                     entry.has_prefix = dict_.lookup_exact_span(
-                        ids, start, end, constrained ? aux_lookup_limits : lookup_limits, deadline,
-                        entry.candidates, lookup_stats);
+                        ids, start, end,
+                        character ? character_limits : constrained ? aux_lookup_limits : lookup_limits, deadline,
+                        entry.candidates, character ? character_stats : lookup_stats);
+                    if (character_stats.deadline_exceeded) lookup_stats.truncated = lookup_stats.deadline_exceeded = true;
                     if (constrained) {
                         // The matches first filtered, then counted (below) like any span's words.
-                        entry.candidates.erase(
-                            std::remove_if(entry.candidates.begin(), entry.candidates.end(),
-                                           [&](const Candidate& c) {
-                                               return !aux->table->match(c.text, aux->aux, aux->scheme,
-                                                                          AuxMatchMode::kLast).matched;
-                                           }),
-                            entry.candidates.end());
+                        keep_words_with_codes(coded, codes, start, entry.candidates);
                     }
                     memo.push_back(std::move(entry));
                     memo_entry = &memo.back();
@@ -487,7 +489,7 @@ PinyinComposer::compose(const std::string& input, const std::vector<CompositionP
                         break;
                     }
                     // The constrained span was looked up wider: as many as a span takes.
-                    if (memo_entry->aux_constrained && taken >= limits.max_candidates_per_range) break;
+                    if (constrained && taken >= limits.max_candidates_per_range) break;
                     ++taken;
                     if (edges.size() >= span_capacity) {
                         stats.truncated = true;

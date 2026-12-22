@@ -35,12 +35,6 @@ struct CandidateNavigationRequest {
     bool highlight_last = false;
 };
 
-struct CompositionOrigin {
-    CompositionScheme scheme = CompositionScheme::kPinyin;
-    std::string input;
-    std::size_t cursor = 0;
-};
-
 // Issue #57 §3.2b: the pages after the first of a pinyin or Wubi composition (engine/src/later_pages.h has
 // the design). Engine::translate_later_page builds it at the first PageDown from the first page (Wubi's
 // grows); a page is a slice of `seq`, which only grows, so a page shown again is the same. The Context
@@ -102,6 +96,8 @@ public:
     bool aux_active() const { return composition_.active().aux_active; }
     const std::string& aux_input() const { return composition_.active().aux; }
     char aux_lead() const { return composition_.active().aux_lead; }
+    // Issue #96: letters typed join the code.
+    bool aux_open() const { return composition_.active().aux_open(); }
     bool aux_error() const { return translation_.aux_error; }
     // User 2026-12-08: in the error state the literal sentence (Candidate::literal_letters, uppercase letters read
     // as an aux code: shiVQ -> 是VQ at the end of page 1) is still a choice, by its number and by click. Its index
@@ -123,6 +119,7 @@ public:
     bool start_composition(CompositionScheme scheme, std::string text, std::size_t cursor);
     bool enter_inline_ascii(bool preserve_origin);
     bool restore_composition_origin();
+    bool restore_active(ActiveSegment active) { return composition_.restore_active(std::move(active)); }
     void clear_preedit();
     bool insert_preedit(char ch);
     bool erase_preedit_before_cursor();
@@ -139,9 +136,9 @@ public:
     bool append_aux(char letter, std::size_t max_letters) {
         return composition_.append_aux(letter, max_letters);
     }
+    bool close_aux(bool by_key) { return composition_.close_aux(by_key); }
     bool erase_aux() { return composition_.erase_aux(); }
-    bool clear_aux() { return composition_.clear_aux(); }
-    // Off, or the lead key and the letters still fit as text (always, given the checks on the way
+    // No aux code, or the codes' keys still fit as text (always, given the checks on the way
     // in; Shift's inline styles check it before turning the composition into inline ASCII).
     bool aux_fits_as_text() const { return composition_.aux_fits_as_text(); }
     void reset();
@@ -194,7 +191,8 @@ public:
     // an index past the candidates the window shows changes nothing.
     void set_highlighted(int index);
 
-    const std::optional<CompositionOrigin>& composition_origin() const {
+    // The input before it became inline ASCII, its aux codes with it (enter_inline_ascii).
+    const std::optional<ActiveSegment>& composition_origin() const {
         return composition_origin_;
     }
     // PR #88: the composition is English begun by Shift+letter with nothing typed (Chinese mode,
@@ -249,7 +247,7 @@ private:
     std::optional<CandidateNavigationRequest> requested_navigation_;
     PagingState paging_state_;
     ExpandedPanelState expanded_panel_;
-    std::optional<CompositionOrigin> composition_origin_;
+    std::optional<ActiveSegment> composition_origin_;
     bool shift_english_ = false;
     WordSpacing word_spacing_;
     // Issue #64: the input of the last page that showed a typo correction (pinyin_typo.h). Kept while

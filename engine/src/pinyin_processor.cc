@@ -11,11 +11,13 @@
 namespace cxxime {
 
 uint32_t aux_lead_vk(const std::string& aux_code_key) {
-    return aux_code_key == "/" ? VK_OEM_2 : VK_OEM_3;
+    if (aux_code_key == "/") return VK_OEM_2;
+    return aux_code_key == "," ? VK_OEM_COMMA : VK_OEM_3;
 }
 
 char aux_lead_char(uint32_t lead_vk) {
-    return lead_vk == VK_OEM_2 ? '/' : '`';
+    if (lead_vk == VK_OEM_2) return '/';
+    return lead_vk == VK_OEM_COMMA ? ',' : '`';
 }
 
 // Issue #93: the gather key takes two letters (a two-key code; one letter needs no key: vfj).
@@ -27,10 +29,12 @@ bool PinyinProcessor::aux_lead_starts(const KeyEvent& event, const Context& cont
 
 bool PinyinProcessor::gather_starts(const KeyEvent& event, const Context& context) const {
     if (!gather_enabled_ || !aux_key_usable(event, context, gather_vk_)) return false;
-    // Two keys of the code at least, a whole number of syllables (an even count), then the two letters
-    // (never ';', a shuangpin final in some schemes).
+    // After the last code inside the input (#96), or from its start: two keys of the code at least, a
+    // whole number of syllables (an even count), then the two letters (never ';', a shuangpin final in
+    // some schemes).
     const std::string& input = context.active_input();
-    return input.size() >= kGatheredLetters + 2 && input.size() % 2 == 0 &&
+    const std::size_t keys = input.size() - context.composition().active().last_mark();
+    return keys >= kGatheredLetters + 2 && keys % 2 == 0 &&
            context.preedit_cursor() == input.size() &&
            std::all_of(input.end() - kGatheredLetters, input.end(), [](char ch) { return ch >= 'a' && ch <= 'z'; });
 }
@@ -56,6 +60,11 @@ bool PinyinProcessor::aux_key_usable(const KeyEvent& event, const Context& conte
     return table && table->ready_for(aux_scheme_ref_);
 }
 
+bool PinyinProcessor::aux_state_eats(uint32_t vk) const {
+    return vk == aux_lead_vk_ || vk == VK_OEM_1 || vk == VK_OEM_7 ||
+           (gather_enabled_ && vk == gather_vk_ && vk != VK_OEM_COMMA);
+}
+
 // Symbol keys that belong to the code while composing, not punctuation: ; in Shuangpin (a zero
 // initial in some schemes), the apostrophe separating syllables in full pinyin (xi'an).
 bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& context) const {
@@ -65,13 +74,19 @@ bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& con
     // F1: in the aux state the lead key, ; and ' are eaten here (#93: and the gather key); the lead
     // key starts it, the gather key gathers.
     if (context.aux_active()) {
-        return event.keycode == aux_lead_vk_ || event.keycode == VK_OEM_1 ||
-               event.keycode == VK_OEM_7 || (gather_enabled_ && event.keycode == gather_vk_);
+        return aux_state_eats(event.keycode);
     }
     if (aux_lead_starts(event, context) || gather_starts(event, context)) {
         return true;
     }
     return event.keycode == (shuangpin_enabled_ ? VK_OEM_1 : VK_OEM_7);
+}
+
+bool PinyinProcessor::joins_aux_code(char letter, const Context& context) const {
+    const std::string& code = context.aux_input();
+    if (!context.aux_open() || code.size() >= aux_code_max_length(aux_scheme_)) return false;
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    return code.empty() || !table || table->has_code_starting_with(code + letter, aux_scheme_);
 }
 
 std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& event,
@@ -80,38 +95,26 @@ std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& ev
     if (event.is_ctrl() || event.is_alt()) {
         return std::nullopt;
     }
-    // Letters, Shift or not, are the code in lower case; past the scheme's length they are eaten
-    // (#93: a gathered code is complete, so all of them).
+    // Letters, Shift or not, are the code in lower case; once it has ended (#96) they are the pinyin
+    // after it. Lower case there too: an uppercase letter in the input would keep the lead key from
+    // starting another code.
     if (is_letter_key(vk)) {
-        if (!context.aux_gathered()) {
-            context.append_aux(static_cast<char>(vk - 'A' + 'a'), aux_code_max_length(aux_scheme_));
+        const char letter = static_cast<char>(vk - 'A' + 'a');
+        if (joins_aux_code(letter, context)) {
+            context.append_aux(letter, aux_code_max_length(aux_scheme_));
+        } else {
+            context.insert_preedit(letter);
         }
         return ProcessResult::ACCEPTED;
     }
-    if (!event.is_shift() &&
-        (vk == aux_lead_vk_ || vk == VK_OEM_1 || vk == VK_OEM_7 || (gather_enabled_ && vk == gather_vk_))) {
-        return ProcessResult::ACCEPTED;  // not into the input
-    }
-    const bool error = context.aux_error();
-    switch (vk) {
-    case VK_BACK:  // the last letter, then the lead key; the pinyin after that
-        context.erase_aux();
+    if (!event.is_shift() && aux_state_eats(vk)) {  // not into the input
+        const bool ends_code = vk == aux_lead_vk_ || vk == gather_vk_;
+        if (ends_code && !context.aux_input().empty()) context.close_aux(true);
         return ProcessResult::ACCEPTED;
-    case VK_DELETE:
-    case VK_LEFT:
-    case VK_HOME:  // out of the aux state, then what the key does
-        context.clear_aux();
-        return std::nullopt;
-    case VK_RIGHT:
-    case VK_END:  // the cursor is at the end
-        return ProcessResult::ACCEPTED;
-    case VK_SPACE:  // the error state commits nothing
-        return error ? std::optional<ProcessResult>(ProcessResult::ACCEPTED) : std::nullopt;
-    default:
-        break;
     }
-    if (error && (is_digit_key(vk) || is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN)) {
-        return ProcessResult::ACCEPTED;  // nothing to choose or highlight
+    if (context.aux_error() &&
+        (vk == VK_SPACE || is_digit_key(vk) || is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN)) {
+        return ProcessResult::ACCEPTED;  // nothing to commit, choose or highlight
     }
     return std::nullopt;
 }
@@ -258,11 +261,13 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
 
     // An apostrophe in full pinyin separates two syllables (xi'an: 西安, not 先), as in Rime and
     // Microsoft Pinyin; it was a Chinese quotation mark that committed the first candidate.
-    // Only after a letter: not to start the input, nor twice in a row.
+    // Only after a letter: not to start the input, nor twice in a row, nor after an aux code, which
+    // separates them already (#96).
     if (accepts_code_key(event, context) && !shuangpin_enabled_) {
         const std::string& input = context.active_input();
         const std::size_t cursor = context.preedit_cursor();
         if (cursor > 0 && cursor <= input.size() && input[cursor - 1] != '\'' &&
+            !context.composition().active().mark_at(cursor) &&
             (cursor == input.size() || input[cursor] != '\'')) {
             context.insert_preedit('\'');
         }

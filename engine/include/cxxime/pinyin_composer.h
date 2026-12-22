@@ -12,12 +12,12 @@
 #include <vector>
 
 #include <cxxime/candidate.h>
+#include <cxxime/translation_result.h>
 
 namespace cxxime {
 
 class Dict;
 struct QueryDeadline;
-struct AuxConstraint;
 
 enum class CompositionPathKind : uint8_t {
     kNormal,
@@ -37,6 +37,8 @@ struct CompositionPath {
     // Taken off the score of every sentence on this path (kComposedScoreScale): its fuzzy spellings'
     // cost (fuzzy_pinyin.h).
     int64_t penalty = 0;
+    // Issue #96: the aux codes typed inside the input, a list a syllable (null: none).
+    const SlotCodeList* slot_codes = nullptr;
 };
 
 struct CompositionLimits {
@@ -229,13 +231,15 @@ public:
                                    size_t requested_candidates, const QueryDeadline& deadline,
                                    const CompositionLimits& limits, CompositionStats& stats,
                                    SpanScorer* scorer = nullptr,
-                                   const AuxConstraint* aux = nullptr) const;
+                                   const AuxConstraint* aux = nullptr,
+                                   const SlotAuxConstraint* slots = nullptr) const;
 
-    // F1 auxiliary codes (translation_result.h AuxConstraint, with letters typed): a span ending at
-    // the last syllable takes only the words whose last character matches them, looked up among
-    // kAuxSpanCandidates homophones before the per-span count and the frequency ratio apply (the
-    // ratio to the most common match), so every sentence ends with a matching character; the
-    // model's beam (scorer) sees only those words at the last syllable.
+    // Auxiliary codes (translation_result.h): `aux` with letters typed is a code of the last syllable (F1),
+    // `slots` and the paths' slot_codes are the codes typed inside the input (issue #96). A span over a
+    // syllable with a code takes only the words whose character there has it, filtered before the per-span
+    // count and the frequency ratio apply (the ratio to the most common match), so every sentence keeps to
+    // the codes; the model's beam (scorer) sees only those words. A word is looked up among
+    // kAuxSpanCandidates homophones, a single character among all of its syllable's.
     static constexpr uint32_t kAuxSpanCandidates = 64;
 
 private:

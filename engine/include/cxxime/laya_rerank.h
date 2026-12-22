@@ -18,6 +18,8 @@
 
 namespace cxxime {
 
+struct AuxConstraint;
+struct SlotAuxConstraint;
 struct Candidate;
 struct Config;
 struct TranslationResult;
@@ -162,8 +164,12 @@ public:
     // syllables as typed are, and once more as a set reading: each syllable with fuzzy readings a set slot
     // (laya::Unit::syllables) that may write any of them, its sentences losing kFuzzySentenceWeight per unit of
     // the readings they take.
+    // `aux` (issue #96; null: none): the aux code typed after the input, kLast only: the decoder writes
+    // a last character with that code. `slots` (issue #96; null: none): the codes typed inside the input, each on
+    // the character the page's candidate of the path has there (Candidate::typed_ends). Sentences cached without the code serve when all of them keep to it.
     bool prepare_sentences(const Config& config, const std::string& input, const std::string& model_pinyin,
-                           const TranslationResult& result, SpanScorer& scorer, const FuzzyPinyin* fuzzy = nullptr);
+                           const TranslationResult& result, SpanScorer& scorer, const FuzzyPinyin* fuzzy = nullptr,
+                           const AuxConstraint* aux = nullptr, const SlotAuxConstraint* slots = nullptr);
 
     // In the background (the server): a key never waits for the continuation model. The
     // scorer reads its scores from a cache only and notes the syllable paths it lacks; the

@@ -694,6 +694,11 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
             corrected_keys = &action->corrected_keys;
         }
     }
+    // Issue #96: no character has a code typed inside the input. The clients know an error at the end of the
+    // preedit only (AuxSuffix), so it runs from the last such code on, as typed: they may commit that text.
+    const cxxime::ActiveSegment& active = context.composition().active();
+    const bool slot_error = context.aux_error() && !active.aux_marks.empty() && !active.aux_active;
+    decorate_pinyin_preedit = decorate_pinyin_preedit && !slot_error;
     const cxxime::PinyinResourceSet* pinyin_resources = entry.engine->active_pinyin_resources();
     cxxime::CompositionPresentation composition = cxxime::derive_composition_presentation(
         context.composition(), pinyin_resources, focused_input_bytes, decorate_pinyin_preedit,
@@ -705,6 +710,10 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         word_boundaries,
         // F1: uppercase aux letters (shiR) are the aux suffix like `r (user 2026-12-09).
         entry.engine->typed_aux_input_bytes(), corrected_keys, context.word_spacing().on);
+    if (slot_error && composition.aux_suffix_bytes == 0) {
+        const cxxime::AuxMark& mark = active.aux_marks.back();
+        composition.aux_suffix_bytes = mark.text().size() + active.input.size() - mark.at;
+    }
     // Issue #76: a table with key names shows its code by them (倉頡 ab as 日月).
     if (context.composition_scheme() == cxxime::CompositionScheme::kWubi && entry.resources.runtime) {
         cxxime::show_table_key_names(composition, context.composition(),

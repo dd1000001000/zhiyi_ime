@@ -40,6 +40,9 @@ struct ComposeInput {
   // The IME: bit i = slot i is a 儿 typed as r (slot_units' erhua) and may write 儿 only, as the dictionary's
   // candidates do (not 而 / 二). 0 in the reference.
   uint32_t erhua = 0;
+  // The IME (issue #96, aux codes): per slot, the characters it may write besides what its syllable allows
+  // (by UnifiedVocab::chars()); an empty row, or none: no limit.
+  std::vector<std::vector<uint8_t>> slot_filter;
 };
 
 struct ComposeSearchOptions {
@@ -63,6 +66,11 @@ ComposeTokens compose_tokens(const std::string& tokenizer_json, const UnifiedVoc
 // (Unit::syllables) those of its syllables.
 std::vector<std::vector<uint8_t>> slot_masks(const UnifiedVocab& vocab, const std::vector<Unit>& units,
                                              uint32_t erhua, bool traditional = false);
+
+// Narrows each slot's characters to ComposeInput::slot_filter's.
+void apply_slot_filter(std::vector<std::vector<uint8_t>>& allowed, const std::vector<std::vector<uint8_t>>& slot_filter);
+// Whether some slot may write no character at all: no sentence can be written.
+bool has_unwritable_slot(const std::vector<std::vector<uint8_t>>& allowed);
 
 // ln softmax of a decoder step's logits over all n tokens, as numpy does in float32; `undo_push_down`: logits
 // below -5e3 get 1e4 back first (next-word mode lowers the tokens it never writes by 1e4; as a language model
@@ -149,11 +157,14 @@ class DecoderComposer {
                     const ComposeSearchOptions& o, double lm_weight) const;
 
   const ComposeTokens& tokens() const { return tokens_; }
+  const UnifiedVocab& vocab() const;
   // The characters each slot of `in` may write (Traditional: unified_vocab.json's ml.pinyin, ml.jyutping for the
-  // jyutping units 'F' / 'P', a set slot's syllables; no Simplified-only character; a zhuyin tone does not narrow it).
+  // jyutping units 'F' / 'P', a set slot's syllables; no Simplified-only character; a zhuyin tone does not narrow it), within its slot_filter.
   std::vector<std::vector<uint8_t>> masks(const ComposeInput& in) const;
 
  private:
+  std::vector<std::vector<uint8_t>> reading_masks(const ComposeInput& in) const;  // masks without the slot_filter
+
   const Reranker& model_;
   ComposeTokens tokens_;
   std::vector<int64_t> prefix_ids_;  // "已输入的上文: "

@@ -659,7 +659,10 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 
 五笔四码唯一的字会自动上屏；这个码另有快捷短语时，页上是两个候选（字和短语），不自动上屏
 （`wubi_input_policy.cc` 的 `should_auto_commit`）。这是有意的：短语是用户给这个码定的，自动上屏就再也选不到它
-（2026-12-12 决定）。
+（2026-12-12 决定）。短语的编码是这个码加聚拢键（`abcd/`，#97）时也不自动上屏。
+
+编码以聚拢键结尾的快捷短语（[快捷短语](custom-phrases.md#以聚拢键结尾的编码)）按下聚拢键才出：排在整页最前，后面是符合辅码的字
+（`lead_with_gathered_phrases`）；辅码聚拢不适用时只有短语。
 
 ## 8. 分页与缓存
 

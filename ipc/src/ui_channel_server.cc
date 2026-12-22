@@ -346,7 +346,8 @@ private:
             HANDLE pipe = CreateNamedPipeW(
                 pipe_name_.c_str(),
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT |
+                    PIPE_REJECT_REMOTE_CLIENTS,
                 PIPE_UNLIMITED_INSTANCES,
                 static_cast<DWORD>(kUiMaxPacketSize), static_cast<DWORD>(kUiMaxPacketSize),
                 0,

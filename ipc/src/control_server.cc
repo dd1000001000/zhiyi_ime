@@ -278,7 +278,9 @@ private:
             reap_finished_clients();
             HANDLE pipe = CreateNamedPipeW(
                 pipe_name_.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT |
+                    PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
                 static_cast<DWORD>(sizeof(ControlHeader) + CONTROL_MAX_PAYLOAD),
                 static_cast<DWORD>(sizeof(ControlHeader) + CONTROL_MAX_PAYLOAD), 0, security.get());
             if (pipe == INVALID_HANDLE_VALUE) {

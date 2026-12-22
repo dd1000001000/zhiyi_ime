@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <utility>
 
 #include <cxxime/context_budget.h>
@@ -14,6 +15,7 @@
 #include <cxxime/model_provider.h>
 
 #include "config_coordinator.h"
+#include "engine_response.h"
 #include "globals.h"
 #include "text_before_caret.h"
 #include "tsf_trace.h"
@@ -392,18 +394,27 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     _key_event_start = std::chrono::steady_clock::now();
 
     CXXIME_LOG(L"_ProcessKeyEvent: vk=%u, mods=%u, composing=%d", (unsigned int)wParam, modifiers, _composing);
+    if (!_composing && _pendingCompositionEdits == 0) {
+        _typedKeys.clear();  // the last word ended without an answer saying so
+    }
+    // Letters the server has not answered: the last one goes, without asking it.
+    if (wParam == VK_BACK && (modifiers & (0x02 | 0x04)) == 0 && _typedKeys.take_back_held()) {
+        _show_held_letters(pic);
+        *pfEaten = TRUE;
+        return true;
+    }
     if (starts_new_composition) {
         _report_input_target();  // the window title may have changed (another document)
     }
     // For the model, for a model plugin (which also must know of a private input box, even when it gets
     // no characters) and for the translator (F4, context_budget.h: the server decides alike).
     const bool wants_context = cxxime::context_wanted(_config);
-    const bool send_context =
-        !_composing && !status_key && wants_context && can_start_text_input(wParam, modifiers);
+    const bool may_start_word =
+        !status_key && wants_context && can_start_text_input(wParam, modifiers);
     TextBeforeCaret context_read = TextBeforeCaret::kUnavailable;  // what that read found, and its text
     std::wstring context_text;
     auto send_text_before_caret = [&]() {
-        if (!send_context) return;
+        if (_composing || !may_start_word) return;
         bool english_words = false;
         {
             std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
@@ -439,45 +450,79 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         caret = caret_before_for_spacing(pic, _clientId, context_read, context_text);
     }
 
-    if (!_composing) {
-        _typedKeys.clear();
-    }
+    const cxxime_tsf::TypedKey typed_key = {static_cast<uint32_t>(wParam), modifiers, caret};
+    std::optional<cxxime_tsf::TypedKey> recorded_key = typed_key;  // what it is typed again as
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;
-    auto process_key = [&]() {
-        _replay_typed_keys();
-        ++engine_calls;
-        return _client.process_key(
-            _sessionId, static_cast<uint32_t>(wParam), modifiers, response, false,
-            _candidate_ui_context(), caret);
-    };
-    auto ipc_start = std::chrono::steady_clock::now();
-    bool ok = _ensure_ipc_session() && process_key();
-    if (ok && response.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
-        ok = false;
-        if (_recreate_ipc_session_preserving_status()) {
-            send_text_before_caret();  // the new session has not heard of the input box
-            response = {};
-            ok = process_key();
+    bool session_has_word = false;  // the word's keys before this one reached the session it was sent to
+    auto send_key = [&]() {
+        const bool word_open = !_typedKeys.empty();
+        cxxime::IPCResponse replayed = {};
+        const bool page_known = !_typedKeys.was_moved_by_mouse();
+        session_has_word = _ensure_typed_session(&replayed);
+        if (!session_has_word) return false;
+        if (word_open && _typedKeys.empty()) send_text_before_caret();  // a held letter ended the word
+        if (replayed.composing && !status_key) {
+            const cxxime_tsf::NextKeyPlan plan = _plan_next_key(
+                typed_key,
+                page_known ? _candidatePresentation.page() : cxxime::CandidatePresentationPage{},
+                replayed);
+            switch (plan.action) {
+            case cxxime_tsf::NextKey::kSend:
+                break;
+            case cxxime_tsf::NextKey::kPick: {
+                ++engine_calls;
+                const cxxime::CandidateSelectionCallResult picked =
+                    _client.select_candidate_with_revision(_sessionId, static_cast<int>(plan.index),
+                                                           replayed.candidate_revision);
+                response = picked.response;
+                recorded_key = picked.status == cxxime::IPCStatus::OK
+                                   ? cxxime_tsf::pick_key(plan.index)
+                                   : std::nullopt;
+                return picked.transport_success &&
+                       picked.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
+            }
+            case cxxime_tsf::NextKey::kShowPage:
+                response = replayed;
+                recorded_key.reset();
+                return true;
+            case cxxime_tsf::NextKey::kLeaveText:
+                session_has_word = false;
+                return false;
+            }
         }
-    }
-    auto ipc_end = std::chrono::steady_clock::now();
-    _last_ipc_us = std::chrono::duration_cast<std::chrono::microseconds>(ipc_end - ipc_start).count();
-
-    // If IPC failed, reconnect and create a fresh server session.
-    if (!ok) {
-        _client.disconnect();
+        ++engine_calls;
+        response = {};
+        return _client.process_key(_sessionId, typed_key.code, modifiers, response, false,
+                                   _candidate_ui_context(), caret) &&
+               response.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
+    };
+    // One new session for a key at most, and everything it needs within one reply timeout: the
+    // program waits with it.
+    std::optional<cxxime::IpcClient::DeadlineScope> deadline;
+    const auto limit_waiting = [&]() {
+        deadline.emplace(_client,
+                         std::chrono::milliseconds(_config.advanced.server_reply_timeout_ms));
+    };
+    const auto ipc_start = std::chrono::steady_clock::now();
+    const bool word_lost_before = !_typedKeys.empty() && !_session_has_typed_keys();
+    if (word_lost_before) limit_waiting();
+    bool ok = send_key();
+    if (!ok && !word_lost_before) {
+        // The connection is kept when there is one (a restarted server, reached with this key):
+        // connecting again could find the server between two pipe instances.
+        limit_waiting();
         _ipcHealthy = false;
+        session_has_word = false;
         if (_recreate_ipc_session_preserving_status()) {
             CXXIME_LOG(L"Reconnected, new sessionId=%u", _sessionId);
-            send_text_before_caret();
-            ipc_start = std::chrono::steady_clock::now();
-            response = {};
-            ok = process_key();
-            ipc_end = std::chrono::steady_clock::now();
-            _last_ipc_us = std::chrono::duration_cast<std::chrono::microseconds>(ipc_end - ipc_start).count();
+            send_text_before_caret();  // the new session has not heard of the input box
+            ok = send_key();
         }
     }
+    deadline.reset();
+    const auto ipc_end = std::chrono::steady_clock::now();
+    _last_ipc_us = std::chrono::duration_cast<std::chrono::microseconds>(ipc_end - ipc_start).count();
     _ipcHealthy = ok;
     cxxime_tsf::trace_key_route(
         trace_input_id(), trace_composition_id(), static_cast<uint32_t>(wParam), modifiers,
@@ -500,14 +545,11 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
                          (trace.total_us >= diag.slow_total_us);
         }
         _enqueue_trace(trace);
-        // A letter in the middle of a word is kept for _replay_typed_keys at the next key, not
-        // typed into the document next to the composition.
-        if (_composing && letter && (modifiers & (0x02 | 0x04 | 0x08)) == 0) {
-            _typedKeys.push_back({static_cast<uint32_t>(wParam), modifiers});
-            *pfEaten = TRUE;
-            return true;
+        if (wParam < _passThroughKeyUps.size()) {
+            _passThroughKeyUps.set(wParam);  // the key-up would only wait again
         }
-        return false;
+        *pfEaten = _handle_unanswered_key(pic, typed_key, status_key, session_has_word);
+        return *pfEaten != FALSE;
     }
 
     CXXIME_LOG(L"_ProcessKeyEvent: ok, vk=%u, ascii=%u, commit_len=%u, "
@@ -518,10 +560,8 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
                static_cast<unsigned int>(strnlen_s(response.preedit, sizeof(response.preedit))),
                response.composing);
 
-    if (!response.composing) {
-        _typedKeys.clear();
-    } else if (!status_key) {
-        _typedKeys.push_back({static_cast<uint32_t>(wParam), modifiers});
+    if (!status_key && recorded_key) {
+        _typedKeys.add(*recorded_key, cxxime_tsf::composition_answer(response));
     }
     const bool response_applied = _apply_engine_response(pic, response, pfEaten, &trace);
     if (!response_applied && !*pfEaten && wParam < _passThroughKeyUps.size()) {
@@ -580,32 +620,22 @@ bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
     cxxime::IPCResponse response = {};
     uint32_t engine_calls = 0;
     auto process_key_up = [&]() {
-        if (_composing) {
-            _replay_typed_keys();
-        }
         ++engine_calls;
-        return _client.process_key(
-            _sessionId, static_cast<uint32_t>(wParam), modifiers, response, true,
-            _candidate_ui_context());
+        response = {};
+        return _client.process_key(_sessionId, static_cast<uint32_t>(wParam), modifiers, response,
+                                   true, _candidate_ui_context()) &&
+               response.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
     };
-    bool ok = _ensure_ipc_session() && process_key_up();
-    if (ok && response.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
-        ok = false;
-        if (_recreate_ipc_session_preserving_status()) {
-            response = {};
-            ok = process_key_up();
-        }
+    // A key-up types nothing: with a word open it never waits for a new session, the next key does.
+    const bool word_open = !_typedKeys.empty();
+    if (word_open && !_session_has_typed_keys()) {
+        return false;
     }
-
-    // If IPC failed, reconnect and create a fresh server session.
+    bool ok = _ensure_ipc_session() && process_key_up();
     if (!ok) {
-        CXXIME_LOG(L"_ProcessKeyUp: IPC failed, attempting reconnect");
-        _client.disconnect();
-        _sessionId = 0;
         _ipcHealthy = false;
-        if (_recreate_ipc_session_preserving_status()) {
+        if (!word_open && _recreate_ipc_session_preserving_status()) {
             CXXIME_LOG(L"_ProcessKeyUp: Reconnected, new sessionId=%u", _sessionId);
-            response = {};
             ok = process_key_up();
         }
     }

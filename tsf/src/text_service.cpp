@@ -336,15 +336,20 @@ STDMETHODIMP TextService::Deactivate() {
     _stop_voice_poll(true);
     _commit_voice_text(nullptr);
 
-    if (_sessionId && _composing) {
+    if (_composing) {
         cxxime::IPCResponse response = {};
-        if (_client.commit_composition(_sessionId, response)) {
-            ITfContext* context = _current_edit_context_for_composition();
+        const bool answered = _session_has_typed_keys() &&
+                              _client.commit_composition(_sessionId, response) &&
+                              response.status == cxxime::IPCStatus::OK;
+        ITfContext* context = _current_edit_context_for_composition();
+        if (answered) {
             BOOL eaten = FALSE;
             _apply_engine_response(context, response, &eaten);
-            if (context) {
-                context->Release();
-            }
+        } else if (!_typedKeys.empty()) {
+            _leave_typed_text(context);
+        }
+        if (context) {
+            context->Release();
         }
     }
     if (_composition) {

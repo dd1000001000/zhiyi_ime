@@ -107,6 +107,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
         (_emptyCompositionPlaceholderActive || _hostTerminationCompositionText.has_value());
     HRESULT normalization_result = normalization_requested ? E_POINTER : S_FALSE;
     if (host_terminated) {
+        _typedKeys.clear();
         invalidate_composition_edit_requests();
         if (normalization_requested && pComposition) {
             ITfRange* range = nullptr;
@@ -618,6 +619,7 @@ HRESULT TextService::_end_composition(ITfContext* context, bool sync) {
 }
 
 void TextService::_AbortComposition() {
+    _typedKeys.clear();
     invalidate_composition_edit_requests();
     _voiceComposition = false;  // ending the composition leaves the voice text in place
     _voiceText.clear();

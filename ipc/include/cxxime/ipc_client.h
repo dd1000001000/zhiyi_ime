@@ -3,7 +3,9 @@
 #ifndef CXXIME_IPC_CLIENT_H_
 #define CXXIME_IPC_CLIENT_H_
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -36,7 +38,27 @@ public:
     // them. Empty for every other request.
     // A broken pipe is reconnected and the request sent once more. A timeout is not: the server may
     // still carry the request out, and a key sent twice would be typed twice.
+    // A request of a session is not sent either while session_lost(): the answer is ERR_INVALID_SESSION.
     bool send_request(const IPCRequest& request, IPCResponse& response, std::string_view tail = {});
+
+    // The session ended with its pipe (or the server no longer knows it), and start_session has not
+    // succeeded since. A restarted server counts its sessions from 1 again: the old number may be
+    // another program's.
+    bool session_lost() const { return !is_connected() || session_lost_; }
+
+    // While it lives, everything the client waits for (connecting, requests) ends within `time` in
+    // all, besides each request's own limit. Inside another one it changes nothing.
+    class DeadlineScope {
+    public:
+        DeadlineScope(IpcClient& client, std::chrono::milliseconds time);
+        ~DeadlineScope();
+        DeadlineScope(const DeadlineScope&) = delete;
+        DeadlineScope& operator=(const DeadlineScope&) = delete;
+
+    private:
+        IpcClient& client_;
+        const bool outermost_;
+    };
 
     // High-level methods
     bool start_session(uint32_t& session_id, uint64_t client_capabilities = 0);
@@ -101,11 +123,16 @@ public:
 
 private:
     bool try_reconnect();
+    // `timeout_ms`, or what is left of the DeadlineScope's time when that is less (not below 0).
+    int within_deadline(int timeout_ms) const;
 
     void* pipe_handle_ = nullptr;
+    bool had_pipe_ = false;      // connected before: connect() waits out the gap between two pipes, once
+    bool session_lost_ = false;  // see session_lost()
     std::wstring pipe_name_;
     int timeout_ms_ = 3000;
     int reply_timeout_ms_ = 3000;
+    std::optional<std::chrono::steady_clock::time_point> deadline_;
 
     int64_t last_ipc_us_ = 0;
 };

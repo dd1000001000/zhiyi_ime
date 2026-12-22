@@ -299,7 +299,7 @@ void TextService::_settle_conversion_change() {
 bool TextService::_apply_switch_key(int slot) {
     if (slot != 0 && slot != 2 && slot != 3) return false;
     cxxime::IPCResponse response = {};
-    if (!_ensure_ipc_session()) return false;
+    if (!_ensure_typed_session_or_leave_text()) return false;
     // Slot 0 (the language switch shortcut): the next ticked language, chosen by the server.
     const bool sent = slot == 0 ? _client.set_language(_sessionId, cxxime::LanguageCommand::kNext,
                                                        response)
@@ -334,7 +334,7 @@ bool TextService::_apply_switch_key(int slot) {
 
 bool TextService::_press_switch_key(int slot) {
     const cxxime::KeyboardShortcut key = _switch_key(slot);
-    if (!key.enabled() || !_ensure_ipc_session()) return false;
+    if (!key.enabled() || !_ensure_typed_session_or_leave_text()) return false;
     const uint32_t modifiers = (key.modifiers & cxxime::kShortcutModifierMask) |
                                (_get_modifiers() & cxxime::kKeyModifierCapsLock);
     cxxime::IPCResponse response = {};
@@ -488,7 +488,7 @@ STDMETHODIMP TextService::OnChange(REFGUID rguid) {
 
     cxxime::IPCResponse response = {};
     const bool set_succeeded =
-        _ensure_ipc_session() &&
+        _ensure_typed_session_or_leave_text() &&
         _client.set_chinese_mode(_sessionId, requested_chinese, response) &&
         response.status == cxxime::IPCStatus::OK;
     trace_event.ipc_us = _client.last_ipc_us();

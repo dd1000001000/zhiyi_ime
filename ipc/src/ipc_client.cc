@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -20,6 +21,9 @@
 namespace cxxime {
 
 namespace {
+
+// How long a server may have no pipe instance at all: its accept thread has yet to make the next one.
+constexpr std::chrono::milliseconds kPipeGap{100};
 
 enum class IoResult { kDone, kFailed, kTimedOut };
 
@@ -66,8 +70,26 @@ IpcClient::~IpcClient() {
     disconnect();
 }
 
+IpcClient::DeadlineScope::DeadlineScope(IpcClient& client, std::chrono::milliseconds time)
+    : client_(client), outermost_(!client.deadline_) {
+    if (outermost_) client_.deadline_ = std::chrono::steady_clock::now() + time;
+}
+
+IpcClient::DeadlineScope::~DeadlineScope() {
+    if (outermost_) client_.deadline_.reset();
+}
+
+int IpcClient::within_deadline(int timeout_ms) const {
+    if (!deadline_) return timeout_ms;
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          *deadline_ - std::chrono::steady_clock::now())
+                          .count();
+    return static_cast<int>(std::clamp<long long>(left, 0, (std::max)(timeout_ms, 0)));
+}
+
 bool IpcClient::connect(const std::wstring& pipe_name, int timeout_ms, int reply_timeout_ms) {
     disconnect();
+    session_lost_ = false;
     pipe_name_ = make_user_pipe_name(pipe_name);
     timeout_ms_ = timeout_ms;
     reply_timeout_ms_ = reply_timeout_ms > 0 ? reply_timeout_ms : timeout_ms;
@@ -75,15 +97,23 @@ bool IpcClient::connect(const std::wstring& pipe_name, int timeout_ms, int reply
     // Retry loop: WaitNamedPipeW returns TRUE for ALL waiting threads when
     // ONE pipe instance becomes available, but CreateFileW only succeeds for
     // one caller. On CreateFileW failure, re-enter the wait for the next instance.
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::milliseconds(within_deadline(timeout_ms));
+    // Only after a lost connection: a server that is not running must not delay every key.
+    const auto gap_end = start + (std::exchange(had_pipe_, false) ? kPipeGap : kPipeGap.zero());
     while (true) {
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count();
         if (remaining <= 0)
             break;
 
-        if (!WaitNamedPipeW(pipe_name_.c_str(), (DWORD)remaining))
+        if (!WaitNamedPipeW(pipe_name_.c_str(), (DWORD)remaining)) {
+            if (GetLastError() == ERROR_FILE_NOT_FOUND && std::chrono::steady_clock::now() < gap_end) {
+                Sleep(5);  // no instance: WaitNamedPipe does not wait for the first one
+                continue;
+            }
             break;  // pipe not available within timeout
+        }
 
         pipe_handle_ = CreateFileW(pipe_name_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                                    OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
@@ -91,6 +121,7 @@ bool IpcClient::connect(const std::wstring& pipe_name, int timeout_ms, int reply
             DWORD mode = PIPE_READMODE_MESSAGE;
             DWORD pipe_timeout = static_cast<DWORD>((std::max)(timeout_ms, 1));
             SetNamedPipeHandleState((HANDLE)pipe_handle_, &mode, nullptr, &pipe_timeout);
+            had_pipe_ = true;
             return true;
         }
         // Instance consumed by another thread; retry WaitNamedPipeW for next instance.
@@ -104,7 +135,10 @@ bool IpcClient::try_reconnect() {
     disconnect();
     if (pipe_name_.empty())
         return false;
-    return connect(pipe_name_, timeout_ms_, reply_timeout_ms_);
+    if (!connect(pipe_name_, timeout_ms_, reply_timeout_ms_))
+        return false;
+    session_lost_ = true;  // connect() by the caller is followed by its start_session, this is not
+    return true;
 }
 
 void IpcClient::disconnect() {
@@ -134,6 +168,11 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
             if (!try_reconnect())
                 return false;
         }
+        if (request.session_id != 0 && session_lost_) {
+            response = {};
+            response.status = IPCStatus::ERR_INVALID_SESSION;
+            return true;
+        }
 
         HANDLE pipe = (HANDLE)pipe_handle_;
 
@@ -150,7 +189,8 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
         DWORD bytes_written = 0;
         const IoResult written = overlapped_io(pipe, true, request_wire.data(),
                                                static_cast<DWORD>(request_wire.size()),
-                                               static_cast<DWORD>(reply_timeout_ms_), bytes_written);
+                                               static_cast<DWORD>(within_deadline(reply_timeout_ms_)),
+                                               bytes_written);
         if (written != IoResult::kDone || bytes_written != static_cast<DWORD>(request_wire.size())) {
             disconnect();
             if (written == IoResult::kTimedOut) return false;
@@ -162,7 +202,8 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
         DWORD bytes_read = 0;
         const IoResult read = overlapped_io(pipe, false, response_wire.data(),
                                             static_cast<DWORD>(response_wire.size()),
-                                            static_cast<DWORD>(reply_timeout_ms_), bytes_read);
+                                            static_cast<DWORD>(within_deadline(reply_timeout_ms_)),
+                                            bytes_read);
         if (read != IoResult::kDone) {
             disconnect();
             if (read == IoResult::kTimedOut) return false;
@@ -214,6 +255,10 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
             continue;
         }
 
+        if (request.session_id != 0 && response.status == IPCStatus::ERR_INVALID_SESSION) {
+            session_lost_ = true;
+        }
+
         // Record IPC round-trip time
         auto end = std::chrono::steady_clock::now();
         last_ipc_us_ = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
@@ -239,6 +284,7 @@ bool IpcClient::start_session(uint32_t& session_id, uint64_t client_capabilities
         return false;
 
     session_id = resp.highlighted;
+    session_lost_ = false;
     return true;
 }
 

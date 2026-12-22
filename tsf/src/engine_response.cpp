@@ -237,4 +237,17 @@ bool decode_engine_commit_text(const cxxime::IPCResponse& response, std::wstring
     return read_field(response.commit_text, &utf8) && utf8_to_utf16(utf8, commit_text);
 }
 
+CompositionAnswer composition_answer(const cxxime::IPCResponse& response) {
+    CompositionAnswer answer;
+    answer.composing = response.composing != 0;
+    answer.committed = response.commit_text[0] != '\0';
+    DecodedEnginePresentation decoded;
+    if (answer.composing && decode_engine_presentation(response, &decoded)) {
+        answer.text = decoded.logical_preedit.text;
+        answer.cursor = decoded.logical_preedit.cursor;
+        answer.converted_prefix = decoded.logical_preedit.converted_prefix;
+    }
+    return answer;
+}
+
 } // namespace cxxime_tsf

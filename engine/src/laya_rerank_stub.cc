@@ -32,6 +32,10 @@ bool LayaRerank::prepare_sentences(const Config&, const std::string&, const std:
     return false;
 }
 
+std::shared_ptr<const ContinuationWork> LayaRerank::take_continuation_work(SpanScorer&) {
+    return nullptr;
+}
+
 bool LayaRerank::apply_english(const Config&, const std::string&, const std::string&,
                                std::vector<EnglishWord>&, bool) {
     return false;

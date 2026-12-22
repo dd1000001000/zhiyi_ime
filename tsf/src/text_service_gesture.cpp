@@ -196,7 +196,7 @@ void TextService::_handle_key_gestures(const std::vector<cxxime::Gesture>& gestu
 }
 
 uint32_t TextService::_send_voice_key(uint32_t code) {
-    if (!_ensure_ipc_session()) return cxxime::kVoiceIdle;
+    if (!_ensure_typed_session_or_leave_text()) return cxxime::kVoiceIdle;
     // A press that may start a voice plugin: the server decides by the box reported last, so report the
     // one in focus now. Not while recording (the press stops it) or composing (the composition's first
     // key reported this box, and the text before the caret would hold the composition).

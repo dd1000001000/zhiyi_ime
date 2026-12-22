@@ -26,6 +26,7 @@ class ReadingUIElement;
 #include <cxxime/ipc_client.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/key_gesture.h>
+#include <cxxime/server_launcher.h>
 #include <cxxime/text_service_profile.h>
 #include <cxxime/thread_key_hook.h>
 #include <cxxime/host_trace.h>
@@ -37,6 +38,7 @@ class ReadingUIElement;
 #include "input_indicator_controller.h"
 #include "preedit_mode.h"
 #include "text_before_caret.h"
+#include "typed_keys.h"
 
 namespace cxxime {
 class CandidateWindow;
@@ -508,7 +510,29 @@ private:
     void _schedule_caps_lock_refresh();
     bool _ensure_ipc_session();
     bool _recreate_ipc_session_preserving_status();
-    void _replay_typed_keys();
+    // The word being typed (_typedKeys) when its session is lost, or a key gets no answer:
+    // a session that has its keys, typing them again into a new one within
+    // advanced.server_reply_timeout_ms in all; false when the server cannot be reached in that time.
+    // `replayed`: the last answer, composing only when the word was typed again. Its page may not be
+    // the one on screen.
+    bool _ensure_typed_session(cxxime::IPCResponse* replayed = nullptr);
+    bool _session_has_typed_keys() const;
+    // For what asks the server about the open word outside a key press: when that fails, the word
+    // is left as letters.
+    bool _ensure_typed_session_or_leave_text(cxxime::IPCResponse* replayed = nullptr);
+    // The next key after that: plan_next_key with the page on screen when it was pressed.
+    cxxime_tsf::NextKeyPlan _plan_next_key(const cxxime_tsf::TypedKey& key,
+                                           const cxxime::CandidatePresentationPage& shown,
+                                           const cxxime::IPCResponse& replayed) const;
+    // A click on the candidate `text`, `index` of its page (`global`: of all). In a new session the
+    // same text is picked; not on its page: that page is shown.
+    bool _select_clicked_candidate(std::string text, uint32_t index, uint64_t revision, bool global);
+    // A key the server did not answer; true when it is used up.
+    bool _handle_unanswered_key(ITfContext* context, const cxxime_tsf::TypedKey& key,
+                                bool status_key, bool session_has_word);
+    void _show_held_letters(ITfContext* context);
+    // Ends the composition with its letters as plain text; the next keys start anew.
+    void _leave_typed_text(ITfContext* context);
     bool _heartbeat_ipc();
     // Chinese/English, punctuation and width are shared by every program: on focus, show what
     // another program may have switched since this one last had it.
@@ -616,15 +640,10 @@ private:
 
     cxxime::IpcClient _client;
     uint32_t _sessionId = 0;
-    // The keys typed into the current composition, and the session (its _uiSessionGeneration) that
-    // has them. The server drops a session when its pipe closes (a reply that took too long, a
-    // restarted server); _replay_typed_keys types them again into the session that replaces it.
-    struct TypedKey {
-        uint32_t key;
-        uint32_t modifiers;
-    };
-    std::vector<TypedKey> _typedKeys;
-    std::uint64_t _typedKeysSession = 0;
+    std::wstring _ipcPipeName = cxxime::IPC_PIPE_BASE_NAME;  // tests use their own server
+    bool (*_startServer)() = cxxime::start_server_on_demand;  // tests start none
+    // The word being typed; its session is a _uiSessionGeneration.
+    cxxime_tsf::TypedKeys _typedKeys;
     bool _composing = false;
     // Next words (联想): the candidate window shows the words that may follow the last commit, with
     // no composition (IPCResponse::predicting); digits go to the server, which picks one.

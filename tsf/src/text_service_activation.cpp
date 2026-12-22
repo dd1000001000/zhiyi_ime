@@ -589,9 +589,14 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
              static_cast<unsigned>(text.size()), static_cast<unsigned>(max_units), read_us,
              (flags & cxxime::kContextNewInputBox) ? ", new input box" : "");
     OutputDebugStringA(line);  // lengths only, never the text
-    if (flags == 0) return read;  // the same box, unreadable: keep what the server remembers
-    _client.set_context(_sessionId, utf8_of(text), flags);
-    _contextReportedPrivate = (flags & cxxime::kContextPrivate) != 0;
+    const std::string sent = utf8_of(text);
+    if (flags != 0) {  // 0: the same box, unreadable: keep what the server remembers
+        _client.set_context(_sessionId, sent, flags);
+        _contextReportedPrivate = (flags & cxxime::kContextPrivate) != 0;
+    }
+    // Should this word move to another session: every box is new to that one, and this one stays private.
+    _typedKeys.keep_context(sent, cxxime::kContextNewInputBox | (flags & cxxime::kContextTextRead) |
+                                      (_contextReportedPrivate ? cxxime::kContextPrivate : 0));
     return read;
 }
 
@@ -602,6 +607,7 @@ void TextService::_report_box_for_voice() {
     bool asked = false;
     const TextBeforeCaret read =
         context ? _send_text_before_caret(context, &asked) : TextBeforeCaret::kUnavailable;
+    _typedKeys.clear();  // no word begins with the voice key: its context is not kept
     // kUnavailable after the box was asked (an IMM box, or every context number 0: only the input scope
     // is asked) is a box known not to be private. A box that could not be asked at all counts as private
     // (fail closed). The next read in it then counts as a new box (kContextNewInputBox), so the next key

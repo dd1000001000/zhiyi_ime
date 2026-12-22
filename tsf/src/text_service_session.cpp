@@ -5,11 +5,13 @@
 #include <chrono>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 #include <cxxime/logging.h>
 
 #include "config_coordinator.h"
+#include "engine_response.h"
 
 namespace {
 
@@ -67,11 +69,11 @@ bool TextService::_is_caps_lock_on() const {
 }
 
 bool TextService::_ensure_ipc_session() {
-    if (_sessionId && _client.is_connected())
+    if (_sessionId && !_client.session_lost())
         return true;
 
     if (!_client.is_connected() &&
-        !_client.connect(cxxime::IPC_PIPE_BASE_NAME, kTsfConnectTimeoutMs,
+        !_client.connect(_ipcPipeName, kTsfConnectTimeoutMs,
                          _config.advanced.server_reply_timeout_ms)) {
         if (_ipcHealthy) {
             CXXIME_LOG(L"IPC unavailable");
@@ -108,6 +110,7 @@ bool TextService::_ensure_ipc_session() {
     _sessionId = session_id;
     _contextReadTarget = 0;  // the new session knows no input box: the next read says which
     _contextReportedPrivate = false;
+    _reportedInputTarget.clear();
     ++_uiSessionGeneration;
     if (_uiSessionGeneration == 0) {
         ++_uiSessionGeneration;
@@ -179,22 +182,161 @@ void TextService::_refresh_shared_status() {
     }
 }
 
-void TextService::_replay_typed_keys() {
-    if (_typedKeysSession == _uiSessionGeneration) {
-        return;
+bool TextService::_session_has_typed_keys() const {
+    return _sessionId && !_client.session_lost() && _typedKeys.in_session(_uiSessionGeneration);
+}
+
+bool TextService::_ensure_typed_session(cxxime::IPCResponse* replayed) {
+    if (_session_has_typed_keys()) {
+        return true;
     }
-    _typedKeysSession = _uiSessionGeneration;
-    if (_typedKeys.empty()) {
-        return;
+    const bool word_open = !_typedKeys.empty();
+    std::optional<cxxime::IpcClient::DeadlineScope> deadline;
+    if (word_open) {
+        deadline.emplace(_client,
+                         std::chrono::milliseconds(_config.advanced.server_reply_timeout_ms));
     }
-    _enqueue_event_trace("ipc_session", "typed_keys_replayed", true);
-    for (const TypedKey& typed : _typedKeys) {
-        // The answers are not used: a commit among them is in the document already, and the key
-        // sent next brings the whole composition back.
-        cxxime::IPCResponse ignored = {};
-        if (!_client.process_key(_sessionId, typed.key, typed.modifiers, ignored)) {
-            return;
+    if (!_sessionId || _client.session_lost()) {
+        if (!(word_open ? _recreate_ipc_session_preserving_status() : _ensure_ipc_session())) {
+            return false;
         }
+    }
+    if (word_open) {
+        _enqueue_event_trace("ipc_session", "typed_keys_replayed", true);
+        // Before the keys: the text before them picks the same words, and a private box must be known
+        // before anything typed in it could be learned.
+        if (const auto& context = _typedKeys.context()) {
+            if (!_client.set_context(_sessionId, context->text, context->flags)) {
+                return false;
+            }
+            _contextReportedPrivate = (context->flags & cxxime::kContextPrivate) != 0;
+        }
+    }
+
+    cxxime::IPCResponse response = {};
+    const auto send = [&](const cxxime_tsf::TypedKey& key)
+        -> std::optional<cxxime_tsf::CompositionAnswer> {
+        response = {};
+        if (!_client.process_key(_sessionId, key.code, key.modifiers, response, false,
+                                 _candidate_ui_context(), key.caret) ||
+            (response.status != cxxime::IPCStatus::OK &&
+             response.status != cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED)) {
+            return std::nullopt;
+        }
+        return cxxime_tsf::composition_answer(response);
+    };
+    const auto apply = [&]() {
+        ITfContext* context = _current_edit_context_for_composition();
+        BOOL eaten = FALSE;
+        _apply_engine_response(context, response, &eaten);
+        if (context) {
+            context->Release();
+        }
+    };
+    if (!_typedKeys.replay(_uiSessionGeneration, send, apply)) {
+        return false;
+    }
+    if (replayed) {
+        *replayed = response;
+    }
+    return true;
+}
+
+cxxime_tsf::NextKeyPlan TextService::_plan_next_key(
+    const cxxime_tsf::TypedKey& key, const cxxime::CandidatePresentationPage& shown,
+    const cxxime::IPCResponse& replayed) const {
+    cxxime_tsf::DecodedEnginePresentation now;
+    if (!cxxime_tsf::decode_engine_presentation(replayed, &now)) {
+        return {cxxime_tsf::NextKey::kLeaveText};
+    }
+    const cxxime::ImeStatus& status = replayed.ime_status;
+    const bool table = status.input_mode != cxxime::InputMode::PINYIN;
+    cxxime_tsf::PickingKeys keys;
+    keys.by_position = !status.zhuyin() && !now.letter_labels;
+    keys.digits_translate = _config.digits_type_translation;
+    keys.letters_commit = table || now.letter_labels;
+    keys.enter_commits = status.zhuyin();
+    return cxxime_tsf::plan_next_key(key, keys, shown, now.candidates);
+}
+
+bool TextService::_ensure_typed_session_or_leave_text(cxxime::IPCResponse* replayed) {
+    if (_ensure_typed_session(replayed)) {
+        return true;
+    }
+    if (!_typedKeys.empty()) {
+        ITfContext* context = _current_edit_context_for_composition();
+        _leave_typed_text(context);
+        if (context) {
+            context->Release();
+        }
+    }
+    return false;
+}
+
+bool TextService::_handle_unanswered_key(ITfContext* context, const cxxime_tsf::TypedKey& key,
+                                         bool status_key, bool session_has_word) {
+    if (_typedKeys.empty()) {
+        return false;  // no word open: the program gets the key
+    }
+    switch (_typedKeys.unanswered(key, status_key, session_has_word)) {
+    case cxxime_tsf::UnansweredKey::kHeld:
+        _show_held_letters(context);
+        return true;
+    case cxxime_tsf::UnansweredKey::kLeaveText:
+        _leave_typed_text(context);
+        return true;
+    case cxxime_tsf::UnansweredKey::kLeaveTextAndPassKey:
+        _leave_typed_text(context);
+        return false;
+    case cxxime_tsf::UnansweredKey::kPassKey:
+        break;
+    }
+    return false;
+}
+
+void TextService::_show_held_letters(ITfContext* context) {
+    // The candidates are the lost session's. The letters go inline whatever the preedit style:
+    // there is no window to show them in.
+    _hide_candidate_window("hide:letters_held");
+    _end_reading_ui_element("hide:letters_held_reading");
+    const uintptr_t edit_context = _effectiveEditTarget.context_identity;
+    uint64_t generation = 0;
+    const HRESULT result =
+        update_composition(context, _typedKeys.text(), _typedKeys.cursor(), true, TF_ES_SYNC, 0, 0,
+                           0, false, std::nullopt, nullptr, &generation);
+    if (FAILED(result)) {
+        handle_composition_edit_failure(generation, edit_context);
+    }
+}
+
+void TextService::_leave_typed_text(ITfContext* context) {
+    const std::wstring text = _typedKeys.text();
+    _typedKeys.clear();
+    _enqueue_event_trace("ipc_session", "typed_text_left", true);
+    // The session may have some of the keys: never used again.
+    _publish_ui_session_ended();
+    _client.disconnect();
+    _sessionId = 0;
+    _ipcHealthy = false;
+
+    _hide_candidate_window("hide:typed_text_left");
+    _end_reading_ui_element("hide:typed_text_left_reading");
+    if (text.empty()) {
+        _end_composition(context, true);
+    } else {
+        const uintptr_t edit_context = _effectiveEditTarget.context_identity;
+        uint64_t generation = 0;
+        if (FAILED(_commit_text(context, text, true, &generation))) {
+            handle_composition_edit_failure(generation, edit_context);
+        }
+    }
+    _composing = false;
+    clear_applied_inline_composition_text();
+    _reset_trace_composition("typed_text_left");
+    // Once for a lost word: the next one can only begin with a server. Not waited for; it does
+    // nothing while a server runs or where activation would not start one either.
+    if (_activated) {
+        _startServer();
     }
 }
 

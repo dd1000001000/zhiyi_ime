@@ -10,6 +10,7 @@
 #include <cxxime/ipc_protocol.h>
 
 #include "preedit_mode.h"
+#include "typed_keys.h"
 
 namespace cxxime_tsf {
 
@@ -37,6 +38,8 @@ struct DecodedEnginePresentation {
 bool decode_engine_presentation(const cxxime::IPCResponse& response,
                                 DecodedEnginePresentation* presentation);
 bool decode_engine_commit_text(const cxxime::IPCResponse& response, std::wstring* commit_text);
+// For TypedKeys: no text when the preedit cannot be read.
+CompositionAnswer composition_answer(const cxxime::IPCResponse& response);
 
 } // namespace cxxime_tsf
 

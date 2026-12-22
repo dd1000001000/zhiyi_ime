@@ -2,12 +2,15 @@
 
 #include "text_service.h"
 
+#include <chrono>
 #include <cstdio>
+#include <optional>
 #include <string>
 
 #include <cxxime/candidate_window.h>
 
 #include "candidate_ui_element.h"
+#include "engine_response.h"
 #include "host_compatibility/host_classification_compatibility.h"
 #include "reading_ui_element.h"
 #include "tsf_host_classification.h"
@@ -256,21 +259,58 @@ bool TextService::select_candidate_from_ui(UINT index, uint64_t candidate_revisi
         return processed && eaten != FALSE;
     }
 
-    if (!_ensure_ipc_session()) {
-        return false;
-    }
-    const cxxime::CandidateSelectionCallResult result =
-        _client.select_candidate_with_revision(_sessionId, index, candidate_revision);
-    if (!result.transport_success) {
-        return false;
-    }
+    return _select_clicked_candidate(_candidatePresentation.page().items[index].text, index,
+                                     candidate_revision, false);
+}
 
-    if (result.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
-        _recreate_ipc_session_preserving_status();
-        _hide_candidate_window("hide:select_invalid_session");
-        _end_reading_ui_element("hide:select_invalid_session_reading");
-        _composing = false;
-        return false;
+bool TextService::_select_clicked_candidate(std::string text, uint32_t index, uint64_t revision,
+                                            bool global) {
+    cxxime::CandidateSelectionCallResult result;
+    bool word_lost = !_typedKeys.empty() && !_session_has_typed_keys();
+    if (!word_lost) {
+        if (!_ensure_typed_session_or_leave_text()) {
+            return false;
+        }
+        result = global ? _client.select_global_candidate_with_revision(_sessionId, index, revision)
+                        : _client.select_candidate_with_revision(_sessionId, static_cast<int>(index),
+                                                                 revision);
+        if (!result.transport_success) {
+            return false;  // the word stays; the next key types it into a new session
+        }
+        word_lost = result.status == cxxime::IPCStatus::ERR_INVALID_SESSION;
+    }
+    if (word_lost) {
+        const cxxime::IpcClient::DeadlineScope deadline(
+            _client, std::chrono::milliseconds(_config.advanced.server_reply_timeout_ms));
+        cxxime::IPCResponse replayed = {};
+        if (!_ensure_typed_session_or_leave_text(&replayed)) {
+            return false;
+        }
+        cxxime_tsf::DecodedEnginePresentation now;
+        if (!replayed.composing || !cxxime_tsf::decode_engine_presentation(replayed, &now)) {
+            _hide_candidate_window("hide:select_invalid_session");  // next words: gone with it
+            _end_reading_ui_element("hide:select_invalid_session_reading");
+            return false;
+        }
+        const int found = cxxime_tsf::find_candidate(now.candidates, text);
+        if (found < 0) {
+            result.response = replayed;
+        } else {
+            global = false;
+            index = static_cast<uint32_t>(found);
+            result = _client.select_candidate_with_revision(_sessionId, found,
+                                                            replayed.candidate_revision);
+            if (!result.transport_success ||
+                result.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
+                return false;
+            }
+        }
+    }
+    // A part picked: typed again as its number. (From the expanded panel it cannot be: replay()
+    // then finds another text.)
+    const auto key = global ? std::nullopt : cxxime_tsf::pick_key(index);
+    if (key && result.status == cxxime::IPCStatus::OK) {
+        _typedKeys.add(*key, cxxime_tsf::composition_answer(result.response));
     }
     ITfContext* context = _current_edit_context_for_composition();
     BOOL eaten = FALSE;
@@ -284,11 +324,12 @@ bool TextService::select_candidate_from_ui(UINT index, uint64_t candidate_revisi
 bool TextService::navigate_candidate_page_from_ui(bool previous) {
     cxxime::IPCResponse response = {};
     uint32_t key_code = previous ? VK_PRIOR : VK_NEXT;
-    if (!_ensure_ipc_session() ||
+    if (!_ensure_typed_session_or_leave_text() ||
         !_client.process_key(_sessionId, key_code, 0, response, false,
                              _candidate_ui_context())) {
         return false;
     }
+    _typedKeys.add({key_code, 0, {}}, cxxime_tsf::composition_answer(response));
     ITfContext* context = _current_edit_context_for_composition();
     BOOL eaten = FALSE;
     const bool applied = _apply_engine_response(context, response, &eaten);
@@ -300,37 +341,23 @@ bool TextService::navigate_candidate_page_from_ui(bool previous) {
 
 bool TextService::select_global_candidate_from_ui(uint32_t global_index,
                                                   uint64_t candidate_revision) {
-    if (!_candidatePresentation.has_candidates() || !_ensure_ipc_session()) {
+    if (!_candidatePresentation.has_candidates()) {
         return false;
     }
-    const cxxime::CandidateSelectionCallResult result =
-        _client.select_global_candidate_with_revision(_sessionId, global_index,
-                                                      candidate_revision);
-    if (!result.transport_success) {
-        return false;
-    }
-    if (result.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
-        _recreate_ipc_session_preserving_status();
-        _hide_candidate_window("hide:select_invalid_session");
-        _end_reading_ui_element("hide:select_invalid_session_reading");
-        _composing = false;
-        return false;
-    }
-    ITfContext* context = _current_edit_context_for_composition();
-    BOOL eaten = FALSE;
-    const bool applied = _apply_engine_response(context, result.response, &eaten);
-    if (context) {
-        context->Release();
-    }
-    return applied;
+    // Known here only when it is on the page: the server draws the panel.
+    const cxxime::CandidatePresentationPage& page = _candidatePresentation.page();
+    const size_t on_page = static_cast<size_t>(global_index) - static_cast<size_t>(page.page_offset);
+    const std::string text = on_page < page.items.size() ? page.items[on_page].text : std::string();
+    return _select_clicked_candidate(text, global_index, candidate_revision, true);
 }
 
 bool TextService::expanded_panel_from_ui(cxxime::ExpandedPanelAction action) {
     cxxime::IPCResponse response = {};
-    if (!_ensure_ipc_session() ||
+    if (!_ensure_typed_session_or_leave_text() ||
         !_client.expanded_panel(_sessionId, action, response, _candidate_ui_context())) {
         return false;
     }
+    _typedKeys.moved_by_mouse();
     ITfContext* context = _current_edit_context_for_composition();
     BOOL eaten = FALSE;
     const bool applied = _apply_engine_response(context, response, &eaten);
@@ -342,7 +369,7 @@ bool TextService::expanded_panel_from_ui(cxxime::ExpandedPanelAction action) {
 
 bool TextService::refresh_candidates_from_server() {
     cxxime::IPCResponse response = {};
-    if (!_ensure_ipc_session() ||
+    if (!_ensure_typed_session_or_leave_text() ||
         !_client.refresh_candidates(_sessionId, response, _candidate_ui_context())) {
         _enqueue_event_trace("ui_command", "refresh failed");
         return false;
@@ -367,15 +394,31 @@ void TextService::abort_candidate_ui_from_tsf() {
 }
 
 HRESULT TextService::finalize_exact_candidate_ui_from_tsf() {
-    if (!_ensure_ipc_session()) {
+    const bool page_known = !_typedKeys.was_moved_by_mouse();
+    cxxime::IPCResponse replayed = {};
+    if (!_ensure_typed_session_or_leave_text(&replayed)) {
+        return E_FAIL;
+    }
+    ITfContext* context = _current_edit_context_for_composition();
+    // The word was typed again: committed only when the candidate is still the one shown, as with Space.
+    if (replayed.composing &&
+        (!page_known ||
+         _plan_next_key({VK_SPACE, 0, {}}, _candidatePresentation.page(), replayed).action !=
+             cxxime_tsf::NextKey::kSend)) {
+        _leave_typed_text(context);
+        if (context) {
+            context->Release();
+        }
         return E_FAIL;
     }
     cxxime::IPCResponse response = {};
     if (!_client.commit_composition(_sessionId, response)) {
+        if (context) {
+            context->Release();
+        }
         return E_FAIL;
     }
 
-    ITfContext* context = _current_edit_context_for_composition();
     BOOL eaten = FALSE;
     const bool applied = _apply_engine_response(context, response, &eaten);
     if (context) {

@@ -74,6 +74,13 @@ struct WordListControlRequest {
     std::vector<MyWordInfo> words;  // kRemoveWords (language, text, syllables, wubi)
 };
 
+// Lines of a file that are not imported.
+struct WordListSkipInfo {
+    std::string reason;  // word_skip_name: format / unreadable / language / no_pinyin / code / text / repeated
+    std::uint64_t count = 0;
+    std::string example;  // the first such line
+};
+
 // A kept list, or the file a preview read.
 struct WordListInfo {
     std::string id;
@@ -83,17 +90,23 @@ struct WordListInfo {
     std::string language;   // zh / en
     std::string imported_at;  // local time, "2026-10-12 14:03"
     bool enabled = true;
-    std::uint64_t read = 0;      // words in the file
+    std::uint64_t read = 0;      // words in the file, the unusable ones too
     std::uint64_t added = 0;     // words kept
     std::uint64_t existing = 0;  // in the system dictionary already
     std::uint64_t invalid = 0;   // unusable or repeated
     std::uint64_t pinyin = 0;    // typed with pinyin
     std::uint64_t wubi = 0;      // typed with Wubi
     std::uint64_t guessed = 0;   // pinyin worked out from the characters
+    // The file just read only (kPreview / kImport, not kept): why lines were left out, and the
+    // import_tables of a Rime dictionary that are not beside it (the first kMaxMissingTables).
+    std::vector<WordListSkipInfo> skips;
+    std::vector<std::string> missing_tables;
     // The imported file's checksum (kept by the server, not sent): the same file is not
     // imported twice.
     std::string source_hash;
 };
+
+inline constexpr std::size_t kMaxMissingTables = 10;
 
 // Lists kept, at most, of each language (Chinese, English).
 inline constexpr std::size_t kMaxWordListsPerLanguage = 64;

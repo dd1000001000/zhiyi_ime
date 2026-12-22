@@ -17,6 +17,7 @@ add_library(cxxime-engine STATIC
     src/mapped_file.cc
     src/dict_wubi_query.cc
     src/extension_lexicon.cc
+    src/import_text.cc
     src/word_list_read.cc
     src/word_list_resolve.cc
     src/table_source.cc

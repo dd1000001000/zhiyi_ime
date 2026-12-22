@@ -35,7 +35,7 @@ const char* text_encoding_name(TextEncoding encoding);  // "utf-8", "utf-16le", 
 // other byte zero), else strict UTF-8, else GBK or Big5, whichever gives more common characters.
 // GBK / Big5 are decoded line by line; a line that is not valid in the chosen code page becomes
 // one U+FFFD (the reader counts it as a bad line) and is counted in *unreadable_lines.
-// Not the word lists' decode_text (word_list_read.cc), so their import stays as it was.
+// The word lists and phrases read their files with it too (import_text.h).
 // utf8_bad_ratio: UTF-8 with a smaller share of broken lines stays UTF-8 (TableLimits).
 std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding,
                             std::size_t* unreadable_lines = nullptr, double utf8_bad_ratio = 0.01);
@@ -158,6 +158,15 @@ int table_full_code_length(const std::vector<TableSourceEntry>& entries, double 
 // array30.schema.yaml).
 TableSourceResult read_table_source(const std::string& path, const std::string& schema_path,
                                     const TableLimits& limits, TableSource* source);
+
+// What a Rime .dict.yaml's header says, for the word lists' import too (word_list_read.cc).
+struct RimeDictHeader {
+    std::string name;
+    std::vector<std::string> columns;        // {"text", "code", "weight"} when the file names none
+    std::vector<std::string> import_tables;  // other dictionaries, without ".dict.yaml"
+    std::size_t body_start = 0;              // index of the first line of rows
+};
+RimeDictHeader read_rime_dict_header(std::string_view text);
 
 // Simplified or Traditional (impl_shape.md §2.3): every character of the table's texts, counted
 // against the two common character lists; only a hint for the import preview. No verdict ("") unless

@@ -290,21 +290,25 @@ std::size_t count_language(const std::vector<cxxime::WordListInfo>& lists, const
     }));
 }
 
-// FNV-1a of the file's bytes, as hex: the same file is recognized when imported again.
-std::string file_checksum(const std::wstring& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return {};
+// FNV-1a of the bytes of the file and of the tables it imports, as hex: the same file is
+// recognized when imported again.
+std::string file_checksum(const std::string& path, const std::vector<std::string>& tables) {
+    std::vector<std::string> paths = {path};
+    paths.insert(paths.end(), tables.begin(), tables.end());
     std::uint64_t hash = 14695981039346656037ULL;
     char buffer[65536];
     std::uint64_t size = 0;
-    while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0) {
-        const std::streamsize n = file.gcount();
-        for (std::streamsize i = 0; i < n; ++i) {
-            hash ^= static_cast<unsigned char>(buffer[i]);
-            hash *= 1099511628211ULL;
+    for (const std::string& name : paths) {
+        std::ifstream file(widen(name), std::ios::binary);
+        if (!file) return {};
+        while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0) {
+            const std::streamsize n = file.gcount();
+            for (std::streamsize i = 0; i < n; ++i) {
+                hash ^= static_cast<unsigned char>(buffer[i]);
+                hash *= 1099511628211ULL;
+            }
+            size += static_cast<std::uint64_t>(n);
         }
-        size += static_cast<std::uint64_t>(n);
-        if (size > cxxime::kMaxWordListBytes) return {};  // refused as too large when read
     }
     char text[48];
     std::snprintf(text, sizeof(text), "%016llx-%llu", static_cast<unsigned long long>(hash),
@@ -321,6 +325,14 @@ std::string first_characters(const std::string& text, std::size_t limit) {
         }
     }
     return text;
+}
+
+std::vector<cxxime::WordListSkipInfo> skip_infos(const cxxime::WordSkips& skips) {
+    std::vector<cxxime::WordListSkipInfo> infos;
+    for (const cxxime::WordSkip& skip : skips.reasons()) {
+        infos.push_back({cxxime::word_skip_name(skip.reason), skip.count, skip.example});
+    }
+    return infos;
 }
 
 constexpr std::size_t kMaxNameCharacters = 48;
@@ -712,19 +724,28 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             result.error_code = cxxime::kWordListErrorExtension;
             break;
         }
-        const std::string checksum = file_checksum(path);
+        cxxime::WordListSource source;
+        const cxxime::WordListReadError error = cxxime::read_word_list(path, &source);
+        cxxime::WordListInfo& info = result.list;
+        for (const std::string& table : source.missing_tables) {
+            if (info.missing_tables.size() == cxxime::kMaxMissingTables) {
+                info.missing_tables.push_back("…");
+                break;
+            }
+            info.missing_tables.push_back(first_characters(table, kMaxNameCharacters));
+        }
+        if (error != cxxime::WordListReadError::kNone) {
+            info.skips = skip_infos(source.skips);
+            result.error_code = read_error_code(error);
+            break;
+        }
+        const std::string checksum = file_checksum(request.path, source.table_files);
         const auto same = std::find_if(lists.begin(), lists.end(), [&](const auto& l) {
             return !checksum.empty() && l.source_hash == checksum;
         });
         if (same != lists.end()) {
             result.error_code = cxxime::kWordListErrorDuplicate;
             result.existing_name = same->name;
-            break;
-        }
-        cxxime::WordListSource source;
-        const cxxime::WordListReadError error = cxxime::read_word_list(path, &source);
-        if (error != cxxime::WordListReadError::kNone) {
-            result.error_code = read_error_code(error);
             break;
         }
         const char* language = source.language == cxxime::WordListLanguage::kEnglish ? "en" : "zh";
@@ -736,7 +757,6 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         const auto english = cxxime::EnglishLexicon::builtin();
         cxxime::ResolvedWordList list =
             cxxime::resolve_word_list(source, pinyin.get(), wubi.get(), english.get());
-        cxxime::WordListInfo& info = result.list;
         info.file_name = first_characters(file_name_of(request.path), kMaxFileNameCharacters);
         info.name = first_characters(!list.name.empty() ? list.name : stem_of(file_name_of(request.path)),
                                      kMaxNameCharacters);
@@ -744,6 +764,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         info.format = format_name(source.format);
         info.imported_at = local_time_text();
         fill_counts(list, &info);
+        info.skips = skip_infos(list.skips);
         if (request.operation == cxxime::WordListOperation::kPreview) {
             result.succeeded = true;
             break;

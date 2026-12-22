@@ -45,6 +45,12 @@ std::size_t syllable_count(std::string_view syllables) {
     return syllables.empty() ? 0 : 1 + std::count(syllables.begin(), syllables.end(), ':');
 }
 
+// "a:li" -> "a li"
+std::string spaced(std::string syllables) {
+    std::replace(syllables.begin(), syllables.end(), ':', ' ');
+    return syllables;
+}
+
 bool usable_chinese_text(const std::string& text) {
     return is_valid_user_dict_text(text) && is_ordinary_candidate_text(text);
 }
@@ -137,14 +143,14 @@ public:
 
     // Readings of the texts the words need (their pieces of up to kMaxReadingWordLength
     // characters), from the pinyin dictionary: one pass over it.
-    void prepare_readings(const std::vector<const std::string*>& texts) {
+    void prepare_readings(const std::vector<std::string>& texts) {
         if (!pinyin_ || !pinyin_->is_open() || texts.empty()) return;
-        for (const std::string* text : texts) {
-            const std::vector<std::size_t> at = codepoint_offsets(*text);
+        for (const std::string& text : texts) {
+            const std::vector<std::size_t> at = codepoint_offsets(text);
             const std::size_t n = at.size() - 1;
             for (std::size_t i = 0; i < n; ++i) {
                 for (std::size_t j = i + 1; j <= n && j - i <= kMaxReadingWordLength; ++j) {
-                    readings_.emplace(text->substr(at[i], at[j] - at[i]), Reading{});
+                    readings_.emplace(text.substr(at[i], at[j] - at[i]), Reading{});
                 }
             }
         }
@@ -201,6 +207,17 @@ public:
         return out;
     }
 
+    // Pinyin written without separators can be split in several ways (zhiyijinan: jin'an or
+    // ji'nan): as the word is known to be read, when that is one of them.
+    std::string split_as_known(const std::string& text, const std::string& syllables) const {
+        const auto letters = [](std::string s) {
+            s.erase(std::remove(s.begin(), s.end(), ':'), s.end());
+            return s;
+        };
+        const std::string known = guess_reading(text);
+        return letters(known) == letters(syllables) ? known : syllables;
+    }
+
     // Full codes of the characters, and the texts the Wubi dictionary has.
     void prepare_wubi() {
         if (wubi_prepared_ || !wubi_ || !wubi_->is_open()) return;
@@ -236,7 +253,9 @@ public:
 
     bool wubi_has_text(const std::string& text) const { return wubi_texts_.count(text) != 0; }
 
+    // Syllables there are, and few enough letters to be stored (is_valid_user_dict_syllables).
     bool pinyin_valid(const std::string& syllables) const {
+        if (!is_valid_user_dict_syllables(syllables)) return false;
         if (!pinyin_ || !pinyin_->has_syllabary()) return !syllables.empty();
         std::size_t start = 0;
         while (start <= syllables.size()) {
@@ -275,13 +294,16 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
     ResolvedWordList list;
     list.language = WordListLanguage::kChinese;
     list.name = source.name;
-    list.stats.read = source.words.size();
+    list.stats.read = source.words.size() + source.skips.total();
+    list.skips = source.skips;
     Resolver resolver(pinyin, wubi);
     resolver.prepare_wubi();
 
-    std::vector<const std::string*> unread;
+    std::vector<std::string> unread;
     for (const WordListWord& word : source.words) {
-        if (word.syllables.empty() && usable_chinese_text(word.text)) unread.push_back(&word.text);
+        if ((word.syllables.empty() || word.one_run) && usable_chinese_text(word.text)) {
+            unread.push_back(spoken_characters(word.text));
+        }
     }
     resolver.prepare_readings(unread);
 
@@ -290,10 +312,11 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
     for (std::size_t i = 0; i < source.words.size(); ++i) {
         const WordListWord& word = source.words[i];
         if (!usable_chinese_text(word.text)) {
-            ++list.stats.invalid;
+            list.skips.add(WordSkipReason::kText, word.text);
             continue;
         }
-        const std::size_t characters = codepoint_offsets(word.text).size() - 1;
+        const std::string spoken = spoken_characters(word.text);
+        const std::size_t characters = codepoint_offsets(spoken).size() - 1;
         WordListEntry entry;
         entry.text = word.text;
         bool existing = false;
@@ -301,8 +324,10 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         std::string syllables = word.syllables;
         bool guessed = false;
         if (syllables.empty()) {
-            syllables = resolver.guess_reading(word.text);
+            syllables = resolver.guess_reading(spoken);
             guessed = !syllables.empty();
+        } else if (word.one_run) {
+            syllables = resolver.split_as_known(spoken, syllables);
         }
         if (!syllables.empty() &&
             (syllable_count(syllables) != characters || !resolver.pinyin_valid(syllables))) {
@@ -320,7 +345,7 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
 
         // Wubi: the file's code, else the word's code from its characters. A word the Wubi
         // dictionary has (under any code) is not added again.
-        std::string code = word.wubi.empty() ? resolver.wubi_code(word.text) : word.wubi;
+        std::string code = word.wubi.empty() ? resolver.wubi_code(spoken) : word.wubi;
         if (!code.empty()) {
             if (resolver.wubi_has_text(word.text)) {
                 existing = true;
@@ -330,11 +355,17 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         }
 
         if (entry.syllables.empty() && entry.wubi.empty()) {
-            ++(existing ? list.stats.existing : list.stats.invalid);
+            if (existing) {
+                ++list.stats.existing;
+            } else if (word.syllables.empty() && word.wubi.empty()) {
+                list.skips.add(WordSkipReason::kNoPinyin, word.text);
+            } else {
+                list.skips.add(WordSkipReason::kCode, word.text + " " + spaced(word.syllables) + word.wubi);
+            }
             continue;
         }
         if (!seen.insert(entry.text + '\x1f' + entry.syllables + '\x1f' + entry.wubi).second) {
-            ++list.stats.invalid;
+            list.skips.add(WordSkipReason::kRepeated, word.text + " " + spaced(word.syllables) + word.wubi);
             continue;
         }
         const int base = default_chinese_frequency(characters);
@@ -348,6 +379,7 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         list.entries.push_back(std::move(entry));
     }
     list.stats.added = list.entries.size();
+    list.stats.invalid = list.skips.total();
     return list;
 }
 
@@ -355,13 +387,14 @@ ResolvedWordList resolve_english(const WordListSource& source, const EnglishLexi
     ResolvedWordList list;
     list.language = WordListLanguage::kEnglish;
     list.name = source.name;
-    list.stats.read = source.words.size();
+    list.stats.read = source.words.size() + source.skips.total();
+    list.skips = source.skips;
     const std::vector<double> ranks = weight_ranks(source.words);
     std::unordered_set<std::string> seen;
     for (std::size_t i = 0; i < source.words.size(); ++i) {
         const std::string& text = source.words[i].text;
         if (!usable_english_text(text) || !seen.insert(text).second) {
-            ++list.stats.invalid;
+            list.skips.add(usable_english_text(text) ? WordSkipReason::kRepeated : WordSkipReason::kText, text);
             continue;
         }
         if (english) {
@@ -390,6 +423,7 @@ ResolvedWordList resolve_english(const WordListSource& source, const EnglishLexi
         list.entries.push_back(std::move(entry));
     }
     list.stats.added = list.entries.size();
+    list.stats.invalid = list.skips.total();
     return list;
 }
 
@@ -443,12 +477,15 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
                                  const ResolvedWordList* mine_zh, const ResolvedWordList* mine_en) {
     ResolvedMyWords out;
     Resolver resolver(pinyin, wubi);
-    std::vector<const std::string*> unread;
+    std::vector<std::string> unread;
     bool chinese = false;
     for (const MyWordLine& line : lines) {
         if (line.language != WordListLanguage::kChinese || line.problem != MyWordProblem::kNone) continue;
         chinese = true;
-        if (line.syllables.empty() && usable_chinese_text(line.text)) unread.push_back(&line.text);
+        // No reading written, or one without separators.
+        if (line.written.find(' ') == std::string::npos && usable_chinese_text(line.text)) {
+            unread.push_back(spoken_characters(line.text));
+        }
     }
     if (chinese) resolver.prepare_wubi();
     resolver.prepare_readings(unread);
@@ -500,17 +537,21 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
                                                                      : MyWordProblem::kNotText;
             continue;
         }
-        const std::size_t characters = codepoint_offsets(line.text).size() - 1;
+        const std::string spoken = spoken_characters(line.text);
+        const std::size_t characters = codepoint_offsets(spoken).size() - 1;
         std::string syllables = line.syllables;
         bool guessed = false;
         if (syllables.empty()) {
-            syllables = resolver.guess_reading(line.text);
+            syllables = resolver.guess_reading(spoken);
             guessed = !syllables.empty();
+        } else if (line.written.find(' ') == std::string::npos) {
+            syllables = resolver.split_as_known(spoken, syllables);
         }
         if (!syllables.empty() &&
             (syllable_count(syllables) != characters || !resolver.pinyin_valid(syllables))) {
-            if (!line.written.empty()) {  // the pinyin written has a syllable there is not
-                line.problem = MyWordProblem::kNotPinyin;
+            if (!line.written.empty()) {  // too many letters, or a syllable there is not
+                line.problem = is_valid_user_dict_syllables(syllables) ? MyWordProblem::kNotPinyin
+                                                                       : MyWordProblem::kTooLong;
                 continue;
             }
             syllables.clear();
@@ -531,7 +572,7 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
                 entry.guessed_reading = guessed;
             }
         }
-        line.wubi = resolver.wubi_code(line.text);
+        line.wubi = resolver.wubi_code(spoken);
         if (!line.wubi.empty()) {
             if (resolver.wubi_has_text(line.text)) {
                 existing = true;

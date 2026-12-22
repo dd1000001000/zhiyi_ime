@@ -1385,6 +1385,17 @@ TableLimits table_limits(const Config& config) {
     return limits;
 }
 
+RimeDictHeader read_rime_dict_header(std::string_view text) {
+    const RimeHeader header = split_rime_header(split_lines(text));
+    RimeDictHeader out;
+    out.name = yaml_top_value(header.lines, "name").value_or("");
+    out.columns = yaml_list(header.lines, "columns");
+    if (out.columns.empty()) out.columns = {"text", "code", "weight"};
+    out.import_tables = yaml_list(header.lines, "import_tables");
+    out.body_start = header.body_start;
+    return out;
+}
+
 std::string decode_cjk_text(std::string_view bytes, TextEncoding* encoding, std::size_t* unreadable_lines,
                             double utf8_bad_ratio) {
     TextEncoding unused = TextEncoding::kUtf8;

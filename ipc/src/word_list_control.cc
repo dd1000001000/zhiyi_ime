@@ -152,8 +152,9 @@ MyWordLineInfo parse_line(const json& object) {
     return line;
 }
 
-// `file_name` only for the file just read: the lists stay within the payload limit.
-json info_json(const WordListInfo& info, bool with_file_name) {
+// `file_read`: the file just read, with its file name and what was left out of it (the kept lists
+// go without, to stay within the payload limit).
+json info_json(const WordListInfo& info, bool file_read) {
     json object = {
         {"id", info.id},          {"name", info.name},
         {"format", info.format},  {"language", info.language}, {"imported_at", info.imported_at},
@@ -161,7 +162,13 @@ json info_json(const WordListInfo& info, bool with_file_name) {
         {"existing", info.existing}, {"invalid", info.invalid}, {"pinyin", info.pinyin},
         {"wubi", info.wubi},      {"guessed", info.guessed},
     };
-    if (with_file_name) object["file_name"] = info.file_name;
+    if (file_read) {
+        object["file_name"] = info.file_name;
+        json skips = json::array();
+        for (const WordListSkipInfo& skip : info.skips) skips.push_back({skip.reason, skip.count, skip.example});
+        object["skips"] = std::move(skips);
+        object["missing_tables"] = info.missing_tables;
+    }
     return object;
 }
 
@@ -181,6 +188,11 @@ WordListInfo parse_info(const json& object) {
     info.pinyin = object.value("pinyin", std::uint64_t{0});
     info.wubi = object.value("wubi", std::uint64_t{0});
     info.guessed = object.value("guessed", std::uint64_t{0});
+    for (const json& skip : object.value("skips", json::array())) {
+        info.skips.push_back({skip.at(0).get<std::string>(), skip.at(1).get<std::uint64_t>(),
+                              skip.at(2).get<std::string>()});
+    }
+    info.missing_tables = object.value("missing_tables", std::vector<std::string>{});
     return info;
 }
 

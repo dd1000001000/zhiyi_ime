@@ -53,7 +53,7 @@ const AuxMark* ActiveSegment::mark_at(std::size_t at) const {
 AuxMark* ActiveSegment::mark_at(std::size_t at) { return const_cast<AuxMark*>(std::as_const(*this).mark_at(at)); }
 
 AuxMark ActiveSegment::trailing_mark() const {
-    return {input.size(), aux, aux_lead, aux_gathered, aux_closed_by_key};
+    return {input.size(), aux, aux_lead, aux_gathered, aux_closed_by_key, aux_corrected};
 }
 
 std::string ActiveSegment::typed_text() const {
@@ -128,6 +128,7 @@ void ActiveSegment::put_mark(AuxMark mark) {
     aux_gathered = mark.gathered;
     aux_closed = true;
     aux_closed_by_key = mark.closed_by_key;
+    aux_corrected = std::move(mark.corrected);
 }
 
 bool CompositionState::is_composing() const {
@@ -207,15 +208,14 @@ bool CompositionState::insert(char ch) {
         return false;
     }
     if (active_.end_correction()) active_.cursor = active_.input.size();  // the pinyin goes on at the end
+    fix_corrected();
     if (active_.aux_active && active_.cursor == active_.input.size()) aux_to_mark();
     for (AuxMark& mark : active_.aux_marks) {
         if (mark.at > active_.cursor) ++mark.at;
     }
-    // The character before the letter may read on with it.
-    const std::size_t unchanged = active_.cursor > 0 ? active_.cursor - 1 : 0;
     active_.input.insert(active_.cursor, 1, ch);
     ++active_.cursor;
-    touch(unchanged);
+    touch();
     return true;
 }
 
@@ -231,17 +231,21 @@ bool CompositionState::erase_before_cursor() {
     const auto mark = std::find_if(marks.begin(), marks.end(),
                                    [&](const AuxMark& m) { return m.at == active_.cursor; });
     if (mark != marks.end()) {
-        const std::size_t unchanged = mark->gathered ? active_.cursor : active_.input.size();
+        const std::size_t unchanged = mark->gathered ? 0 : active_.input.size();
         if (mark->gathered) {  // the letters are pinyin again
+            fix_corrected();
             const std::string letters = mark->code;
             for (auto later = marks.erase(mark); later != marks.end(); ++later) later->at += letters.size();
             active_.input.insert(active_.cursor, letters);
             active_.cursor += letters.size();
-        } else if (mark->closed_by_key) {
-            mark->closed_by_key = false;
         } else {
-            mark->code.pop_back();
-            if (mark->code.empty()) marks.erase(mark);
+            if (mark->corrected) mark->corrected->clear();  // another code may follow
+            if (mark->closed_by_key) {
+                mark->closed_by_key = false;
+            } else {
+                mark->code.pop_back();
+                if (mark->code.empty()) marks.erase(mark);
+            }
         }
         touch(unchanged);
         return true;
@@ -258,12 +262,13 @@ bool CompositionState::erase_at_cursor() {
     if (active_.cursor >= active_.input.size()) {
         return drop_aux();
     }
+    fix_corrected();
     active_.input.erase(active_.cursor, 1);
     for (AuxMark& mark : active_.aux_marks) {
         if (mark.at > active_.cursor) --mark.at;
     }
     settle_marks();
-    touch(active_.cursor);
+    touch();
     return true;
 }
 
@@ -316,6 +321,7 @@ bool CompositionState::fits_converted(const TextSelectionAction& action, const A
 bool CompositionState::confirm_prefix(const TextSelectionAction& action, std::vector<std::uint16_t> typed_ends) {
     // A choice after a correction: of the whole input, as with the cursor at its end.
     if (active_.end_correction()) active_.cursor = active_.input.size();
+    fix_corrected();
     ActiveSegment rest = active_.after((std::min)(action.consumed_input_bytes, active_.input.size()));
     if (action.text.empty() || action.consumed_input_bytes == 0 ||
         action.consumed_input_bytes >= active_.input.size() ||
@@ -330,6 +336,7 @@ bool CompositionState::confirm_prefix(const TextSelectionAction& action, std::ve
 bool CompositionState::lock(const TextSelectionAction& action, std::vector<std::uint16_t> typed_ends) {
     if (action.consumed_input_bytes < active_.input.size()) return confirm_prefix(action, std::move(typed_ends));
     active_.end_correction();
+    fix_corrected();
     ActiveSegment rest;
     rest.scheme = active_.scheme;
     if (action.text.empty() || active_.input.empty() || action.consumed_input_bytes != active_.input.size() ||
@@ -364,6 +371,7 @@ bool CompositionState::release_last_character() {
     if (converted_segments_.empty() || converted_segments_.back().typed_ends.empty()) {
         return false;
     }
+    fix_corrected();
     ConvertedSegment& last = converted_segments_.back();
     std::vector<std::uint16_t>& ends = last.typed_ends;
     // A word completed past the keys typed: the characters without keys of their own go together.
@@ -422,6 +430,7 @@ bool CompositionState::reopen_last_segment() {
     if (converted_segments_.empty() || active_.cursor != 0) {
         return false;
     }
+    fix_corrected();
     ConvertedSegment segment = std::move(converted_segments_.back());
     converted_segments_.pop_back();
     for (AuxMark& mark : active_.aux_marks) mark.at += segment.raw_input.size();
@@ -523,8 +532,10 @@ bool CompositionState::enter_aux_at(char lead, std::size_t at, std::vector<KeptC
         reset_aux();
         active_.aux_active = true;
         active_.aux_lead = lead;
+        active_.aux_corrected.emplace();
     } else {
         AuxMark mark;
+        mark.corrected.emplace();
         mark.at = at;
         mark.lead = lead;
         active_.put_mark(std::move(mark));
@@ -604,6 +615,7 @@ bool CompositionState::erase_aux() {
         return false;
     }
     if (!active_.aux.empty() && !active_.aux_gathered) {
+        if (active_.aux_corrected) active_.aux_corrected->clear();  // another code may follow
         if (!active_.aux_closed_by_key) active_.aux.pop_back();
         active_.aux_closed = false;
         active_.aux_closed_by_key = false;
@@ -694,6 +706,7 @@ void CompositionState::reset_aux() {
     active_.aux_gathered = false;
     active_.aux_closed = false;
     active_.aux_closed_by_key = false;
+    active_.aux_corrected.reset();
     active_.aux.clear();
 }
 
@@ -718,6 +731,17 @@ void CompositionState::settle_marks() {
     AuxMark last = std::move(marks.back());
     marks.pop_back();
     active_.put_mark(std::move(last));
+}
+
+void CompositionState::fix_corrected() {
+    const auto fix = [&](std::size_t at, std::optional<std::string>& corrected) {
+        if (!corrected || !corrected->empty()) return;
+        const auto shown = std::find_if(shown_corrected_.begin(), shown_corrected_.end(),
+                                        [&](const KeptCharacter& character) { return character.at == at; });
+        if (shown != shown_corrected_.end()) corrected = shown->text;
+    };
+    for (AuxMark& mark : active_.aux_marks) fix(mark.at, mark.corrected);
+    fix(active_.input.size(), active_.aux_corrected);
 }
 
 void CompositionState::touch(std::size_t unchanged) {

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <cxxime/candidate_selection.h>
@@ -22,6 +23,9 @@ struct AuxMark {
     char lead = '`';             // the lead key typed before the letters, or the gather key after them
     bool gathered = false;       // the letters came first, then the gather key ("js/")
     bool closed_by_key = false;  // ended with the lead key typed again ("`j`")
+    // Set when the code corrects a character typed before (enter_aux_at): empty while any character with the
+    // code may stand there, then the character that was there when the pinyin changed. It stays that one.
+    std::optional<std::string> corrected;
 
     // The keys as typed.
     std::string text() const;
@@ -40,7 +44,7 @@ struct ConvertedSegment {
     std::vector<std::uint16_t> typed_ends;
 };
 
-// Issue #96: a character of the sentence shown when another of its characters was corrected. It stays as it was.
+// Issue #96: a character of the sentence shown.
 struct KeptCharacter {
     std::size_t at = 0;  // where its syllable ends in the input, before an apostrophe
     std::string text;
@@ -77,6 +81,7 @@ struct ActiveSegment {
     // pinyin. aux_closed_by_key: by the lead key, which then shows and is committed as typed.
     bool aux_closed = false;
     bool aux_closed_by_key = false;
+    std::optional<std::string> aux_corrected;  // AuxMark::corrected
     // Issue #96: the codes inside the input, by rising `at`, one a position, 0 < at < input.size(): a
     // code at the end is always the aux state above.
     std::vector<AuxMark> aux_marks;
@@ -85,8 +90,8 @@ struct ActiveSegment {
     // the cursor is at it; once the code has ended the cursor is at the input's end.
     std::optional<AuxCorrection> correction;
     bool mark_open = false;
-    // The other characters of the sentence last corrected (user 2026-12-22: only the one with the code
-    // changes), by rising `at`. When letters are typed or deleted the ones before that place stay; without
+    // The other characters of the sentence last corrected, by rising `at`: they stay as they were until the
+    // pinyin changes (user 2026-12-22: then only the corrected characters stay, AuxMark::corrected). Without
     // any code there are none.
     std::vector<KeptCharacter> kept;
 
@@ -190,6 +195,9 @@ public:
     // they are the aux state's. append_aux, close_aux and Backspace then work on it: with `max_letters` it
     // ends. `kept`: the other characters of the sentence shown (ActiveSegment::kept). False without room.
     bool enter_aux_at(char lead, std::size_t at, std::vector<KeptCharacter> kept = {});
+    // The characters on screen at the codes that correct one (KeptCharacter::at is AuxMark::at), told before a
+    // key or a choice: if it changes the pinyin or converts a part, they are the ones that stay.
+    void note_corrected(std::vector<KeptCharacter> shown) { shown_corrected_ = std::move(shown); }
     // Issue #93, the gather key `key` (shuangpin): the last `letters` letters of the input (a-z, with
     // at least one key before them) become the aux code; false otherwise or when it is on already.
     // 0 letters: the key alone (ActiveSegment::phrase_gathered).
@@ -218,6 +226,8 @@ private:
     void convert(const TextSelectionAction& action, std::vector<std::uint16_t> typed_ends, ActiveSegment rest);
     // Whether the segments, one more for `action` and `rest` fit into the text room.
     bool fits_converted(const TextSelectionAction& action, const ActiveSegment& rest) const;
+    // The pinyin is about to change: the corrected characters are the ones on screen from now on.
+    void fix_corrected();
     // The input changed: a correction is over, and of the kept characters those that end in the first
     // `unchanged` bytes stay. While the correction's own code changes only the revision does.
     void touch(std::size_t unchanged = 0);
@@ -244,6 +254,7 @@ private:
 
     std::vector<ConvertedSegment> converted_segments_;
     ActiveSegment active_;
+    std::vector<KeptCharacter> shown_corrected_;  // note_corrected
     uint64_t revision_ = 0;
     uint64_t released_revision_ = 0;  // released()
 };

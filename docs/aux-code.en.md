@@ -53,10 +53,11 @@ tabumianzaixiang gives 他不免在想, the cursor in ta, `n      ta`nbumianzaix
 - `Ctrl+Left` and `Ctrl+Right` go one character back or on (in every pinyin method, also without aux codes); with nothing being typed the program gets them as usual.
 - The code ends when it is full, with the lead key again, or with a letter no code goes on with. The cursor is then back at the end: go on typing, or press Space.
 - A code the character already has is replaced.
-- **Only that character changes**: in the candidates for the whole sentence the other characters stay as in the highlighted sentence when the lead key was pressed, also when you type on (except the last one, which may read on with the letters after it). So each wrong character needs its own correction. For words composed anew around a code, type the code after its character while typing the sentence. Candidates for the first few characters are not limited and can be picked as usual.
-- While the last syllable is unfinished (`gu` giving 瓜) the last character is not fixed. When no sentence has both the code and the other characters, the others may change.
+- **While you correct, only that character changes**: in the candidates for the whole sentence the other characters stay as in the highlighted sentence when the lead key was pressed. So each wrong character needs its own correction. Candidates for the first few characters are not limited and can be picked as usual.
+- **When you type on, only the corrected characters stay**: once you type more pinyin (or delete some), a corrected character remains the very one on screen, not another with the same code; the other characters are free again and are composed anew with the new letters, as in ordinary typing. Several corrected characters all stay. They also stay when Backspace deletes the letters typed after them; Backspace into a character's code lets that one go.
+- While the last syllable is unfinished (`gu` giving 瓜) the last character is not fixed. When no sentence has both the code and the other characters, the others may change; when no sentence can hold a corrected character (its pinyin was changed, say), only the code counts.
 - Backspace right after goes back into the code; with its letters and the lead key gone, the sentence is what it was, the old code included.
-- With the cursor at the end the code is the last character's, as before. The gather key works at the end only.
+- With the cursor at the end the code is the last character's, as before, and when you type on any character with that code may stand there. The gather key works at the end only.
 - A part locked with Tab (the "Tab key" setting) has to be let go with Backspace first. Codes are locked with their characters and come back with them.
 
 ## Keys

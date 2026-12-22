@@ -602,18 +602,30 @@ SlotAuxConstraint slot_aux_table(const Config& config) {
 }
 
 // Issue #96: the codes typed inside the input, and with them or a correction's code at the end the characters that
-// stay as they are; off as the aux state is.
+// stay as they are (ActiveSegment::kept, AuxMark::corrected); off as the aux state is.
 SlotAuxConstraint make_slot_aux(const Config& config, const CompositionState& state) {
     const ActiveSegment& active = state.active();
-    if ((active.aux_marks.empty() && active.kept.empty()) || active.scheme != CompositionScheme::kPinyin) return {};
+    if (active.scheme != CompositionScheme::kPinyin) return {};
+    if (active.aux_marks.empty() && active.kept.empty() && !active.aux_corrected) return {};
     SlotAuxConstraint slots = slot_aux_table(config);
     if (!slots.table) return slots;
+    const auto add_corrected = [&](std::size_t at, const std::optional<std::string>& character) {
+        const auto kept_there = [&](const KeptCharacter& kept) { return kept.at == at; };
+        if (character && !character->empty() && std::none_of(active.kept.begin(), active.kept.end(), kept_there)) {
+            slots.marks.push_back({at, *character});
+        }
+    };
     for (const AuxMark& mark : active.aux_marks) {
         if (mark.code.empty()) continue;  // the lead key just typed
-        slots.marks.push_back({letters_end(active.input, mark.at), mark.code});
+        const std::size_t at = letters_end(active.input, mark.at);
+        slots.marks.push_back({at, mark.code});
+        add_corrected(at, mark.corrected);
     }
+    add_corrected(letters_end(active.input, active.input.size()), active.aux_corrected);
     if (slots.marks.empty() && active.aux.empty()) return slots;  // no letter of a code yet: the page stays
-    for (const KeptCharacter& character : active.kept) slots.marks.push_back({character.at, character.text});
+    for (const KeptCharacter& character : active.kept) {
+        slots.marks.push_back({character.at, character.text, /*kept=*/true});
+    }
     std::stable_sort(slots.marks.begin(), slots.marks.end(),
                      [](const SlotAux& a, const SlotAux& b) { return a.at < b.at; });
     return slots;
@@ -623,12 +635,12 @@ SlotAuxConstraint make_slot_aux(const Config& config, const CompositionState& st
 // plugin wrote; the translator lists none). The aux state's block counts what is left of it.
 void drop_entries_breaking_marks(const SlotAuxConstraint& slots, std::size_t input_size, TranslationResult& result) {
     if (!slots.on()) return;
-    const SlotAuxConstraint codes = slots.codes_only();  // a part's: SlotAuxConstraint::codes_only
+    const SlotAuxConstraint part_slots = slots.without_kept();
     const auto breaks = [&](const CandidateEntry& entry) {
         const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
         if (!action) return true;
         const std::size_t consumed = action->consumed_input_bytes;
-        return !candidate_has_codes(consumed < input_size ? codes : slots, entry.candidate, consumed);
+        return !candidate_has_codes(consumed < input_size ? part_slots : slots, entry.candidate, consumed);
     };
     const auto block =
         result.entries.begin() + (std::clamp)(result.aux_block_size, 0, static_cast<int>(result.entries.size()));
@@ -1610,6 +1622,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
             if (chosen == nullptr) chosen = context_.candidate_entry(0);
             wubi_continuation_commit = chosen != nullptr && finalize_selection(*chosen);
         }
+        context_.note_corrected(corrected_characters());
         result = processor_->process_key(event, context_);
     }
     if (result == ProcessResult::CANDIDATE_SELECTED) {
@@ -2291,6 +2304,31 @@ void Engine::show_no_list(const QueryDeadline& deadline) {
     context_.update_translation(std::move(nothing));
 }
 
+TranslationResult Engine::translate_with_codes(TranslationRequest& request) {
+    TranslationResult result = translator_->translate(request);
+    // No character has the code, or none is read with those that stay (the sentence shown was of a reading that
+    // is not used under codes, a typo's; or the letters of a corrected one changed).
+    const SlotAuxConstraint corrected = request.slots.without_kept();
+    if (result.aux_error && corrected.marks.size() < request.slots.marks.size()) {
+        request.slots = corrected;
+        result = translator_->translate(request);
+    }
+    const SlotAuxConstraint codes = corrected.codes_only();
+    if (!result.aux_error || codes.marks.size() == corrected.marks.size()) return result;
+    // The corrected characters that cannot stand there go, the others stay: from the codes alone, each comes back
+    // that a sentence can hold with those before it.
+    request.slots = codes;
+    for (const SlotAux& mark : corrected.marks) {
+        if (!mark.is_character()) continue;
+        TranslationRequest with = request;
+        with.span_scorer = nullptr;
+        with.slots.add(mark);
+        if (with.slots.marks.size() == corrected.marks.size()) break;  // all of them: tried above
+        if (!translator_->translate(with).aux_error) request.slots = std::move(with.slots);
+    }
+    return translator_->translate(request);
+}
+
 Engine::LiteralRead Engine::append_literal_letters(SpacedText& sentence, CompositionScheme scheme,
                                                    const std::string& text, const SlotAuxConstraint& slots,
                                                    const QueryDeadline& deadline) {
@@ -2318,7 +2356,7 @@ Engine::LiteralRead Engine::append_literal_letters(SpacedText& sentence, Composi
         request.budget = &budget;
         scratch_.reset_for_query();
         request.scratch = &scratch_;
-        const TranslationResult result = translator_ ? translator_->translate(request) : TranslationResult{};
+        const TranslationResult result = translator_ ? translate_with_codes(request) : TranslationResult{};
         const auto covering = std::find_if(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& entry) {
             return consumed_input(entry) == part.size();
         });
@@ -2349,7 +2387,7 @@ TranslationResult Engine::translate_literal_letters(const CompositionState& stat
         std::find_if(input.begin(), input.end(), is_uppercase_letter) - input.begin());
     const bool first_page = page_index == 0 && page_offset == 0 && paging == 0;
     const int page_size = runtime_->config().page_size;
-    const SlotAuxConstraint slots = make_slot_aux(runtime_->config(), state).codes_only();
+    const SlotAuxConstraint slots = make_slot_aux(runtime_->config(), state).without_kept();
 
     // The input starts with a letter: it offers that letter alone.
     if (first_letter == 0) {
@@ -2778,14 +2816,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         // the translation, it reads the page's syllables instead.
         request.span_scorer = span_scorer && span_scorer->lattice() ? span_scorer.get() : nullptr;
     }
-    TranslationResult result = translator_->translate(request);
-    if (const SlotAuxConstraint codes = request.slots.codes_only();
-        result.aux_error && codes.marks.size() < request.slots.marks.size()) {
-        // Issue #96: no character has the code, or none is read with the characters kept (the sentence shown was
-        // of a reading that is not used under codes, a typo's): by the codes alone.
-        request.slots = codes;
-        result = translator_->translate(request);
-    }
+    TranslationResult result = translate_with_codes(request);
     request.span_scorer = nullptr;
     // Issue #93: the direct aux reading cut by its time is dropped (translate_direct_aux): no model on it.
     if (direct_aux_pass_ && result.status != TranslationStatus::kSuccess) return result;
@@ -5411,36 +5442,70 @@ bool Engine::moves_by_character(const KeyEvent& event) const {
            context_.is_composing() && context_.composition_scheme() == CompositionScheme::kPinyin;
 }
 
-Engine::ShownReading Engine::shown_reading_to(std::size_t reach) const {
+Engine::ShownReading Engine::reading_of(const CandidateEntry& entry) const {
     const auto* pinyin = dynamic_cast<const PinyinTranslator*>(translator_.get());
-    if (!pinyin || !runtime_) return {};
+    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    ShownReading reading;
+    if (!pinyin || !runtime_ || !action) return reading;
     const std::string& input = context_.active_input();
-    const SlotAuxConstraint slots = make_slot_aux(runtime_->config(), context_.composition());
-    const auto reading_of = [&](const CandidateEntry* entry) {
-        const auto* action = entry ? std::get_if<TextSelectionAction>(&entry->selection) : nullptr;
-        ShownReading reading;
-        if (action) reading.ends = pinyin->character_ends(input, *action, entry->candidate, slots);
-        if (!reading.ends.empty() && reading.ends.back() < reach) reading.ends.clear();
-        if (reading.ends.empty()) return reading;
-        reading.text = entry->candidate.text;
-        const std::size_t end = reading.ends.back();
-        std::size_t begin = reading.ends.size() > 1 ? reading.ends[reading.ends.size() - 2] : 0;
-        while (begin < end && input[begin] == '\'') ++begin;
-        const std::string syllable = entry->candidate.syllables.substr(entry->candidate.syllables.rfind(':') + 1);
-        reading.unfinished = end - begin < (pinyin_style_ == PinyinStyle::kShuangpin ? 2 : syllable.size());
-        if (reading.unfinished) return reading;
-        // A model's sentence may have read it so with the candidate's syllable as typed.
-        const std::string last = utf8_characters(reading.text).back();
-        const std::vector<Candidate> read = runtime_->pinyin_dict().lookup_by_syllables({syllable}, 4096);
-        reading.unfinished = std::none_of(read.begin(), read.end(), [&](const Candidate& c) { return c.text == last; });
-        return reading;
+    reading.ends = pinyin->character_ends(input, *action, entry.candidate,
+                                          make_slot_aux(runtime_->config(), context_.composition()));
+    if (reading.ends.empty()) return reading;
+    reading.text = entry.candidate.text;
+    const std::size_t end = reading.ends.back();
+    std::size_t begin = reading.ends.size() > 1 ? reading.ends[reading.ends.size() - 2] : 0;
+    while (begin < end && input[begin] == '\'') ++begin;
+    const std::string syllable = entry.candidate.syllables.substr(entry.candidate.syllables.rfind(':') + 1);
+    reading.unfinished = end - begin < (pinyin_style_ == PinyinStyle::kShuangpin ? 2 : syllable.size());
+    if (reading.unfinished) return reading;
+    // A model's sentence may have read it so with the candidate's syllable as typed.
+    const std::string last = utf8_characters(reading.text).back();
+    const std::vector<Candidate> read = runtime_->pinyin_dict().lookup_by_syllables({syllable}, 4096);
+    reading.unfinished = std::none_of(read.begin(), read.end(), [&](const Candidate& c) { return c.text == last; });
+    return reading;
+}
+
+Engine::ShownReading Engine::shown_reading_to(std::size_t reach) const {
+    const auto reads_to = [&](const CandidateEntry* entry) {
+        ShownReading reading = entry ? reading_of(*entry) : ShownReading();
+        return !reading.ends.empty() && reading.ends.back() >= reach ? reading : ShownReading();
     };
     // The panel's highlight when this key closed it.
-    ShownReading shown = reading_of(expanded_choice_ ? &*expanded_choice_ : context_.highlighted_entry());
+    ShownReading shown = reads_to(expanded_choice_ ? &*expanded_choice_ : context_.highlighted_entry());
     for (int i = 0; shown.ends.empty() && i < context_.candidate_count(); ++i) {
-        shown = reading_of(context_.candidate_entry(i));
+        shown = reads_to(context_.candidate_entry(i));
     }
     return shown;
+}
+
+std::vector<KeptCharacter> Engine::corrected_characters(const CandidateEntry* chosen) const {
+    const ActiveSegment& active = context_.composition().active();
+    std::vector<AuxMark> open = active.aux_marks;
+    if (active.aux_active) open.push_back(active.trailing_mark());
+    open.erase(std::remove_if(open.begin(), open.end(),
+                              [](const AuxMark& mark) {
+                                  return !mark.corrected || !mark.corrected->empty() || mark.code.empty();
+                              }),
+               open.end());
+    if (open.empty()) return {};
+    const std::vector<KeptCharacter> taken =
+        chosen ? characters_kept(reading_of(*chosen), 0) : std::vector<KeptCharacter>();
+    const std::vector<KeptCharacter> shown =
+        characters_kept(shown_reading_to(letters_end(active.input, open.back().at)), 0);
+    const SlotAuxConstraint table = slot_aux_table(runtime_->config());
+    std::vector<KeptCharacter> corrected;
+    for (const AuxMark& mark : open) {
+        for (const auto* characters : {&taken, &shown}) {
+            const auto character = std::find_if(characters->begin(), characters->end(), [&](const KeptCharacter& c) {
+                return c.at == letters_end(active.input, mark.at);
+            });
+            // One without the code is shown when no character has it.
+            if (character == characters->end() || !has_codes(table, character->text, {mark.code})) continue;
+            corrected.push_back({mark.at, character->text});
+            break;
+        }
+    }
+    return corrected;
 }
 
 std::vector<KeptCharacter> Engine::characters_kept(const ShownReading& shown, std::size_t end) {
@@ -5736,6 +5801,7 @@ bool Engine::select_entry(const CandidateEntry& chosen, const QueryDeadline& dea
     }
 
     CompositionState next = context_.composition();
+    next.note_corrected(corrected_characters(&entry));
     std::vector<std::uint16_t> ends;  // for Tab to let the last character go
     const auto* pinyin = context_.tab_locks ? dynamic_cast<const PinyinTranslator*>(translator_.get()) : nullptr;
     if (pinyin) {

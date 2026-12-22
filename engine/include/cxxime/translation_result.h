@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -48,12 +49,13 @@ struct AuxConstraint {
 };
 
 // Issue #96: an aux code typed inside the input, for the character whose syllable ends at the byte `at` (before
-// the separators typed there).
+// the separators typed there); or that character itself, which stays as it is.
 struct SlotAux {
     std::size_t at = 0;
-    std::string code;  // a-z, or a character (not ASCII) that stays as it is (ActiveSegment::kept)
+    std::string code;   // a-z, or the character (not ASCII)
+    bool kept = false;  // one of ActiveSegment::kept, not a corrected one (AuxMark::corrected)
 
-    bool keeps() const { return !code.empty() && static_cast<unsigned char>(code[0]) > 0x7f; }
+    bool is_character() const { return !code.empty() && static_cast<unsigned char>(code[0]) > 0x7f; }
 };
 
 // The codes of one translation (ActiveSegment::aux_marks). Unlike AuxConstraint, which orders the list, they are
@@ -69,25 +71,37 @@ struct SlotAuxConstraint {
     std::string key() const {
         if (!on()) return {};
         std::string key;
-        for (const SlotAux& mark : marks) key += std::to_string(mark.at) + ':' + mark.code + ',';
+        for (const SlotAux& mark : marks) key += std::to_string(mark.at) + (mark.kept ? '=' : ':') + mark.code + ',';
         return key + '#' + std::to_string(static_cast<int>(scheme)) + '#' + std::to_string(table->version());
     }
     // The codes of the bytes [begin, end) read as an input of their own.
     SlotAuxConstraint part(std::size_t begin, std::size_t end) const {
         SlotAuxConstraint part{table, scheme, {}};
         for (const SlotAux& mark : marks) {
-            if (begin < mark.at && mark.at <= end) part.marks.push_back({mark.at - begin, mark.code});
+            if (begin < mark.at && mark.at <= end) part.marks.push_back({mark.at - begin, mark.code, mark.kept});
         }
         return part;
     }
     SlotAuxConstraint within(std::size_t size) const { return part(0, size); }
-    // Without the characters that stay as they are: the candidates for a part of the input are free of them.
+    // Without ActiveSegment::kept: the candidates for a part of the input are free of them.
+    SlotAuxConstraint without_kept() const {
+        return only([](const SlotAux& mark) { return !mark.kept; });
+    }
+    // Without any character that stays.
     SlotAuxConstraint codes_only() const {
-        SlotAuxConstraint codes{table, scheme, {}};
-        for (const SlotAux& mark : marks) {
-            if (!mark.keeps()) codes.marks.push_back(mark);
-        }
-        return codes;
+        return only([](const SlotAux& mark) { return !mark.is_character(); });
+    }
+    void add(SlotAux mark) {
+        const auto later = std::find_if(marks.begin(), marks.end(), [&](const SlotAux& m) { return m.at > mark.at; });
+        marks.insert(later, std::move(mark));
+    }
+
+private:
+    template <typename Keep>
+    SlotAuxConstraint only(Keep keep) const {
+        SlotAuxConstraint some{table, scheme, {}};
+        std::copy_if(marks.begin(), marks.end(), std::back_inserter(some.marks), keep);
+        return some;
     }
 };
 

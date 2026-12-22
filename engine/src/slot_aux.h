@@ -31,7 +31,7 @@ std::vector<std::string> utf8_characters(const std::string& text);
 // Where the letters before the byte `at` of the input end: a syllable's end without the separators after it.
 std::size_t letters_end(const std::string& input, std::size_t at);
 
-// Whether `character` has every one of `codes` (each a code's first letters, or the character: SlotAux::keeps).
+// Whether `character` has every one of `codes` (each a code's first letters, or the character: SlotAux::is_character).
 bool has_codes(const SlotAuxConstraint& slots, const std::string& character, const std::vector<std::string>& codes);
 
 // A cache key of `input` read with the codes, and as whole syllables only (TranslationRequest::whole_syllables);

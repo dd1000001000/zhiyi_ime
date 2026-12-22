@@ -223,6 +223,8 @@ private:
     // so what is consumed and learned is as without codes; shuangpin keeps the readings that end a syllable
     // there (the full-pinyin bridge a token). No typo correction. A code no character has is the error state (TranslationResult::aux_error).
     TranslationResult translate_with_slots(const TranslationRequest& request);
+    // Every character read so, the rare ones too.
+    std::vector<Candidate> characters_of(const std::string& syllable) const;
     // Whether every code stands at the end of a syllable that has a character with it.
     bool slots_have_characters(const std::string& input, const SlotAuxConstraint& slots) const;
     // Whether the list for `request` has nothing with its last code. A code may have characters under a reading

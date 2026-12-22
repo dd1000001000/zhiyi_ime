@@ -53,7 +53,7 @@ std::size_t letters_end(const std::string& input, std::size_t at) {
 
 bool has_codes(const SlotAuxConstraint& slots, const std::string& character, const std::vector<std::string>& codes) {
     return std::all_of(codes.begin(), codes.end(), [&](const std::string& code) {
-        if (SlotAux{0, code}.keeps()) return character == code;
+        if (SlotAux{0, code}.is_character()) return character == code;
         return slots.table && slots.table->match(character, code, slots.scheme, AuxMatchMode::kLast).matched;
     });
 }

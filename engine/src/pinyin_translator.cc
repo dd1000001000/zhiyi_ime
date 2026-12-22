@@ -1910,10 +1910,26 @@ std::vector<Candidate> PinyinTranslator::compose_typed_spans(const std::string& 
     const size_t max_words_per_span = scorer ? 64 : 12;
     const int max_single_character_tails = scorer ? 8 : 2;
     const size_t beam_width = scorer ? 32 : 16;
-    const size_t max_words = scorer ? 24 : 6;
     static constexpr int64_t kSentenceWindow = 4605;  // ln(100): sentences this far behind the best
 
     const size_t n = input.size();
+    // Each character that stays (SlotAux::is_character) ends a word: as many words as it takes, and the readings
+    // the character itself is looked up by.
+    const bool characters_stay = slots && pinyin_resources_ &&
+                                 std::any_of(slots->marks.begin(), slots->marks.end(),
+                                             [](const SlotAux& mark) { return mark.is_character(); });
+    const SyllableGraph syllables = characters_stay ? pinyin_resources_->syllable_graph(input, pinyin_query_policy_)
+                                                    : SyllableGraph();
+    const size_t max_words = characters_stay ? n : scorer ? 24 : 6;
+    // The shuangpin bridge: only the sentences of its own syllables, or the others (那|名额 for na|me) fill the few.
+    const bool by_bounds = characters_stay && !required_bounds_.empty();
+    const auto bounds_to = [&](size_t offset) {
+        return static_cast<size_t>(std::upper_bound(required_bounds_.begin(), required_bounds_.end(), offset) -
+                                   required_bounds_.begin());
+    };
+    const auto at_bound = [&](size_t offset) {
+        return offset == 0 || std::binary_search(required_bounds_.begin(), required_bounds_.end(), offset);
+    };
     // With the model: the slot a letter offset starts (SIZE_MAX between syllables).
     std::vector<size_t> slot_at(n + 1, SIZE_MAX);
     if (scorer && slot_offsets) {
@@ -1928,6 +1944,7 @@ std::vector<Candidate> PinyinTranslator::compose_typed_spans(const std::string& 
         for (size_t end = start + 1; end <= n && end - start <= kMaxSpanLetters; ++end) {
             if (start == 0 && end == n) continue;  // a single word: the dictionary's own match
             if (scorer && slot_at[end] == SIZE_MAX) continue;
+            if (by_bounds && !(at_bound(start) && at_bound(end))) continue;
             if (budget && budget->deadline.expired()) break;
             // A word ends at an aux code (issue #96), its last character the code's.
             std::vector<std::string> end_codes;
@@ -1942,17 +1959,34 @@ std::vector<Candidate> PinyinTranslator::compose_typed_spans(const std::string& 
             const std::string key = input.substr(start, end - start);
             IndexedFastResult found =
                 lookup_indexed_fast(key, end_codes.empty() ? span_fetch : kCodedSpanFetch, nullptr);
+            // The index has the common words of the key only, and no fuzzy reading: the character that stays is
+            // always one of them.
+            const std::size_t indexed = found.candidates.size();
+            const auto stays = std::find_if(end_codes.begin(), end_codes.end(),
+                                            [](const std::string& code) { return SlotAux{0, code}.is_character(); });
+            if (const auto from = syllables.find(start); stays != end_codes.end() && from != syllables.end()) {
+                if (const auto read = from->second.find(end); read != from->second.end()) {
+                    for (const SyllableEdge& edge : read->second) {
+                        for (Candidate& character : characters_of(edge.syllable)) {
+                            if (character.text == *stays) found.candidates.push_back(std::move(character));
+                        }
+                    }
+                }
+            }
             if (found.candidates.empty()) continue;
             std::vector<Candidate> words;
             std::vector<Edge> span_edges;
-            for (auto& candidate : found.candidates) {
-                const int64_t credibility =
+            for (std::size_t i = 0; i < found.candidates.size(); ++i) {
+                Candidate& candidate = found.candidates[i];
+                int64_t credibility =
                     candidate.syllables.empty() ? INT64_MIN
                                                 : typed_span_credibility(key, candidate.syllables);
                 if (credibility == INT64_MIN) {
-                    continue;
+                    if (i < indexed) continue;
+                    credibility = 0;  // the fuzzy reading of the character that stays
                 }
                 if (!end_codes.empty() && !has_codes(*slots, candidate.text, end_codes)) continue;
+                if (by_bounds && candidate_syllable_count(candidate) != bounds_to(end) - bounds_to(start)) continue;
                 if (std::any_of(words.begin(), words.end(),
                                 [&](const Candidate& w) { return w.text == candidate.text; })) {
                     continue;
@@ -2470,6 +2504,15 @@ void take_out_separators(const MarkedInput& marked, std::size_t input_size, std:
 
 }  // namespace
 
+std::vector<Candidate> PinyinTranslator::characters_of(const std::string& syllable) const {
+    std::vector<Candidate> characters;
+    const uint32_t id = dict_->syllable_to_id(syllable);
+    if (id == UINT32_MAX) return characters;
+    SpanLookupStats stats;
+    dict_->lookup_exact_span({id}, 0, 1, every_character_limits(), QueryDeadline(), characters, stats);
+    return characters;
+}
+
 bool PinyinTranslator::slots_have_characters(const std::string& input, const SlotAuxConstraint& slots) const {
     if (!dict_ || !dict_->is_open() || !pinyin_resources_) return true;  // nothing to read them with
     const SlotAuxFilter readings(slots, input, pinyin_resources_->syllable_graph(input, pinyin_query_policy_));
@@ -2480,11 +2523,7 @@ bool PinyinTranslator::slots_have_characters(const std::string& input, const Slo
         }
         const std::vector<std::string> syllables = readings.syllables_ending_at(mark.at);
         return std::any_of(syllables.begin(), syllables.end(), [&](const std::string& syllable) {
-            SpanLookupStats stats;
-            std::vector<Candidate> characters;
-            const uint32_t id = dict_->syllable_to_id(syllable);
-            if (id == UINT32_MAX) return false;
-            dict_->lookup_exact_span({id}, 0, 1, every_character_limits(), QueryDeadline(), characters, stats);
+            const std::vector<Candidate> characters = characters_of(syllable);
             return std::any_of(characters.begin(), characters.end(),
                                [&](const Candidate& c) { return has_codes(slots, c.text, codes); });
         });

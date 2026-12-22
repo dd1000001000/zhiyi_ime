@@ -341,7 +341,7 @@ void append_pinyin_partial_candidates(Dict& dict,
         return;
     }
 
-    const SlotAuxConstraint codes = request.slots.codes_only();
+    const SlotAuxConstraint codes = request.slots.without_kept();
     const QueryDeadline* deadline = request.budget ? &request.budget->deadline : nullptr;
     SyllabifierOptions options;
     options.enable_fuzzy = pinyin_query_policy.enable_fuzzy;

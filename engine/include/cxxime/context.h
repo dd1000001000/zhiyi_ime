@@ -149,6 +149,7 @@ public:
     bool enter_aux_at(char lead, std::size_t at, std::vector<KeptCharacter> kept) {
         return composition_.enter_aux_at(lead, at, std::move(kept));
     }
+    void note_corrected(std::vector<KeptCharacter> shown) { composition_.note_corrected(std::move(shown)); }
     bool gather_aux(char key, std::size_t letters) { return composition_.gather_aux(key, letters); }
     bool aux_gathered() const { return composition_.active().aux_gathered; }
     bool append_aux(char letter, std::size_t max_letters) {

@@ -632,12 +632,19 @@ private:
         std::vector<std::uint16_t> ends;  // empty: not known
         bool unfinished = false;          // the last syllable goes on past the letters typed (瓜 for gu)
     };
+    ShownReading reading_of(const CandidateEntry& entry) const;
     // The highlighted candidate's, else that of the page's first one that is known and reads up to the byte
     // `reach`; empty when none is.
     ShownReading shown_reading_to(std::size_t reach) const;
     // Its characters but the one whose syllable ends at `end`: those a correction leaves as they are. Not the last
     // one of an unfinished syllable, which only the letters to come tell.
     static std::vector<KeptCharacter> characters_kept(const ShownReading& shown, std::size_t end);
+    // The characters at the codes that correct one and may still be any with the code (AuxMark::corrected), for
+    // CompositionState::note_corrected: as shown, those `chosen` takes (optional) as it has them.
+    std::vector<KeptCharacter> corrected_characters(const CandidateEntry* chosen = nullptr) const;
+    // The translator's answer; with the codes inside the input, when no candidate has them all, without the kept
+    // characters, then without the corrected ones that no sentence can hold. `request.slots`: what it keeps to.
+    TranslationResult translate_with_codes(TranslationRequest& request);
     // Those of a gathered composition in their order (its aux letters belong to the code); none otherwise.
     std::vector<CandidateEntry> gathered_phrase_entries(const CompositionState& state);
     // The page while only they show (ActiveSegment::phrase_gathered).

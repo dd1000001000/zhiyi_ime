@@ -1665,9 +1665,12 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     auto exact = [&](size_t i) {
         return options.spells_exactly && options.spells_exactly(result.entries[i].candidate);
     };
-    bool any_exact = false;
+    size_t exact_count = 0;
     for (size_t i = 0; i < limit; ++i)
-        if (covers_input(i) && in_group(i) && exact(i)) any_exact = true;
+        if (covers_input(i) && in_group(i) && exact(i)) ++exact_count;
+    const bool any_exact = exact_count > 0;
+    // A table's code (Quick): the model chooses among the characters with exactly that code, two or more.
+    if (!options.slots && options.spells_exactly && exact_count < 2) return false;
 
     // Sentences the model composed in its own lattice (laya.continuation): when the first
     // candidate for the whole input is one (no dictionary word leads, as 眼科医院 would), it goes
@@ -1757,7 +1760,8 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     // One kind only: its own cache entries (the default key stays as it always was).
     if (!both_kinds) key += std::string("\x1d") + (score_sentences ? "S" : "W");
     if (hant) key += "\x1dzh-Hant";  // the model reads the tag and the typed letters: another order
-    if (hant && !options.typed.text.empty()) key += "\x1d" + options.typed.text;  // zhuyin: the symbols and tones
+    // Zhuyin's symbols and tones, Quick's code.
+    if (hant && !options.typed.text.empty()) key += "\x1d" + options.typed.text;
     for (size_t k = 0; k < idx.size(); ++k) {
         texts.push_back(result.entries[idx[k]].candidate.text);
         key += '\x1f' + texts.back();
@@ -1818,13 +1822,13 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             std::vector<float> p;
             if (hant) {
                 // Traditional (issue #62): the <zh-Hant> tag and the typed letters as text, shuangpin's as full
-                // pinyin (the model pinyin), jyutping's as typed, zhuyin's symbols (M); none for a table's code. A
-                // model without that format leaves the order.
+                // pinyin (the model pinyin), jyutping's as typed, zhuyin's symbols (M), Quick's code. A model
+                // without that format leaves the order.
                 if (!model->has_hant_choice()) return false;
-                const std::string typed = !reads_pinyin ? std::string()
-                                          : !options.typed.text.empty()
-                                              ? options.typed.text
-                                              : letters_only(model_pinyin.empty() ? input : model_pinyin);
+                const std::string typed = !options.typed.text.empty() ? options.typed.text
+                                          : reads_pinyin
+                                              ? letters_only(model_pinyin.empty() ? input : model_pinyin)
+                                              : std::string();
                 p = model->score_hant(ctx, typed, texts, until);
             } else {
                 const std::vector<laya::Unit> units =

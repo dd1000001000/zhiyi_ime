@@ -45,7 +45,7 @@
   cycles through the ticked styles while typing. The input box always shows the keys as typed.
 - **Traditional Chinese**: a native Traditional dictionary (Taiwan, Hong Kong or general glyphs) with pinyin,
   shuangpin, [Zhuyin](docs/zhuyin.md) (Dachen, ETen and four more keyboards), [Jyutping](docs/jyutping.md),
-  Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick and Array 30. Tick the languages you use on the
+  Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick (ranked by context) and Array 30. Tick the languages you use on the
   "Languages & input" page in Settings; a tapped Shift cycles through them (with only Chinese and English
   ticked it works as before).
 - **Shape-code tables**: import your own table (Rime `.dict.yaml`, `.cin` or plain text). Each table has its own

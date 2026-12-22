@@ -206,6 +206,11 @@ static bool aux_data_ready(const Config* config) {
 // Issue #62 P18: whether the method types Traditional, and the user's 字形 there.
 static bool types_traditional(const Config& config) { return config.script == Language::kHant; }
 
+// The built-in Quick table (速成), the one Traditional table the built-in model ranks (stage_active).
+static bool types_quick(const Config& config) {
+    return types_traditional(config) && config.method == "table:quick3";
+}
+
 static Variant hant_variant(const Config& config) {
     return parse_variant(hant_variant_for(config.input_methods, config.method)).value_or(Variant::kGeneric);
 }
@@ -2259,10 +2264,10 @@ bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme
     // (MethodTraits::model_plugins: not jyutping).
     if (!method_traits_for(scheme).models) return false;
     if (!plugin) {
-        // Traditional's shape tables (wubi86-hant, cangjie, quick, array, imported ones) keep the table's
-        // order (user 2026-12-18): the built-in model never learned their codes (lakg: 國號 before 國).
-        // A plugin the user chose still ranks them; Simplified Wubi keeps the model.
-        if (scheme == CompositionScheme::kWubi && types_traditional(config)) return false;
+        // Traditional's shape tables (wubi86-hant, cangjie, array, imported ones) keep the table's order
+        // (user 2026-12-18; lakg: 國號 before 國), all but Quick, where a code has many characters (user
+        // 2026-12-22). A plugin the user chose still ranks them all; Simplified Wubi keeps the model.
+        if (scheme == CompositionScheme::kWubi && types_traditional(config) && !types_quick(config)) return false;
         // Jyutping: the plugins are off, so the model stays on with one chosen.
         // Issue #93: the direct aux reading is the built-in model's, a plugin chosen or not.
         return !plugin_chosen(config, scenario) || !method_traits_for(scheme).model_plugins || direct_aux_pass_;
@@ -2927,11 +2932,19 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         const std::function<bool(const Candidate&)> spells_exactly =
             only_exact_spelling_first(request.input) ? spelling : nullptr;
         options.spells_exactly = spells_exactly;
+        options.typed = typed;
         if (!spells_exactly) options.finished = spelling;
+        if (!pinyin_page && types_quick(runtime_->config())) {
+            // Quick: the model reads the code typed, as it was trained, and puts first only a character with
+            // exactly that code.
+            options.typed.text = request.input;
+            options.spells_exactly = [code = request.input](const Candidate& candidate) {
+                return candidate.code == code && is_one_character(candidate.text);
+            };
+        }
         options.score_words = builtin_rank;
         options.score_sentences = builtin_compose;
         options.fuzzy = fuzzy ? &*fuzzy : nullptr;
-        options.typed = typed;
         // Issue #93's own pass keeps its page as it was: the model once started runs to its end there.
         if (direct_aux_pass_ && runtime_->config().advanced.aux_direct_sentence) options.deadline = deadline;
         options.profile = !private_input_ && !direct_aux_pass_;  // issue #78

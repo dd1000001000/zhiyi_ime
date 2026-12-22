@@ -593,6 +593,9 @@ input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
    - 词语 n-gram 的 ln P(候选 | 前文)（`laya.ngram_weight`）；有 n-gram 时光标前没有文字也照常推荐（`laya.ngram_without_context`）；
    - 候选是组出的长句（至少 `laya.sentence_min_chars` 个字）时，组句器的分数（`laya.sentence_score_weight`）。
    五笔候选不带拼音，也不用 n-gram。
+   繁體的码表里只有内置的速成（`table:quick3`）用内置模型（`Engine::stage_active`）：模型读到打的编码（`LayaTyped::text`，训练时就是
+   这样给的），不用 n-gram，只在编码和打的完全一样的单字里挑（`LayaApplyOptions::spells_exactly`），这样的字不到两个时不调整、
+   不标星。倉頡、行列、五笔 86（繁體）和导入的繁體码表保持码表的顺序；选了选词插件时仍由插件排。
 4. **放到首位**：分数最高的候选挪到可比较候选的第一个位置（即手动固定的词之后），标上推荐（星标）；其余候选保持原顺序。
    勾选 `laya.exact_pinyin_first`（默认不勾，issue #34）时，候选里有每个音节都打全的词，就只在这些词里挑。
    不勾时是软规则：候选里有打全的词，没打全的词（`guoji` 的 国家）减 `laya.unfinished_penalty`（ln）再比，要上文明显更支持才排

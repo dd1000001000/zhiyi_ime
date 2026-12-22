@@ -64,7 +64,7 @@ struct LayaTyped {
     };
     Kind kind = Kind::kPinyin;
     // Zhuyin: the tone of each syllable of the input (1-5, 0 none; empty: none typed) and the symbols typed, the
-    // syllables joined by spaces ("ㄋㄧˇ ㄏㄠˇ", the training rows' code_text).
+    // syllables joined by spaces ("ㄋㄧˇ ㄏㄠˇ", the training rows' code_text). Quick (速成): the code ("jr").
     std::vector<uint8_t> tones;
     std::string text;
 };
@@ -84,7 +84,8 @@ struct LayaApplyOptions {
     bool lattice_scored = false;
     // config.laya.exact_pinyin_first (Engine::exact_spelling): whether a candidate spells the input
     // exactly. When any compared candidate does, the first slot goes to the model's best among
-    // them. Empty: no constraint.
+    // them. Empty: no constraint. Quick (slots off): a character with exactly the code typed; with fewer than
+    // two of them the model does nothing.
     std::function<bool(const Candidate&)> spells_exactly;
     // Set when spells_exactly is not: the same question, for laya.unfinished_penalty.
     std::function<bool(const Candidate&)> finished;
@@ -101,8 +102,8 @@ struct LayaApplyOptions {
     // Fuzzy pinyin on (full pinyin, fuzzy_pinyin.h): the model's slots come from the first candidate read as
     // typed, and a candidate read through fuzzy spellings loses kFuzzyChoiceWeight per penalty unit.
     const FuzzyPinyin* fuzzy = nullptr;
-    // Zhuyin / jyutping (issue #62 M): under Traditional the word choice reads typed.text instead of the letters
-    // when it is given.
+    // Zhuyin / jyutping (issue #62 M), Quick: under Traditional the word choice reads typed.text instead of the
+    // letters when it is given.
     LayaTyped typed;
     // Issue #78: the model's time is counted for the Profile page (ProfileStats). The engine sets it outside
     // private boxes.

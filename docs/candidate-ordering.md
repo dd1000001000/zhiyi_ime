@@ -549,10 +549,10 @@ struct ManualCandidateOrderEntry {
 | `learning_typo.txt` | 原样上屏过、不再纠错的输入（1.6 节） |
 | `pinyin.topn.bin` / `wubi86.dict.idx` | 随包默认排序（构建期生成，在安装目录） |
 
-手动固定文件格式（`# cxxime-candidate-order format=1` 头 + 每行 5 列 TSV，`position` 从 1 开始）：
+手动固定文件格式（`# zhiyi-candidate-order format=1` 头 + 每行 5 列 TSV，`position` 从 1 开始）：
 
 ```text
-# cxxime-candidate-order format=1
+# zhiyi-candidate-order format=1
 input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position
 ```
 

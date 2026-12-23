@@ -248,7 +248,7 @@ struct ManualCandidateOrderEntry {
 
 ### 持久化
 
-- 文件头 `# cxxime-candidate-order format=1` + 每行 5 列 TSV：`input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position`（position 从 1 开始）；
+- 文件头 `# zhiyi-candidate-order format=1` + 每行 5 列 TSV：`input_code<TAB>text<TAB>candidate_code<TAB>syllables<TAB>position`（position 从 1 开始）；
 - 写盘采用原子替换；写盘失败时内存状态保持不变；
 - 文件：`%USERPROFILE%\zhiyi\candidate_order_pinyin.tsv`、`%USERPROFILE%\zhiyi\candidate_order_wubi.tsv`。
 

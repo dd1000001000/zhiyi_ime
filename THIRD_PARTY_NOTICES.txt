@@ -644,7 +644,7 @@ License 2.0).
 Voice input models (downloaded separately, not in the installer)
 ----------------------------------------------------------------
 
-Settings > Models (the voice row) downloads these from the release tagged "voice" of
+Settings > Voice input downloads these from the release tagged "voice" of
 https://github.com/dd1000001000/zhiyi_ime, each with its license file:
 
 - SenseVoice-Small (model.int8.onnx, tokens.txt), Tongyi Speech Lab, Alibaba Group

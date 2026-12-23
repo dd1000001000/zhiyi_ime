@@ -194,13 +194,13 @@ static bool is_ascii_symbol(char ch) {
     return ch >= 0x21 && ch <= 0x7e && !std::isalnum(static_cast<unsigned char>(ch));
 }
 
-// F1: whether the aux codes of the configured scheme can be used now (AuxCodeTable::shared() is
-// set by the server's loader; it never loads).
+// F1: whether the aux codes of the configured scheme can be used now (AuxCodeTable::shared
+// hands out what the server's loader read; it never loads).
 static bool aux_data_ready(const Config* config) {
     AuxScheme scheme = AuxScheme::kComponents;
     if (!config || !parse_aux_scheme(config->advanced.aux_code_scheme, &scheme)) return false;
-    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
-    return table && table->ready_for(config->advanced.aux_code_scheme);  // F8: the table of this scheme
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(config->advanced.aux_code_scheme);
+    return table && table->ready_for(config->advanced.aux_code_scheme);
 }
 
 // Issue #62 P18: whether the method types Traditional, and the user's 字形 there.
@@ -592,7 +592,7 @@ void move_extra_sentences_back(const std::string& input, TranslationResult& resu
 
 // F1 auxiliary codes (aux_code.h, translation_result.h AuxConstraint) for a pinyin composition:
 // the aux state (the lead key, or uppercase letters right after the code: Engine::
-// translate_literal_letters). The table is AuxCodeTable::shared() taken once for the translation;
+// translate_literal_letters). The table is the scheme's (AuxCodeTable::shared), taken once for the translation;
 // off when it is not ready. (Shuangpin direct append was dropped, user 2026-12-08.)
 AuxConstraint make_aux_constraint(const Config& config, const CompositionState& state) {
     AuxConstraint aux;
@@ -605,8 +605,8 @@ AuxConstraint make_aux_constraint(const Config& config, const CompositionState& 
     AuxMatchMode mode = AuxMatchMode::kLast;
     if (!parse_aux_scheme(config.advanced.aux_code_scheme, &scheme)) return aux;
     parse_aux_match_mode(config.advanced.aux_code_match, &mode);
-    std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
-    if (!table || !table->ready_for(config.advanced.aux_code_scheme)) return aux;  // F8: this scheme's table
+    std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(config.advanced.aux_code_scheme);
+    if (!table || !table->ready_for(config.advanced.aux_code_scheme)) return aux;
     aux.active = active;
     aux.table = std::move(table);
     aux.scheme = scheme;
@@ -618,7 +618,7 @@ AuxConstraint make_aux_constraint(const Config& config, const CompositionState& 
 // The aux table in use, for codes inside the input: no codes yet, and no table when it is not ready.
 SlotAuxConstraint slot_aux_table(const Config& config) {
     SlotAuxConstraint slots;
-    std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(config.advanced.aux_code_scheme);
     if (config.advanced.aux_code && parse_aux_scheme(config.advanced.aux_code_scheme, &slots.scheme) && table &&
         table->ready_for(config.advanced.aux_code_scheme)) {
         slots.table = std::move(table);
@@ -703,7 +703,8 @@ bool uppercase_aux_state(const Config& config, const CompositionState& state, Co
     aux_state->truncate_input(first);
     bool built = aux_state->enter_aux(config.advanced.aux_code_key.empty() ? '`' : config.advanced.aux_code_key[0]);
     for (std::size_t i = first; built && i < input.size(); ++i) {
-        built = aux_state->append_aux(static_cast<char>(input[i] - 'A' + 'a'), aux_code_max_length(scheme));
+        built = aux_state->append_aux(static_cast<char>(input[i] - 'A' + 'a'),
+                                      aux_code_max_length(config.advanced.aux_code_scheme));
     }
     if (!built || !make_aux_constraint(config, *aux_state).active) return false;
     *first_letter = first;
@@ -827,6 +828,10 @@ void Engine::set_private_input(bool on) {
     }
 }
 
+bool Engine::may_learn() const {
+    return may_record() && runtime_ && runtime_->config().candidate_learning;
+}
+
 void Engine::set_text_before_caret(const std::string& text) {
     if (private_input_) {  // nothing of a private box is kept
         clear_laya_context();
@@ -874,7 +879,7 @@ std::string Engine::continuation_key(const CompositionState& state) const {
     if (state.active().aux_active && runtime_) {
         // F1 aux state: the list depends on the code, its scheme, the match mode and the table.
         const Config::AdvancedConfig& advanced = runtime_->config().advanced;
-        const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+        const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(advanced.aux_code_scheme);
         key += std::string("\x1f" "aux") + '\x1f' + state.active().aux + '\x1f' + advanced.aux_code_scheme +
                '\x1f' + advanced.aux_code_match + '\x1f' + std::to_string(table ? table->version() : 0);
     }
@@ -1018,6 +1023,20 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
                                         int visible_candidate_count) {
     CXXIME_LOG(L"Engine::process_key: vk=%u, is_key_up=%d, composing=%d",
                event.keycode, event.is_key_up, context_.is_composing());
+    // Initialize the trace for this query when tracing is enabled, before any return: the trace of an
+    // earlier key, perhaps typed in a private box, must not be logged again with this one.
+    // Preserve session_id/revision set by caller (server) before this call.
+    std::chrono::steady_clock::time_point total_start;
+    if (trace_enabled_) {
+        uint32_t saved_session_id = trace_.session_id;
+        uint64_t saved_revision = trace_.revision;
+        trace_ = QueryTrace{};
+        trace_.query_id = next_query_id_.fetch_add(1, std::memory_order_relaxed);
+        trace_.session_id = saved_session_id;
+        trace_.revision = saved_revision;
+        total_start = std::chrono::steady_clock::now();
+    }
+
     // Backspace / Delete held after it emptied the composition (process_key): its auto-repeat
     // is swallowed; releasing it or pressing any other key ends that. Before the commit-learning
     // check below, so a swallowed key never takes a commit's learning back.
@@ -1054,19 +1073,6 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     if (mode_ == InputMode::WUBI) {  // a table's code and select keys come first (issue #76)
         context_.page_up_key = table_page_key(context_.page_up_key, '-', table_keys_);
         context_.page_down_key = table_page_key(context_.page_down_key, '=', table_keys_);
-    }
-
-    // Initialize the trace for this query when tracing is enabled.
-    // Preserve session_id/revision set by caller (server) before this call.
-    std::chrono::steady_clock::time_point total_start;
-    if (trace_enabled_) {
-        uint32_t saved_session_id = trace_.session_id;
-        uint64_t saved_revision = trace_.revision;
-        trace_ = QueryTrace{};
-        trace_.query_id = next_query_id_.fetch_add(1, std::memory_order_relaxed);
-        trace_.session_id = saved_session_id;
-        trace_.revision = saved_revision;
-        total_start = std::chrono::steady_clock::now();
     }
 
     // Create the per-query deadline.
@@ -2094,7 +2100,7 @@ std::vector<std::string> Engine::shown_hints(const std::vector<CandidateEntry>& 
     const bool show = config.advanced.aux_code && config.advanced.aux_code_show &&
                       context_.composition_scheme() == CompositionScheme::kPinyin;
     if (!aux && !show) return hints;
-    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(config.advanced.aux_code_scheme);
     AuxScheme scheme = AuxScheme::kComponents;
     AuxMatchMode mode = AuxMatchMode::kLast;
     if (!table || !parse_aux_scheme(config.advanced.aux_code_scheme, &scheme) ||
@@ -2600,13 +2606,11 @@ std::vector<CandidateEntry> Engine::end_letter_candidates(const CompositionState
     const Config& config = runtime_->config();
     const std::string& input = state.active().input;
     // The keys before the last one, the last one as the aux code (as "vf`j").
-    AuxScheme scheme = AuxScheme::kComponents;
-    parse_aux_scheme(config.advanced.aux_code_scheme, &scheme);
     CompositionState aux_state = state;
     const std::size_t code_size = input.size() - 1;
     aux_state.truncate_input(code_size);
     if (!aux_state.enter_aux(config.advanced.aux_code_key.empty() ? '`' : config.advanced.aux_code_key[0]) ||
-        !aux_state.append_aux(input.back(), aux_code_max_length(scheme)) ||
+        !aux_state.append_aux(input.back(), aux_code_max_length(config.advanced.aux_code_scheme)) ||
         !make_aux_constraint(config, aux_state).on()) {
         return {};
     }
@@ -2967,7 +2971,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         options.fuzzy = fuzzy ? &*fuzzy : nullptr;
         // Issue #93's own pass keeps its page as it was: the model once started runs to its end there.
         if (direct_aux_pass_ && runtime_->config().advanced.aux_direct_sentence) options.deadline = deadline;
-        options.profile = !private_input_ && !direct_aux_pass_;  // issue #78
+        options.profile = may_record() && !direct_aux_pass_;  // issue #78
         // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
         std::unordered_set<std::string> bridge_codes;
         if (method.full_pinyin_bridge) bridge_codes = shuangpin_bridge_codes(result);
@@ -3679,7 +3683,7 @@ void Engine::refresh_english_candidates() {
             recommended = plugin_ranked = rank_english_with_plugin(context_.composition(), typed, words);
         } else {
             recommended = LayaRerank::instance().apply_english(
-                runtime_->config(), laya_context(context_.composition()), typed, words, !private_input_);
+                runtime_->config(), laya_context(context_.composition()), typed, words, may_record());
         }
         // Issue #78: whose recommendation it is, and whether the model moved it first.
         RecommendedBy by = !recommended ? RecommendedBy::kNone
@@ -3768,8 +3772,7 @@ void Engine::follow_english_navigation() {
 }
 
 void Engine::learn_english_commit(const std::string& typed, const std::string& committed) {
-    // Nothing typed in a password or private box is learned.
-    if (!runtime_ || !runtime_->config().candidate_learning || private_input_) return;
+    if (!may_learn()) return;
     const std::shared_ptr<EnglishLearning> learning = EnglishLearning::shared();
     const std::shared_ptr<const EnglishLexicon> lexicon = EnglishLexicon::shared();
     if (!learning || !lexicon) return;
@@ -5667,10 +5670,7 @@ std::optional<FuzzyPinyin> Engine::fuzzy_pinyin(CompositionScheme scheme) const 
 
 void Engine::apply_commit_learning_plan() {
     CommitLearningPlan plan = context_.take_commit_learning_plan();
-    // Nothing typed in a password or private box is learned.
-    if (!runtime_ || !runtime_->config().candidate_learning || private_input_ || plan.empty()) {
-        return;
-    }
+    if (!may_learn() || plan.empty()) return;
     last_learning_ = {};
     note_table_pick(plan);
     // Fuzzy pinyin: the syllables committed through a fuzzy spelling, or typed as read, per group (FuzzyPicks).
@@ -5743,7 +5743,7 @@ void Engine::note_table_commit(const std::string& text) {
     table_run_.pick.clear();
     Dict* dict = runtime_ ? runtime_->wubi_dict() : nullptr;
     // The character alone, or with the mark whose key committed it (丁，): the mark ends the run.
-    if (!pick.empty() && text.compare(0, pick.size(), pick) == 0 && dict && !private_input_) {
+    if (!pick.empty() && text.compare(0, pick.size(), pick) == 0 && dict && may_record()) {
         if (table_run_.dict != dict) table_run_ = {dict, {}, 0, {}};  // another table: a new run
         // Past the longest word only counted (it makes none).
         if (table_run_.chars++ < runtime_->config().tables_auto_word_max_chars) table_run_.text += pick;
@@ -5756,10 +5756,7 @@ void Engine::note_table_commit(const std::string& text) {
 void Engine::end_table_run(bool make_word) {
     TableWordRun run = std::move(table_run_);
     table_run_ = {};
-    if (!make_word || !run.dict || !runtime_ || run.dict != runtime_->wubi_dict() || private_input_ ||
-        !runtime_->config().candidate_learning) {
-        return;
-    }
+    if (!make_word || !run.dict || !may_learn() || run.dict != runtime_->wubi_dict()) return;
     const Config& config = runtime_->config();
     if (run.chars < config.tables_auto_word_min_chars || run.chars > config.tables_auto_word_max_chars) return;
     if (const std::shared_ptr<TableWords> words = run.dict->table_words()) {

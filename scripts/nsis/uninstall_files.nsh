@@ -72,6 +72,38 @@ Function un.RollbackTransaction
     Push 0
 FunctionEnd
 
+; Deletes the data folder on the stack; one that is not deleted completely is added to
+; $UninstallDataLeft. The helper accepts only a full path named "zhiyi" and does not follow links,
+; as RMDir /r would.
+Function un.DeleteDataFolder
+    Exch $1
+    Push $0
+    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" delete-data-folder "$1"'
+    Pop $0
+    ${If} $0 != "0"
+        StrCpy $UninstallDataLeft "$UninstallDataLeft$\r$\n$1"
+    ${EndIf}
+    Pop $0
+    Pop $1
+FunctionEnd
+
+; The diagnostic log's files of Store apps, which can write only in their own folders
+; (shared\src\diagnostic_log_path.cc).
+Function un.DeleteStoreAppLogs
+    ${If} $UninstallStoreAppsDir == ""
+        Return
+    ${EndIf}
+    FindFirst $2 $3 "$UninstallStoreAppsDir\*"
+    ${DoWhile} $3 != ""
+        ${If} ${FileExists} "$UninstallStoreAppsDir\$3\LocalState\zhiyi\*.*"
+            Push "$UninstallStoreAppsDir\$3\LocalState\zhiyi"
+            Call un.DeleteDataFolder
+        ${EndIf}
+        FindNext $2 $3
+    ${Loop}
+    FindClose $2
+FunctionEnd
+
 Function un.FailAndRestart
     Call un.RestartInstalledServer
     IfSilent un_failure_silent

@@ -24,7 +24,7 @@
       "ao": ["ak", "ok"], "e": ["ee", "oe"], "ei": ["ez", "oz"], "en": ["ef", "of"],
       "eng": ["eg", "og"], "er": ["er", "or"], "o": ["o", "oo"], "ou": ["ou", "ob"]
     },
-    "expected_collisions": {"lt": ["lue", "lve"], "nt": ["nue", "nve"]},
+    "expected_collisions": {"lo": ["lo", "luo"], "lt": ["lue", "lve"], "nt": ["nue", "nve"]},
     "example": {"text": "你好", "keys": "nihk"}
   }
 }

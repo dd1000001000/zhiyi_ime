@@ -334,39 +334,4 @@ std::vector<Candidate> UserLexicon::lookup_indexed(const std::string& key, int l
     return results;
 }
 
-int UserLexicon::count_prefix(const std::string& prefix, QueryTrace* trace) const {
-    std::shared_lock<std::shared_mutex> lock(mutex_);
-    int count = 0;
-    std::uint32_t scans = 0;
-    if (prefix.size() <= kMaxMaterializedPrefixLength) {
-        const auto found = prefix_index_.find(prefix);
-        if (found != prefix_index_.end()) {
-            for (EntryId id : found->second.ids) {
-                ++scans;
-                if (!entries_[id].deleted) {
-                    ++count;
-                }
-            }
-        }
-    } else {
-        auto current = std::lower_bound(
-            code_sorted_.begin(), code_sorted_.end(), prefix,
-            [this](EntryId id, const std::string& value) { return entries_[id].code < value; });
-        for (; current != code_sorted_.end(); ++current) {
-            const Entry& entry = entries_[*current];
-            if (entry.code.compare(0, prefix.size(), prefix) != 0) {
-                break;
-            }
-            ++scans;
-            if (!entry.deleted) {
-                ++count;
-            }
-        }
-    }
-    if (trace) {
-        trace->user_scan_count += scans;
-    }
-    return count;
-}
-
 } // namespace cxxime

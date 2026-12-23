@@ -125,6 +125,7 @@ void TextService::_release_effective_edit_target() {
         _effectiveDocumentMgr = nullptr;
     }
     _effectiveEditTarget = {};
+    _typedMayBeLogged = false;  // the next box has not been asked
 }
 
 void TextService::_clear_effective_edit_target(const char* source, bool target_unavailable) {
@@ -273,6 +274,7 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
         _effectiveEditTarget = next;
     }
     if (action == cxxime_tsf::EffectiveEditTargetAction::kRebind) {
+        if (!_composing) _typedMayBeLogged = false;  // maybe another window with the same context
         // Issue #94: before the first key, so a Source 2 game draws its preedit at once.
         _prepare_host_candidate_compatibility();
     }

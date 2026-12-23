@@ -120,7 +120,10 @@ Var UninstallRemoveUserData
 Var UninstallRemoveUserDataCheckbox
 Var UninstallRemoveUserDataWarning
 Var UninstallUserDataDir
-Var UninstallUserDataDirSuffix
+Var UninstallChosenDir
+Var UninstallLocalDataDir
+Var UninstallStoreAppsDir
+Var UninstallDataLeft
 Var UninstallServerWasRunning
 Var UninstallServerStopResult
 Var UninstallTransactionPhase
@@ -601,28 +604,50 @@ Section "Uninstall"
         RMDir /REBOOTOK "$InstallBaseDir\maintenance"
         RMDir /REBOOTOK "$InstallBaseDir"
     un_remove_user_data:
-    ; Machine-specific data (regenerated or downloaded again): the Laya model's prepacked weight
-    ; cache (~340 MB), graphics card tests and the offline translation model: always removed,
-    ; in %LOCALAPPDATA%\zhiyi or the chosen data folder's zhiyi\local.
-    RMDir /r "$LOCALAPPDATA\zhiyi\laya-cache"
-    RMDir /r "$LOCALAPPDATA\zhiyi\translator"
-    Delete "$LOCALAPPDATA\zhiyi\laya-gpu.json"
-    RMDir "$LOCALAPPDATA\zhiyi"
-    ${If} $UninstallUserDataDir != "$PROFILE\zhiyi"
-        RMDir /r "$UninstallUserDataDir\local\laya-cache"
-        RMDir /r "$UninstallUserDataDir\local\translator"
-        Delete "$UninstallUserDataDir\local\laya-gpu.json"
-        RMDir "$UninstallUserDataDir\local"
-    ${EndIf}
     ${If} $UninstallRemoveUserData == ${BST_CHECKED}
-        ; "\zhiyi" is 6 characters: compare the last 6 (7 never matched, so the folder was never removed)
-        StrCpy $UninstallUserDataDirSuffix $UninstallUserDataDir 6 -6
-        ${If} $UninstallUserDataDir != ""
-        ${AndIf} $UninstallUserDataDirSuffix == "\zhiyi"
-            RMDir /r "$UninstallUserDataDir"
+        ; Everything: the user data, the whole %LOCALAPPDATA%\zhiyi (voice models, plugin data,
+        ; caches), the logs written in Store apps, and a chosen data folder's zhiyi. The default
+        ; place holds data too when the chosen folder was once missing.
+        Push $UninstallUserDataDir
+        Call un.DeleteDataFolder
+        Push $UninstallLocalDataDir
+        Call un.DeleteDataFolder
+        Call un.DeleteStoreAppLogs
+        ${If} $UninstallChosenDir == ""
+        ${OrIf} ${FileExists} "$UninstallChosenDir\*.*"
+            ${If} $UninstallChosenDir != ""
+                Push "$UninstallChosenDir\zhiyi"
+                Call un.DeleteDataFolder
+            ${EndIf}
             DeleteRegValue HKCU "Software\ZhiyiIME" "DataDirectory"
-            DeleteRegKey /ifempty HKCU "Software\ZhiyiIME"
+        ${Else}
+            ; Its drive is not connected: say so, and keep the record of where the data is.
+            StrCpy $UninstallDataLeft "$UninstallDataLeft$\r$\n$UninstallChosenDir\zhiyi"
         ${EndIf}
+        DeleteRegKey /ifempty HKCU "Software\ZhiyiIME"
+    ${Else}
+        ; Machine-specific data (regenerated or downloaded again): the Laya model's prepacked weight
+        ; cache (~340 MB), graphics card tests and the offline translation model: always removed,
+        ; in %LOCALAPPDATA%\zhiyi or the chosen data folder's zhiyi\local.
+        ${If} $UninstallLocalDataDir != ""
+            RMDir /r "$UninstallLocalDataDir\laya-cache"
+            RMDir /r "$UninstallLocalDataDir\translator"
+            Delete "$UninstallLocalDataDir\laya-gpu.json"
+            RMDir "$UninstallLocalDataDir"
+        ${EndIf}
+        ${If} $UninstallChosenDir != ""
+            RMDir /r "$UninstallChosenDir\zhiyi\local\laya-cache"
+            RMDir /r "$UninstallChosenDir\zhiyi\local\translator"
+            Delete "$UninstallChosenDir\zhiyi\local\laya-gpu.json"
+            RMDir "$UninstallChosenDir\zhiyi\local"
+        ${EndIf}
+    ${EndIf}
+    ; In a box of its own: the details page closes by itself.
+    ${If} $UninstallDataLeft != ""
+        DetailPrint "$(L_180)$UninstallDataLeft"
+        IfSilent un_data_left_told
+            MessageBox MB_ICONINFORMATION "$(L_180)$\r$\n$UninstallDataLeft"
+        un_data_left_told:
     ${EndIf}
     RMDir "$InstallBaseDir"
 SectionEnd

@@ -319,10 +319,56 @@ def check_installer_flow(
             "Function un.ConfirmPage",
             "$(L_077)",  # 用户配置和词库默认保留
             "$(L_078)",  # 删除用户配置和词库数据
-            "$(L_079)",  # 个人数据将永久删除，无法撤销
+            "$(L_079)",  # 勾选后会永久删除哪些数据
             'SendMessage $0 ${WM_SETTEXT} 0 "STR:$(L_080)"',  # 卸载
             "Function un.ToggleRemoveUserDataWarning",
             "ShowWindow $UninstallRemoveUserDataWarning ${SW_SHOW}",
         ],
         "Uninstall confirmation page",
+    )
+
+    # The ticked box deletes the user data and the whole local data folder through the helper, which
+    # checks the folder's name and does not follow links; without it only caches and the translator go.
+    require_order(
+        errors,
+        uninstall_text,
+        [
+            "${If} $UninstallRemoveUserData == ${BST_CHECKED}",
+            "Push $UninstallUserDataDir",
+            "Call un.DeleteDataFolder",
+            "Push $UninstallLocalDataDir",
+            "Call un.DeleteDataFolder",
+            "Call un.DeleteStoreAppLogs",
+            'Push "$UninstallChosenDir\\zhiyi"',
+            "Call un.DeleteDataFolder",
+            'DeleteRegValue HKCU "Software\\ZhiyiIME" "DataDirectory"',
+            'StrCpy $UninstallDataLeft "$UninstallDataLeft$\\r$\\n$UninstallChosenDir\\zhiyi"',
+            "${Else}",
+            '${If} $UninstallLocalDataDir != ""',
+            'RMDir /r "$UninstallLocalDataDir\\laya-cache"',
+            'RMDir /r "$UninstallChosenDir\\zhiyi\\local\\laya-cache"',
+            'MessageBox MB_ICONINFORMATION "$(L_180)',
+        ],
+        "Uninstall user data",
+    )
+    if "un.Delete" in install_text or "delete-data-folder" in install_text:
+        errors.append("Install section: must never delete the user's data")
+    for unsafe in (
+        'RMDir /r "$UninstallUserDataDir"',
+        'RMDir /r "$UninstallLocalDataDir"',
+        'RMDir /r "$UninstallChosenDir"',
+        'RMDir /r "$UninstallChosenDir\\zhiyi"',
+    ):
+        forbid_text(errors, text, unsafe, "Uninstall user data")
+    # Both sections run with SetShellVarContext all, where $LOCALAPPDATA is C:/ProgramData.
+    forbid_text(errors, uninstall_text, "$LOCALAPPDATA", "Uninstall user data")
+    require_order(
+        errors,
+        text[text.find("Function un.onInit"):],
+        [
+            "SetShellVarContext current",
+            'StrCpy $UninstallLocalDataDir "$LOCALAPPDATA\\zhiyi"',
+            "SetShellVarContext all",
+        ],
+        "Uninstall local data folder",
     )

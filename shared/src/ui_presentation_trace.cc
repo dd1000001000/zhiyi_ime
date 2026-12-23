@@ -136,14 +136,18 @@ void enqueue_ui_presentation_trace(const UiPresentationTrace& trace) {
     builder.bool_field("candidate_ownerless", trace.candidate_ownerless);
     builder.bool_field("candidate_requested", trace.candidate_requested);
     builder.bool_field("candidate_visible", trace.candidate_visible);
-    builder.rect_field("source_caret", trace.source_caret);
-    builder.rect_field("caret", trace.caret);
     builder.bool_field("caret_transformed", trace.caret_transformed);
-    builder.rect_field("candidate_rect", trace.candidate_rect);
     builder.bool_field("candidate_rect_valid", trace.candidate_rect_valid);
     builder.uint_field("candidate_dpi", trace.candidate_dpi);
-    builder.uint_field("candidates", trace.candidates);
-    builder.uint_field("preedit_bytes", trace.preedit_bytes);
+    if (trace.private_box) {
+        builder.bool_field("private", true);
+    } else {
+        builder.rect_field("source_caret", trace.source_caret);
+        builder.rect_field("caret", trace.caret);
+        builder.rect_field("candidate_rect", trace.candidate_rect);
+        builder.uint_field("candidates", trace.candidates);
+        builder.uint_field("preedit_bytes", trace.preedit_bytes);
+    }
     enqueue_server_trace_json(json, builder.finish());
 }
 

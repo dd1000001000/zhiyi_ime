@@ -197,7 +197,7 @@ HRESULT TextService::insert_text(const std::wstring& text, bool sync,
         snprintf(detail, sizeof(detail), "insert sync=1 request=0x%08lx edit=0x%08lx len=%u",
                  static_cast<unsigned long>(request_hr), static_cast<unsigned long>(edit_hr),
                  static_cast<unsigned int>(text.length()));
-        _enqueue_event_trace("composition_commit", detail, FAILED(request_hr) || FAILED(edit_hr));
+        _enqueue_typed_event_trace("composition_commit", detail, FAILED(request_hr) || FAILED(edit_hr));
     }
 
     const HRESULT action_hr = edit_session->action_result();
@@ -246,7 +246,7 @@ HRESULT TextService::_commit_text(ITfContext* context,
                  static_cast<unsigned long>(request_hr), static_cast<unsigned long>(edit_hr),
                  static_cast<unsigned long>(action_hr),
                  static_cast<unsigned int>(text.length()));
-        _enqueue_event_trace("composition_commit", detail, true);
+        _enqueue_typed_event_trace("composition_commit", detail, true);
         edit_hr = E_FAIL;
         request_hr = context->RequestEditSession(
             _clientId, edit_session, TF_ES_READWRITE | TF_ES_ASYNCDONTCARE, &edit_hr);
@@ -257,7 +257,7 @@ HRESULT TextService::_commit_text(ITfContext* context,
                  static_cast<unsigned long>(request_hr), static_cast<unsigned long>(edit_hr),
                  static_cast<unsigned long>(action_hr),
                  static_cast<unsigned int>(text.length()));
-        _enqueue_event_trace("composition_commit", detail, FAILED(action_hr));
+        _enqueue_typed_event_trace("composition_commit", detail, FAILED(action_hr));
     }
     const HRESULT final_action_hr = edit_session->action_result();
     edit_session->Release();

@@ -377,10 +377,10 @@ bool translator_enabled(const cxxime::Config& config) {
     return cxxime::translate_plugin_chosen(config) || (config.mt_enable && !config.mt_device.empty());
 }
 
-// `private_input`: the box's; its pages are translated, but not timed for the Profile page (issue #78).
-MachineTranslator::Provider translator_provider(const cxxime::Config& config, bool private_input) {
+// `profile`: timed for the Profile page (issue #78); a private box's pages are translated, but not timed.
+MachineTranslator::Provider translator_provider(const cxxime::Config& config, bool profile) {
     MachineTranslator::Provider provider;
-    provider.profile = !private_input;
+    provider.profile = profile;
     provider.device = config.mt_device;
     provider.idle_seconds = config.mt_idle_seconds;
     provider.plugin = translate_plugin(config);
@@ -467,7 +467,7 @@ void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& p
     if (!missing.empty() && !entry.engine->expanded_panel_open() &&
         may_ask_translator(config, entry.context_reported, entry.private_input)) {
         MachineTranslator::instance().request(std::move(missing), context,
-                                              translator_provider(config, entry.private_input), pos_labels(config));
+                                              translator_provider(config, entry.profile() != nullptr), pos_labels(config));
     }
 }
 
@@ -507,7 +507,7 @@ void add_expanded_glosses(SessionEntry& entry, cxxime::ExpandedCandidateView& vi
     }
     entry.expanded_gloss_revision = view.revision;
     MachineTranslator::instance().request(std::move(missing), context,
-                                          translator_provider(config, entry.private_input), pos_labels(config));
+                                          translator_provider(config, entry.profile() != nullptr), pos_labels(config));
 }
 
 // Next words: a word of the page as a candidate (its translation: learning mode's Chinese or
@@ -567,7 +567,7 @@ void fill_next_words_presentation(const SessionEntry& entry, ProcessKeyResult& r
     }
     if (!missing.empty() && may_ask_translator(*config, entry.context_reported, entry.private_input)) {
         MachineTranslator::instance().request(std::move(missing), context,
-                                              translator_provider(*config, entry.private_input), pos_labels(*config));
+                                              translator_provider(*config, entry.profile() != nullptr), pos_labels(*config));
     }
 }
 
@@ -644,8 +644,9 @@ void add_scheme_notice(const SessionEntry& entry, cxxime::CandidatePresentationP
         key = "shuangpin:" + resources->pack_info()->failed_request;
     } else if (config.advanced.aux_code &&
                entry.engine->context().composition_scheme() == cxxime::CompositionScheme::kPinyin) {
-        const std::shared_ptr<const cxxime::AuxCodeTable> table = cxxime::AuxCodeTable::shared();
-        if (table && table->failed() && table->scheme_ref() == config.advanced.aux_code_scheme) {
+        const std::shared_ptr<const cxxime::AuxCodeTable> table =
+            cxxime::AuxCodeTable::shared(config.advanced.aux_code_scheme);
+        if (table && table->failed()) {
             key = "aux:" + table->scheme_ref();
             aux = true;
         }
@@ -1071,9 +1072,8 @@ bool SharedResources::load(const std::string& dict_path,
         return false;
 
     // Load punctuation mapping (non-fatal)
-    std::string loaded_punct_path = cxxime::data_path("punctuation.json");
     std::shared_ptr<const cxxime::PunctMapping> loaded_punct_table =
-        cxxime::load_punctuation_file(loaded_punct_path);
+        cxxime::load_punctuation_file(cxxime::data_path("punctuation.json"));
     auto loaded_symbol_table = load_symbol_table(cxxime::data_path("symbols.json"));
     // English word mode learning (corrections picked, words kept as typed); process-wide.
     if (!cxxime::EnglishLearning::open_shared(cxxime::user_data_path("learning_english.json"))) {
@@ -1105,7 +1105,6 @@ bool SharedResources::load(const std::string& dict_path,
         punct_mapping_hant = custom_hant_punctuation(loaded_punct_table, *loaded_config);
         punct_mapping_en = custom_english_punctuation(loaded_punct_table, *loaded_config);
         punct_table = std::move(loaded_punct_table);
-        punct_path = punct_table ? std::move(loaded_punct_path) : std::string{};
         pending_runtime.reset();
         method_runtimes.clear();
         ++generation;
@@ -1359,24 +1358,6 @@ SharedResources::dict_for_kind_locked(cxxime::UserDictKind kind) const {
     }
     return kind == cxxime::UserDictKind::WUBI ? runtime->wubi_dict_ptr()
                                               : runtime->pinyin_dict_ptr();
-}
-
-bool SharedResources::load_punctuation(const std::string& path) {
-    if (path.empty()) return true;
-
-    std::shared_ptr<const cxxime::PunctMapping> table = cxxime::load_punctuation_file(path);
-    if (!table)
-        return false;
-
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        punct_mapping = runtime ? custom_punctuation(table, runtime->config()) : table;
-        punct_mapping_hant = custom_hant_punctuation(table, runtime ? runtime->config() : cxxime::Config{});
-        punct_mapping_en = custom_english_punctuation(table, runtime ? runtime->config() : cxxime::Config{});
-        punct_table = std::move(table);
-        punct_path = path;
-    }
-    return true;
 }
 
 bool SharedResources::reload_dictionaries() {
@@ -2501,11 +2482,6 @@ cxxime::IPCStatus SessionManager::reload_dictionaries() {
     return cxxime::IPCStatus::OK;
 }
 
-bool SessionManager::reload_punctuation(const std::string& path) {
-    std::lock_guard<std::mutex> reload_lock(reload_mutex_);
-    return shared_.load_punctuation(path);
-}
-
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::get_ime_status(uint32_t id) {
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
@@ -2779,25 +2755,6 @@ void SessionManager::cycle_input_style(const cxxime::EngineRuntimeState* runtime
                                           chinese_method(state)));
 }
 
-cxxime::IPCStatus SessionManager::sync_ascii_mode(uint32_t id, bool ascii_mode) {
-    auto entry = lookup_session(id);
-    if (!entry) return cxxime::IPCStatus::ERR_INVALID_SESSION;
-    std::lock_guard<std::mutex> lock(entry->mutex);
-    const CandidateStateToken candidate_state_before = candidate_state_token(*entry->engine);
-    GlobalVisibleState state = snapshot_global_state();
-    const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
-    const bool changed =
-        state.chinese() == ascii_mode &&
-        switch_language(state, ascii_mode ? cxxime::Language::kEnglish : state.last_chinese,
-                        languages);
-    if (changed) drop_next_words(*entry);
-    commit_global_state(state);
-    align_session_to_global(*entry);
-    advance_candidate_revision(*entry, candidate_state_before);
-    if (changed) tell_input_switched();
-    return cxxime::IPCStatus::OK;
-}
-
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::sync_caps_lock(uint32_t id,
                                                                                bool caps_lock) {
     auto entry = lookup_session(id);
@@ -2874,8 +2831,8 @@ const char* composition_mode(cxxime::CompositionScheme scheme) {
 void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_composing,
                  bool handled, const ProcessKeyResult& ret,
                  const std::optional<cxxime::CandidatePick>& pick) {
-    cxxime::ExperienceLog& log = cxxime::ExperienceLog::instance();
-    if (!log.collecting_input() || s.private_input) {  // a private box is not collected
+    cxxime::ExperienceLog* log = s.experience();
+    if (!log || !log->collecting_input()) {
         s.input = {};
         s.input_open = false;
         return;
@@ -2930,7 +2887,7 @@ void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_compos
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                               s.input_start)
             .count());
-    log.record_input(s.input);
+    log->record_input(s.input);
     s.input_open = false;
 }
 
@@ -2978,7 +2935,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
                                              uint32_t visible_candidate_count,
                                              const cxxime::CaretText& caret,
                                              bool expand_supported,
-                                             bool page_shown) {
+                                             bool page_shown,
+                                             bool typed_may_be_logged) {
     // Two-phase lock: lookup session and copy shared_ptr, then lock session
     std::shared_ptr<SessionEntry> entry;
     {
@@ -3143,13 +3101,12 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         result = engine.commit_translation(index.value_or(-1), translation, spaced);
     }
     std::optional<cxxime::CandidatePick> pick = engine.take_candidate_pick();
-    if (!event.is_key_up) {
-        cxxime::ExperienceLog& experience = cxxime::ExperienceLog::instance();
-        experience.record_key(static_cast<uint32_t>(
+    if (cxxime::ExperienceLog* experience = event.is_key_up ? nullptr : s.experience()) {
+        experience->record_key(static_cast<uint32_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - key_start)
                 .count()));
-        if (pick) experience.record_pick(*pick);
+        if (pick) experience->record_pick(*pick);
     }
     count_model_pick(s, pick);
 
@@ -3240,8 +3197,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         auto [raw, source] = engine.take_commit_text_with_source();
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
         count_typing(s, typed_state, typed_translation ? "translate" : nullptr, ret.commit_text);
-        if (!translated_by.empty() && !ret.commit_text.empty() && !s.private_input) {
-            cxxime::ProfileStats::instance().count_translation(translated_by);
+        if (!translated_by.empty() && !ret.commit_text.empty()) {
+            if (cxxime::ProfileStats* stats = s.profile()) stats->count_translation(translated_by);
         }
         ret.composing = engine.context().is_composing();
         const bool chinese = s.ime_status.chinese_mode();
@@ -3275,7 +3232,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
 
     // trace log
     if (trace_enabled && engine.last_trace().should_log()) {
-        engine.last_trace().log_unchecked();
+        const bool show_typed = typed_may_be_logged && !s.private_input;
+        (show_typed ? engine.last_trace() : engine.last_trace().without_typed()).log_unchecked();
     }
 
     schedule_continuation(id, s);
@@ -3310,7 +3268,8 @@ bool SessionManager::voice_plugin_allowed(uint32_t id) {
 
 void SessionManager::count_typing(const SessionEntry& entry, const GlobalVisibleState& typed, const char* method,
                                   const std::string& text) {
-    if (text.empty() || entry.private_input || !entry.engine) return;
+    cxxime::ProfileStats* stats = entry.profile();
+    if (!stats || text.empty() || !entry.engine) return;
     // A commit the engine just gave (no method named): a custom phrase is not counted.
     if (!method && entry.engine->last_commit_phrase()) return;
     std::string name;
@@ -3324,7 +3283,7 @@ void SessionManager::count_typing(const SessionEntry& entry, const GlobalVisible
         name = typed.input_mode == cxxime::InputMode::WUBI ? typed.hans_table  // wubi or table:<id>
                                                            : cxxime::input_style_name(0, typed.pinyin_style);
     }
-    cxxime::ProfileStats::instance().count_commit(typed.language, name, text);
+    stats->count_commit(typed.language, name, text);
 }
 
 void SessionManager::count_voice_commit(uint32_t id, const std::string& text, const std::string& provider,
@@ -3335,11 +3294,11 @@ void SessionManager::count_voice_commit(uint32_t id, const std::string& text, co
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (entry->closing) return;
     count_typing(*entry, typed, "voice", text);
-    if (entry->private_input || provider.empty() || text.empty()) return;
-    cxxime::ProfileStats& stats = cxxime::ProfileStats::instance();
-    stats.note_name(provider, name);
-    stats.count_voice(provider, text);
-    if (model_ms) stats.count_latency(provider, cxxime::ProfileStats::Scene::kVoice, *model_ms);
+    cxxime::ProfileStats* stats = entry->profile();
+    if (!stats || provider.empty() || text.empty()) return;
+    stats->note_name(provider, name);
+    stats->count_voice(provider, text);
+    if (model_ms) stats->count_latency(provider, cxxime::ProfileStats::Scene::kVoice, *model_ms);
 }
 
 std::string SessionManager::model_provider_key(const cxxime::Config& config, cxxime::ModelScenario scenario) {
@@ -3371,7 +3330,8 @@ std::string SessionManager::translator_provider_key(const cxxime::Config& config
 }
 
 void SessionManager::count_model_pick(const SessionEntry& entry, const std::optional<cxxime::CandidatePick>& pick) {
-    if (!pick || entry.private_input || !entry.resources.runtime) return;
+    cxxime::ProfileStats* stats = entry.profile();
+    if (!stats || !pick || !entry.resources.runtime) return;
     using cxxime::RecommendedBy;
     const RecommendedBy by = pick->query_by;
     if (by == RecommendedBy::kNone || by == RecommendedBy::kRule) return;
@@ -3387,7 +3347,7 @@ void SessionManager::count_model_pick(const SessionEntry& entry, const std::opti
         if (!model.empty()) provider = cxxime::ProfileStats::provider_key(false, model);
     }
     if (provider.empty()) return;
-    cxxime::ProfileStats::instance().count_pick(
+    stats->count_pick(
         provider, sentence ? cxxime::ProfileStats::Scene::kSentence : cxxime::ProfileStats::Scene::kWord,
         pick->query_picked, pick->query_picked && pick->query_promoted);
 }
@@ -3539,7 +3499,7 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     std::optional<cxxime::CandidatePick> pick;
     if (global ? s.engine->select_global(index) : s.engine->select_candidate(index)) {
         pick = s.engine->take_candidate_pick();
-        if (pick) cxxime::ExperienceLog::instance().record_pick(*pick);
+        if (cxxime::ExperienceLog* experience = pick ? s.experience() : nullptr) experience->record_pick(*pick);
         count_model_pick(s, pick);
         if (s.engine->context().is_composing()) {
             ret.result = cxxime::ProcessResult::ACCEPTED;
@@ -3666,7 +3626,7 @@ void SessionManager::schedule_continuation(uint32_t id, SessionEntry& entry) {
     std::lock_guard<std::mutex> lock(continuation_mutex_);
     if (!continuation_worker_) return;
     continuation_worker_->submit(id, std::move(key), std::move(work), std::move(runtime), delay,
-                                 !entry.private_input);
+                                 entry.profile() != nullptr);
 }
 
 bool SessionManager::schedule_plugin_rank(uint32_t id, SessionEntry& entry) {
@@ -3828,7 +3788,7 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     request.lang = lang;
     request.plugin = plugin;
     request.builtin = builtin;
-    if (!plugin && !entry.private_input) request.profile_provider = entry.next_provider;
+    if (!plugin && entry.profile()) request.profile_provider = entry.next_provider;
     request.count = static_cast<size_t>((std::max)(1, (std::min)(config.page_size, 10)));
     // Punctuation marks in the list (user 2026-12-12) as the punctuation keys would type them: full-width with
     // Chinese punctuation, half-width with English punctuation or in English mode. Switching the punctuation closes
@@ -3861,8 +3821,8 @@ void SessionManager::next_words_done(uint32_t id, uint64_t generation, std::vect
         entry->next_words = std::move(words);
         entry->next_highlight = -1;  // a new page: no highlight until an arrow key
         ++entry->candidate_revision;
-        if (!entry->private_input && !entry->next_provider.empty()) {
-            cxxime::ProfileStats::instance().count_next_shown(entry->next_provider);
+        if (!entry->next_provider.empty()) {
+            if (cxxime::ProfileStats* stats = entry->profile()) stats->count_next_shown(entry->next_provider);
         }
     }
     notify();
@@ -3916,10 +3876,9 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     ret.result = cxxime::ProcessResult::COMMITTED;
     ret.key_handled = true;
     count_typing(s, snapshot_global_state(), translation ? "translate" : "next", ret.commit_text);
-    if (!s.private_input) {
-        cxxime::ProfileStats& stats = cxxime::ProfileStats::instance();
-        if (!s.next_provider.empty()) stats.count_next_taken(s.next_provider, index == 0);
-        if (translation && asked && config) stats.count_translation(translator_provider_key(*config));
+    if (cxxime::ProfileStats* stats = s.profile()) {
+        if (!s.next_provider.empty()) stats->count_next_taken(s.next_provider, index == 0);
+        if (translation && asked && config) stats->count_translation(translator_provider_key(*config));
     }
     s.engine->note_committed_text(text);
     ++s.candidate_revision;

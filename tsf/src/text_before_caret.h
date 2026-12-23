@@ -25,13 +25,12 @@ enum class TextBeforeCaret {
 // document holds only the composition (Chromium's transitory documents are real ones).
 bool context_is_imm_document(ITfContext* context);
 
-// A synchronous read-only edit session; call it while handling a key. check_private_imm: also
-// ask an IMM document whether it is private (its text is never read). asked (optional): true when
+// A synchronous read-only edit session; call it while handling a key. An IMM
+// document is only asked whether it is private (its text is never read). asked (optional): true when
 // the box was asked (the read session ran), so a kUnavailable with asked true is a box known not to
 // be private (an IMM box, or max_chars 0) and with asked false one that could not be asked at all.
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text, bool check_private_imm = false,
-                                       bool* asked = nullptr);
+                                       std::wstring* text, bool* asked = nullptr);
 
 // Issue #63 (pairing symbols): the characters on either side of the caret, or of `composition` when
 // one is given, in a synchronous read-only edit session. Not readable (readable false) in an IMM

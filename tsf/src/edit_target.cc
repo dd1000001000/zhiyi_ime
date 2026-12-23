@@ -479,26 +479,6 @@ bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
             text_rect.bottom <= screen_rect.top || text_rect.top >= screen_rect.bottom);
 }
 
-bool text_rect_is_placeholder(const RECT& view_rect, const RECT& text_rect) {
-    const bool valid_view =
-        view_rect.right > view_rect.left && view_rect.bottom > view_rect.top;
-    const bool valid_text =
-        text_rect.right > text_rect.left && text_rect.bottom > text_rect.top;
-    if (!valid_view || !valid_text || text_rect.right - text_rect.left > 2 ||
-        view_rect.right - view_rect.left <= 100 ||
-        view_rect.bottom - view_rect.top <= 100) {
-        return false;
-    }
-
-    constexpr LONG kBoundaryTolerance = 2;
-    const bool at_view_origin =
-        text_rect.left >= view_rect.left - kBoundaryTolerance &&
-        text_rect.left <= view_rect.left + kBoundaryTolerance &&
-        text_rect.top >= view_rect.top - kBoundaryTolerance &&
-        text_rect.top <= view_rect.top + kBoundaryTolerance;
-    return at_view_origin;
-}
-
 bool text_rect_requires_composition_refresh(const RECT& view_rect,
     const RECT& text_rect) {
     const bool valid_view =

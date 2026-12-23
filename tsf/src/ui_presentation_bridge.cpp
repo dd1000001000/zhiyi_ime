@@ -343,6 +343,9 @@ void TextService::_publish_ui_presentation() {
         _candidatePresentation.set_presenter(cxxime_tsf::CandidatePresenter::kNone);
     }
     snapshot.presentation_generation = _candidatePresentation.presentation_generation();
+    if (_typedMayBeLogged) {
+        snapshot.flags |= cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kTypedMayBeLogged);
+    }
     const cxxime::DiagnosticTraceMode trace_mode = _config.diagnostics.trace_mode;
     if (trace_mode == cxxime::DiagnosticTraceMode::kNormal ||
         trace_mode == cxxime::DiagnosticTraceMode::kVerbose) {

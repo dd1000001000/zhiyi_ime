@@ -64,9 +64,11 @@ public:
     bool start_session(uint32_t& session_id, uint64_t client_capabilities = 0);
     bool end_session(uint32_t session_id);
     // caret: the text around the caret, for pairing symbols (issue #63); not read by default.
+    // typed_may_be_logged: kKeyTypedMayBeLogged.
     bool process_key(uint32_t session_id, uint32_t key_code, uint32_t modifiers,
                      IPCResponse& response, bool is_key_up = false,
-                     CandidateUiContext candidate_ui = {}, const CaretText& caret = {});
+                     CandidateUiContext candidate_ui = {}, const CaretText& caret = {},
+                     bool typed_may_be_logged = false);
     bool select_candidate(uint32_t session_id, int index, IPCResponse& response);
     CandidateSelectionCallResult select_candidate_with_revision(uint32_t session_id, int index,
                                                                 uint64_t candidate_revision);

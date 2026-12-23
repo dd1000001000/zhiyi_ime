@@ -459,44 +459,6 @@ std::vector<Candidate> Dict::lookup_by_syllables(const std::vector<std::string>&
     return lookup_by_syllables(syllables, limit, trace);
 }
 
-int Dict::count(const std::string& code_prefix, QueryTrace* trace) {
-    if (!dict_entries_)
-        return 0;
-
-    const uint32_t prefix_len = (uint32_t)code_prefix.size();
-    const char* prefix_data = code_prefix.data();
-    int result = 0;
-
-    // Count matching entries in binary dict
-    uint32_t lo = 0, hi = dict_entry_count_;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        const auto& e = dict_entries_[mid];
-        const char* sid = dict_strings_ + e.syllable_ids_offset;
-        uint32_t cmp_len = std::min(e.syllable_ids_len, prefix_len);
-        int cmp = std::memcmp(sid, prefix_data, cmp_len);
-        if (cmp < 0 || (cmp == 0 && e.syllable_ids_len < prefix_len)) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-
-    while (lo < dict_entry_count_) {
-        const auto& e = dict_entries_[lo];
-        if (e.syllable_ids_len < prefix_len)
-            break;
-        if (std::memcmp(dict_strings_ + e.syllable_ids_offset, prefix_data, prefix_len) != 0)
-            break;
-        ++result;
-        ++lo;
-    }
-
-result += user_lexicon_->count_prefix(code_prefix, trace);
-
-    return result;
-}
-
 bool Dict::create_test_dict(const std::string& path,
                             const std::vector<std::tuple<std::string, std::string, int>>& entries) {
     // Build string data and entry list

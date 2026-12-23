@@ -53,6 +53,8 @@ enum class UiSnapshotFlag : std::uint32_t {
     // Immersive hosts can reorder owned popups after creating their edit UI.
     kImmersiveMode = 1u << 7,
     kTsfLocalCandidate = 1u << 8,
+    // As kKeyTypedMayBeLogged, for the diagnostic log's record of this snapshot.
+    kTypedMayBeLogged = 1u << 9,
 };
 
 constexpr std::uint32_t ui_snapshot_flag(UiSnapshotFlag flag) noexcept {

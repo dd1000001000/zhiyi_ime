@@ -56,11 +56,6 @@ struct SegmentResult {
 // two-letter initial (zh / ch / sh in Mandarin pinyin; ng / gw / kw in jyutping, issue #62 J2).
 bool is_initial_span(std::string_view syllable, size_t length, PinyinSchemeKind scheme = PinyinSchemeKind::kFullPinyin);
 
-// Initials only: true when `syllables` ("zhong:guo:ren") has exactly one syllable per typed
-// initial, each typed as its first letter or as its two-letter initial (is_initial_span: "zgr"
-// and "zhgr" both match zhong:guo:ren; jyutping "ngd" and "nd" ngo:dei).
-bool pinyin_matches_initials(std::string_view input, std::string_view syllables,
-                             PinyinSchemeKind scheme = PinyinSchemeKind::kFullPinyin);
 // Full pinyin mixed with initials: each syllable ("wo:shi:yi:ge") is typed in full or as its
 // initial (is_initial_span), e.g. "wsyige", "woshiyg", "wshiyige".
 bool pinyin_matches_mixed(std::string_view input, std::string_view syllables,

@@ -54,7 +54,7 @@ private:
     cxxime::ControlServer control_server_;
     cxxime::DictionaryMonitor dictionary_monitor_;
     PhraseService phrases_;
-    AuxCodeService aux_codes_;  // the aux-code table (F1), read only while a switch uses it
+    AuxCodeService aux_codes_;  // the aux-code tables (F1) of the schemes in use
     DiagnosticLogMaintenanceWorker diagnostic_log_maintenance_;
     InputMethodHotkey input_method_hotkey_;
     SystemLifecycleMonitor system_lifecycle_monitor_;

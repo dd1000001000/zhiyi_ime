@@ -69,18 +69,11 @@ bool valid_plugin_id_syntax(const std::string& id);
 // box, a well-formed id of a plugin that is not installed never change the choice, they only decide
 // whether the chosen plugin can answer now (nothing falls back to the model).
 bool plugin_chosen(const Config& config, ModelScenario scenario);
-// plugin_chosen for at least one of the scenarios (rank, compose, next). The clients ask
-// external_plugin_chosen, which also counts the translate and voice plugins.
-bool any_plugin_chosen(const Config& config);
 // F3: a plugin is chosen for translation (plugins.translate) / voice input (plugins.voice): plugins.enable
 // && a well-formed id. It replaces the built-in translator / voice model, never both. The ONE definition,
 // used by the server and the clients alike.
 bool translate_plugin_chosen(const Config& config);
 bool voice_plugin_chosen(const Config& config);
-// Any plugin that may get something from the input box: any_plugin_chosen, a translate or a voice plugin.
-// The clients (the TSF text service) ask it to know whether a plugin needs the text before the caret and
-// the private-box flag (context_wanted; an IMM box is asked whether it is private).
-bool external_plugin_chosen(const Config& config);
 // The provider the settings choose for `scenario`: the plugin of plugins.rank / compose / next when
 // plugin_chosen, else the built-in model.
 ModelProviderInfo configured_provider(ModelScenario scenario, const Config& config);

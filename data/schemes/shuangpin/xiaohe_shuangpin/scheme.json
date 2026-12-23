@@ -23,7 +23,7 @@
       "a": "aa", "ai": ["ai", "ad"], "an": ["an", "aj"], "ang": "ah", "ao": ["ao", "ac"], "e": "ee",
       "ei": ["ei", "ew"], "en": ["en", "ef"], "eng": "eg", "er": "er", "o": "oo", "ou": ["ou", "oz"]
     },
-    "expected_collisions": {"lt": ["lue", "lve"], "nt": ["nue", "nve"]},
+    "expected_collisions": {"lo": ["lo", "luo"], "lt": ["lue", "lve"], "nt": ["nue", "nve"]},
     "example": {"text": "你好", "keys": "nihc"}
   }
 }

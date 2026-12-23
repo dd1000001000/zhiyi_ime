@@ -63,13 +63,6 @@ bool translation_wants_context(const Config& config) {
     return config.mt_enable && !config.mt_device.empty() && learning_mode_shown(config);
 }
 
-bool context_wanted(const Config& config) {
-    // external_plugin_chosen: a translate or voice plugin alone (the built-in model off) must learn of the
-    // box too, or the server never asks it (may_ask_translator, voice_plugin_allowed need a reported box).
-    const auto& l = config.laya;
-    return l.rank || l.compose || l.next_words || external_plugin_chosen(config) || translation_wants_context(config);
-}
-
 int role_read_units(const Config& config, ContextRole role) {
     const int chars = role_chars(config, role);
     const auto builtin = [&](bool runs) { return runs ? (std::min)(chars, approx_builtin_cap(role)) : 0; };

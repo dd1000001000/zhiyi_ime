@@ -25,6 +25,7 @@
       "eng": ["eg", "og"], "er": ["er", "or"], "o": ["o", "oo"], "ou": ["ou", "ob"]
     },
     "expected_collisions": {
+      "lo": ["lo", "luo"],
       "lt": ["lue", "lve"], "lv": ["lue", "lve"], "nt": ["nue", "nve"], "nv": ["nue", "nve"]
     },
     "example": {"text": "你好", "keys": "nihk"}

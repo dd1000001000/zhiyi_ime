@@ -54,21 +54,12 @@ bool plugin_chosen(const Config& config, ModelScenario scenario) {
     return config.plugins.enable && valid_plugin_id_syntax(plugin_id(config, scenario));
 }
 
-bool any_plugin_chosen(const Config& config) {
-    return plugin_chosen(config, ModelScenario::kRank) || plugin_chosen(config, ModelScenario::kCompose) ||
-           plugin_chosen(config, ModelScenario::kNext);
-}
-
 bool translate_plugin_chosen(const Config& config) {
     return config.plugins.enable && valid_plugin_id_syntax(config.plugins.translate);
 }
 
 bool voice_plugin_chosen(const Config& config) {
     return config.plugins.enable && valid_plugin_id_syntax(config.plugins.voice);
-}
-
-bool external_plugin_chosen(const Config& config) {
-    return any_plugin_chosen(config) || translate_plugin_chosen(config) || voice_plugin_chosen(config);
 }
 
 ModelProviderInfo configured_provider(ModelScenario scenario, const Config& config) {

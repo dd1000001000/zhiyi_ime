@@ -202,8 +202,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 if (!config->skin_package) cxxime::release_skin_images();
                 ui_presentation_controller_.update_config(config);
                 voice_.update_config(config);
-                const AuxCodeWanted aux = aux_code_wanted(*config);
-                aux_codes_.update_config(aux.aux_code, aux.aux_code_show, aux.scheme);
+                aux_codes_.update_config(aux_schemes_in_use(*config));
                 // New plugin settings: a composition kept across the change asks the newly chosen
                 // plugin now (its candidates are refreshed), not at the next key. Unchanged plugin
                 // settings (most commits) refresh nothing.
@@ -423,8 +422,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     }
 
     phrases_.start();  // custom phrases (phrases.ini), read again whenever it changes
-    const AuxCodeWanted aux = aux_code_wanted(*initial_config);
-    aux_codes_.start(aux.aux_code, aux.aux_code_show, aux.scheme);
+    aux_codes_.start(aux_schemes_in_use(*initial_config));
     diagnostic_log_maintenance_.start();
     if (!candidate_preference_saver_.start(
             [this](bool force) {
@@ -624,7 +622,8 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         const bool page_shown =
             request.candidate_ui.presenter != cxxime::CandidateUiContext::Presenter::NONE;
         auto r = session_mgr_.process_key(request.session_id, event, visible_candidate_count,
-                                          cxxime::caret_text(request), expand_supported, page_shown);
+                                          cxxime::caret_text(request), expand_supported, page_shown,
+                                          (request.key_flags & cxxime::kKeyTypedMayBeLogged) != 0);
 
         fill_process_response(r, &response);
         response.key_handled =

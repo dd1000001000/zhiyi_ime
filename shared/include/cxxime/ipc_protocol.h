@@ -463,7 +463,7 @@ struct IPCRequest {
     uint32_t caret_text_flags = 0;  // kCaretTextRead
     uint32_t caret_char_before = 0;
     uint32_t caret_char_after = 0;
-    uint32_t caret_reserved = 0;
+    uint32_t key_flags = 0;  // PROCESS_KEY: kKeyTypedMayBeLogged
 };
 
 static_assert(std::is_standard_layout<IPCRequest>::value,
@@ -496,6 +496,11 @@ constexpr uint32_t kCaretTextRead = 1u << 0;
 // engine.auto_space: only the character before the caret is known (taken from the text read
 // before it, caret_char_after 0 and unknown); an older server ignores it.
 constexpr uint32_t kCaretTextBeforeOnly = 1u << 1;
+
+// IPCRequest::key_flags. The client asked the input box and it is not a private one: the diagnostic log
+// may hold the code typed there. Without it (a private box, one that could not be asked, an older client)
+// the server logs the times only.
+constexpr uint32_t kKeyTypedMayBeLogged = 1u << 0;
 
 // The characters on either side of the caret (UTF-16 units, or a whole code point taken from the
 // text before the caret; while composing, on either side of the composition). 0: the start or the

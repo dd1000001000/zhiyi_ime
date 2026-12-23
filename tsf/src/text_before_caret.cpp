@@ -241,14 +241,13 @@ cxxime::CaretText caret_before_for_spacing(ITfContext* context, TfClientId clien
 }
 
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text, bool check_private_imm, bool* asked) {
+                                       std::wstring* text, bool* asked) {
     if (asked) *asked = false;
-    // max_chars 0 (F4: every context number 0) still asks: a chosen plugin must know of a private box.
+    // max_chars 0 (every context number 0, or no model on) still asks whether the box is private.
     if (!context || client_id == TF_CLIENTID_NULL) return TextBeforeCaret::kUnavailable;
-    // Classic Win32 edit boxes: a read "succeeds" with no text, so none is read. Only with a model
-    // plugin on are they asked whether the box is private (a plugin must get nothing from one).
+    // Classic Win32 edit boxes: a read "succeeds" with no text, so none is read. They
+    // are only asked whether the box is private.
     const bool imm = context_is_imm_document(context);
-    if (imm && !check_private_imm) return TextBeforeCaret::kUnavailable;
     ReadSession* session = new (std::nothrow) ReadSession(context, imm ? 0 : max_chars);
     if (!session) return TextBeforeCaret::kUnavailable;
     HRESULT session_hr = E_FAIL;

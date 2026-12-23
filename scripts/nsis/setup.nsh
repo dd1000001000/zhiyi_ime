@@ -1052,13 +1052,19 @@ Function un.onInit
     StrCpy $UninstallRemoveUserData 0
     StrCpy $UninstallCleanupWarning 0
     StrCpy $UninstallUserDataDir "$PROFILE\zhiyi"
-    ; The chosen data folder (Settings > General), when there is one.
-    ClearErrors
-    ReadRegStr $0 HKCU "Software\ZhiyiIME" "DataDirectory"
-    ${If} $0 != ""
-    ${AndIf} ${FileExists} "$0\zhiyi\*.*"
-        StrCpy $UninstallUserDataDir "$0\zhiyi"
+    StrCpy $UninstallDataLeft ""
+    ; The chosen data folder (Settings > Dictionary; the data is in its zhiyi), when there is one.
+    StrCpy $UninstallChosenDir ""
+    ReadRegStr $UninstallChosenDir HKCU "Software\ZhiyiIME" "DataDirectory"
+    ; The same user's local data folder: with "all", $LOCALAPPDATA is C:\ProgramData.
+    SetShellVarContext current
+    StrCpy $UninstallLocalDataDir ""
+    StrCpy $UninstallStoreAppsDir ""
+    ${If} $LOCALAPPDATA != ""
+        StrCpy $UninstallLocalDataDir "$LOCALAPPDATA\zhiyi"
+        StrCpy $UninstallStoreAppsDir "$LOCALAPPDATA\Packages"
     ${EndIf}
+    SetShellVarContext all
     ; The language chosen at installation (else NSIS's match of the Windows UI language).
     ClearErrors
     ReadRegStr $0 HKLM "${UNINSTALL_KEY}" "InstallerLanguage"
@@ -1141,7 +1147,7 @@ Function un.ConfirmPage
     ${NSD_CreateCheckbox} 20u 82u -40u 20u "$(L_078)"
     Pop $UninstallRemoveUserDataCheckbox
     ${NSD_SetState} $UninstallRemoveUserDataCheckbox $UninstallRemoveUserData
-    ${NSD_CreateLabel} 38u 106u -58u 18u "$(L_079)"
+    ${NSD_CreateLabel} 38u 106u -58u 32u "$(L_079)"
     Pop $UninstallRemoveUserDataWarning
     ${NSD_OnClick} $UninstallRemoveUserDataCheckbox un.ToggleRemoveUserDataWarning
     StrCmp $UninstallRemoveUserData "${BST_CHECKED}" un_remove_user_data_warning_ready

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
+#include <map>
 #include <utility>
 
 #include <cxxime/config.h>
@@ -74,27 +76,28 @@ void add_files(const std::string& directory, bool user_files, std::string* out, 
 
 }  // namespace
 
-AuxCodeWanted aux_code_wanted(const cxxime::Config& config) {
+std::vector<std::string> aux_schemes_in_use(const cxxime::Config& config) {
     const cxxime::InputMethodsConfig& methods = config.input_methods;
-    AuxCodeWanted wanted;
-    wanted.scheme = config.advanced.aux_code_scheme;
-    bool scheme_chosen = false;
-    for (const auto* table : {&methods.hans_pinyin, &methods.hant_pinyin}) {
-        for (const char* method : {"full", "shuangpin"}) {
-            const auto it = table->find(method);
-            if (it == table->end() || !(it->second.aux_code || it->second.aux_code_show)) continue;
-            wanted.aux_code = wanted.aux_code || it->second.aux_code;
-            wanted.aux_code_show = wanted.aux_code_show || it->second.aux_code_show;
-            if (!scheme_chosen) wanted.scheme = it->second.aux_code_scheme;
-            scheme_chosen = true;
+    std::vector<std::string> schemes;
+    const auto add = [&](cxxime::Language language, const cxxime::LanguageList& list,
+                         const std::map<std::string, cxxime::PinyinMethodSettings>& pinyin) {
+        const auto& languages = methods.language_cycle;
+        if (std::find(languages.begin(), languages.end(), language) == languages.end()) return;
+        for (const std::string& method : list.methods) {
+            const auto it = pinyin.find(method);
+            if (it == pinyin.end() || !it->second.aux_code) continue;
+            const std::string& scheme = it->second.aux_code_scheme;
+            if (std::find(schemes.begin(), schemes.end(), scheme) == schemes.end()) schemes.push_back(scheme);
         }
-    }
-    return wanted;
+    };
+    add(cxxime::Language::kHans, methods.hans, methods.hans_pinyin);
+    add(cxxime::Language::kHant, methods.hant, methods.hant_pinyin);
+    return schemes;
 }
 
 AuxCodeService::AuxCodeService(Options options) : options_(std::move(options)) {}
 
-void AuxCodeService::start(bool aux_code, bool aux_code_show, const std::string& scheme) {
+void AuxCodeService::start(std::vector<std::string> schemes) {
     if (thread_.joinable()) return;
     if (options_.directory.empty()) options_.directory = cxxime::aux_code_directory();
     if (options_.fallback_directory.empty()) options_.fallback_directory = cxxime::data_dir();
@@ -105,18 +108,15 @@ void AuxCodeService::start(bool aux_code, bool aux_code_show, const std::string&
         if (options_.pack_roots.custom.empty()) options_.pack_roots.custom = defaults.custom;
     }
     {
-        std::lock_guard<std::mutex> lock(scheme_mutex_);
-        scheme_ = scheme;
+        std::lock_guard<std::mutex> lock(schemes_mutex_);
+        schemes_ = std::move(schemes);
     }
     if (!options_.loader) {
-        options_.loader = [this, directory = options_.directory, fallback = options_.fallback_directory]() {
-            const std::string configured = this->scheme();
-            if (configured.empty()) return cxxime::AuxCodeTable::load(directory, fallback);
-            return cxxime::AuxCodeTable::load_scheme(configured, options_.pack_roots);
+        options_.loader = [roots = options_.pack_roots](const std::string& scheme) {
+            return cxxime::AuxCodeTable::load_scheme(scheme, roots);
         };
     }
-    if (!options_.publish) options_.publish = &cxxime::AuxCodeTable::set_shared;
-    enabled_ = aux_code || aux_code_show;
+    if (!options_.publish) options_.publish = &cxxime::AuxCodeTable::set_shared_tables;
     stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     wake_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!stop_event_ || !wake_event_) {
@@ -128,12 +128,11 @@ void AuxCodeService::start(bool aux_code, bool aux_code_show, const std::string&
     thread_ = std::thread([this]() { watch(); });
 }
 
-void AuxCodeService::update_config(bool aux_code, bool aux_code_show, const std::string& scheme) {
+void AuxCodeService::update_config(std::vector<std::string> schemes) {
     {
-        std::lock_guard<std::mutex> lock(scheme_mutex_);
-        scheme_ = scheme;
+        std::lock_guard<std::mutex> lock(schemes_mutex_);
+        schemes_ = std::move(schemes);
     }
-    enabled_ = aux_code || aux_code_show;
     if (wake_event_) SetEvent(wake_event_);
 }
 
@@ -145,24 +144,21 @@ void AuxCodeService::stop() {
     stop_event_ = wake_event_ = nullptr;
 }
 
-std::string AuxCodeService::scheme() const {
-    std::lock_guard<std::mutex> lock(scheme_mutex_);
-    return scheme_;
+std::vector<std::string> AuxCodeService::schemes() const {
+    std::lock_guard<std::mutex> lock(schemes_mutex_);
+    return schemes_;
 }
 
-std::string AuxCodeService::fingerprint() const {
-    const std::string configured = scheme();
-    std::string out = "scheme=" + configured + "\n";
+std::string AuxCodeService::fingerprint(const std::string& scheme) const {
+    std::string out;
     add_files(options_.directory, true, &out);
     out += "--\n";
     add_files(options_.fallback_directory, false, &out);
-    if (!configured.empty()) {
-        // The packs' folders: the built-in fallback, an imported pack's own folder.
-        for (const std::string& folder : cxxime::aux_pack_folders(configured, options_.pack_roots)) {
-            if (folder == options_.directory || folder == options_.fallback_directory) continue;
-            out += "--\n";
-            add_files(folder, false, &out, folder != options_.pack_roots.builtin_fallback);
-        }
+    // The packs' folders: the built-in fallback, an imported pack's own folder.
+    for (const std::string& folder : cxxime::aux_pack_folders(scheme, options_.pack_roots)) {
+        if (folder == options_.directory || folder == options_.fallback_directory) continue;
+        out += "--\n";
+        add_files(folder, false, &out, folder != options_.pack_roots.builtin_fallback);
     }
     return out;
 }
@@ -179,46 +175,61 @@ void AuxCodeService::watch() {
         change = nullptr;
     }
     const auto interval = std::chrono::milliseconds(options_.min_reload_interval_ms);
+    struct Loaded {
+        std::string files;  // their fingerprint when they were read
+        std::shared_ptr<const cxxime::AuxCodeTable> table;
+    };
+    std::map<std::string, Loaded> loaded;  // by scheme
+    const auto publish = [&]() {
+        std::vector<std::shared_ptr<const cxxime::AuxCodeTable>> tables;
+        for (const auto& [scheme, entry] : loaded) {
+            if (entry.table) tables.push_back(entry.table);
+        }
+        options_.publish(std::move(tables));
+    };
     bool ever_loaded = false;
     Clock::time_point last_load;
-    bool loaded = false;     // read for the files as they are now (enabled)
-    bool published = false;  // a table handed out
-    std::string loaded_files;
     while (true) {
         DWORD timeout = options_.poll_interval_ms;
-        if (enabled_) {
-            const std::string files = fingerprint();
-            if (!loaded || files != loaded_files) {
-                const auto now = Clock::now();
-                if (!ever_loaded || now - last_load >= interval) {
-                    ever_loaded = true;
-                    last_load = now;
-                    std::shared_ptr<const cxxime::AuxCodeTable> table = options_.loader();
-                    loaded = true;
-                    loaded_files = files;
-                    if (table && table->failed()) {
-                        // F8 §4.4: an empty table that says why (the candidate window shows it).
-                        options_.publish(table);
-                        published = true;
-                        CXXIME_LOG(L"aux_code event=load result=failed scheme=%hs reason=%hs",
-                                   table->scheme_ref().c_str(), table->load_error().c_str());
-                    } else if (table) {
-                        options_.publish(table);
-                        published = true;
-                        CXXIME_LOG(L"aux_code event=load version=%d", table->data_version());
-                    } else {
-                        CXXIME_LOG(L"%s", L"aux_code event=load result=failed kept=old");
-                    }
-                } else {
-                    const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(interval - (now - last_load));
-                    timeout = (std::min)(timeout, static_cast<DWORD>(wait.count()) + 1);
+        const std::vector<std::string> wanted = schemes();
+        bool dropped = false;
+        for (auto it = loaded.begin(); it != loaded.end();) {
+            const bool keep = std::find(wanted.begin(), wanted.end(), it->first) != wanted.end();
+            dropped = dropped || !keep;
+            it = keep ? std::next(it) : loaded.erase(it);
+        }
+        if (dropped) publish();
+        std::vector<std::pair<std::string, std::string>> due;  // scheme, its files as they are now
+        for (const std::string& scheme : wanted) {
+            std::string files = fingerprint(scheme);
+            const auto it = loaded.find(scheme);
+            if (it == loaded.end() || it->second.files != files) due.emplace_back(scheme, std::move(files));
+        }
+        const auto now = Clock::now();
+        if (!due.empty() && ever_loaded && now - last_load < interval) {
+            const auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(interval - (now - last_load));
+            timeout = (std::min)(timeout, static_cast<DWORD>(wait.count()) + 1);
+        } else if (!due.empty()) {
+            ever_loaded = true;
+            last_load = now;
+            for (auto& [scheme, files] : due) {
+                std::shared_ptr<const cxxime::AuxCodeTable> table = options_.loader(scheme);
+                Loaded& entry = loaded[scheme];
+                entry.files = std::move(files);
+                if (!table) {
+                    CXXIME_LOG(L"aux_code event=load result=failed scheme=%hs kept=old", scheme.c_str());
+                    continue;
                 }
+                if (table->failed()) {
+                    // F8 §4.4: an empty table that says why (the candidate window shows it).
+                    CXXIME_LOG(L"aux_code event=load result=failed scheme=%hs reason=%hs", scheme.c_str(),
+                               table->load_error().c_str());
+                } else {
+                    CXXIME_LOG(L"aux_code event=load scheme=%hs version=%d", scheme.c_str(), table->data_version());
+                }
+                entry.table = std::move(table);
+                publish();  // at once: it does not wait for the next scheme
             }
-        } else if (loaded) {
-            if (published) options_.publish(nullptr);
-            published = false;
-            loaded = false;
-            loaded_files.clear();
         }
         const HANDLE handles[] = {stop_event_, wake_event_, change};
         const DWORD count = change ? 3 : 2;

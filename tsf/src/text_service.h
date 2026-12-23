@@ -295,6 +295,7 @@ public:
         int64_t ipc_us = 0;
         int64_t window_us = 0;
         bool slow = false;
+        bool private_box = false;  // neither the key nor what it did is written
 
         const char* result_string() const;
         int to_json(char* buf, int size) const;
@@ -382,6 +383,9 @@ private:
     // was asked at all (read_text_before_caret); read_text: the text read (empty unless kRead).
     TextBeforeCaret _send_text_before_caret(ITfContext* context, bool* asked = nullptr,
                                             std::wstring* read_text = nullptr);
+    // Before a key typed in direct English with input collection on: no text is needed, the server only
+    // hears when the box is private and the last one was not, or the other way round.
+    void _report_private_box(ITfContext* context);
     // At a voice key that starts recording with a voice plugin chosen: the box in focus now is
     // reported (no typed key did it: a click into a password box), failing closed.
     void _report_box_for_voice();
@@ -693,6 +697,9 @@ private:
         wchar_t close = 0;
     };
     AutoPairMark _autoPair;
+    // The diagnostic log may hold keys and codes: it is on, and the box typed in was asked and is not a
+    // private one (_ask_box_for_log). Off until the first key after the edit target changed.
+    bool _typedMayBeLogged = false;
     bool _contextReportedPrivate = false;  // the last SET_CONTEXT told the server of a private box
     std::optional<std::wstring> _hostTerminationCompositionText;
     cxxime_tsf::CandidatePresentation _candidatePresentation;
@@ -758,6 +765,11 @@ private:
     // Async trace writer (bounded queue, writer thread, batch flush)
     void _enqueue_trace(const TsfTrace& trace);
     void _enqueue_event_trace(const char* event, const char* detail, bool important = false);
+    // `detail` tells of the text typed (its length, a caret that moves with it): not from a private box.
+    void _enqueue_typed_event_trace(const char* event, const char* detail, bool important = false);
+    void _ask_box_for_log(ITfContext* context);
+    // The second tier of the experience program is on: it must know of private boxes.
+    bool _collects_input() const { return _config.experience_program && _config.collect_input; }
     void _enqueue_ui_presentation_trace(const cxxime::UiPresentationSnapshot& snapshot);
 };
 

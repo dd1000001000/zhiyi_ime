@@ -69,9 +69,8 @@ class PinyinProcessor : public IProcessor {
 public:
     void set_shuangpin_enabled(bool enabled) { shuangpin_enabled_ = enabled; }
     // F1 aux codes (advanced.aux_code, aux_code_key, aux_code_scheme): whether the lead key starts
-    // the aux state. Whether the scheme's data is there is asked at the key (AuxCodeTable::shared()):
-    // the table of `scheme_ref` itself (F8, AuxCodeTable::ready_for), so not another imported
-    // scheme's table still shared during a switch.
+    // the aux state. Whether the scheme's data is there is asked at the key
+    // (AuxCodeTable::shared(scheme_ref)).
     void set_aux_key_policy(bool enabled, uint32_t lead_vk, AuxScheme scheme, std::string scheme_ref) {
         aux_enabled_ = enabled;
         aux_lead_vk_ = lead_vk;

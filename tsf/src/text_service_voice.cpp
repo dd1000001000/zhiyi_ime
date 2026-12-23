@@ -64,6 +64,7 @@ void TextService::_poll_voice() {
 void TextService::_show_voice_text(const std::wstring& text, bool commit) {
     ITfContext* context = _current_edit_context_for_composition();
     if (!context) return;
+    _ask_box_for_log(context);  // the voice key types nothing: no key has asked
     _hide_candidate_window("hide:voice_text");
     // Classic Win32 programs (Sublime Text) reach TSF through the IMM layer, and cancel a
     // composition, text and all, on a click or when they lose the focus; even text committed

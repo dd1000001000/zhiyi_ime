@@ -542,6 +542,7 @@ private:
         const bool candidate_rect_valid =
             applied.candidate_visible && candidate_window_.get_window_rect(&candidate_rect);
         cxxime::UiPresentationTrace trace;
+        trace.private_box = !has_flag(snapshot, cxxime::UiSnapshotFlag::kTypedMayBeLogged);
         const std::uint64_t applied_time_100ns = cxxime::ui_presentation_timestamp_100ns();
         trace.timestamp_100ns = applied_time_100ns;
         trace.server_received_100ns = presentation.received_time_100ns;

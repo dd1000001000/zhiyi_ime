@@ -11,6 +11,7 @@
 #include <cxxime/installer_server_process.h>
 #include <cxxime/installer_tsf.h>
 #include <cxxime/installer_ui_language.h>
+#include <cxxime/installer_user_data.h>
 #include <cxxime/installer_version.h>
 
 #include "installer_lifecycle_command.h"
@@ -93,6 +94,9 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc == 4 && std::wstring(argv[1]) == L"lifecycle-validate-uninstall") {
         return cxxime::installer::validate_uninstall_lifecycle_command(argv[2], argv[3]);
+    }
+    if (argc == 3 && std::wstring(argv[1]) == L"delete-data-folder") {
+        return cxxime::installer::delete_data_folder_command(argv[2]);
     }
     if (argc == 2 && std::wstring(argv[1]) == L"release") {
         return cxxime::installer::release_input_processor_with_timeout();

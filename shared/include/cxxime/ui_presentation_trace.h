@@ -10,6 +10,9 @@
 namespace cxxime {
 
 struct UiPresentationTrace {
+    // A private input box: neither the counts nor the positions are written (the caret and the window's
+    // width follow the text typed).
+    bool private_box = false;
     std::uint64_t timestamp_100ns = 0;
     std::uint64_t server_received_100ns = 0;
     std::uint64_t server_queue_us = 0;

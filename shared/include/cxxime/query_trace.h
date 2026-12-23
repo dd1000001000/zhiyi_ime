@@ -31,6 +31,7 @@ struct QueryTrace {
     uint32_t session_id = 0;
     uint64_t revision = 0;
     char raw_input[128] = {};       // Fixed length, avoid std::string
+    bool private_box = false;       // From without_typed(): only what does not tell of the code is set
     int page_index = 0;
     int page_size = 0;
 
@@ -83,6 +84,10 @@ struct QueryTrace {
     // Convert to JSON string (uses snprintf, no heap allocation)
     // Returns number of bytes written (excluding null terminator), or 0 on error
     int to_json(char* buf, int buf_size) const;
+
+    // The record of a private input box: times, page size and why it is logged. No code, and none of the
+    // counts either (scans, candidates, paths): with the dictionary at hand they tell what was typed.
+    QueryTrace without_typed() const;
 
     // Check if this trace should be logged (slow query, error, sampling, etc.)
     bool should_log() const;

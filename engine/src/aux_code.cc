@@ -30,7 +30,7 @@ constexpr std::size_t kMaxUserCodeLength = 6;  // the user's files (§5.7)
 
 std::atomic<std::uint64_t> g_next_version{1};
 std::mutex g_shared_mutex;
-std::shared_ptr<const AuxCodeTable> g_shared;
+std::vector<std::shared_ptr<const AuxCodeTable>> g_shared;  // one a scheme
 
 std::wstring widen(const std::string& text) {
     if (text.empty()) return {};
@@ -170,13 +170,19 @@ std::size_t aux_code_max_length(AuxScheme scheme) {
     case AuxScheme::kWubi: return 4;
     case AuxScheme::kStrokes: return 8;
     case AuxScheme::kUser: return 6;
-    case AuxScheme::kCustom: {
-        // An imported pack: its own length (the table the server loaded for it).
-        const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
-        return table && table->max_code_length() > 0 ? table->max_code_length() : 24;
-    }
+    case AuxScheme::kCustom: return 24;
     }
     return 0;
+}
+
+std::size_t aux_code_max_length(std::string_view configured) {
+    AuxScheme scheme = AuxScheme::kComponents;
+    parse_aux_scheme(configured, &scheme);
+    if (scheme == AuxScheme::kCustom) {
+        const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(configured);
+        if (table && table->max_code_length() > 0) return table->max_code_length();
+    }
+    return aux_code_max_length(scheme);
 }
 
 bool parse_aux_scheme(std::string_view name, AuxScheme* out) {
@@ -408,14 +414,23 @@ std::shared_ptr<const AuxCodeTable> AuxCodeTable::load(const std::string& direct
     return parse(files);
 }
 
-std::shared_ptr<const AuxCodeTable> AuxCodeTable::shared() {
+std::shared_ptr<const AuxCodeTable> AuxCodeTable::shared(std::string_view configured) {
     std::lock_guard<std::mutex> lock(g_shared_mutex);
-    return g_shared;
+    for (const auto& table : g_shared) {
+        if (table->scheme_ref_ == configured || table->scheme_ref_.empty()) return table;
+    }
+    return nullptr;
+}
+
+void AuxCodeTable::set_shared_tables(std::vector<std::shared_ptr<const AuxCodeTable>> tables) {
+    std::lock_guard<std::mutex> lock(g_shared_mutex);
+    g_shared.swap(tables);  // the old ones are freed after the lock
 }
 
 void AuxCodeTable::set_shared(std::shared_ptr<const AuxCodeTable> table) {
-    std::lock_guard<std::mutex> lock(g_shared_mutex);
-    g_shared = std::move(table);
+    std::vector<std::shared_ptr<const AuxCodeTable>> tables;
+    if (table) tables.push_back(std::move(table));
+    set_shared_tables(std::move(tables));
 }
 
 bool AuxCodeTable::ready(AuxScheme scheme) const {

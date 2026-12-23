@@ -7,6 +7,7 @@
 #include <cxxime/diagnostics_config.h>
 
 #include "edit_target.h"
+#include "text_before_caret.h"
 #include "tsf_log_writer.h"
 #include "tsf_trace.h"
 
@@ -90,6 +91,14 @@ const char* TextService::TsfTrace::result_string() const {
 }
 
 int TextService::TsfTrace::to_json(char* buf, int size) const {
+    if (private_box) {
+        return snprintf(buf, size,
+            "{\"private\":true,\"result\":\"%s\","
+            "\"total_us\":%lld,\"ipc_us\":%lld,\"window_us\":%lld,\"slow\":%s}",
+            result == TsfResult::IPC_FAILED ? result_string() : "answered",
+            (long long)total_us, (long long)ipc_us, (long long)window_us,
+            slow ? "true" : "false");
+    }
     return snprintf(buf, size,
         "{\"vk\":%u,\"mod\":%u,\"result\":\"%s\",\"cands\":%u,\"preedit_len\":%u,"
         "\"preedit_cursor\":%u,"
@@ -111,6 +120,17 @@ bool TextService::TsfTrace::should_log() const {
         return true;
     if (slow) return true;
     return false;
+}
+
+void TextService::_ask_box_for_log(ITfContext* context) {
+    if (cxxime::diagnostics_config().trace_mode == cxxime::DiagnosticTraceMode::kOff) {
+        _typedMayBeLogged = false;
+        return;
+    }
+    if (_composing) return;  // still the box its first key was typed in
+    bool asked = false;
+    const TextBeforeCaret read = read_text_before_caret(context, _clientId, 0, nullptr, &asked);
+    _typedMayBeLogged = asked && read != TextBeforeCaret::kPrivate;
 }
 
 void TextService::_enqueue_trace(const TsfTrace& trace) {
@@ -137,21 +157,31 @@ void TextService::_enqueue_event_trace(const char* event, const char* detail, bo
                                 "\"proc\":\"%s\",\"fg\":\"%s\"}",
                                 event ? event : "", detail ? detail : "", _sessionId,
                                 bool_json(_inputFocused), bool_json(_chinese_mode),
-                                bool_json(_caps_lock), process_name, foreground_class);
+                                _typedMayBeLogged ? bool_json(_caps_lock) : "null", process_name, foreground_class);
     if (length <= 0 || length >= static_cast<int>(sizeof(json)))
         return;
     cxxime_tsf::enqueue_tsf_log_line(json, length);
 }
 
+void TextService::_enqueue_typed_event_trace(const char* event, const char* detail, bool important) {
+    _enqueue_event_trace(event, _typedMayBeLogged ? detail : "private", important);
+}
+
 void TextService::_enqueue_ui_presentation_trace(const cxxime::UiPresentationSnapshot& snapshot) {
     const std::uint64_t timestamp_100ns = precise_system_time_100ns();
+    char counts[64] = "\"private\":true";
+    if (_typedMayBeLogged) {
+        std::snprintf(counts, sizeof(counts), "\"candidates\":%u,\"preedit_bytes\":%u",
+                      static_cast<unsigned>(snapshot.candidate_page.count),
+                      static_cast<unsigned>(snapshot.preedit_length));
+    }
     char json[512] = {};
     const int length = std::snprintf(
         json, sizeof(json),
         "{\"event\":\"ui.presentation_publish\",\"timestamp_100ns\":%llu,\"session\":%llu,"
         "\"session_generation\":%llu,\"target_generation\":%llu,"
         "\"composition_generation\":%llu,\"candidate_visible\":%s,"
-        "\"tsf_local_candidate\":%s,\"candidates\":%u,\"preedit_bytes\":%u}",
+        "\"tsf_local_candidate\":%s,%s}",
         static_cast<unsigned long long>(timestamp_100ns),
         static_cast<unsigned long long>(snapshot.session_id),
         static_cast<unsigned long long>(snapshot.session_generation),
@@ -163,8 +193,7 @@ void TextService::_enqueue_ui_presentation_trace(const cxxime::UiPresentationSna
         (snapshot.flags & cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kTsfLocalCandidate)) != 0
             ? "true"
             : "false",
-        static_cast<unsigned>(snapshot.candidate_page.count),
-        static_cast<unsigned>(snapshot.preedit_length));
+        counts);
     if (length > 0 && length < static_cast<int>(sizeof(json))) {
         cxxime_tsf::enqueue_tsf_log_line(json, length);
     }
@@ -208,6 +237,7 @@ void TextService::trace_caret_event(const char* action,
                                     HRESULT hr,
                                     bool important) {
     char detail[256] = {};
+    if (!_typedMayBeLogged) rect = nullptr;  // the caret moves with the text typed
     if (rect) {
         snprintf(detail, sizeof(detail),
                  "action=%s source=%s resolved=%d rc=%ld,%ld,%ld,%ld hr=0x%08lx "
@@ -244,7 +274,7 @@ void TextService::trace_text_ext_rect(const cxxime_tsf::TextExtRectTrace& trace)
         trace.gui_info_ok ? 1 : 0, trace.caret_pos_queried ? 1 : 0, trace.caret_pos_ok ? 1 : 0,
         trace.caret_pos.x, trace.caret_pos.y, trace.caret_map_ok ? 1 : 0);
     if (length > 0 && length < static_cast<int>(sizeof(detail))) {
-        _enqueue_event_trace("caret_normalize", detail);
+        _enqueue_typed_event_trace("caret_normalize", detail);
     }
     if (!trace.alternatives) {
         return;
@@ -263,6 +293,6 @@ void TextService::trace_text_ext_rect(const cxxime_tsf::TextExtRectTrace& trace)
         trace.imm_read ? 1 : 0, static_cast<unsigned long>(trace.imm_style), trace.imm_rect.left,
         trace.imm_rect.top, trace.imm_rect.right, trace.imm_rect.bottom);
     if (alternatives_length > 0 && alternatives_length < static_cast<int>(sizeof(alternatives))) {
-        _enqueue_event_trace("caret_alternatives", alternatives);
+        _enqueue_typed_event_trace("caret_alternatives", alternatives);
     }
 }

@@ -146,6 +146,10 @@ public:
     // the model's context or given to a rank or compose plugin.
     void set_private_input(bool on);
     bool private_input() const { return private_input_; }
+    // The one question before keeping anything of what is typed (learned words, counts, records): false in a
+    // private box. Learning asks may_learn, which adds the user's switch.
+    bool may_record() const { return !private_input_; }
+    bool may_learn() const;
     // Word choice by a model plugin (plugin_rank.h), for the first pages of pinyin and Wubi and for
     // the completions of an English word being typed (query scheme "english"); used only while the
     // settings choose it (plugins.enable and plugins.rank, model_provider.h), and then INSTEAD of the

@@ -12,8 +12,6 @@
 #include <cstdint>
 #include <functional>
 #include <string>
-#include <utility>
-#include <vector>
 
 #include <json.hpp>
 
@@ -45,8 +43,6 @@ const char* import_error_key(bool sent, std::uint32_t error_code);
 // Translations the imported settings ask for whose pack is not on this computer: [{source, target}].
 nlohmann::json missing_packs(const Config& config,
                              const std::function<bool(const std::string& source, const std::string& target)>& installed);
-// Replaces every "{name}" in `text` (the backup texts use named fields).
-std::string fill_named(std::string text, const std::vector<std::pair<std::string, std::string>>& fields);
 
 // ---- The data folder
 // The folder as the Win32 page writes it: a full path without a trailing '\' (except "C:\").

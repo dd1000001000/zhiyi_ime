@@ -526,7 +526,7 @@ std::string utf8_of(const std::wstring& text) {
 }  // namespace
 
 void TextService::_report_input_target() {
-    if (!_config.experience_program || !_config.collect_input || !_sessionId) {
+    if (!_collects_input() || !_sessionId) {
         _reportedInputTarget.clear();
         return;
     }
@@ -554,12 +554,9 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
     // 1024 UTF-16 units; 0 still asks whether the box is private (context_budget.h).
     const size_t max_units = static_cast<size_t>(cxxime::context_read_units(_config));
     std::wstring text;
-    // The engine's own rule (a well-formed id of an enabled plugin): a garbage id chooses nothing. The
-    // translate and voice plugins count too: neither may get anything from an IMM password box.
-    const bool plugins_on = cxxime::external_plugin_chosen(_config);
     bool box_asked = false;
     const TextBeforeCaret read =
-        read_text_before_caret(context, _clientId, max_units, &text, plugins_on, &box_asked);
+        read_text_before_caret(context, _clientId, max_units, &text, &box_asked);
     if (asked) *asked = box_asked;
     uint32_t flags = 0;
     // The context alone does not tell input boxes apart where the IMM layer serves several
@@ -600,6 +597,19 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
     return read;
 }
 
+void TextService::_report_private_box(ITfContext* context) {
+    bool asked = false;
+    const bool is_private =
+        read_text_before_caret(context, _clientId, 0, nullptr, &asked) == TextBeforeCaret::kPrivate;
+    if (!asked) return;
+    const uint32_t flags = cxxime::kContextNewInputBox | (is_private ? cxxime::kContextPrivate : 0);
+    if (is_private != _contextReportedPrivate) {
+        _client.set_context(_sessionId, std::string(), flags);
+        _contextReportedPrivate = is_private;
+    }
+    _typedKeys.keep_context(std::string(), flags);  // for a new session, as above
+}
+
 void TextService::_report_box_for_voice() {
     // 10.2 rule 5 (voice_service.cc): the server lets a voice plugin hear the box it last heard of, and
     // only a typed key reports one; the voice key types nothing. Ask the box in focus now.
@@ -610,9 +620,9 @@ void TextService::_report_box_for_voice() {
     _typedKeys.clear();  // no word begins with the voice key: its context is not kept
     // kUnavailable after the box was asked (an IMM box, or every context number 0: only the input scope
     // is asked) is a box known not to be private. A box that could not be asked at all counts as private
-    // (fail closed). The next read in it then counts as a new box (kContextNewInputBox), so the next key
+    // for a voice plugin (fail closed). The next read in it then counts as a new box (kContextNewInputBox), so the next key
     // that reaches it lifts this again instead of the guess sticking to the box.
-    if (read == TextBeforeCaret::kUnavailable && !asked) {
+    if (read == TextBeforeCaret::kUnavailable && !asked && cxxime::voice_plugin_chosen(_config)) {
         _client.set_context(_sessionId, std::string(), cxxime::kContextPrivate);
         _contextReportedPrivate = true;
         _contextReadTarget = 0;

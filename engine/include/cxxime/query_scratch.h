@@ -29,18 +29,6 @@ struct QueryScratch {
         seen_hashes.clear();
         path_ids.clear();
     }
-
-    void trim_if_large() {
-        auto maybe_shrink = [](auto& v) {
-            if (v.capacity() > size_t(256)) v.shrink_to_fit();
-        };
-        maybe_shrink(id_sequences);
-        maybe_shrink(live_path_indices);
-        maybe_shrink(merged_candidates);
-        maybe_shrink(temp_candidates);
-        maybe_shrink(seen_hashes);
-        maybe_shrink(path_ids);
-    }
 };
 
 } // namespace cxxime

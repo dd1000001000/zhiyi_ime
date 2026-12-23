@@ -218,7 +218,7 @@ bool TextService::_ensure_typed_session(cxxime::IPCResponse* replayed) {
         -> std::optional<cxxime_tsf::CompositionAnswer> {
         response = {};
         if (!_client.process_key(_sessionId, key.code, key.modifiers, response, false,
-                                 _candidate_ui_context(), key.caret) ||
+                                 _candidate_ui_context(), key.caret, _typedMayBeLogged) ||
             (response.status != cxxime::IPCStatus::OK &&
              response.status != cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED)) {
             return std::nullopt;
@@ -431,7 +431,7 @@ bool TextService::_sync_caps_lock_state(bool caps_lock,
         char detail[96] = {};
         snprintf(detail, sizeof(detail), "source=%s value=%d",
                  source ? source : "unknown", caps_lock ? 1 : 0);
-        _enqueue_event_trace("caps_lock_sync", detail, true);
+        _enqueue_typed_event_trace("caps_lock_sync", detail, true);
         return true;
     }
     return false;

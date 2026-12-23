@@ -131,7 +131,6 @@ void clear_line_of_qt_program(HWND focus, RECT* rect);
 
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped);
-bool text_rect_is_placeholder(const RECT& view_rect, const RECT& text_rect);
 bool text_rect_requires_composition_refresh(const RECT& view_rect, const RECT& text_rect);
 bool map_fallback_caret_rect(HWND caret_window, POINT caret, RECT* rect);
 bool map_current_thread_caret_rect(HWND foreground, RECT* rect,

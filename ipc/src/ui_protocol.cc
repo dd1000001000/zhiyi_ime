@@ -45,7 +45,8 @@ constexpr std::uint32_t kKnownSnapshotFlags =
     ui_snapshot_flag(UiSnapshotFlag::kHasCandidates) |
     ui_snapshot_flag(UiSnapshotFlag::kSessionEnded) |
     ui_snapshot_flag(UiSnapshotFlag::kImmersiveMode) |
-    ui_snapshot_flag(UiSnapshotFlag::kTsfLocalCandidate);
+    ui_snapshot_flag(UiSnapshotFlag::kTsfLocalCandidate) |
+    ui_snapshot_flag(UiSnapshotFlag::kTypedMayBeLogged);
 
 bool valid_command_type(UiCommandType type) {
     switch (type) {

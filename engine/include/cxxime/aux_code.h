@@ -20,7 +20,7 @@
 //
 // F8 (dev/skin_model_plugin_design/v4/F8_scheme_format_design.md §2.5, §4.4): every scheme is a
 // scheme pack, a scheme.json and a chars.tsv (scheme_package.h, scheme_chars.h). The server reads
-// only the pack advanced.aux_code_scheme names (AuxCodeTable::load_scheme):
+// only the packs the input methods' aux_code_scheme name (AuxCodeTable::load_scheme):
 //
 //   components / wubi / strokes   built-in: the program's data\auxcode\<id>.scheme.json and
 //                                 <id>.chars.tsv (flat names; the installer's since 2026-12-08),
@@ -34,9 +34,10 @@
 // Such a table holds one scheme and knows which (scheme_ref, ready_for); a pack that fails gives
 // an empty table saying why (load_error), never the scheme that was loaded before.
 //
-// zhiyi-server's AuxCodeService reads the files on its own thread and shares the table
-// (set_shared); every translation takes one snapshot (shared()) and uses it throughout, so a
-// table swapped in meanwhile never pulls the data from under it. shared() never reads a file.
+// zhiyi-server's AuxCodeService reads the files on its own thread and shares the tables, one
+// for each scheme in use (set_shared_tables); every translation takes its scheme's (shared) once and
+// uses it throughout, so a table swapped in meanwhile never pulls the data from under it. shared
+// never reads a file.
 #ifndef CXXIME_AUX_CODE_H_
 #define CXXIME_AUX_CODE_H_
 
@@ -67,9 +68,10 @@ enum class AuxMatchMode : std::uint8_t {
     kAny,   // any Chinese character
 };
 
-// The most letters a code of the scheme has (more are not taken): 2, 4, 8, 6; kCustom: the shared
-// table's (its pack's max_code_len), 24 without one.
+// The most letters a code of the scheme has (more are not taken): 2, 4, 8, 6; kCustom: 24.
 std::size_t aux_code_max_length(AuxScheme scheme);
+// The same for the scheme `configured`; an imported one: its pack's max_code_len once shared.
+std::size_t aux_code_max_length(std::string_view configured);
 // "components" "wubi" "strokes" "user", and "custom:<id>" (kCustom) for an imported pack; false
 // (and `out` unchanged) for anything else.
 bool parse_aux_scheme(std::string_view name, AuxScheme* out);
@@ -173,9 +175,12 @@ public:
     static std::shared_ptr<const AuxCodeTable> load_scheme(std::string_view configured,
                                                            const AuxPackRoots& roots);
 
-    // The current table; nullptr until the server set one. Never loads.
-    static std::shared_ptr<const AuxCodeTable> shared();
-    static void set_shared(std::shared_ptr<const AuxCodeTable> table);
+    // The table shared for the scheme `configured` (it may have failed(): ask ready_for), or a shared
+    // column table, which has several; nullptr until the server set one. Never loads.
+    static std::shared_ptr<const AuxCodeTable> shared(std::string_view configured);
+    // Replaces the shared tables (none null): one a scheme.
+    static void set_shared_tables(std::vector<std::shared_ptr<const AuxCodeTable>> tables);
+    static void set_shared(std::shared_ptr<const AuxCodeTable> table);  // only this one; nullptr: none
 
     AuxCodeTable(const AuxCodeTable&) = delete;
     AuxCodeTable& operator=(const AuxCodeTable&) = delete;

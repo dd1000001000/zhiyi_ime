@@ -3,3 +3,5 @@
 # text<TAB>syllables<TAB>weight; weight on rime-ice's scale (对号 7465, 对钩 1185).
 # Issue #59: duigou offers 对勾 (then its symbols).
 对勾	dui:gou	7000
+# lo offers 咯 (来咯, 走咯): rime-ice reads it only ge, ka and luo.
+咯	lo	1111

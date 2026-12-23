@@ -60,7 +60,7 @@ bool PinyinProcessor::aux_key_usable(const KeyEvent& event, const Context& conte
         return false;
     }
     // Loaded by the server on its own thread; null until then (the key then does what it did).
-    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(aux_scheme_ref_);
     return table && table->ready_for(aux_scheme_ref_);
 }
 
@@ -89,8 +89,8 @@ bool PinyinProcessor::accepts_code_key(const KeyEvent& event, const Context& con
 
 bool PinyinProcessor::joins_aux_code(char letter, const Context& context) const {
     const std::string& code = context.code_typed();
-    if (!(context.aux_open() || context.correcting()) || code.size() >= aux_code_max_length(aux_scheme_)) return false;
-    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared();
+    if (!(context.aux_open() || context.correcting()) || code.size() >= aux_code_max_length(aux_scheme_ref_)) return false;
+    const std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(aux_scheme_ref_);
     return code.empty() || !table || table->has_code_starting_with(code + letter, aux_scheme_);
 }
 
@@ -106,7 +106,7 @@ std::optional<ProcessResult> PinyinProcessor::process_aux_key(const KeyEvent& ev
     if (is_letter_key(vk)) {
         const char letter = static_cast<char>(vk - 'A' + 'a');
         if (joins_aux_code(letter, context)) {
-            context.append_aux(letter, aux_code_max_length(aux_scheme_));
+            context.append_aux(letter, aux_code_max_length(aux_scheme_ref_));
         } else {
             context.insert_preedit(letter);
         }

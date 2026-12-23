@@ -60,7 +60,6 @@ public:
                                           UserLookupStats* stats) const;
 
     std::string reverse_lookup(const std::string& text) const;
-    int count_prefix(const std::string& prefix, QueryTrace* trace) const;
     bool contains_candidate(const std::string& text, const std::string& code,
                             const std::string& syllables) const;
     bool contains_candidate_identity(const std::string& text, const std::string& code,

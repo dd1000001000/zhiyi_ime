@@ -347,7 +347,7 @@ int QueryTrace::to_json(char* buf, int buf_size) const {
     escaped_input[j] = '\0';
 
     int written = snprintf(buf, buf_size,
-        "{\"q\":%llu,\"sid\":%u,\"rev\":%llu,\"input\":\"%s\","
+        "{\"q\":%llu,\"sid\":%u,\"rev\":%llu,%s\"input\":\"%s\","
         "\"page\":%d,\"page_size\":%d,"
         "\"paths\":%d,\"live\":%d,\"candidates\":%d,\"known_candidates\":%d,"
         "\"candidate_extent\":%u,\"candidate_extent_complete\":%u,"
@@ -364,6 +364,7 @@ int QueryTrace::to_json(char* buf, int buf_size) const {
         (unsigned long long)query_id,
         (unsigned)session_id,
         (unsigned long long)revision,
+        private_box ? "\"private\":true," : "",
         escaped_input,
         page_index, page_size,
         syllable_path_count, live_path_count, candidate_count, candidate_known_count,
@@ -390,6 +391,24 @@ int QueryTrace::to_json(char* buf, int buf_size) const {
 
     if (written < 0 || written >= buf_size) return 0;
     return written;
+}
+
+QueryTrace QueryTrace::without_typed() const {
+    QueryTrace trace;
+    trace.private_box = true;
+    trace.query_id = query_id;
+    trace.session_id = session_id;
+    trace.revision = revision;
+    trace.page_size = page_size;
+    trace.deadline_exceeded = deadline_exceeded;
+    trace.cancelled = cancelled;
+    trace.processor_us = processor_us;
+    trace.translate_us = translate_us;
+    trace.lookup_us = lookup_us;
+    trace.composition_us = composition_us;
+    trace.merge_us = merge_us;
+    trace.total_us = total_us;
+    return trace;
 }
 
 static inline uint64_t mix64(uint64_t x) {

@@ -45,17 +45,13 @@ int role_chars(const Config& config, ContextRole role);
 // shows translations (a target language, in either layout). The server and the TSF
 // module decide alike.
 bool translation_wants_context(const Config& config);
-// The TSF module should read the text before the caret at the start of a composition: the built-in model,
-// a chosen plugin of any role, translation and voice too (external_plugin_chosen; even with every number 0:
-// it must learn about a private box) or the translator.
-bool context_wanted(const Config& config);
 // How many UTF-16 units role `role` makes the TSF module read: 0 when nothing runs for it (its switch, laya.rank /
 // laya.compose / laya.next_words, is off: it holds both the plugin chosen for it and the built-in model), else a
 // plugin its number (a translate plugin while learning mode shows translations), the built-in model
 // min(number, approx_builtin_cap) (word choice: English completion's 1.5 times too while laya.english is on).
 int role_read_units(const Config& config, ContextRole role);
-// How many UTF-16 units the TSF module reads: the most any role uses (role_read_units), at most 1024. May
-// be 0 while context_wanted is true.
+// How many UTF-16 units the TSF module reads: the most any role uses (role_read_units), at most 1024.
+// With 0 the box is still asked whether it is private.
 int context_read_units(const Config& config);
 // Clamps context.* to 0..1024 and fills the members derived from them for the built-in models
 // (laya.context_chars, laya.compose_context_chars, laya.english_context_chars).

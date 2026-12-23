@@ -36,7 +36,7 @@ enum class TranslationStatus {
 // Auxiliary codes (F1, aux_code.h) for one translation. `active`: the lead key was pressed, so the
 // candidates are the ones that spell the whole pinyin (no partial ones), those matching `aux` first
 // (the matching block), the rest after (the tail). `table` is the snapshot the whole translation
-// uses (AuxCodeTable::shared() taken once); it is never null while `active`.
+// uses (AuxCodeTable::shared, taken once); it is never null while `active`.
 struct AuxConstraint {
     bool active = false;
     std::shared_ptr<const AuxCodeTable> table;

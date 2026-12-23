@@ -412,12 +412,17 @@ void DataPages::plan_folder(const std::wstring& folder, const Reply& reply) {
         return reply.fail("bad_folder", text("general.data_bad_folder"));
     }
     if (!s_->probe_writable(to.user)) return reply.fail("not_writable", text("general.data_not_writable"));
+    const bool has_data = s_->has_zhiyi_data(to.user);
+    // Files that are not Zhiyi's: the uninstaller deletes the whole folder when asked to.
+    if (!folder.empty() && !has_data && s_->data_bytes(to) > 0) {
+        return reply.fail("not_empty", fill(text("general.data_not_empty"), {utf8_of(to.user)}));
+    }
     plan_.active = true;
     plan_.from = from;
     plan_.to = to;
     plan_.folder = folder;
     // Data there already (a reinstall): use it, or replace it with the current data.
-    if (s_->has_zhiyi_data(to.user)) {
+    if (has_data) {
         return reply.ok({{"state", "existing"}, {"text", fill(text("general.data_existing_sheet"), {utf8_of(to.user)})}});
     }
     decide_folder(false, reply);

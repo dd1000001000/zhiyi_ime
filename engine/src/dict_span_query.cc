@@ -181,31 +181,4 @@ bool Dict::lookup_exact_span(const std::vector<uint32_t>& ids, size_t start, siz
     return true;
 }
 
-void Dict::lookup_exact_spans(const std::vector<uint32_t>& ids, size_t start,
-                              const SpanLookupLimits& limits, const QueryDeadline& deadline,
-                              std::vector<SpanCandidate>& output, SpanLookupStats& stats) const {
-    output.clear();
-    if (start >= ids.size()) {
-        return;
-    }
-
-    std::vector<Candidate> candidates;
-    for (size_t end = start + 1; end <= ids.size(); ++end) {
-        const bool has_prefix =
-            lookup_exact_span(ids, start, end, limits, deadline, candidates, stats);
-        if (!has_prefix) {
-            break;
-        }
-        for (auto& candidate : candidates) {
-            SpanCandidate span;
-            span.end = static_cast<uint16_t>(end);
-            span.candidate = std::move(candidate);
-            output.push_back(std::move(span));
-        }
-        if (stats.truncated) {
-            break;
-        }
-    }
-}
-
 } // namespace cxxime

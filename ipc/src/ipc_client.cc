@@ -299,7 +299,8 @@ bool IpcClient::end_session(uint32_t session_id) {
 
 bool IpcClient::process_key(uint32_t session_id, uint32_t key_code, uint32_t modifiers,
                             IPCResponse& response, bool is_key_up,
-                            CandidateUiContext candidate_ui, const CaretText& caret) {
+                            CandidateUiContext candidate_ui, const CaretText& caret,
+                            bool typed_may_be_logged) {
     IPCRequest req = {};
     req.command = IPCCommand::PROCESS_KEY;
     req.session_id = session_id;
@@ -308,6 +309,7 @@ bool IpcClient::process_key(uint32_t session_id, uint32_t key_code, uint32_t mod
     req.is_key_up = is_key_up;
     req.candidate_ui = candidate_ui;
     set_caret_text(req, caret);
+    if (typed_may_be_logged) req.key_flags |= kKeyTypedMayBeLogged;
     return send_request(req, response);
 }
 

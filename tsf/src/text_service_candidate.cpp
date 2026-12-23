@@ -82,7 +82,7 @@ void TextService::_update_reading_ui_element(ITfContext* context, const std::wst
         char detail[64] = {};
         snprintf(detail, sizeof(detail), "reading external=%s len=%u",
                  external ? "true" : "false", static_cast<unsigned int>(reading.size()));
-        _enqueue_event_trace("ui_element", detail);
+        _enqueue_typed_event_trace("ui_element", detail);
     }
 }
 
@@ -162,7 +162,7 @@ bool TextService::_publish_candidate_ui_element() {
             snprintf(detail, sizeof(detail), "candidate external=%s count=%u",
                      show_external ? "true" : "false",
                      static_cast<unsigned int>(candidate_count));
-            _enqueue_event_trace("ui_element", detail);
+            _enqueue_typed_event_trace("ui_element", detail);
         }
     } else if (_candidateUiElement) {
         _candidateUiElement->end(_threadMgr);
@@ -377,7 +377,7 @@ bool TextService::refresh_candidates_from_server() {
     char detail[96] = {};
     snprintf(detail, sizeof(detail), "refresh composing=%u predicting=%u candidates=%u", response.composing,
              response.predicting, response.candidate_count);
-    _enqueue_event_trace("ui_command", detail);
+    _enqueue_typed_event_trace("ui_command", detail);
     ITfContext* context = _current_edit_context_for_composition();
     BOOL eaten = FALSE;
     const bool applied = _apply_engine_response(context, response, &eaten);

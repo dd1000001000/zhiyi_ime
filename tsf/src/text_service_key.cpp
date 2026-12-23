@@ -362,6 +362,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         }
     }
 
+    _ask_box_for_log(pic);
     const bool input_was_focused = _inputFocused;
     _inputFocused = input_allowed;
     if (_inputFocused) {
@@ -406,11 +407,9 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     if (starts_new_composition) {
         _report_input_target();  // the window title may have changed (another document)
     }
-    // For the model, for a model plugin (which also must know of a private input box, even when it gets
-    // no characters) and for the translator (F4, context_budget.h: the server decides alike).
-    const bool wants_context = cxxime::context_wanted(_config);
-    const bool may_start_word =
-        !status_key && wants_context && can_start_text_input(wParam, modifiers);
+    // Whatever is switched on, the box is asked at the start of every word whether it is private: the server
+    // must know (it keeps nothing of such a box). Its text is read only for the models (context_budget.h).
+    const bool may_start_word = !status_key && can_start_text_input(wParam, modifiers);
     TextBeforeCaret context_read = TextBeforeCaret::kUnavailable;  // what that read found, and its text
     std::wstring context_text;
     auto send_text_before_caret = [&]() {
@@ -422,8 +421,12 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         }
         // Only where the model recommends: pinyin, or English word completion.
         // Not while recording: the keys do not reach the input box then.
-        if ((_chinese_mode || english_words) && !_voicePolling && _ensure_ipc_session()) {
+        const bool recommends = _chinese_mode || english_words;
+        if (_voicePolling || !_ensure_ipc_session()) return;
+        if (recommends) {
             context_read = _send_text_before_caret(pic, nullptr, &context_text);
+        } else {
+            _report_private_box(pic);
         }
     };
     send_text_before_caret();
@@ -494,7 +497,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         ++engine_calls;
         response = {};
         return _client.process_key(_sessionId, typed_key.code, modifiers, response, false,
-                                   _candidate_ui_context(), caret) &&
+                                   _candidate_ui_context(), caret, _typedMayBeLogged) &&
                response.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
     };
     // One new session for a key at most, and everything it needs within one reply timeout: the
@@ -530,6 +533,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
 
     // Build trace (populated at all exit paths)
     TsfTrace trace;
+    trace.private_box = !_typedMayBeLogged;
     trace.vk = (uint32_t)wParam;
     trace.modifiers = modifiers;
     trace.ipc_us = _last_ipc_us;
@@ -623,7 +627,7 @@ bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
         ++engine_calls;
         response = {};
         return _client.process_key(_sessionId, static_cast<uint32_t>(wParam), modifiers, response,
-                                   true, _candidate_ui_context()) &&
+                                   true, _candidate_ui_context(), {}, _typedMayBeLogged) &&
                response.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
     };
     // A key-up types nothing: with a word open it never waits for a new session, the next key does.

@@ -36,22 +36,6 @@ bool two_letter_initial_at(std::string_view input, size_t input_pos, std::string
            input[input_pos + 1] == syllable[1];
 }
 
-bool match_initials(std::string_view input, const std::vector<std::string_view>& syllables,
-                    size_t input_pos, size_t syllable_index, PinyinSchemeKind scheme) {
-    if (syllable_index == syllables.size()) {
-        return input_pos == input.size();
-    }
-    const std::string_view syllable = syllables[syllable_index];
-    if (input_pos >= input.size() || syllable.empty() || input[input_pos] != syllable[0]) {
-        return false;
-    }
-    if (match_initials(input, syllables, input_pos + 1, syllable_index + 1, scheme)) {
-        return true;
-    }
-    return two_letter_initial_at(input, input_pos, syllable, scheme) &&
-           match_initials(input, syllables, input_pos + 2, syllable_index + 1, scheme);
-}
-
 bool match_mixed(std::string_view input, const std::vector<std::string_view>& syllables,
                  size_t input_pos, size_t syllable_index, PinyinSchemeKind scheme) {
     if (syllable_index == syllables.size()) {
@@ -104,14 +88,6 @@ bool pinyin_matches_mixed(std::string_view input, std::string_view syllables, Pi
     }
     const std::vector<std::string_view> parts = split_syllables(syllables);
     return parts.size() <= input.size() && match_mixed(input, parts, 0, 0, scheme);
-}
-
-bool pinyin_matches_initials(std::string_view input, std::string_view syllables, PinyinSchemeKind scheme) {
-    if (input.empty() || syllables.empty()) {
-        return false;
-    }
-    const std::vector<std::string_view> parts = split_syllables(syllables);
-    return parts.size() <= input.size() && match_initials(input, parts, 0, 0, scheme);
 }
 
 constexpr float kErhuaCredibility = 0.0f;

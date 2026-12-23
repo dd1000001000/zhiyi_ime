@@ -15,6 +15,7 @@
 #include <unordered_map>
 
 #include <cxxime/experience_log.h>
+#include <cxxime/profile_stats.h>
 #include <utility>
 #include <vector>
 
@@ -63,7 +64,6 @@ private:
     std::shared_ptr<const cxxime::PunctMapping> punct_mapping_hant;
     // English's (every key itself by default; punctuation.en.keys), for English input only.
     std::shared_ptr<const cxxime::PunctMapping> punct_mapping_en;
-    std::string punct_path;   // Stored for reload
     std::string dict_path;    // Stored for dictionary reload
     std::string wubi_dict_path;
     std::string manifest_path;
@@ -141,7 +141,6 @@ public:
     // when it cannot be (logged once), and the method is then skipped like Wubi without its
     // dictionary. Simplified Wubi 86: null (the runtime's wubi_dict).
     std::shared_ptr<const cxxime::LoadedTable> table_for(cxxime::Language chinese, const std::string& method);
-    bool load_punctuation(const std::string& path);
     bool prepare_config(const std::shared_ptr<const cxxime::Config>& next_config);
     bool commit_prepared_config(const std::shared_ptr<const cxxime::Config>& next_config);
     void cancel_prepared_config();
@@ -229,6 +228,14 @@ struct SessionEntry {
     // and it is not a private one; a new session gets nothing before that.
     bool context_reported = false;
     bool private_input = false;  // kContextPrivate: kept until the next box that is not
+    // Where counts and records of what is typed go: nullptr in a private box, which leaves none. Everything
+    // that keeps something of a session's typing gets its store here (Engine::may_learn for learned words).
+    cxxime::ProfileStats* profile() const {
+        return private_input ? nullptr : &cxxime::ProfileStats::instance();
+    }
+    cxxime::ExperienceLog* experience() const {
+        return private_input ? nullptr : &cxxime::ExperienceLog::instance();
+    }
     int plugin_refreshes = 0;    // plugin questions asked again after a refresh, since the key
     // F8 §4.4: a scheme that failed to load is named once in the candidate window: the failure
     // shown in the current composition, and the one whose composition has ended (not again).
@@ -313,7 +320,6 @@ public:
     void set_config_patch_handler(ConfigPatchHandler handler);
     void set_input_switch_handler(InputSwitchHandler handler);
     cxxime::IPCStatus reload_dictionaries();
-    bool reload_punctuation(const std::string& path);
 
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> get_ime_status(uint32_t id);
     // F8 GET_SCHEME_NAME: the session's status and the short names (Chinese, English) of the
@@ -345,19 +351,20 @@ public:
     // gives way to the first ticked one. In Traditional set_pinyin_style comes here too.
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_traditional_method(uint32_t id,
                                                                           const std::string& method);
-    cxxime::IPCStatus sync_ascii_mode(uint32_t id, bool ascii_mode);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> sync_caps_lock(uint32_t id, bool caps_lock);
 
     // caret: the text around the caret the client read with the key (issue #63, pairing symbols).
     // expand_supported (issue #69): the server's window draws this session's candidates, so Down
     // may open the expanded panel (Engine::set_expand_supported). page_shown: the client shows
     // candidates (its presenter is not NONE); only then do the arrow keys and Space work on the next
-    // words (a page the client does not show leaves them to the program).
+    // words (a page the client does not show leaves them to the program). typed_may_be_logged:
+    // kKeyTypedMayBeLogged; without it the diagnostic log gets no code.
     ProcessKeyResult process_key(uint32_t id, const cxxime::KeyEvent& event,
                                  uint32_t visible_candidate_count = 0,
                                  const cxxime::CaretText& caret = {},
                                  bool expand_supported = false,
-                                 bool page_shown = false);
+                                 bool page_shown = false,
+                                 bool typed_may_be_logged = false);
     cxxime::CandidatePage search_candidates(const std::string& input);
     bool record_search_result(const std::string& input, const std::string& result);
     // global (issue #69, SELECT_GLOBAL_CANDIDATE): `index` is a global index of the expanded

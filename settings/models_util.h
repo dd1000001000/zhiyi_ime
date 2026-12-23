@@ -467,23 +467,6 @@ inline bool context_text_blank(const std::wstring& text) {
     return true;
 }
 
-// The number a "context" box stands for while it reads `text` (on EN_CHANGE, and when the page is read for
-// Apply). Each box keeps a committed number: the one it was filled with, had when it got the focus, or was
-// applied. An empty box stands for that committed number, so deleting "256" digit by digit ends at 256, not
-// at the 2 the last keystroke left; a number counts as parse_context_edit reads it; anything else (pasted)
-// keeps `current`.
-inline int context_box_value(const std::wstring& text, int current, int committed) {
-    if (context_text_blank(text)) return committed;
-    return parse_context_edit(text, current);
-}
-
-// The text a box should show when it loses the focus, for the number it stands for (an empty box: the
-// committed number, "0128": "128"); empty when it shows that already.
-inline std::wstring context_box_text_on_leave(const std::wstring& text, int value) {
-    const std::wstring shown = std::to_wstring(value);
-    return text == shown ? std::wstring() : shown;
-}
-
 // What a row of the page says under its number (5.1, D2: shown, never confirmed).
 enum class ContextNote {
     kNone,        // the built-in model serves it and can use the whole number
@@ -565,10 +548,6 @@ inline bool restore_after_consent(bool main_consent, VoiceAck voice, bool row_is
     return !main_consent || (voice == VoiceAck::kDeclined && row_is_voice);
 }
 
-// Whether an item of a row can be chosen: in the voice row only a plugin whose voice mode this host runs
-// (plugin::voice_mode_supported); listed with "(needs a newer Zhiyi)" otherwise (section 3).
-inline bool choice_selectable(bool voice_row, bool mode_runs_here) { return !voice_row || mode_runs_here; }
-
 // The Learning page's target languages (11.3): one with its language pack installed, or one the chosen
 // translation plugin's manifest lists (translate.targets).
 inline bool target_offered(bool pack_installed, bool translate_plugin, const std::vector<std::string>& targets,
@@ -583,11 +562,9 @@ inline bool target_offered(bool pack_installed, bool translate_plugin, const std
 
 // ---- 2026-12-08 (user): the translation and voice rows are the one place for those models ----
 //
-// Each of the two rows is a list: "not used", the recommended built-in models (translation: the offline
-// translator V5; voice: SenseVoice-Small and Qwen3-ASR-0.6B) and the installed plugins that declare the
-// capability. The row is the one source of truth for turning the feature on: "not used" is off. The config
-// keeps its old keys (learning.translator, voice.enable, voice.model, plugins.translate, plugins.voice); these
-// functions read a row from them as the engine acts on them, and write a row back consistently.
+// Each of the two rows chooses among the built-in models (translation: the offline translator V5; voice:
+// SenseVoice-Small and Qwen3-ASR-0.6B) and the installed plugins that declare the capability. The config keeps
+// its old keys (learning.translator, voice.enable, voice.model, plugins.translate, plugins.voice).
 
 // The rows' values for what is not a plugin. They start with '@', so they are never plugin ids.
 constexpr char kRowOff[] = "@off";
@@ -601,37 +578,6 @@ inline bool is_builtin_row_value(const std::string& value) { return !value.empty
 inline std::string row_plugin(const std::string& value) {
     return is_builtin_row_value(value) ? std::string() : value;
 }
-
-// The translation row as the engine acts on `config` now: the chosen plugin (master switch on), else the
-// offline translator when it runs (learning.translator on with a device, session_manager's
-// translator_enabled), else "not used".
-inline std::string translate_row_value(const Config& config) {
-    const std::string plugin = shown_plugins(config.plugins).translate;
-    if (!plugin.empty()) return plugin;
-    return config.mt_enable && !config.mt_device.empty() ? kRowTranslator : kRowOff;
-}
-
-// The voice row: "not used" while voice input is off; else the chosen plugin (master switch on), else the
-// built-in model voice.model names.
-inline std::string voice_row_value(const Config& config) {
-    if (!config.voice_enable) return kRowOff;
-    const std::string plugin = shown_plugins(config.plugins).voice;
-    if (!plugin.empty()) return plugin;
-    return voice::parse_voice_model(config.voice_model) == voice::VoiceModel::kQwen ? kRowQwen : kRowSenseVoice;
-}
-
-// Writes the translation row into `config` (the Win32 window: its row still has "not used"). "Not used" turns the
-// translation off and keeps a chosen plugin as the paused choice (set_feature_enabled, 2026-12-10: the WebView2
-// window's switch does the same, so the two windows agree); the offline translator turns it on only when it is
-// downloaded (`installed`, as before: a missing model is never switched on); a plugin is chosen and
-// learning.translator goes off (the plugin translates, the switch is no second source). Choosing anything but
-// "not used" drops the paused choice. plugins.enable is left to the caller (derived_enable).
-inline void write_translate_row(Config* config, const std::string& value, bool installed);
-
-// Writes the voice row: "not used" = voice input off, a chosen plugin kept as the paused choice; a built-in model
-// = on (only when that model is downloaded) with voice.model set; a plugin = on, chosen. voice.model keeps the
-// model last chosen otherwise. Anything but "not used" drops the paused choice.
-inline void write_voice_row(Config* config, const std::string& value, bool installed);
 
 // ---- 2026-12-10 (dev/settings_models_pages/DESIGN.md 4.1, user decisions section 8): the WebView2 window ----
 //
@@ -782,39 +728,6 @@ std::string fallback_choice(Config* config, Feature feature, Installed installed
     paused_plugin(config->plugins, feature).clear();
     config->plugins.enable = derived_enable(config->plugins);
     return std::string();
-}
-
-// The Win32 rows' "not used": the feature off, the plugin the row showed kept as the paused choice (as
-// set_feature_enabled). Only this feature's keys change: the Win32 caller has already written the other rows into
-// `config` with the old plugins.enable and derives it afterwards, so set_feature_enabled's shown_plugins (which
-// clears every row while plugins.enable is off) would drop a plugin just chosen on the word rows.
-inline void pause_row(Config* config, Feature feature) {
-    std::string& active = active_plugin(config->plugins, feature);
-    std::string& paused = paused_plugin(config->plugins, feature);
-    if (config->plugins.enable && !active.empty()) paused = active;  // an id under a switched-off enable was hidden
-    active.clear();
-    if (feature == Feature::kTranslate) config->mt_enable = false;
-    else config->voice_enable = false;
-}
-
-inline void write_translate_row(Config* config, const std::string& value, bool installed) {
-    if (value == kRowOff) return pause_row(config, Feature::kTranslate);
-    config->plugins.translate_paused.clear();
-    config->plugins.translate = row_plugin(value);
-    config->mt_enable = value == kRowTranslator && installed;
-}
-
-inline void write_voice_row(Config* config, const std::string& value, bool installed) {
-    if (value == kRowOff) return pause_row(config, Feature::kVoice);
-    config->plugins.voice_paused.clear();
-    config->plugins.voice = row_plugin(value);
-    if (value == kRowSenseVoice || value == kRowQwen) {
-        config->voice_model = voice::voice_model_name(value == kRowQwen ? voice::VoiceModel::kQwen
-                                                                         : voice::VoiceModel::kSenseVoice);
-        config->voice_enable = installed;
-    } else {
-        config->voice_enable = !config->plugins.voice.empty();
-    }
 }
 
 }  // namespace models

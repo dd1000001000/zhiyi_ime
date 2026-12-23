@@ -41,11 +41,6 @@ class TableWords;
 class UserLexicon;
 class WubiPrefixIndex;
 
-struct SpanCandidate {
-    uint16_t end = 0;
-    Candidate candidate;
-};
-
 struct SpanLookupLimits {
     uint32_t max_range_queries = 128;
     uint32_t max_entry_scans = 2048;
@@ -113,14 +108,7 @@ public:
                            const QueryDeadline& deadline,
                            std::vector<Candidate>& output,
                            SpanLookupStats& stats) const;
-    void lookup_exact_spans(const std::vector<uint32_t>& ids,
-                            size_t start,
-                            const SpanLookupLimits& limits,
-                            const QueryDeadline& deadline,
-                            std::vector<SpanCandidate>& output,
-                            SpanLookupStats& stats) const;
     bool has_prefix(const std::vector<uint32_t>& ids, QueryTrace* trace = nullptr) const;
-    int count(const std::string& code_prefix, QueryTrace* trace = nullptr);
     std::string reverse_lookup(const std::string& text);
     bool add_user_entry(const std::string& text, const std::string& code,
                         const std::string& syllables = {});

@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <set>
+#include <utility>
 
 #include <windows.h>
 
@@ -100,16 +101,6 @@ nlohmann::json missing_packs(const Config& config,
         }
     }
     return out;
-}
-
-std::string fill_named(std::string text, const std::vector<std::pair<std::string, std::string>>& fields) {
-    for (const auto& [name, value] : fields) {
-        const std::string mark = "{" + name + "}";
-        for (std::size_t at = text.find(mark); at != std::string::npos; at = text.find(mark, at + value.size())) {
-            text.replace(at, mark.size(), value);
-        }
-    }
-    return text;
 }
 
 std::wstring trim_folder(std::wstring folder) {

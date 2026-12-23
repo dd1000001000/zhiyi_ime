@@ -187,9 +187,10 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
         }
     }
 
-    // Space: select first candidate, or dismiss if no candidates
+    // Space: the highlighted candidate; with none, what was typed stays, as in the error state of aux codes
     if (vk == VK_SPACE) {
-        if (context.only_converted()) {
+        // Every key typed is locked or picked already, also with the letters after a picked part deleted.
+        if (context.composition().has_converted_segments() && context.active_input().empty()) {
             return context.finalize_raw(CommitSource::kCandidate) ? ProcessResult::COMMITTED : ProcessResult::ACCEPTED;
         }
         if (context.is_composing() &&
@@ -206,14 +207,12 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
             }
         }
         if (context.is_composing()) {
-            // Append mode: commit buffer text instead of discarding
+            // Append mode: commit buffer text
             if (event.is_caps_lock() && context.caps_lock_style == AsciiModeSwitchStyle::APPEND) {
                 return context.finalize_raw(CommitSource::kRawCodePreserveCase)
                            ? ProcessResult::COMMITTED
                            : ProcessResult::ACCEPTED;
             }
-            // Out of time (Engine::show_no_list): there may be candidates, so what was typed stays.
-            if (context.translation().usable()) context.reset();
             return ProcessResult::ACCEPTED;
         }
         return ProcessResult::REJECTED;

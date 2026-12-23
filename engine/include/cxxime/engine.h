@@ -359,8 +359,8 @@ private:
     TranslationResult translate_current_composition(const QueryDeadline& deadline);
     // Shows the composition's first page, or what show_no_list shows when the query failed.
     void list_current_composition(const QueryDeadline& deadline);
-    // An empty page for a query that failed. What was typed must not be lost by the next Space: the error state
-    // with aux codes; else, out of time, the page says so (TranslationResult::usable, PinyinProcessor).
+    // An empty page for a query that failed: the error state with aux codes; else, out of time, the page says so
+    // (TranslationResult::usable).
     void show_no_list(const QueryDeadline& deadline);
     // Issue #62 Z5 (zhuyin, zhuyin_input.h). After a key: the sentence of the syllables composed again
     // (the words picked kept, cut at the breaks), and while the window is open the words at the caret

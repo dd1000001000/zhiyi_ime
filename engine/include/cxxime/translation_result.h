@@ -222,7 +222,7 @@ struct TranslationResult {
     bool usable() const { return status != TranslationStatus::kFailed; }
 
     // The error state is an answer to show, also when the search was cut short and lists nothing: dropped as
-    // failed, Space would end the composition and lose what was typed.
+    // failed, the page would not say that no character has the code.
     void set_aux_error() {
         aux_error = true;
         highlighted = -1;

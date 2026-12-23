@@ -366,7 +366,8 @@ struct McpService::Look {
 
     // A value for people.
     std::string value_text(const CatalogItem& item, const std::string& value) const {
-        const std::string key = view->value_text_key(config, item, value);
+        const bool list = item.entry->many && value.find(',') != std::string::npos;
+        const std::string key = list ? "" : view->value_text_key(config, item, value);
         if (!key.empty()) return text(key);
         if (item.entry->values == CatalogValues::kUiLanguages) return texts->get(value, "_language_name");
         if (item.entry->values == CatalogValues::kPlugins) return plugin_name(value);

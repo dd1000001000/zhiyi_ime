@@ -43,6 +43,9 @@ public:
                     unsigned long* error_code = nullptr,
                     ConfigStoreFailure* failure = nullptr);
 
+    // Takes over what was changed in the user's file by hand since it was read or written here, so the
+    // next save does not undo it. A file that does not read as settings is left out (and logged).
+    void read_hand_edits();
     bool prepare_update(const std::vector<ConfigMutation>& mutations, PreparedConfigUpdate* update,
                         unsigned long* error_code);
     bool commit_update(const PreparedConfigUpdate& update, unsigned long* error_code);

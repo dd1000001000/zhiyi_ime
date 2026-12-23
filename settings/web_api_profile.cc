@@ -67,7 +67,7 @@ std::string day_text(long long z) {
 }
 
 // Test mode: 300 days of made-up typing ending today, the same every time (a fixed generator), with
-// days off, the built-in word model, the translator and a voice model; no plugin.
+// days off, the built-in word model (updated 20 days ago), the translator and a voice model; no plugin.
 Json sample_stats() {
     SYSTEMTIME now;
     GetLocalTime(&now);
@@ -77,7 +77,6 @@ Json sample_stats() {
         seed = seed * 1664525u + 1013904223u;
         return lo + static_cast<int>((seed >> 8) % static_cast<std::uint32_t>(hi - lo + 1));
     };
-    const char* model = "builtin:zhiyi_feather_1222";
     Json days = Json::object();
     for (long long day = today - 299; day <= today; ++day) {
         const int weekday = static_cast<int>(((day % 7) + 11) % 7);  // 0 = Monday
@@ -90,6 +89,7 @@ Json sample_stats() {
         if (next(0, 9) < 2) typing["hant"]["zhuyin"] = {{"han", next(50, 900)}, {"commits", next(20, 200)}};
         typing["en"]["english"] = {{"latin", next(20, 400)}, {"commits", next(10, 200)}};
         Json models;
+        const char* model = day < today - 20 ? "builtin:zhiyi_feather_1212" : "builtin:zhiyi_feather_1222";
         const int words = volume / 4;
         const int sentences = volume / 25;
         const int shown = volume / 3;

@@ -448,7 +448,7 @@
     "profile.line_chars": "{0} characters",
     "profile.line_speed": "Speed median {0} ms / 95% {1} ms",
     "profile.line_timeout": "Timed out {0}",
-    "profile.plugins": "Model plugins",
+    "profile.others": "Other models",
     "profile.no_plugins": "No model plugins used yet",
     "profile.browse": "Browse",
     "profile.insights": "Insights",

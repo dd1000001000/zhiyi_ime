@@ -41,6 +41,15 @@
 .profile-line { font-size: 12.5px; color: var(--text-2); margin-top: 10px; }
 .profile-empty { padding: 16px; text-align: center; font-size: 13px; color: var(--text-2); }
 
+/* The other models: a heading that folds them all. */
+.profile-fold {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px; margin: 0 0 4px -2px; border: 0; border-radius: 6px;
+  background: none; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.profile-fold:hover { background: var(--accent-soft); }
+.profile-fold svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform 0.15s; }
+.profile-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+
 /* Charts */
 .profile-chart, .profile-heat { display: block; margin-top: 8px; overflow: visible; }
 .profile-chart .axis { stroke: var(--divider); stroke-width: 1; }

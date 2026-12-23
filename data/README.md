@@ -351,7 +351,7 @@ python data/tools/generate_symbols.py --catalog data/symbol_catalog.json ^
 （按 Unicode 的 emoji 顺序；CLDR 的关键词按字母排，不代表相关度）。单个汉字打得多，只收名字
 就是这个字、或这个字加一个字、且关键词里有这个字的 emoji：“笑”有 😄（大笑），“小”没有 ▪️（黑色小方块）。
 
-清单顶层的 `symbol_words` 是知意手写的“中文词 → 普通符号”（#59：上 → ↑、对 → √ ✓、度 → °），按清单里的顺序原样
+清单顶层的 `symbol_words` 是知意手写的“中文词 → 普通符号”（#59：上 → ↑、对 → √ ✓、度 → °；另有 CLDR 漏掉的爱心、心形 → ❤️），按清单里的顺序原样
 写进 `symbols.json` 的 `symbol_words`（在 `emoji_words` 后面；来源一栏是 “Zhiyi IME (symbol_words, hand-written)”），
 不混进 CLDR 生成的 `emoji_words`，重新生成也不会丢。词必须是汉字，符号不能为空、不能重复。运行时
 `SymbolTable::emoji_for` 把同一个词的符号排在 emoji 前面，只去掉完全相同的重复（符号和它的 emoji 形式，如 ↖ 和 ↖️，两个都留，普通符号在前），

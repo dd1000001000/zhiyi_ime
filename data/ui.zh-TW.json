@@ -448,7 +448,7 @@
     "profile.line_chars": "{0} 字",
     "profile.line_speed": "速度 中位 {0} ms / 95% {1} ms",
     "profile.line_timeout": "逾時 {0}",
-    "profile.plugins": "模型外掛",
+    "profile.others": "其他模型",
     "profile.no_plugins": "還沒用過模型外掛",
     "profile.browse": "瀏覽",
     "profile.insights": "洞察",

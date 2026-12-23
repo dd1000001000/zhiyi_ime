@@ -1,7 +1,7 @@
 // The Profile page (个人主页, issue #78; dev/design/issue-78-profile-plan.zh-CN.md): what zhiyi-server counted
 // per day (profile_stats.json, read by web_api_profile.cc profile.get): the account and the day of use, the
-// totals of the period chosen at the top right, a year of typing, a card per model and per plugin, and a few
-// insights. Every number is worked out here from the days. The charts are SVG drawn here: sizes as
+// totals of the period chosen at the top right, a year of typing, one card for the built-in word
+// model (all its versions together), a card per other model and plugin in a group that folds, and a few insights. Every number is worked out here from the days. The charts are SVG drawn here: sizes as
 // attributes, colours by class (profile.css), a <title> per mark for its tooltip. Its switch and the
 // button that clears it are on the Privacy page. How a page module is written: the top of ui.js.
 (function () {
@@ -26,7 +26,7 @@
   var LANG_KEYS = { hans: "profile.lang_hans", hant: "profile.lang_hant", en: "profile.lang_en" };
 
   // What the page shows (kept while the window is open).
-  var state = { range: "30", from: 0, to: 0, heat: "daily", scenes: {} };
+  var state = { range: "30", from: 0, to: 0, heat: "daily", scenes: {}, others: false };  // others: unfolded
   var data = null;  // {name, stats}
   var root = null;
 
@@ -51,6 +51,40 @@
     return new Intl.DateTimeFormat(lang(), { month: "short", day: "numeric", timeZone: "UTC" }).format(dayDate(n));
   }
   function monthName(n) { return new Intl.DateTimeFormat(lang(), { month: "short", timeZone: "UTC" }).format(dayDate(n)); }
+
+  // The built-in word model changes its name with every version: its counts under the older names are added to the
+  // newest one's, day by day (the file keeps them apart). Translation and voice are other models.
+  // test/settings/profile_merge_test.py runs it.
+  function mergeBuiltinVersions(days) {
+    var newest = "", isWordModel = function (p, scenes) {
+      return p.indexOf("builtin:") === 0 && ["word", "sentence", "next"].some(function (s) { return scenes && scenes[s]; });
+    };
+    Object.keys(days).sort().forEach(function (k) {
+      var models = days[k].models || {};
+      var names = Object.keys(models).filter(function (p) { return isWordModel(p, models[p]); }).sort();
+      // On the day of an update both are there: the one not seen before is the new one.
+      var fresh = names.filter(function (p) { return p !== newest; });
+      if (fresh.length) newest = fresh[fresh.length - 1];
+    });
+    Object.keys(days).forEach(function (k) {
+      var models = days[k].models || {}, sum = null;
+      Object.keys(models).forEach(function (p) {
+        if (!isWordModel(p, models[p])) return;
+        var scenes = models[p];
+        delete models[p];
+        if (!sum) { sum = scenes; return; }
+        Object.keys(scenes).forEach(function (s) {
+          var to = sum[s] = sum[s] || {};
+          Object.keys(scenes[s]).forEach(function (field) {
+            var v = scenes[s][field];
+            if (!Array.isArray(v)) { to[field] = (to[field] || 0) + v; return; }
+            to[field] = v.map(function (n, i) { return n + ((to[field] || [])[i] || 0); });
+          });
+        });
+      });
+      if (sum) models[newest] = sum;
+    });
+  }
 
   // ---- the counts
   function days() { return (data && data.stats && data.stats.days) || {}; }
@@ -139,7 +173,8 @@
     // The word models first, then translation, then voice; by name within each.
     var order = SCENES.map(function (s) { return s[0]; });
     return Object.keys(seen).sort().map(function (p) {
-      return { key: p, plugin: p.indexOf("plugin:") === 0, scenes: order.filter(function (s) { return seen[p][s]; }) };
+      return { key: p, plugin: p.indexOf("plugin:") === 0, scenes: order.filter(function (s) { return seen[p][s]; }),
+        main: p.indexOf("builtin:") === 0 && ["word", "sentence", "next"].some(function (s) { return seen[p][s]; }) };
     }).sort(function (a, b) { return order.indexOf(a.scenes[0]) - order.indexOf(b.scenes[0]); });
   }
   function providerName(key) {
@@ -148,7 +183,7 @@
     if (key.indexOf("plugin:") === 0) return names[key] || id;
     if (id === "translator") return t("profile.model_translator");
     if (id === "sensevoice") return "SenseVoice-Small";
-    if (id === "qwen") return "Qwen3-ASR-0.6B";
+    if (/^qwen/.test(id)) return "Qwen3-ASR-0.6B";
     return id.replace(/_/g, "-");
   }
 
@@ -340,13 +375,17 @@
   }
   function paintModels(from, to) {
     var all = providers();
-    root.querySelector("#profile-models").innerHTML = all.filter(function (p) { return !p.plugin; })
+    root.querySelector("#profile-models").innerHTML = all.filter(function (p) { return p.main; })
       .map(function (p) { return modelCard(p, from, to); }).join("");
-    var plugins = all.filter(function (p) { return p.plugin; });
-    root.querySelector("#profile-plugins").innerHTML = plugins.length
-      ? plugins.map(function (p) { return modelCard(p, from, to); }).join("")
-      : U.card('<div class="profile-empty">' + esc(t("profile.no_plugins")) + ' · <button type="button" class="link" data-act="profile-browse">' +
-        esc(t("profile.browse")) + "</button></div>");
+    var others = all.filter(function (p) { return !p.main; });
+    root.querySelector("#profile-others-list").innerHTML = others.map(function (p) { return modelCard(p, from, to); }).join("") +
+      (others.some(function (p) { return p.plugin; }) ? "" : U.card('<div class="profile-empty">' + esc(t("profile.no_plugins")) + ' · <button type="button" class="link" data-act="profile-browse">' +
+        esc(t("profile.browse")) + "</button></div>"));
+    paintOthersFold();
+  }
+  function paintOthersFold() {
+    root.querySelector("#profile-others-head").setAttribute("aria-expanded", String(state.others));
+    root.querySelector("#profile-others-fold").classList.toggle("closed", !state.others);
   }
 
   function paintInsights(from, to) {
@@ -414,7 +453,10 @@
       U.section("", U.block({ anchor: "profile-totals", id: "profile-totals", cls: "card profile-totals" })) +
       U.section("", U.block({ anchor: "profile-activity", cls: "profile-activity" }, activity)) +
       U.section("", U.block({ anchor: "profile-models", id: "profile-models", cls: "profile-cards" })) +
-      U.section(t("profile.plugins"), U.block({ anchor: "profile-plugins", id: "profile-plugins", cls: "profile-cards" })) +
+      U.section("", U.block({ anchor: "profile-plugins" },
+        '<button type="button" class="profile-fold" id="profile-others-head" data-act="profile-others" aria-expanded="false" aria-controls="profile-others-fold">' +
+        U.svg('<path d="M4.5 3 7.5 6 4.5 9"/>', "0 0 12 12") + "<span>" + esc(t("profile.others")) + "</span></button>" +
+        '<div class="collapsible closed" id="profile-others-fold"><div class="inner"><div class="profile-cards" id="profile-others-list"></div></div></div>')) +
       U.section(t("profile.insights"), U.block({ anchor: "profile-insights", id: "profile-insights" }));
   }
 
@@ -453,6 +495,10 @@
       var card = el.closest("[data-provider]");
       state.scenes[card.dataset.provider] = el.dataset.scene;
       paint();
+    } else if (el.dataset.act === "profile-others") {
+      state.others = !state.others;
+      paintOthersFold();
+      U.placeThumbs(false);
     } else if (el.dataset.act === "profile-browse") {
       window.ZhiyiApp.goTo("models");
     } else if (el.dataset.act === "profile-range") {
@@ -471,6 +517,7 @@
     B.call("profile.get").then(function (r) {
       if (root !== el) return;
       data = r || { stats: {} };
+      mergeBuiltinVersions(days());
       paint();
     }, function (err) { U.toast((err && err.text) || t("web.invalid_value"), "error"); });
   }
@@ -485,9 +532,9 @@
     { id: "profile-totals", title: "profile.typed", options: ["profile.peak", "profile.helped", "profile.longest", "profile.current", "profile.range"],
       keywords: "个人主页 统计 打字数 连续 profile statistics streak" },
     { id: "profile-activity", title: "profile.activity", options: ["profile.view_daily", "profile.view_weekly", "profile.view_total"], keywords: "热力图 活动 heatmap" },
-    { id: "profile-models", title: "profile.rate_top", options: ["profile.scene_word", "profile.scene_sentence", "profile.scene_next", "profile.scene_translate", "profile.scene_voice", "profile.bars_helped"],
+    { id: "profile-models", title: "profile.rate_top", options: ["profile.scene_word", "profile.scene_sentence", "profile.scene_next", "profile.bars_helped"],
       keywords: "模型 选对率 帮到 速度 model accuracy speed" },
-    { id: "profile-plugins", title: "profile.plugins", keywords: "插件 外掛 plugin" },
+    { id: "profile-plugins", title: "profile.others", options: ["profile.scene_translate", "profile.scene_voice"], keywords: "插件 外掛 plugin" },
     { id: "profile-insights", title: "profile.insights", options: ["profile.top_method", "profile.languages", "profile.next_rate", "profile.sentence_rate", "profile.voice_typed", "profile.best_day"],
       keywords: "洞察 占比 insights" },
   ];

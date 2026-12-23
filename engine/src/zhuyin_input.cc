@@ -390,6 +390,24 @@ void filter_zhuyin_tones(TranslationResult& result, const std::string& input, co
         return verdict;
     };
     auto& entries = result.entries;
+    // A tone ends its syllable: a learned word of a longer one (今 jin for ㄐㄧˋ, found by its letters) is
+    // not a candidate of it, whatever its tone.
+    const auto longer_syllable = [&](const CandidateEntry& entry) {
+        const TextSelectionAction* action = text_action(&entry);
+        if (action == nullptr || action->consumed_input_bytes > input.size()) return false;
+        const std::vector<std::string_view> keys =
+            pieces(std::string_view(input).substr(0, action->consumed_input_bytes));
+        std::string_view rest = entry.candidate.syllables;  // "jin:tian"
+        for (std::size_t i = 0; i < keys.size() && i < tones.size() && !rest.empty(); ++i) {
+            const std::string_view syllable = rest.substr(0, rest.find(':'));
+            if (tones[i] != 0 && syllable.size() > keys[i].size() && syllable.substr(0, keys[i].size()) == keys[i]) {
+                return true;
+            }
+            rest.remove_prefix((std::min)(syllable.size() + 1, rest.size()));
+        }
+        return false;
+    };
+    entries.erase(std::remove_if(entries.begin(), entries.end(), longer_syllable), entries.end());
     const bool any_takes = std::any_of(entries.begin(), entries.end(),
                                        [&](const CandidateEntry& entry) { return judge(entry, false) > 0; });
     // When no character takes the tones typed (relax), they are ignored.

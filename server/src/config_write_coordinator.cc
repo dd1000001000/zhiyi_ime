@@ -240,6 +240,7 @@ private:
                 requests.front()->after_writes();
                 continue;
             }
+            store_->read_hand_edits();
             if (requests.front()->snapshot) {
                 complete_request(requests.front(), true, ERROR_SUCCESS,
                                  store_->user_config_json());

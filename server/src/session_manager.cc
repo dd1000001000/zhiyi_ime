@@ -1128,10 +1128,12 @@ SharedResourceSnapshot SharedResources::snapshot_for(cxxime::Language chinese,
     const std::shared_ptr<const cxxime::LoadedTable> table =
         opens_own_table(chinese, method) ? table_for(chinese, method) : nullptr;
     // Traditional pinyin (and zhuyin, Z7) types with the Traditional dictionary in that method's 字形,
-    // 粵拼 with its own dictionary and spellings (J4); both opened before the lock too.
+    // 粵拼 with its own dictionary and spellings (J4); both opened before the lock too. A Traditional
+    // table's temporary pinyin looks its characters up in the Traditional dictionary as well.
     const bool jyutping = chinese == cxxime::Language::kHant && method == "jyutping";
     const bool hant_pinyin = chinese == cxxime::Language::kHant && !opens_own_table(chinese, method) && !jyutping;
-    const std::shared_ptr<cxxime::Dict> hant = hant_pinyin ? hant_pinyin_dict(method) : nullptr;
+    const bool hant_table = chinese == cxxime::Language::kHant && table != nullptr;
+    const std::shared_ptr<cxxime::Dict> hant = hant_pinyin || hant_table ? hant_pinyin_dict(method) : nullptr;
     const std::shared_ptr<cxxime::Dict> jyutping_words = jyutping ? jyutping_pinyin_dict() : nullptr;
     std::lock_guard<std::mutex> lock(mutex);
     SharedResourceSnapshot s;

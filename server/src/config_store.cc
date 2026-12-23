@@ -212,6 +212,23 @@ bool ConfigStore::initialize(const std::string& base_config_path,
     return true;
 }
 
+void ConfigStore::read_hand_edits() {
+    std::string contents;
+    if (!read_file(utf8_to_wide(user_config_path_), &contents, nullptr)) return;
+    try {
+        const nlohmann::json on_disk = nlohmann::json::parse(contents);
+        if (on_disk == nlohmann::json::parse(user_config_json_)) return;
+        std::string edited = on_disk.dump(4);
+        std::shared_ptr<const cxxime::Config> config;
+        if (on_disk.is_object() && build_effective_config(edited, &config, nullptr)) {
+            user_config_json_ = std::move(edited);
+            return;
+        }
+    } catch (const nlohmann::json::exception&) {
+    }
+    cxxime::log_problem("config", "the changes made by hand in " + user_config_path_ + " cannot be read as settings");
+}
+
 bool ConfigStore::prepare_update(const std::vector<ConfigMutation>& mutations,
                                 PreparedConfigUpdate* update, unsigned long* error_code) {
     if (!update || mutations.empty()) {

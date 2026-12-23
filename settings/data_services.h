@@ -132,7 +132,7 @@ public:
         bool ok = false;
         bool server_busy = false;  // the server did not stop within 30 s: nothing moved
         std::uint64_t left = 0;    // old files that could not be deleted
-        std::uint64_t other = 0;   // what is not Zhiyi's in the old place: it stays there
+        std::vector<std::wstring> other;  // the old folders that hold something not Zhiyi's
     };
     // Stops the server (holding kDataMoveMutex), copies, records `folder`, deletes the old copies and starts
     // the server again (blocking). `progress(copied bytes)`.

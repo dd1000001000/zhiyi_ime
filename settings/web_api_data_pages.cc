@@ -467,18 +467,20 @@ void DataPages::move_folder(const Reply& reply) {
                                                                         std::to_string(self->move_total_ >> 20)}}}}});
                 });
             });
-        self->post([self, job, plan, outcome] {
+        self->post([self, job, outcome] {
             self->move_job_.clear();
             if (!outcome.ok) {
                 self->api_.job_failed(job, outcome.server_busy ? "server_busy" : "copy_failed",
                                       self->text(outcome.server_busy ? "general.data_server_busy" : "general.data_copy_failed"));
             } else {
                 nlohmann::json result = {{"left", outcome.left}};
-                if (outcome.left > 0 || outcome.other > 0) {
+                if (outcome.left > 0 || !outcome.other.empty()) {
                     std::string note = outcome.left > 0
                                            ? fill(self->text("general.data_left"), {std::to_string(outcome.left)})
                                            : self->text("general.data_moved");
-                    if (outcome.other > 0) note += "\n\n" + fill(self->text("general.data_other"), {utf8_of(plan.from.user)});
+                    std::string folders;
+                    for (const std::wstring& folder : outcome.other) folders += (folders.empty() ? "" : "\n") + utf8_of(folder);
+                    if (!folders.empty()) note += "\n\n" + fill(self->text("general.data_other"), {folders});
                     result["text"] = note;
                 }
                 self->api_.job_done(job, result);

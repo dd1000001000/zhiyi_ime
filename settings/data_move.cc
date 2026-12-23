@@ -123,7 +123,8 @@ DataMoveResult move_data(const DataPlaces& from, const DataPlaces& to, bool use_
         return result;
     }
     result.ok = true;
-    result.left = remove_tree(from.local, {}) + remove_tree(from.user, from_skip);
+    result.left = remove_tree(from.local, {});  // first: it can be inside the user folder
+    result.left += remove_tree(from.user, from_skip);
     return result;
 }
 

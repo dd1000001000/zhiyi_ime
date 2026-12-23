@@ -153,27 +153,28 @@ struct Skips {
     }
 };
 
-// What is not Zhiyi's in a data folder (data_files.h) is never moved or deleted. Returns how many
-// entries those are.
-std::uint64_t add_other_entries(const std::wstring& folder, Skips* skips) {
-    std::uint64_t count = 0;
+// What is not Zhiyi's in a data folder (data_files.h) is never moved or deleted. Returns whether
+// there is any.
+bool add_other_entries(const std::wstring& folder, Skips* skips) {
+    bool found = false;
     std::error_code error;
     for (auto it = fs::directory_iterator(folder, error); !error && it != fs::directory_iterator(); it.increment(error)) {
         std::error_code unknown;
         if (skips->has(it->path()) || is_data_entry(it->path().filename().wstring(), it->is_directory(unknown))) continue;
         skips->add(it->path());
-        ++count;
+        found = true;
     }
-    return count;
+    return found;
 }
 
-// `other`: the number of entries that are not Zhiyi's.
-Skips skips_of(const DataPlaces& places, std::uint64_t* other = nullptr) {
+// `other`: the folders that hold something not Zhiyi's.
+Skips skips_of(const DataPlaces& places, std::vector<std::wstring>* other = nullptr) {
     Skips skips;
     skips.add(nested_local(places));
     skips.add(fs::path(places.local) / kBrowserProfileFolder);
-    const std::uint64_t count = add_other_entries(places.user, &skips) + add_other_entries(places.local, &skips);
-    if (other) *other = count;
+    for (const std::wstring& folder : {places.user, places.local}) {
+        if (add_other_entries(folder, &skips) && other) other->push_back(folder);
+    }
     return skips;
 }
 
@@ -277,7 +278,8 @@ DataMoveResult move_data_without_browser(const DataPlaces& from, const DataPlace
         return result;
     }
     result.ok = true;
-    result.left = remove_without(from.local, from_skips) + remove_without(from.user, from_skips);
+    result.left = remove_without(from.local, from_skips);  // first: it can be inside the user folder
+    result.left += remove_without(from.user, from_skips);
     return result;
 }
 

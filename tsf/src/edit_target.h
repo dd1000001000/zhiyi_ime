@@ -123,6 +123,11 @@ CaretChoice choose_first_real_caret(const CaretChoice* choices, std::size_t coun
 // moved up and down by a pixel at every key. A composition wrapped onto the next line, or a caret
 // of another height (a bigger font), still follows the caret.
 RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start);
+// Issue #100: a Qt program (WeChat 4) gives IMM the bottom of the caret's line, where a candidate window under
+// the line goes, so one above it covered the text. Its answers change between a point and a 20 px box, and
+// the line's real height cannot always be read, so for every answer `rect` starts the same usual line's height
+// higher: the window does not move between them. The bottom stays: a window below is where it was.
+void clear_line_of_qt_program(HWND focus, RECT* rect);
 
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped);
@@ -140,15 +145,6 @@ bool normalize_text_ext_rect(HWND view_hwnd, HWND foreground, RECT* rect,
 // Issue #24: Age of Empires II DE gives TSF a caret with no height at its window's bottom-right
 // corner and its chat box only this way.
 bool imm_candidate_caret_rect(HWND hwnd, RECT* rect, TextExtRectTrace* trace = nullptr);
-// `rect`: what the IMM compatibility layer answers for the caret of `hwnd`'s program (GetTextExt). A Qt
-// program (WeChat 4) asks for the candidate window at the bottom of the caret's line, the line itself to be
-// kept clear (CFS_EXCLUDE), and the layer passes on that point alone: a candidate window above it covered
-// the text. `rect` gets the line's top and bottom then; false when it does not start at such a line's bottom.
-bool take_imm_caret_line(HWND hwnd, RECT* rect, TextExtRectTrace* trace = nullptr);
-// When the line cannot be read (WeChat 4 itself): a point `answered` by the layer is where the candidate
-// window goes, under the line. `rect` then starts a usual line's height higher, so that a window above does not
-// cover the text; its bottom stays, so a window below is where it was.
-void clear_line_above_imm_point(HWND hwnd, const RECT& answered, RECT* rect);
 // The system caret of `foreground`'s thread, on any of its windows (a game's single top-level
 // window too), in screen coordinates; false when it has none inside the window. `focus` gets
 // that thread's focus window when given.

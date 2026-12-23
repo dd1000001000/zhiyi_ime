@@ -384,11 +384,13 @@ bool TextService::_unlaid_dwell_continues() {
 // x from the composition start, y from the caret's line (cxxime_tsf::candidate_anchor_rect): a
 // composition wrapped onto the next line is not covered.
 RECT TextService::_candidate_anchor_rect() const {
+    RECT rect = _caretRect;
     if (_composing && cxxime_tsf::is_valid_caret_rect(_compositionStartRect) &&
         cxxime_tsf::is_valid_caret_rect(_caretRect)) {
-        return cxxime_tsf::candidate_anchor_rect(_caretRect, _compositionStartRect);
+        rect = cxxime_tsf::candidate_anchor_rect(_caretRect, _compositionStartRect);
     }
-    return _caretRect;
+    cxxime_tsf::clear_line_of_qt_program(GetFocus(), &rect);
+    return rect;
 }
 
 bool TextService::_caret_is_guess() const {

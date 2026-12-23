@@ -263,49 +263,6 @@ bool normalize_text_ext_rect(HWND view_hwnd, HWND foreground, RECT* rc,
     return on_monitor;
 }
 
-bool take_imm_caret_line(HWND hwnd, RECT* rect, TextExtRectTrace* trace) {
-    HIMC himc = hwnd && rect ? ImmGetContext(hwnd) : nullptr;
-    if (trace) {
-        trace->alternatives = true;
-        trace->imm_context = himc != nullptr;
-    }
-    if (!himc) {
-        return false;
-    }
-    CANDIDATEFORM form = {};
-    const bool read = ImmGetCandidateWindow(himc, 0, &form) != FALSE;
-    ImmReleaseContext(hwnd, himc);
-    if (trace) {
-        trace->imm_read = read;
-        trace->imm_style = read ? form.dwStyle : 0;
-        trace->imm_rect = form.rcArea;  // in the window's client area, as the program gave it
-    }
-    // The caret may have no width.
-    if (!read || !(form.dwStyle & CFS_EXCLUDE) || form.rcArea.bottom <= form.rcArea.top) {
-        return false;
-    }
-    POINT points[2] = {{form.rcArea.left, form.rcArea.top}, {form.rcArea.right, form.rcArea.bottom}};
-    MapWindowPoints(hwnd, nullptr, points, 2);
-    constexpr LONG kTolerancePx = 2;  // rounding at a scaled DPI
-    if (std::abs(points[1].y - rect->top) > kTolerancePx) {
-        return false;
-    }
-    rect->top = points[0].y;
-    rect->bottom = points[1].y;
-    return true;
-}
-
-void clear_line_above_imm_point(HWND hwnd, const RECT& answered, RECT* rect) {
-    constexpr LONG kPointPx = 2;   // the layer makes a point 1 px high
-    constexpr int kLineDip = 28;   // a line of a chat box, with room for a larger font
-    const LONG height = answered.bottom - answered.top;
-    if (!rect || height <= 0 || height > kPointPx) {
-        return;
-    }
-    const UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 0;
-    rect->top -= MulDiv(kLineDip, dpi ? static_cast<int>(dpi) : 96, 96);
-}
-
 bool imm_candidate_caret_rect(HWND hwnd, RECT* out, TextExtRectTrace* trace) {
     if (!hwnd || !out) {
         return false;
@@ -581,5 +538,15 @@ RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start) {
         rc.bottom = composition_start.bottom;
     }
     return rc;
+}
+
+void clear_line_of_qt_program(HWND focus, RECT* rect) {
+    constexpr int kLineDip = 28;  // a line of a chat box, with room for a larger font
+    wchar_t name[64] = {};        // Qt51514QWindowIcon, Qt6QWindowIcon, ...
+    if (!rect || !focus || GetClassNameW(focus, name, 64) < 2 || name[0] != L'Q' || name[1] != L't') {
+        return;
+    }
+    const UINT dpi = GetDpiForWindow(focus);
+    rect->top -= MulDiv(kLineDip, dpi ? static_cast<int>(dpi) : 96, 96);
 }
 } // namespace cxxime_tsf

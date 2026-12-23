@@ -134,7 +134,7 @@
 | 本机数据 | `%LOCALAPPDATA%\zhiyi\` | `<所选文件夹>\zhiyi\local\` |
 
 - 选择记在注册表 `HKCU\Software\ZhiyiIME` 的 `DataDirectory`。它不能放在数据文件夹里，否则启动时找不到。
-- `<所选文件夹>\zhiyi\` 里已有不是知意的文件时不能选，因为卸载时可能整个删除它。
+- `<所选文件夹>\zhiyi\` 里可以有别的文件：卸载和更换位置只删除、搬走知意自己的文件，清单在 `shared/include/cxxime/data_files.h`。
 - 所选文件夹不在（例如移动硬盘没接上）时，两处都用默认位置，设置里会提示。
 - 移动数据时设置程序持有互斥量 `Local\ZhiyiIME.DataMove`，服务端启动时等它释放再读数据。
 

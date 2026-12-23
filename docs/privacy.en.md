@@ -25,7 +25,7 @@ The user data folder is `%USERPROFILE%\zhiyi\` and the local data folder is `%LO
 chosen in Settings > Dictionary, they are `<data location>\zhiyi\` and `<data location>\zhiyi\local\`. `logs` is in the user data
 folder.
 
-Uninstalling with "Delete my settings and dictionary data" ticked deletes both folders completely, including the records above, the
+Uninstalling with "Delete my settings and dictionary data" ticked deletes all of Zhiyi's data in both folders, including the records above, the
 voice models and what plugins saved, and the diagnostic logs of Store programs. It tells you where something could not be deleted.
 Without it, only the word-choice model's cache and the translation model are deleted.
 

@@ -8,6 +8,8 @@
 
 #include <windows.h>
 
+#include <cxxime/data_files.h>
+
 namespace cxxime {
 namespace settings {
 namespace dictionary {
@@ -151,10 +153,27 @@ struct Skips {
     }
 };
 
-Skips skips_of(const DataPlaces& places) {
+// What is not Zhiyi's in a data folder (data_files.h) is never moved or deleted. Returns how many
+// entries those are.
+std::uint64_t add_other_entries(const std::wstring& folder, Skips* skips) {
+    std::uint64_t count = 0;
+    std::error_code error;
+    for (auto it = fs::directory_iterator(folder, error); !error && it != fs::directory_iterator(); it.increment(error)) {
+        std::error_code unknown;
+        if (skips->has(it->path()) || is_data_entry(it->path().filename().wstring(), it->is_directory(unknown))) continue;
+        skips->add(it->path());
+        ++count;
+    }
+    return count;
+}
+
+// `other`: the number of entries that are not Zhiyi's.
+Skips skips_of(const DataPlaces& places, std::uint64_t* other = nullptr) {
     Skips skips;
     skips.add(nested_local(places));
     skips.add(fs::path(places.local) / kBrowserProfileFolder);
+    const std::uint64_t count = add_other_entries(places.user, &skips) + add_other_entries(places.local, &skips);
+    if (other) *other = count;
     return skips;
 }
 
@@ -241,18 +260,17 @@ DataMoveResult move_data_without_browser(const DataPlaces& from, const DataPlace
                                          const std::function<bool()>& switch_to,
                                          const std::function<void(std::uint64_t)>& progress) {
     DataMoveResult result;
-    const Skips from_skips = skips_of(from);
-    Skips to_skips;
-    to_skips.add(nested_local(to));
-    // Only a copy into empty folders is cleaned up after a failure (as data_move.cc).
-    const bool fresh = data_size(to.user, {}) == 0 && data_size(to.local, {}) == 0;
+    const Skips from_skips = skips_of(from, &result.other);
+    const Skips to_skips = skips_of(to);
+    // Only a copy to a place without data of Zhiyi's is cleaned up after a failure.
+    const bool fresh = size_without(to.user, to_skips) == 0 && size_without(to.local, to_skips) == 0;
     std::uint64_t copied = 0;
     bool ok = use_existing || (copy_without(from.user, to.user, from_skips, copied, progress) &&
                                copy_without(from.local, to.local, from_skips, copied, progress));
     if (ok) ok = switch_to && switch_to();
     if (!ok) {
         if (!use_existing && fresh) {
-            remove_without(to.local, Skips());
+            remove_without(to.local, to_skips);
             remove_without(to.user, to_skips);
         }
         result.copy_failed = true;

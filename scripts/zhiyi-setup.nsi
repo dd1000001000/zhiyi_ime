@@ -605,7 +605,7 @@ Section "Uninstall"
         RMDir /REBOOTOK "$InstallBaseDir"
     un_remove_user_data:
     ${If} $UninstallRemoveUserData == ${BST_CHECKED}
-        ; Everything: the user data, the whole %LOCALAPPDATA%\zhiyi (voice models, plugin data,
+        ; Everything of Zhiyi's: the user data, %LOCALAPPDATA%\zhiyi (voice models, plugin data,
         ; caches), the logs written in Store apps, and a chosen data folder's zhiyi. The default
         ; place holds data too when the chosen folder was once missing.
         Push $UninstallUserDataDir

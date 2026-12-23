@@ -62,7 +62,7 @@ nlohmann::json folder_json(const std::wstring& chosen, bool unavailable, const s
 // The web window's browser profile (local_data_path("webview2"), web_host.cc): in use while the page is open,
 // so a move from that page neither copies nor deletes it (it is only a cache; the next window makes a new one).
 constexpr wchar_t kBrowserProfileFolder[] = L"webview2";
-// The data's size without the browser profile.
+// The size of what is moved: Zhiyi's data without the browser profile.
 std::uint64_t data_bytes_without_browser(const DataPlaces& from);
 // data_move.h's move_data without the browser profile: copy (unless `use_existing`), size-checked, then
 // `switch_to()`, then the old copies deleted; a failed copy or switch removes the partial copy and keeps

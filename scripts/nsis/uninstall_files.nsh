@@ -72,8 +72,8 @@ Function un.RollbackTransaction
     Push 0
 FunctionEnd
 
-; Deletes the data folder on the stack; one that is not deleted completely is added to
-; $UninstallDataLeft. The helper accepts only a full path named "zhiyi" and does not follow links,
+; Deletes what is Zhiyi's in the data folder on the stack (shared\include\cxxime\data_files.h); one
+; that is not empty then is added to $UninstallDataLeft. The helper accepts only a full path named "zhiyi" and does not follow links,
 ; as RMDir /r would.
 Function un.DeleteDataFolder
     Exch $1

@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <cxxime/data_files.h>
+
 namespace cxxime {
 namespace installer {
 namespace {
@@ -65,6 +67,30 @@ unsigned delete_entry(const std::wstring& path, const WIN32_FIND_DATAW& entry) {
     return deleted ? left : left + 1;
 }
 
+// Deletes what is Zhiyi's in a data folder (data_files.h), then the folder when nothing else is in it.
+unsigned delete_own_entries(const std::wstring& path, bool local) {
+    unsigned left = 0;
+    WIN32_FIND_DATAW entry = {};
+    HANDLE search = FindFirstFileW((path + L"\\*").c_str(), &entry);
+    if (search == INVALID_HANDLE_VALUE) return 1;
+    do {
+        const std::wstring name = entry.cFileName;
+        if (name == L"." || name == L"..") continue;
+        const std::wstring child = path + L"\\" + name;
+        const bool folder = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (is_data_entry(name, folder)) {
+            left += delete_entry(child, entry);
+        } else if (!local && folder && !is_link(entry) && _wcsicmp(name.c_str(), kLocalDataFolder) == 0) {
+            left += delete_own_entries(child, true);
+        } else {
+            ++left;  // not Zhiyi's
+        }
+    } while (FindNextFileW(search, &entry));
+    FindClose(search);
+    if (left == 0 && !RemoveDirectoryW(path.c_str())) left = 1;
+    return left;
+}
+
 } // namespace
 
 bool delete_data_folder(const std::wstring& folder, unsigned* left) {
@@ -81,7 +107,7 @@ bool delete_data_folder(const std::wstring& folder, unsigned* left) {
     if (search == INVALID_HANDLE_VALUE) return true;
     FindClose(search);
     if (!(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
-    *left = is_link(entry) ? 1 : delete_entry(path, entry);
+    *left = is_link(entry) ? 1 : delete_own_entries(path, false);
     return true;
 }
 

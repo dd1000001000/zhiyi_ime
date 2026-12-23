@@ -44,7 +44,8 @@
     );
     var box = U.card(
       row({ anchor: "font-size", title: esc(label("general.font_size")),
-        ctl: U.seg("style.font_point", [["small", "general.small"], ["medium", "general.medium"], ["large", "general.large"]]) }) +
+        ctl: U.seg("style.font_point", [["xsmall", "general.xsmall"], ["small", "general.small"], ["medium", "general.medium"], ["large", "general.large"],
+          ["xlarge", "general.xlarge"], ["xxlarge", "general.xxlarge"]]) }) +
       row({ anchor: "layout", title: esc(label("general.layout")), desc: esc(t("general.layout_hint")),
         ctl: U.seg("style.layout", [["vertical", "general.vertical"], ["horizontal", "general.horizontal"]]) }) +
       row({ anchor: "pinyin-in-box", title: esc(t("skin.pinyin_in_box")), desc: esc(t("skin.pinyin_in_box_hint")),
@@ -233,7 +234,7 @@
   var search = [
     { id: "skin-follow", title: "skin.follow", desc: "skin.follow_hint", options: ["skin.use_light", "skin.use_dark"], keywords: "浅色 深色 暗色 跟随系统 深色模式 浅色模式 夜间 候选框颜色 dark light mode night" },
     { id: "skin-list", title: "skin.card", desc: "skin.card_hint", options: ["skin.builtin_light", "skin.builtin_dark", "skin.use", "skin.import", "skin.rename", "skin.delete", "skin.refresh", "skin.open_folder"], keywords: "皮肤 外观 主题 配色 候选框颜色 skin theme color" },
-    { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.small", "general.medium", "general.large"], keywords: "字号 字体大小 文字大小 font size" },
+    { id: "font-size", title: "general.font_size", path: "style.font_point", options: ["general.xsmall", "general.small", "general.medium", "general.large", "general.xlarge", "general.xxlarge"], keywords: "字号 字体大小 文字大小 font size" },
     { id: "layout", title: "general.layout", desc: "general.layout_hint", path: "style.layout", options: ["general.vertical", "general.horizontal"], keywords: "竖排 横排 排列 方向 layout vertical horizontal" },
     { id: "pinyin-in-box", title: "skin.pinyin_in_box", desc: "skin.pinyin_in_box_hint", path: "style.pinyin_in_candidates", keywords: "拼音 输入码 编码 候选框 显示拼音 上方 预编辑 pinyin preedit composition input code" },
     { id: "expand-on-down", title: "skin.expand_on_down", desc: "skin.expand_on_down_hint", path: "style.expand_on_down", keywords: "展开 更多候选 下箭头 方向键 候选面板 多行 翻页 微信 expand more candidates down arrow panel grid" },

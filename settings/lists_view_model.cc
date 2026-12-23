@@ -142,7 +142,10 @@ const std::vector<std::string>& paths() {
 
 nlohmann::json value(const Config& config, const std::string& path) {
     if (path == "style.font_point") {
+        if (config.font_size <= kFontXSmall) return "xsmall";
         if (config.font_size <= kFontSmall) return "small";
+        if (config.font_size >= kFontXXLarge) return "xxlarge";
+        if (config.font_size >= kFontXLarge) return "xlarge";
         if (config.font_size >= kFontLarge) return "large";
         return "medium";
     }
@@ -199,9 +202,12 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
     if (!value.is_string()) return SetError::kWrongType;
     const std::string text = value.get<std::string>();
     if (path == "style.font_point") {
-        if (text == "small") config.font_size = kFontSmall;
+        if (text == "xsmall") config.font_size = kFontXSmall;
+        else if (text == "small") config.font_size = kFontSmall;
         else if (text == "medium") config.font_size = kFontMedium;
         else if (text == "large") config.font_size = kFontLarge;
+        else if (text == "xlarge") config.font_size = kFontXLarge;
+        else if (text == "xxlarge") config.font_size = kFontXXLarge;
         else return SetError::kBadValue;
         return SetError::kNone;
     }

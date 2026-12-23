@@ -412,17 +412,12 @@ void DataPages::plan_folder(const std::wstring& folder, const Reply& reply) {
         return reply.fail("bad_folder", text("general.data_bad_folder"));
     }
     if (!s_->probe_writable(to.user)) return reply.fail("not_writable", text("general.data_not_writable"));
-    const bool has_data = s_->has_zhiyi_data(to.user);
-    // Files that are not Zhiyi's: the uninstaller deletes the whole folder when asked to.
-    if (!folder.empty() && !has_data && s_->data_bytes(to) > 0) {
-        return reply.fail("not_empty", fill(text("general.data_not_empty"), {utf8_of(to.user)}));
-    }
     plan_.active = true;
     plan_.from = from;
     plan_.to = to;
     plan_.folder = folder;
     // Data there already (a reinstall): use it, or replace it with the current data.
-    if (has_data) {
+    if (s_->has_zhiyi_data(to.user)) {
         return reply.ok({{"state", "existing"}, {"text", fill(text("general.data_existing_sheet"), {utf8_of(to.user)})}});
     }
     decide_folder(false, reply);
@@ -472,14 +467,20 @@ void DataPages::move_folder(const Reply& reply) {
                                                                         std::to_string(self->move_total_ >> 20)}}}}});
                 });
             });
-        self->post([self, job, outcome] {
+        self->post([self, job, plan, outcome] {
             self->move_job_.clear();
             if (!outcome.ok) {
                 self->api_.job_failed(job, outcome.server_busy ? "server_busy" : "copy_failed",
                                       self->text(outcome.server_busy ? "general.data_server_busy" : "general.data_copy_failed"));
             } else {
                 nlohmann::json result = {{"left", outcome.left}};
-                if (outcome.left > 0) result["text"] = fill(self->text("general.data_left"), {std::to_string(outcome.left)});
+                if (outcome.left > 0 || outcome.other > 0) {
+                    std::string note = outcome.left > 0
+                                           ? fill(self->text("general.data_left"), {std::to_string(outcome.left)})
+                                           : self->text("general.data_moved");
+                    if (outcome.other > 0) note += "\n\n" + fill(self->text("general.data_other"), {utf8_of(plan.from.user)});
+                    result["text"] = note;
+                }
                 self->api_.job_done(job, result);
             }
             self->push_view();

@@ -241,6 +241,7 @@ public:
                 from, to, use_existing, [&] { return set_chosen_data_folder(utf8_of(folder)); }, progress);
             outcome.ok = result.ok;
             outcome.left = result.left;
+            outcome.other = result.other;
         }
         if (moving) {
             ReleaseMutex(moving);
@@ -356,6 +357,7 @@ public:
         MoveOutcome outcome;
         outcome.ok = result.ok;
         outcome.left = result.left;
+        outcome.other = result.other;
         return outcome;
     }
 

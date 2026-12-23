@@ -47,7 +47,8 @@ std::string one_line(const std::string& utf8);
 // ---------------------------------------------------------------- settings of these pages
 // The candidate box card of the Skin page and the Phrases page's switches, as JSON paths (the box's
 // look, light / dark / per mode, is chosen in the skin list: skin_use, skin_follow_patch below):
-//   style.font_point     "small" | "medium" | "large" (12 / 14 / 17 pt, as the Win32 radios)
+//   style.font_point     "xsmall" | "small" | "medium" | "large" | "xlarge" | "xxlarge"
+//                        (10 / 12 / 14 / 17 / 20 / 25 pt)
 //   style.layout         "vertical" | "horizontal"
 //   style.pinyin_in_candidates   bool: the typed pinyin on a line above the candidates (#61)
 //   style.expand_on_down   bool: Down opens the expanded candidate panel (#69); enabled only in
@@ -61,9 +62,12 @@ nlohmann::json value(const Config& config, const std::string& path);
 bool enabled(const Config& config, const std::string& path);
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value);
 
+inline constexpr int kFontXSmall = 10;
 inline constexpr int kFontSmall = 12;
 inline constexpr int kFontMedium = 14;
 inline constexpr int kFontLarge = 17;
+inline constexpr int kFontXLarge = 20;
+inline constexpr int kFontXXLarge = 25;
 inline constexpr int kMinPageSize = 3;
 inline constexpr int kMaxPageSize = 10;
 

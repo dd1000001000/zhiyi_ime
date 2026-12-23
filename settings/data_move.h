@@ -33,6 +33,7 @@ struct DataMoveResult {
     bool ok = false;
     bool copy_failed = false;  // nothing was switched; the old data is as it was
     std::uint64_t left = 0;    // old files that could not be deleted (in use)
+    std::uint64_t other = 0;   // files and folders in the old place that are not Zhiyi's: they stay there
 };
 
 // Copies `from` to `to` (unless `use_existing`), each file compared by size, then calls

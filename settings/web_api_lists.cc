@@ -6,7 +6,7 @@
 // lists_view_model.h, what needs Windows or zhiyi-server in lists_service.h. Actions on lists are
 // immediate, as on the Win32 pages; the box card and the phrase switches are config rows (Apply).
 //
-// Settings (config.view / config.set): style.font_point (small | medium | large), style.layout,
+// Settings (config.view / config.set): style.font_point (xsmall | small | medium | large | xlarge | xxlarge), style.layout,
 // style.pinyin_in_candidates (bool, #61), style.expand_on_down (bool, #69; horizontal layout only),
 // engine.page_size (3..10), phrases.enable,
 // phrases.builtin_date / builtin_time / builtin_week.

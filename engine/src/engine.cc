@@ -431,6 +431,26 @@ std::string history_tail(const std::string& text) {
 // Appends, keeping the last 1024 characters once there are more than 1280 (or more than 1280 * 4 bytes).
 // Each role takes its own number of them (role_chars), the built-in models at most their caps (LayaRerank,
 // normalize_context).
+// Text read from an input box with every line break as '\n', the only one the models know. Notepad and Word give
+// '\r', Word also '\v' for Shift+Enter, web pages U+2028 / U+2029.
+std::string with_plain_line_breaks(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\r') {
+            if (i + 1 == text.size() || text[i + 1] != '\n') out += '\n';
+        } else if (text[i] == '\v') {
+            out += '\n';
+        } else if (text.compare(i, 3, "\xE2\x80\xA8") == 0 || text.compare(i, 3, "\xE2\x80\xA9") == 0) {
+            out += '\n';
+            i += 2;
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
 void append_bounded(std::string& history, const std::string& text) {
     if (text.size() > kHistoryCutBytes || more_chars_than(text, kHistoryCutChars)) {
         history = history_tail(text);  // a long text read from the input box: no full copy
@@ -813,7 +833,7 @@ void Engine::set_text_before_caret(const std::string& text) {
         return;
     }
     laya_history_.clear();
-    append_bounded(laya_history_, text);  // F4: its last 1024 characters, no longer 512 bytes
+    append_bounded(laya_history_, with_plain_line_breaks(text));  // F4: its last 1024 characters, no longer 512 bytes
     laya_history_read_ = true;
     laya_history_time_ = std::chrono::steady_clock::now();
 }

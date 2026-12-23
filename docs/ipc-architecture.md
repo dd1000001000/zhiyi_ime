@@ -1,105 +1,94 @@
 # IPC 架构设计
 
-描述知意输入法的 IPC 模块：named pipe 通信模型、服务端 IOCP 事件循环、关闭协议与安全设计。
+输入法模块、设置程序和后台服务 `zhiyi-server.exe` 之间用本机命名管道通信。本文说明有哪些管道、消息格式、线程模型、出错时怎么办，
+以及改协议时要守的规则。
 
-## 概述
+## 三个管道
 
-TSF DLL（客户端）与后台服务进程之间通过 **message-mode named pipe** 通信，每次按键一次请求/响应往返。延迟目标 < 1ms/次，实测 Preedit RTT ~50us（avg，见下方性能基准）。
+| 管道 | 谁来连 | 用途 | 代码 |
+|---|---|---|---|
+| `ZhiyiIME` | TSF 模块、IMM 兼容模块 | 会话、按键、选词、切换状态；一问一答 | `ipc_server.cc`、`ipc_client.cc` |
+| `ZhiyiIME-Control` | 设置程序、TSF 模块、`zhiyi-mcp.exe` | 订阅配置；写配置、管理词库、备份、自定义词表、MCP 请求 | `ipc/src/control_*` |
+| `ZhiyiIME-UI` | TSF 模块 | 模块发界面快照，服务端发界面命令（点了候选、翻页、刷新） | `ipc/src/ui_*` |
 
-| 组件 | 设计 |
-|------|------|
-| Server I/O 模型 | Overlapped I/O + IOCP |
-| Server 线程模型 | 1 accept 线程 + M worker（IOCP pool，M = clamp(hardware_concurrency, 2, 4)） |
-| Server 关闭 | Dummy 连接唤醒 accept + PostQueuedCompletionStatus sentinel |
-| Client I/O 模型 | 同步 ReadFile/WriteFile，不使用 FlushFileBuffers |
-| 协议 | IPCRequest / IPCResponse（`shared/include/cxxime/ipc_protocol.h`） |
+完整名字是 `\\.\pipe\<用户名>\<上表的名字>`，由 `ipc/include/cxxime/pipe_names.h` 的 `make_user_pipe_name` 拼出。
 
-**取舍：不使用 FlushFileBuffers。** Message-mode pipe（`PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE`）已保证消息边界：`WriteFile` 将完整消息拷贝到内核缓冲区即返回，`ReadFile` 读取完整消息。`FlushFileBuffers` 在此语义下只是阻塞等待对端消费，不提供额外的数据完整性保证，却会为每次往返引入调度器时间片级（~7-15ms）的额外延迟。
+分成三个是为了互不阻塞：写配置或导出备份再慢，也不占用按键的通道；服务端主动发的界面命令也不用混进一问一答里。
 
-**取舍：handler 无锁。** 请求 handler 在 `start()` 前设置、运行期只读，不需要互斥保护。
+## 访问权限
 
-## Server IOCP 事件循环
+权限在 `ipc/src/security_attributes.h`：
 
-```
-accept_loop (1 thread, synchronous ConnectNamedPipe)
-  │
-  ├─ CreateNamedPipe (FILE_FLAG_OVERLAPPED)
-  ├─ ConnectNamedPipe (sync, blocks until client)
-  ├─ CreateIoCompletionPort(pipe, iocp)
-  └─ ReadFile(overlapped) → IOCP 接管
+- SYSTEM、Everyone 和所有应用容器（UWP / 商店应用）可以访问，低完整性进程也可以。输入法要在各种程序里工作，所以必须这样放开。
+- 用 `PIPE_REJECT_REMOTE_CLIENTS` 拒绝网络上的连接。
 
-worker_loop (M threads, GetQueuedCompletionStatus)
-  │
-  ├─ read complete → handler_(request) → WriteFile(overlapped)
-  └─ write complete → ReadFile(overlapped)
-```
+**管道不是安全边界。** 名字里带用户名只是为了多人同时登录时不重名，本机的其他程序也能连上。
+所以服务端要把收到的内容当作不可信：检查长度、枚举值和会话编号。
 
-每个 client 连接一个 `ClientContext`，内含 pipe handle、OVERLAPPED、request/response buffer、状态标志。同一时刻每个 client 只有一个 pending overlapped 操作（请求→响应→请求循环），复用一个 OVERLAPPED。
+## 消息格式
 
-IME server 通常只有 1-2 个活跃 client，2-4 个 worker 足够，避免过多空闲线程。
+三个管道都是消息模式，每条消息以固定的头开始，头里有标识、版本和长度。头对不上就断开。
 
-## 关闭协议
+| 管道 | 标识 | 内容 | 上限 |
+|---|---|---|---|
+| 输入 | `CXIP` | 固定布局的 `IPCRequest` / `IPCResponse` | 64 KB 缓冲区 |
+| 控制 | `CCFG` | 按消息类型，多为 JSON；带配置的代号（服务端纪元 + 修订号） | 64 KB |
+| 界面 | `CXIU` | 界面快照和界面命令 | 64 KB |
 
-```
-stop():
-  1. running_ = false
-  2. CreateFile + CloseHandle(dummy 连接) → 唤醒 accept 线程的 ConnectNamedPipe
-  3. join accept_thread
-  4. 遍历 contexts_: CancelIoEx(ctx->pipe) → 触发 I/O 完成通知到 IOCP
-  5. PostQueuedCompletionStatus(nullptr) × worker_count → worker 退出
-  6. join workers
-  7. 清理残留 contexts、CloseHandle(iocp)
-```
+输入管道的定义在 `shared/include/cxxime/ipc_protocol.h`。两个不容易看出来的约定：
 
-**取舍：** 唤醒 accept 线程使用 dummy 连接而非 `CancelSynchronousIo`——后者存在竞态（accept 线程可能尚未进入可取消的等待状态）。
+- `START_SESSION` 的回复用 `highlighted` 字段返回会话编号。
+- `SET_CONTEXT` 可以在结构体后面再带一段更早的上文，最多 4096 字节（`context_wire.h`）。
 
-## 管道命名与安全
+### 改协议的规则
 
-- **每用户隔离：** `\\.\pipe\<username>\ZhiyiIME`。`make_pipe_name()` 读取 Windows 用户名拼接到路径中，多用户同时登录时互不干扰。协议层基础名 `IPC_PIPE_BASE_NAME` 定义在 `ipc_protocol.h`。
-- **SDDL ACL**（`ipc/src/security_attributes.h`）：允许 SYSTEM、Everyone、UWP AppContainer 访问。
+更新以后，已经打开的程序里仍是旧的 TSF 模块，连的却是新服务端。所以新旧必须能互通：
 
-## Client 行为
+- `IPCRequest` 和 `IPCResponse` **只能在末尾加字段**，不能改动或删除已有的。
+- 读的一方接受更长的内容，忽略不认识的尾部；对方没发来的字段按默认值处理。
+- 新行为如果会让旧模块显示错或打错字，就加一个 `kClientCapability*` 标志。客户端声明了，服务端才使用。
 
-- 同步 I/O，单请求单响应。
-- `connect()` 带重试循环：`WaitNamedPipeW` 返回后 `CreateFileW` 可能因其他线程抢走实例而失败，失败后重新 `WaitNamedPipeW` 而非直接放弃。
+## 输入管道的服务端
 
-## 协议约定
+- 一个线程接受连接，2～4 个工作线程（按 CPU 核数）处理请求，用重叠 I/O 和 IOCP。
+- 每个连接同一时刻只有一个读或写在进行：读完请求，处理，写回复，再读下一个。所以每个连接只用一个 `OVERLAPPED`。
+- 请求处理函数在 `start()` 之前设好，运行中不变，调用它不用加锁。
+- 连接断开时，结束这个连接开的所有会话。
+- 不用 `FlushFileBuffers`。消息模式已保证消息完整，刷新只会让服务端等对方读完。
 
-`START_SESSION` 响应中，`IPCResponse.highlighted` 字段复用为返回的 session_id。这是协议层面的约定，文档化在此。
+**停止的顺序：** 先用一个空连接唤醒接受线程并等它退出，再取消所有连接上的读写，然后给每个工作线程投递一个结束标记，
+等它们退出，最后关闭 IOCP。空连接比 `CancelSynchronousIo` 可靠：后者在接受线程还没进入等待时不起作用。
 
-## 测试与性能现状
+## 输入管道的客户端
 
-### 单元测试
+客户端用带超时的重叠 I/O，不会让程序一直卡在输入法上。
 
-`test/ipc/ipc_test.cc` 共 33 个用例：
+| 情况 | 做法 |
+|---|---|
+| 连接 | `WaitNamedPipe` 后可能被别人抢先，所以在时限内反复重试 |
+| 管道断开（服务端重启） | 重新连接，再发一次 |
+| 超时 | 断开，**不重发**：服务端可能已经处理了这个键，再发会打两遍 |
+| 会话已不存在 | 返回 `ERR_INVALID_SESSION`，由调用方重新建会话 |
 
-- **Protocol**（7）：`pipe_name`、`user_pipe_name_preserves_endpoint_and_is_idempotent`、`request_struct_size`、`response_struct_size`、`response_zero_init`、`candidate_text_over_old_capacity_round_trips`、`ime_status_flags_are_independent`
-- **Server**（2）：`start_stop`、`double_stop`
-- **Client**（3）：`connect_no_server`、`connect_with_server`、`disconnect_idempotent`
-- **Error**（3）：`unknown_command`、`invalid_session`、`engine_not_initialized`
-- **IPC**（13）：`start_session`、`end_session`、`ping`、`process_key_preedit`、`request_timeout_disconnects_client`、`process_key_commit`、`process_key_rejected`、`select_candidate`、`commit_composition`、`set_chinese_mode_uses_explicit_target`、`switch_input_mode_carries_target`、`focus_in_out`、`send_request`
-- **MultiClient**（2）：`two_clients_simultaneous`、`sequential_sessions`
-- **Reconnect**（1）：`server_restart`
-- **Stress**（2）：`rapid_requests`、`concurrent_clients`
+TSF 模块等回复的时间由 `advanced.server_reply_timeout_ms` 决定（默认 2000 ms），连接最多等 800 ms。IMM 兼容模块用自己的较短时限。
 
-### 交互测试（ipc_tool）
+## 控制管道
 
-`ipc_tool.exe`（源码 `tools/ipc_test/`，不公开）提供 IPC 交互调试命令：`connect` / `status` / `session start|end` / `key <vk>` / `select <n>` / `commit` / `focus in|out` / `bench` / `stress <n> <clients>` / `disconnect`。
+- 每个连接一个线程。这里的请求少，但可能要读写文件。
+- 连上后先发一份当前配置；配置一变，再发给所有订阅者。
+- 代号里的“服务端纪元”每次启动都变，客户端由此知道服务端重启过，不会把旧修订号当成新的。
+- 写配置只在服务端发生（`ConfigWriteCoordinator`）。设置程序不直接改配置文件，两边同时改也不会互相覆盖。
 
-### 性能基准（迭代记录）
+配置怎样生效见 [共享资源预加载](shared-resources.md)。
 
-测试方法：`key 49`（拼音 preedit）→ `key 0D`（Enter commit）交替 30 轮，测量 client 端完整 `WriteFile + ReadFile` 往返时间（含 IPC 传输 + engine 处理），排除首轮冷启动。
+## 界面管道
 
-| 指标 | 早期 (sync+Flush) | IOCP 重设计后 | 内存用户词典后 | 总提升 |
-|------|------|------|------|------|
-| Preedit 最小值 | 911 us | 83 us | **29 us** | **31x** |
-| Preedit 平均值 | ~14709 us | ~110 us | **~50 us** | **294x** |
-| Commit 最小值 | 未单独测量 | 7147 us | **13 us** | **550x** |
-| Commit 平均值 | 未单独测量 | ~7800 us | **~22 us** | **354x** |
+- TSF 模块只发最新的快照。发不过来时，同一会话的旧快照被新的替换。
+- 快照带修订号，服务端发回的命令也带着它。候选已经换了一页时，针对旧页的点选不起作用。
+- 服务端给每个连接最多排 64 条命令。
+- 后台算完长句、联想时，服务端发 `kRefreshCandidates`，TSF 模块再经输入管道用 `REFRESH_CANDIDATES` 取新的一页。
+  页面只在模块来取时才变，所以屏幕上看到的和按空格上屏的总是一致。
 
-稳态（第 5 轮起）：Preedit 29~80us、Commit 13~27us，无突刺。
+## 排查
 
-### 并发行为
-
-- `stress 6 1`（串行单客户端）：100% 成功
-- `stress 6 3`（3 客户端同时连接）：稳定复现恰好 1 个 client 失败——单 accept 线程 + `WaitNamedPipeW` 2000ms 超时在瞬时并发连接下偶尔不足，属 pipe 连接层已知竞态；单元测试 `concurrent_clients`（3 客户端 × 50 请求）全部通过，IPC 层多客户端并发本身正确
+输入管道每次往返的时间记在 TSF 日志的 `ipc_us`，见 [日志与追踪](observability.md)。

@@ -20,105 +20,86 @@
 
 ## Features
 
-- **Context-aware recommendation**: a small model running on your computer reads the text before
-  the caret, puts the most likely candidate first and marks it with a blue-purple star (权利 / 权力 /
-  全力). The model runs on the CPU and works offline; nothing you type leaves your computer.
-- **Learning mode (candidate translations)**: each candidate shows what it means in another language,
-  with English part-of-speech labels (n. v. adj. …) and up to three common senses, so you pick up a
-  language while typing. Chinese candidates can be shown in English, Japanese, Korean, French,
-  German, Spanish or Russian, English candidates in Chinese, Japanese, Korean, French, German, Spanish
-  or Russian; words with several readings are translated by reading. Translations come from offline
-  language packs (about 40,000 Chinese and 20,000 English words) looked up on your computer. The
-  installer includes Chinese → English and English → Chinese; the others are downloaded on the
-  Learning page in Settings. The word lists are open at
-  [zhiyi-glossary](https://github.com/dd1000001000/zhiyi-glossary): corrections welcome. Phrases,
-  rare words and short sentences the packs lack can be translated by a downloadable on-device model
-  (about 0.3 GB, distilled from Tencent Hy-MT2-7B) on a graphics card or the CPU (about 0.3 s a page
-  on the CPU): a page at once, filled in as it arrives, offline. While typing, hold Ctrl and press
-  1-9 to type that candidate's translation (its first sense) instead of the candidate: `xianzai`
-  then Ctrl+1 types `now`; a candidate without a translation types nothing.
-- **Choose where data lives**: the user dictionary, learning records, language packs, model caches
-  and downloaded models can move to another drive with one click on the General page.
-- **Full pinyin, Wubi, shuangpin**: full pinyin accepts initials (`zgr` → 中国人) and mixed input
-  (`wsyige` → 我是一个). Shuangpin supports Microsoft, Xiaohe, Ziranma, Sogou, Smart ABC and Shoudao.
-  It shares the dictionary and learning records with full pinyin. The style switch key (Ctrl+Space by default)
-  cycles through the ticked styles while typing. The input box always shows the keys as typed.
-- **Traditional Chinese**: a native Traditional dictionary (Taiwan, Hong Kong or general glyphs) with pinyin,
-  shuangpin, [Zhuyin](docs/zhuyin.md) (Dachen, ETen and four more keyboards), [Jyutping](docs/jyutping.md),
-  Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick (ranked by context) and Array 30. Tick the languages you use on the
-  "Languages & input" page in Settings; a tapped Shift cycles through them (with only Chinese and English
-  ticked it works as before).
-- **Shape-code tables**: import your own table (Rime `.dict.yaml`, `.cin` or plain text). Each table has its own
-  code length, selection keys, push-out and other settings; typing single characters in a row makes new words,
-  and words can be added by hand ([details](docs/shape-tables.md)).
-- **Settings per input style**: full pinyin, shuangpin, Zhuyin, Jyutping and every table have their own panel,
-  and "Copy from…" takes the settings of another one.
-- **Fuzzy pinyin**: choose one of five regional presets, customize the pairs individually (the
-  default) or save your own choices as named presets.
-  Supported pairs include z=zh, c=ch, s=sh, n=l, l=r, f=h, an=ang, en=eng, in=ing and wang=huang.
-  Fuzzy matches show their correct pinyin.
-- **English input**: word completion or letter by letter; misspelled words get their correct spelling
-  as a candidate, never replaced automatically.
-- **Mixed input**: a complete English word typed in Chinese mode is offered among the candidates.
-- **Your own switch keys** for the language cycle, input style, punctuation, full/half width and voice input,
-  including a tapped Shift, Ctrl or Alt (left, right or either), with warnings about conflicts with Windows
-  or other programs.
-- **Custom phrases**: a code brings up a prepared phrase at a chosen place (`dh` for a phone number), in
-  Sogou's format, with import and export; pinyin read as 日期 / 时间 / 星期 gives the current date and time
-  ([details](docs/custom-phrases.md)).
-- **U mode and V mode**, as in Microsoft Pinyin: `v` first types numbers in Chinese, amounts in capitals,
-  dates (with the lunar date), times and formulas; `u` first finds a character by its strokes or the readings
-  of its parts ([details](docs/uv-mode.md)).
-- **Custom punctuation**: a table, as in Sogou Pinyin, of what each symbol key types,
-  at half and full width, pairs included; one table each for Simplified, Traditional (「」『』 by default) and English
-  ([details](docs/punctuation.md)).
-- **Taskbar menu**: right-click the 中/英 indicator to switch the language, the input style, punctuation, full width and more, or to exit the background service (it starts again when you
-  switch to Zhiyi IME).
-- **Candidate window**: vertical (default) or horizontal, light and dark themes, three font sizes;
-  Chinese and English interface.
-- **More candidates at a glance**: in the horizontal layout, Down opens rows of more candidates under the bar
-  (one page per row), picked with the arrow keys, Tab, the mouse wheel or a click.
-- **Skins**: change the candidate window's colors, spacing and background, or put small pictures beside it; a
-  command line tool checks and previews them ([skins](docs/skins.en.md)).
-- **Self-learning**: words you use move up; Backspace right after a commit undoes what it learned.
-- **Backup and transfer**: export all settings, the lexicon and the learning records to one file and
-  import it on another computer or after reinstalling; nothing is imported from a damaged backup,
-  and an item that cannot be used is skipped and named.
-- **Optional start at sign-in**: the background service can start the first time you switch to
-  Zhiyi IME instead.
-- **Automatic updates**: Settings checks for a new version when it opens and installs it in one click;
-  language packs have their own update check.
-- **Privacy**: an optional user experience program, off by default, with records kept on your computer
-  only; see the [privacy notes](docs/privacy.en.md).
+Linked pages whose name does not end in `.en.md` are in Chinese.
+
+**Knows the context**
+
+- **Suggestions from context**: a small model on your computer reads the text before the caret, puts the best
+  candidate first and marks it with a blue-purple star (权利 / 权力 / 全力). It also composes long sentences by
+  context and, after each word, lists the words likely to come next ([next words](docs/next-words.md)). It runs on the CPU, offline.
+- **Self-learning**: words you pick move up; Backspace right after a commit undoes what was learned.
+
+**Languages and input methods**
+
+- **Simplified Chinese**: full pinyin (with initials, `zgr` → 中国人, and mixed input, `wsyige` → 我是一个), Wubi 86, and
+  shuangpin (Microsoft, Xiaohe, Ziranma, Sogou, Smart ABC, Shoudao, or [your own scheme](docs/schemes.md)).
+- **Traditional Chinese**: a native Traditional dictionary with Taiwan, Hong Kong or general glyphs; pinyin, shuangpin,
+  [Zhuyin](docs/zhuyin.md), [Jyutping](docs/jyutping.md), Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick and Array 30.
+- **English**: word completion with spelling correction, or a plain English keyboard. A complete English word typed in
+  Chinese mode is offered among the candidates too.
+- **[Shape-code tables](docs/shape-tables.md)**: import your own table (Rime `.dict.yaml`, `.cin`, plain text and more); new words are made automatically.
+- A tap on Shift switches between the languages you tick, Ctrl + Space between input methods; the keys can be changed.
+  Every input method has its own settings.
+
+**Easier typing**
+
+- **[Aux codes](docs/aux-code.en.md)**: add a code from a character's parts, Wubi or strokes after the pinyin to pick it, even in the middle of a sentence.
+- **Fuzzy pinyin**: ten pairs, each with its own switch, and five regional presets; fuzzy matches show the correct pinyin.
+- **[Voice input](docs/voice-input.en.md)**: press a key and speak; recognition runs on your computer, with a model downloaded in Settings.
+- **[Phrases](docs/custom-phrases.md)**, **[U mode and V mode](docs/uv-mode.md)** (find characters by strokes or parts; Chinese
+  numbers, dates, formulas), **[custom punctuation](docs/punctuation.md)**, emoji and symbols.
+- **[Word lists](docs/settings-guide.md#自定义词表)**: import Sogou cell dictionaries, Rime dictionaries and text lists, or add your own words.
+
+**Learn a language while typing**
+
+- **[Learning mode](docs/learning-mode.md)**: each candidate shows its meaning in another language and its part of speech; Ctrl + a digit
+  types the translation (`xianzai` then Ctrl+1 types `now`). Chinese candidates can be shown in English, Japanese, Korean, French,
+  German, Spanish or Russian, English candidates in Chinese, Japanese, Korean, French, German, Spanish or Russian.
+  Translations come from offline language packs: both Chinese-English directions are in the installer, the others are downloaded in Settings.
+  A translation model on your computer can fill in the words the packs lack.
+
+**Looks and settings**
+
+- **Candidate window**: vertical or horizontal; in the horizontal layout, Down [opens more candidates](docs/candidate-window.md#横排展开更多候选issue-69).
+  Light, dark or your own [skin](docs/skins.en.md).
+- **Profile**: characters typed, a heat map and how often the models helped; numbers only, never what you typed.
+- **[Model plugins](docs/model-plugins.en.md)**: use your own model for word choice, sentences, next words, translation or voice.
+- **[Let AI change settings](docs/settings-mcp.en.md)**: once turned on in the Playground page, AI apps that speak MCP can read and change settings; off by default.
+- **Backup and transfer**: settings, dictionaries and learning records in one file for another computer; the data can live on another drive.
+- The interface comes in Simplified Chinese, Traditional Chinese and English.
+
+**Privacy**: the built-in models for word choice, sentences, learning mode, translation and voice all run on your computer; what you
+type is not uploaded. Third-party model plugins and the AI apps you connect decide for themselves whether they use the network.
+The user experience program is off by default and keeps its records on your computer. See the [privacy notes](docs/privacy.en.md).
 
 <img src="docs/media/learning-mode.png" alt="Learning mode: Chinese candidates in English and Japanese, English candidates in Chinese" width="100%">
-
-## Models
-
-The word-choice models, word n-grams and offline translation models are Zhiyi's own. For the latest models see
-[Hugging Face](https://huggingface.co/zhiyi-ime); each model card has its structure, training and results. The IME ships the
-word-choice and next-word model zhen-feather-1222 ([Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)) and the word n-gram ng1017; learning mode's offline translation uses translation model V5
-(shown as v5 in Settings), downloaded in the Translation row of Settings > Models.
 
 ## Installation
 
 **Requirements**: Windows 10 / 11 (64-bit).
 
-1. Download the latest `zhiyi-v<version>-setup.exe` from
-   [Releases](https://github.com/dd1000001000/zhiyi_ime/releases/latest) and run it (administrator
-   approval is needed). Where GitHub is slow or unreachable, the [offline packages on ModelScope](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files) have
-   every Windows installer (`installers/windows/`) and offline packages of the translation model, the voice models and the
-   language packs, installed with "Import from file…" in Settings ([offline packages](docs/offline-packages.md)).
-2. Press `Win + Space` to switch to Zhiyi IME, or make it the default input method in Windows Settings
-   > Time & language > Language & region.
-3. To open Settings, right-click 中/英 on the taskbar and choose Settings….
+1. Download the latest `zhiyi-v<version>-setup.exe` from [Releases](https://github.com/dd1000001000/zhiyi_ime/releases/latest) and
+   run it (administrator approval is needed). If GitHub is unreachable, get it from the
+   [offline packages on ModelScope](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files), in `installers/windows/`.
+2. Press `Win + Space` to switch to Zhiyi IME.
+3. Right-click 中/英 on the taskbar and choose Settings… to open Settings.
 
-- **Updates**: when a new version is out, Settings tells you; click Update now on its Updates page.
-  Programs already open use the new version after they are reopened.
-- **Moving to another computer or reinstalling**: Export… on the Dictionary page of Settings, then
-  Import… on the new computer.
-- **Uninstalling**: uninstall Zhiyi IME in Windows Settings > Apps > Installed apps; you can keep your
-  personal data (settings, learned words and downloaded language packs in `%USERPROFILE%\zhiyi\`).
+More, in Chinese: [first steps](docs/getting-started.md), [every setting](docs/settings-guide.md), and
+[offline packages](docs/offline-packages.md) for computers without internet.
+
+- **Updates**: when a new version is out, Settings tells you; click Update now. Programs already open use the new version after they are reopened.
+- **Another computer or a reinstall**: Export… on the Dictionary page of Settings, then Import… on the new computer.
+- **Uninstalling**: Windows Settings > Apps > Installed apps. You can keep your personal data (`%USERPROFILE%\zhiyi\`);
+  see [installation](docs/installation.md#卸载) (in Chinese).
+
+## Models
+
+The model for word choice, sentences and next words, the word n-grams and the offline translation model are trained by Zhiyi. Their
+structure, training and results are on the model cards on [Hugging Face](https://huggingface.co/zhiyi-ime).
+
+- **In the installer**: [zhen-feather-1222](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M) (word choice, sentences, next words) and a word n-gram each for Simplified and Traditional Chinese.
+- **Downloaded in Settings**: translation model V5 (about 360 MB, Learning page); the voice models SenseVoice-Small (about 240 MB) and
+  Qwen3-ASR-0.6B (about 680 MB, Voice input page), which are not Zhiyi's.
 
 ## Credits
 
@@ -131,30 +112,46 @@ Zhiyi IME is a modified version of [CxxIME](https://github.com/deanxyuan/cxx-ime
 - [mmBERT](https://huggingface.co/jhu-clsp/mmBERT-small): the recommendation model's encoder, mmBERT-small (MIT)
 - [LMT-60](https://huggingface.co/NiuTrans/LMT-60-0.6B) (NiuTrans): the base of the offline translation model (Apache-2.0)
 - [Hy-MT2](https://huggingface.co/tencent/Hy-MT2-7B) (Tencent Hunyuan): the first offline translation model (1.8B) and the teachers it was distilled from (7B, and [30B-A3B](https://huggingface.co/tencent/Hy-MT2-30B-A3B) from v4) (Apache-2.0)
-- [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Qwen): the teachers Zhiyi 1.4V2-Long-L18's, Long-L12's, ML-pumpkin-1026's, ML-Flash-1031's and ML-Flash-1103's word choice and Long-L12's, ML-pumpkin-1026's, ML-Flash-1031's and ML-Flash-1103's composition were distilled from, fine-tuned with LoRA (Apache-2.0)
+- [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Qwen): the teacher the word choice of every model since 1.4V2-Long-L18, and the composition of some of them, was distilled from, fine-tuned with LoRA (Apache-2.0)
+- [Qwen3-1.7B-Base](https://huggingface.co/Qwen/Qwen3-1.7B-Base) and [Qwen3-4B-Base](https://huggingface.co/Qwen/Qwen3-4B-Base) (Qwen): the teachers the next words were distilled from (Apache-2.0)
 - [Youmo IME](https://github.com/Sraw/youmo-ime): the base of the word n-gram (its pinyin language model) and the tool that mixed it (LGPL-2.1-or-later); that base comes from [libime](https://github.com/fcitx/libime) (LGPL-2.1-or-later) and pages of [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By) and [Common Crawl](https://commoncrawl.org)
-- [CSL](https://github.com/ydli-ai/CSL) (Chinese Scientific Literature, Apache-2.0): the science text mixed into the word n-gram
+- [CSL](https://github.com/ydli-ai/CSL) (Chinese Scientific Literature, Apache-2.0): the science text mixed into the word n-gram, and part of the training text of the zhen-feather models
 - [rime-stroke](https://github.com/rime/rime-stroke) (LGPL-3.0), the [Chinese character splits](https://github.com/kfcd/chaizi) of kaifangcidian.com (CC BY 3.0) and [pinyin-data](https://github.com/mozillazg/pinyin-data) (MIT): the strokes, splits and readings of U mode
 - [llama.cpp](https://github.com/ggml-org/llama.cpp): the offline translation runtime (MIT, downloaded with the model)
 - [LCCC](https://github.com/thu-coai/CDial-GPT) (MIT) and the Chinese part of [C4](https://huggingface.co/datasets/allenai/c4) (ODC-BY): part of the distillation text
 - [Tatoeba](https://tatoeba.org) (CC BY 2.0 FR) and the English, Japanese, Korean, French, German, Spanish, Russian and Vietnamese parts of [C4](https://huggingface.co/datasets/allenai/c4) (ODC-BY): the foreign-language source texts of offline translation model v3
-- [SkyPile-150B](https://huggingface.co/datasets/Skywork/SkyPile-150B) (Skywork, Skywork Community License): about 70% of the training text for long-pinyin composition since 1.5.4, the Chinese sentences of offline translation model v3, and part of 1.4V2-Long-L18's and Long-L12's word-choice data and of Long-L12's composition data
+- [SkyPile-150B](https://huggingface.co/datasets/Skywork/SkyPile-150B) (Skywork, Skywork Community License): part of the training text for long-pinyin composition, the Chinese sentences of offline translation model v3, and part of 1.4V2-Long-L18's and Long-L12's word-choice data and of Long-L12's composition data
 - [SODA](https://huggingface.co/datasets/allenai/soda) (CC BY 4.0), Tatoeba and the English part of C4: the text of 1.4V2-Long-L18's and Long-L12's English word-choice data
-- [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) and [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By 1.0): the recent web pages in 1.4V2-Long-L12's word-choice data, and ML-pumpkin-1026's Traditional Chinese, Cantonese, Japanese, Korean and Vietnamese text
+- [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) and [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By 1.0): web pages in the word-choice data since 1.4V2-Long-L12, ML-pumpkin-1026's Traditional Chinese, Cantonese, Japanese, Korean and Vietnamese text, and training text of the zhen-feather models
 - [Cantonese Wikipedia](https://zh-yue.wikipedia.org) (CC BY-SA 4.0): part of the text of ML-pumpkin-1026's Jyutping composition
+- [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian) (Apache-2.0): the Wubi 86 table
+- [OpenCC](https://github.com/BYVoid/OpenCC) (Apache-2.0), [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin) (LGPL-3.0) and [libchewing-data](https://github.com/chewing/libchewing-data) (LGPL-2.1-or-later): the conversion tables, readings, Taiwan words and Zhuyin of Traditional Chinese
+- [rime-cantonese](https://github.com/rime/rime-cantonese) (CC BY 4.0, modified) and [words.hk](https://words.hk) (public domain): Jyutping readings and words, and Hong Kong word frequencies
+- [rime-cangjie](https://github.com/rime/rime-cangjie) (GPL), [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese) (freely redistributable) and [rime-array](https://github.com/rime/rime-array) (GPL-3.0; the Array input method also has its own [public license](data/licenses/Array-Input-Method-Public-License.txt)): the tables of Cangjie 5, of Cangjie 3 and Quick, and of Array 30
 - [wordfreq](https://github.com/rspeer/wordfreq): English word frequencies (CC BY-SA 4.0)
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): model inference (MIT)
+- [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (FunASR model license), [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) (Apache-2.0) and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT): the voice input models
 - [DirectML](https://github.com/microsoft/DirectML): voice recognition on graphics cards (Microsoft DirectML
   license, redistributable)
 
-The learning-mode language packs were generated offline by large language models (GLM, Gemma), then
-checked automatically and corrected by hand; the word lists are open under GPL-3.0 at
-[zhiyi-glossary](https://github.com/dd1000001000/zhiyi-glossary).
+The learning-mode language packs were generated offline by large language models (GLM, Gemma), then checked automatically and
+corrected by hand; the word lists are open under GPL-3.0 at [zhiyi-glossary](https://github.com/dd1000001000/zhiyi-glossary),
+and corrections are welcome.
 
-Zhiyi IME is licensed under [GPL-3.0-only](LICENSE). The weights of the models Zhiyi trained itself (every recommendation model, offline translation models v2, v3 and v4) are licensed under [Apache-2.0](data/licenses/Apache-2.0.txt) (GPL-3.0-only until 2026-10-20); the word n-gram ng1017 is licensed under [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt) like its base; the voice models (SenseVoice-Small, Qwen3-ASR-0.6B, Silero VAD) and the llama.cpp runtime are not Zhiyi's and keep their own licenses, which come with the download; full notices are in [NOTICE](NOTICE) and
-[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Development and build notes:
-[docs/development.md](docs/development.md). From 1.8.0 on the installer is built by GitHub Actions; to build or
-check it yourself, see [docs/build-installer.en.md](docs/build-installer.en.md).
+## License
+
+Zhiyi IME is licensed under [GPL-3.0-only](LICENSE). The other parts:
+
+- The weights of the models Zhiyi trained (every recommendation model; offline translation models v2, v3, v4 and V5): [Apache-2.0](data/licenses/Apache-2.0.txt) (GPL-3.0-only until 2026-10-20).
+- The word n-grams: Simplified under [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt), like its base; Traditional under Apache-2.0.
+- The voice models and the llama.cpp runtime are not Zhiyi's and keep their own licenses, which come with the download.
+
+Full notices are in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+## Development
+
+The installer is built by GitHub Actions. To build the program, see the [development notes](docs/development.md) (in Chinese); to
+build or check the installer yourself, see [building the installer](docs/build-installer.en.md).
 
 ## Star History
 

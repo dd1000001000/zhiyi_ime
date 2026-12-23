@@ -1,303 +1,97 @@
 # 查询预算与候选收集策略
 
-## 概述
-
-候选查询可能因路径枚举、词典扫描等操作消耗大量时间。查询预算机制提供三种控制手段：
-
-1. **Deadline**：基于时间的截止限制，超时立即返回当前结果
-2. **Scan Budget**：基于扫描条目数的限制，防止单次查询扫描过多索引项
-3. **Top-K 收集**：固定容量候选收集器，扫描过程中限制候选数量，避免全量排序
-
-三者通过 `QueryBudget` 统一结构传递，在查询管道的多个检查点执行。
-
-## 数据结构
-
-### QueryDeadline
-
-```cpp
-// shared/include/cxxime/query_budget.h
-struct QueryDeadline {
-    using Clock = std::chrono::steady_clock;
-    bool enabled = false;               // deadline_ms=0 时为 false
-    Clock::time_point expires_at{};     // 过期时间点
-    uint32_t check_interval = 64;       // 每 N 个 posting/路径检查一次
-
-    static QueryDeadline from_now(uint32_t deadline_ms);
-    bool expired() const;               // enabled && now >= expires_at
-};
-```
-
-每次查询通过 `from_now()` 创建独立的 deadline，避免复用过期的 `expires_at`。
-
-### QueryBudget
-
-```cpp
-// shared/include/cxxime/query_budget.h
-struct QueryBudget {
-    uint32_t max_exact_scan = 512;      // 精确匹配最大扫描条目数
-    uint32_t max_prefix_scan = 2048;    // 前缀匹配最大扫描条目数
-    uint32_t max_user_scan = 256;       // 用户词索引最大扫描条目数
-    uint32_t max_results_before_merge = 64;  // TopK 容量（每次 lookup 的候选收集上限）
-    uint32_t topk = 0;                  // translator 层合并容量上限，make_budget 设为 page_size
-    QueryDeadline deadline;             // 时间预算
-};
-```
-
-### TopKCollector
-
-```cpp
-// engine/include/cxxime/topk_collector.h
-class TopKCollector {
-public:
-    explicit TopKCollector(size_t k);
-    void offer(Candidate&& c);           // O(K) 线性扫描最小值替换
-    size_t size() const;
-    bool full() const;
-    std::vector<Candidate> finish();     // 排序后 move 出去
-};
-```
-
-固定容量收集器，扫描过程中限制候选数量。K 通常 < 100，采用"小数组 + 替换最小值"策略，避免堆结构的额外开销。
-
-### QueryTrace
-
-```cpp
-// shared/include/cxxime/query_trace.h
-struct QueryTrace {
-    uint64_t query_id = 0;
-    uint32_t session_id = 0;
-    uint64_t revision = 0;
-    char raw_input[128] = {};
-    int page_index = 0;
-    int page_size = 0;
-
-    // Path counts
-    int syllable_path_count = 0;    // Syllabifier 生成路径数
-    int live_path_count = 0;        // 词典中存在对应 N 元音节的路径数
-    int candidate_count = 0;        // 最终候选数
-
-    // Scan counts
-    uint32_t exact_scan_count = 0;  // 系统词典精确匹配扫描数
-    uint32_t prefix_scan_count = 0; // 系统词典前缀匹配扫描数
-    uint32_t user_scan_count = 0;   // 用户词典索引扫描数
-    uint32_t mixed_scan_count = 0;  // Mixed 索引项扫描数
-    uint32_t mixed_bucket_size = 0; // Mixed 索引 bucket 大小
-    bool mixed_cache_hit = false;   // Mixed 索引贡献了候选
-
-    // Status flags
-    bool cache_hit = false;             // 命中任意缓存
-    bool deadline_exceeded = false;     // 时间预算耗尽
-    bool cancelled = false;             // 外部取消信号
-    bool truncated = false;             // 任意截断（以下三个的并集）
-    bool scan_budget_truncated = false; // 扫描条目超限
-    bool topk_truncated = false;        // TopK 收集器满
-    bool page_truncated = false;        // 分页裁剪
-
-    // Timing (microseconds)
-    int64_t processor_us = 0;
-    int64_t translate_us = 0;
-    int64_t lookup_us = 0;
-    int64_t merge_us = 0;
-    int64_t total_us = 0;
-
-    // Per-producer timing (up to 8 producers)
-    std::array<int64_t, 8> producer_us = {};
-};
-```
-
-`deadline_exceeded` 和 `truncated` 在查询管道中被设置。`should_log()` 方法在 `deadline_exceeded` 时强制记录日志。`cancelled` 用于 revision 过期或 Escape 等外部取消场景，与 deadline（时间耗尽）语义分离。
-
-## 动态预算：make_budget()
+一次按键要枚举切法、扫描词典、组句。本文讲怎样保证它不会卡住：时间上限、扫描条数上限、候选数上限。面向改查询代码的人。
 
-Engine 层在每次查询时根据输入长度自动创建预算，设置 per-query deadline：
-
-```cpp
-// engine.cc
-QueryDeadline per_query_deadline = QueryDeadline::from_now(query_deadline_ms_);
-QueryBudget effective_budget = make_budget(pinyin.size(), page_size);
-effective_budget.deadline = per_query_deadline;
-```
-
-分档策略：
+## 三种上限
 
-| 输入长度 | max_exact_scan | max_prefix_scan | max_results_before_merge | topk |
-|----------|---------------|-----------------|--------------------------|------|
-| 1 | 128 | 512 | 32 | page_size |
-| 2 | 256 | 1024 | 48 | page_size |
-| 3–4 | 512 | 2048 | 64 | page_size |
-| 5+ | 1024 | 4096 | 96 | page_size |
-
-短输入（如 `s`）展开为多条路径，扫描量大但用户只需首屏候选，因此预算更严格。
-
-## 检查点分布
-
-```
-Engine::process_key()
-  │ 创建 per_query_deadline = QueryDeadline::from_now(query_deadline_ms_)
-  │ 创建 effective_budget = make_budget(input_len, page_size)
-  │ effective_budget.deadline = per_query_deadline
-  │ 运行 Processor
-  │ 检查 deadline → 超时则跳过 translate
-  ▼
-PinyinTranslator::translate(budget, trace)
-  │ 检查 deadline → 超时则跳过 Syllabifier
-  │ Syllabifier::segment(deadline) — DFS 路径上限 256 + 首次调用检查 + 其后每 32 次递归检查 deadline
-  │ 检查 deadline → 每条路径 has_prefix 前检查
-  │ has_prefix 路径过滤
-  │ 检查 deadline → 每条路径 lookup 前检查
-  ▼
-Dict::lookup_by_ids(budget, trace)
-  │ 进入循环前检查 deadline（捕获上游已耗尽预算）
-  │ 精确匹配扫描：每 check_interval 条检查 deadline + max_exact_scan
-  │ 前缀匹配扫描：每 check_interval 条检查 deadline + max_prefix_scan
-  │ 候选 → seen 去重 → TopKCollector.offer()
-  ▼
-返回 collector.finish()（已排序，大小 ≤ limit）
-```
-
-共 8 个检查点，覆盖从引擎入口到词典扫描的完整路径。
+| 上限 | 类型 | 到了以后 |
+|---|---|---|
+| 时间 | `QueryDeadline` | 停下，用已有的结果 |
+| 扫描条数 | `QueryBudget` 的 `max_*_scan` | 停止这一次扫描，继续下一步 |
+| 候选个数 | `TopKCollector` | 只留分数最高的 |
 
-### 各检查点行为
+三者都在 `shared/include/cxxime/query_budget.h` 和 `engine/include/cxxime/topk_collector.h`，由 `Engine` 创建，经翻译器传到词典。
 
-| 检查点 | 位置 | 超时行为 | 截断行为 |
-|--------|------|----------|----------|
-| Engine 入口 | `engine.cc` | 跳过 translate，返回空候选 | 设置 `deadline_exceeded` + `truncated` |
-| Syllabifier DFS | `syllabifier.cc` 首次调用 + 其后每 32 次递归检查 + 路径上限 256 | 中断路径枚举，返回已生成路径 | 设置 `deadline_exceeded` + `truncated` |
-| has_prefix 前 | `pinyin_translator.cc` | 跳过当前路径及后续路径 | 设置 `deadline_exceeded` + `truncated` |
-| lookup 前 | `pinyin_translator.cc` | 跳过当前路径及后续路径 | 设置 `deadline_exceeded` + `truncated` |
-| Dict 循环前 | `dict.cc` | 跳过扫描 | 设置 `deadline_exceeded` + `truncated` |
-| 精确扫描中 | `dict.cc` 每 check_interval 条 | 中断扫描 | 设置 `deadline_exceeded` + `truncated` |
-| 前缀扫描中 | `dict.cc` 每 check_interval 条 | 中断扫描 | 设置 `deadline_exceeded` + `truncated` |
-| 用户词索引扫描中 | `dict.cc` lookup_user_* 方法 | 中断扫描 | 设置 `deadline_exceeded` + `truncated` |
+## 时间上限
 
-> deadline 到期时**同时设置** `deadline_exceeded=true` 和 `truncated=true`。
+默认 500 毫秒，是防卡死的安全网，不是性能目标。它不是设置项，代码里用 `Engine::set_query_deadline_ms()` 改，0 表示不限。
 
-### Syllabifier 路径限制
+每次按键开始时新建一个 `QueryDeadline::from_now()`。用鼠标选词、展开更多候选等不是按键的操作也各建一个。
 
-`Syllabifier::enumerate_paths()` 有两个互斥的终止条件：
+### 在哪里检查
 
-1. **路径数上限**：`kMaxPaths = 256`。DFS 生成 256 条完整路径后立即停止。
-2. **Deadline**：首次调用检查 + 其后每 32 次递归调用检查一次 `deadline->expired()`，过期时中断。
+| 位置 | 到时后 |
+|---|---|
+| `Engine::process_key`，翻译之前 | 不翻译，这次没有候选 |
+| 切分（`Syllabifier`）：开始时，其后每 32 步 | 用已经切出的路径 |
+| 翻译器：每条路径过滤前、查词前 | 跳过剩下的路径 |
+| `Dict` 扫描：开始前，其后每 64 条（`check_interval`） | 停止扫描 |
+| 用户词索引的扫描 | 停止扫描 |
+| 组句、纠错 | 停止，用已有的结果 |
 
-路径上限的依据：`PinyinTranslator` 只消费前 `kMaxPaths = 64` 条路径（见 `pinyin_translator.cc`）。密集缩写图（如 11 字符全拼产生 154 条边）在无上限时可生成 10,000+ 条路径，DFS 递归调用达 7,000+ 次，耗时 50ms+。降至 256 后同一输入 <1ms 完成。
+码表的查询只在开始时检查一次：它读的是排好的列表，本来就很短。
 
-## 扫描流程
+### 单独计时的部分
 
-`Dict::lookup_by_ids()` 的完整流程：
+几个可有可无的步骤有自己更短的上限，超时只是不加它们：
 
-```
-TopKCollector collector(min(limit, max_results_before_merge))
-seen_set（容量上限 = max_results_before_merge * 2）
+| 步骤 | 上限 |
+|---|---|
+| 时间用完后的补救组句 | 30 毫秒 |
+| 双拼直接辅助码 | `advanced.aux_direct_budget_ms`，默认 8 毫秒 |
+| 整句混英文 | `english.sentence_deadline_ms`，默认 8 毫秒 |
 
-进入循环前：检查 deadline（捕获上游已耗尽预算）
+模型写整句和插件不受时间上限约束，它们在后台算，见[候选排序](candidate-ordering.md#6-上文推荐)。
 
-精确匹配扫描循环：
-  每 check_interval 条检查 deadline
-  超过 max_exact_scan → truncated, break
-  候选 → seen 去重 → collector.offer()
+### 翻页
 
-前缀匹配扫描循环：
-  每 check_interval 条检查 deadline
-  超过 max_prefix_scan → truncated, break
-  候选 → seen 去重 → collector.offer()
+翻页池也有时间上限。超时的池不用，这一次按键不翻页；下一次按键不限时地建完。已经建好的页，超时了也照常显示。
 
-return collector.finish()  // 已排序，大小 ≤ limit
-```
+## 扫描预算
 
-### 去重策略
+`make_budget()` 按输入长度给出：
 
-候选首屏规模很小（≤128），采用小数组线性去重替代 `unordered_set`：
+| 输入长度 | 精确匹配 | 前缀匹配 | 每次查词保留 |
+|----------|---------|---------|-------------|
+| 1 | 128 | 512 | 32 |
+| 2 | 256 | 1024 | 48 |
+| 3–4 | 512 | 2048 | 64 |
+| 5 以上 | 1024 | 4096 | 96 |
 
-```cpp
-// pinyin_translator.cc
-static bool contains_text(const std::vector<Candidate>& items, const std::string& text);
-static void merge_candidate_by_score(std::vector<Candidate>& items, Candidate candidate);
-static void sort_candidates_by_score(std::vector<Candidate>& items);
-```
+用户词的扫描上限是 256。输入越短，读法越多，而用户只看第一页，所以给得越少。
 
-流程：遍历已收集候选，逐个比较 text/ids。候选数通常 < 100，线性扫描比 hash set 更快（无哈希计算、无堆分配、cache 友好）。
+需要更多候选时（翻页、扫描被截断后重试），`scale_query_budget()` 把各项上限逐级加倍。拼音的翻页池一次取全，不设精确匹配和
+用户词的上限。
 
-### QueryScratch（查询复用缓冲区）
+路径数另有上限：切分最多产出 256 条、展开 8192 步，翻译器用前 128 条。
 
-每次查询复用一份 `QueryScratch`，避免 `translate()` 堆分配临时容器：
+## 候选收集
 
-```cpp
-// engine/include/cxxime/query_scratch.h
-struct QueryScratch {
-    std::vector<std::vector<uint32_t>> id_sequences;
-    std::vector<size_t> live_path_indices;
-    std::vector<Candidate> merged_candidates;
-    std::vector<Candidate> temp_candidates;
-    std::vector<uint32_t> seen_hashes;
-    std::vector<uint32_t> path_ids;
+`Dict::lookup_by_ids()` 先扫精确匹配，再扫以这串音节开头的词。每个候选先按文字去重，再交给 `TopKCollector`。
 
-    void reset_for_query();   // clear() 所有容器
-    void trim_if_large();     // 超出阈值时 shrink_to_fit()
-};
-```
+`TopKCollector` 满了以后，新候选比最低分高才替换它。个数一般不到 100，线性查找就够快；翻页池个数很多，改用哈希表找重复。取出时按
+分数从高到低排好。
 
-Engine 在 `process_key()` 开始时调用 `scratch_.reset_for_query()`，传入 `translator_.translate()`。单个 vector capacity 超过 256 时在查询结束后 shrink。
+`QueryScratch` 是每个 `Engine` 一份的临时容器，每次查询清空重用，避免反复分配内存。
 
-## truncated 语义
+## 结果不完整时怎样标记
 
-`truncated=true` 表示返回结果不是完整候选全集，而是按策略有意截断。它不代表质量差，表示查询按低时延策略停止继续搜索。
+`QueryTrace`（`shared/include/cxxime/query_trace.h`）记录这次查询做了什么：
 
-### 触发条件
+| 字段 | 意思 |
+|---|---|
+| `deadline_exceeded` | 时间用完。同时会设 `truncated` |
+| `scan_budget_truncated` | 扫描条数到了上限 |
+| `topk_truncated` | 候选太多，丢掉了低分的 |
+| `page_truncated` | 后面还有候选，这一页放不下 |
+| `truncated` | 不是全部候选。短输入很常见，不代表出错 |
 
-```
-truncated = true 当且仅当以下任一条件成立：
-1. exact scan 达到 make_budget() 分配的 max_exact_scan
-2. prefix scan 达到 make_budget() 分配的 max_prefix_scan
-3. user scan 达到 max_user_scan（默认 256）
-4. seen set（去重表）达到 max_results_before_merge * 2 容量上限
-5. deadline_exceeded（时间预算耗尽）
-```
+页面本身用 `CandidateExtent` 表示后面还有没有候选、扫描是否完整。扫描不完整的页不进[查询页缓存](candidate-ordering.md#查询页缓存)。
 
-### 不触发场景
+诊断日志打开时，时间用完的查询总会记下，不受采样率限制。字段和日志格式见[日志与追踪](observability.md)。
 
-- 查询本身无 live path（空结果，不是截断）
-- posting list 扫描完且候选数 ≤ page_size
+## 加新步骤时
 
-## 使用方式
-
-### Engine 自动创建 Deadline
-
-`Engine::process_key()` 在每次按键处理开始时自动创建 `QueryDeadline::from_now(query_deadline_ms_)`，无需手动设置。
-
-### 外部设置 Deadline
-
-通过 `Engine::set_query_deadline_ms()` 设置：
-
-```cpp
-engine.set_query_deadline_ms(500);  // 500ms（默认）
-engine.set_query_deadline_ms(0);    // 关闭 deadline（调试/离线验证）
-```
-
-Scan budget 和 TopK 由 `make_budget()` 自动管理，无需手动设置。Deadline 通过 `QueryDeadline::from_now()` 在每次查询时创建独立预算。
-
-### 当前使用场景
-
-| 场景 | Deadline | 说明 |
-|------|----------|------|
-| 生产环境（Server） | 500ms（默认） | `query_deadline_ms_ = 500`（用户 2026-12-09：30ms 只会在机器忙时截出空页或残页，改为只防卡死的安全网） |
-| query_bench 工具 | 30ms（默认） | `--deadline-ms` 参数可调 |
-| 单元测试 | 按测试需要设置 | 测试 deadline 超时行为 |
-
-## 与候选查询管道的集成
-
-详见 [候选排序 — 默认排序：拼音](candidate-ordering.md#1-默认排序拼音)。Deadline 检查点嵌入在四步流程的每一步之间：
-
-1. **拼写图构建** — Syllabifier `build_graph()` 无 deadline 检查（BFS 阶段耗时稳定，非瓶颈）
-2. **路径枚举** — `enumerate_paths()`（按优先队列由好到差逐条产出）路径上限 256 + 首次调用检查 + 其后每展开 32 步检查 deadline，过期时返回已生成路径
-3. **路径过滤** — 每条路径 `has_prefix` 前检查 deadline
-4. **候选查找** — 循环前检查 + 每条路径 `lookup_by_ids` 前检查 + 扫描中每 `check_interval` 条检查
-
-## 日志与观测
-
-`QueryTrace` 在 `deadline_exceeded` 时触发强制日志输出（不受采样率限制）。JSONL 格式：
-
-```json
-{"q":42,"input":"sdf","total_us":9300,"deadline":false,"truncated":false,"exact_scan":0,"prefix_scan":256}
-```
-
-详见 [可观测性设计](observability.md)。
+- 循环里可能跑很久的，隔一段检查一次 `deadline.expired()`，不要每一步都查，取时间也有开销。
+- 停下时设好 `QueryTrace` 的标记，并让结果标为不完整，否则残缺的页会被缓存。
+- 可有可无的步骤给它自己的短上限，到时就放弃，不要拖累主列表。

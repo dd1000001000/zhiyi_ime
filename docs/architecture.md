@@ -1,250 +1,169 @@
 # 知意输入法架构总览
 
-描述知意输入法的总体架构、模块划分、技术选型与数据架构现状。面向维护者与开发者，专题细节见文末相关文档。
-知意输入法基于 CxxIME 修改而来，本文中引擎、IPC、词典等基础架构沿用 CxxIME 的设计。
+给维护者和贡献者看：程序由哪些部分组成、一次按键怎样走完、数据从哪里来。每个专题只写一两句，细节在链接的文档里。
 
-**关键指标（现状）：**
+知意输入法由 [CxxIME](https://github.com/deanxyuan/cxx-ime) 修改而来，内部命名空间和 CMake 目标沿用 `cxxime`。
 
-| 指标 | 数值 | 说明 |
-|------|------|------|
-| 安装包 | ~120 MB | 单文件安装器，含词典、Laya 模型（int8，词表裁剪后解压约 92 MB）与 ONNX Runtime |
-| Server 内存 | 私有提交 ~50–70 MB | 词典、Laya 模型权重（按本机 CPU 预打包）和分词器镜像都是只读映射的共享页：首次启动在 `%LOCALAPPDATA%\zhiyi\laya-cache` 生成约 140 MB 缓存（见 [路径解析](path-resolution.md)）；引擎 + 模型实测私有 44–66 MB，1.0.5 为 477 MB |
-| 上文推荐 | 每次约 12 ms（CPU）/ 约 6 ms（RTX 5070 Ti） | Laya 模型在 CPU 上推理（4 线程），或在设置里选的独立显卡上（DirectML）；结果按上文缓存 |
-| IPC 往返延迟 | < 1 ms | 实测 preedit 平均 ~50 µs（见 [IPC 架构设计](ipc-architecture.md)） |
-| 启动 | 词典只读映射 + 整体预取 | 文件支持的共享页，不计入私有内存；启动时 `PrefetchVirtualMemory` 一次读入 |
+## 1. 总体结构
 
----
+Windows 10/11 x64 上的 TSF 输入法，C++17。输入法模块运行在每个程序里，只负责按键和上屏；词典、模型和候选框都在一个后台进程里。
 
-## 1. 项目定位
+```text
+各个程序（64 位 / 32 位）                         zhiyi-server.exe（每个用户一个）
+┌─────────────────────────┐   按键、会话          ┌───────────────────────────────┐
+│ zhiyi_tsf_x64/x86.dll   │ ◄──────────────────► │ SessionManager                │
+│   按键、输入文字、上屏     │                      │   └ 每个会话一个 Engine          │
+│   任务栏“中/英”          │   界面快照、界面命令    │ SharedResources（词典、模型…）   │
+│                         │ ◄──────────────────► │ 候选框、语音条                   │
+└─────────────────────────┘                      │ 语音、离线翻译、插件、备份         │
+┌─────────────────────────┐   设置、词库、备份     │                               │
+│ zhiyi-settings.exe      │ ◄──────────────────► │ ConfigWriteCoordinator        │
+│ zhiyi-mcp.exe           │                      │ McpService                    │
+└─────────────────────────┘                      └───────────────────────────────┘
+```
 
-Windows TSF 中英文输入法：中文拼音或五笔 86，英文单词联想 / 逐字母输入；用本地运行的 Laya 模型按上文
-挑选首选候选。客户端（TSF DLL）/ 服务端（后台进程）分离，仅支持 64 位 Windows 10/11。以 TSF 输入处理器为主，
-同时提供 IMM 兼容模块（`zhiyi_ime_<arch>.ime`）供传统应用使用。中文输入方式为全拼、五笔和双拼（微软、小鹤、
-自然码、搜狗、智能ABC、首道六种方案，与全拼共用词库）；CxxIME 的拼音五笔混输模式不再提供。
+三条线是三个命名管道，见 [IPC 架构](ipc-architecture.md)。
+
+**一次按键：**
+
+1. 程序把按键交给 TSF 模块，模块经输入管道发给服务端。
+2. `SessionManager` 找到这个会话的 `Engine`。引擎处理按键，查词、组句、排序，返回要上屏的文字、输入中的文字和这一页候选。
+3. TSF 模块在编辑会话里改写程序中的文字，量好光标位置，再把界面快照发给服务端。
+4. 服务端画出候选框。点候选、翻页等操作作为界面命令发回 TSF 模块。
+5. 较慢的计算（长句、联想、翻译）在后台线程做，算好后服务端通知 TSF 模块刷新这一页，按键不等它。
 
 **设计原则：**
 
-1. **轻量依赖** — 第三方库为 nlohmann/json（header-only）、darts-clone、miniz 与 ONNX Runtime（Laya 推理）；SQLite 仅构建时使用；无 Boost
-2. **客户端/服务端分离** — TSF DLL 只做按键捕获与展示，引擎与词典集中在服务端
-3. **模块化** — 引擎层与 UI 层完全解耦
-4. **TSF 为主、IMM 兼容** — 在 Windows 10/11 上验证；附带 IMM 兼容模块，覆盖仅支持 IMM 的传统应用
+- TSF 模块装在别人的进程里，所以保持小：不加载词典和模型。
+- 词典、配置和模型在服务端只加载一份，所有会话共用。
+- 引擎不依赖界面。
+- 运行时没有数据库。SQLite 只在构建词典时使用。
 
----
+## 2. 输入方式
 
-## 2. 总体架构
+| 语言 | 输入方式 | 说明 |
+|---|---|---|
+| 简体中文 | 全拼、双拼、五笔 86，以及导入的码表 | 双拼有微软、小鹤、自然码、搜狗、智能ABC、首道六种方案，也可以自己做 |
+| 英文 | 打单词、只打字母 | 打单词时有补全和纠错 |
+| 繁体中文 | 拼音、双拼、注音、粤拼、五笔 86（繁體）、倉頡五代、倉頡三代、速成、行列 30，以及导入的码表 | 有自己的词库和 n-gram |
 
-```
-┌──────────────────────┐    Named Pipe (IOCP)    ┌───────────────────────────┐
-│  TSF DLL (x64/x86)   │  ◄════════════════════► │     zhiyi-server.exe     │
-│  ┌────────────────┐  │                         │  ┌─────────────────────┐  │
-│  │ KeyEventSink   │  │                         │  │ SharedResources     │  │
-│  │ EditSession    │  │                         │  │ 词典/拼写/配置/标点   │  │
-│  ├────────────────┤  │                         │  ├─────────────────────┤  │
-│  │ IPC Client     │  │                         │  │ SessionManager      │  │
-│  ├────────────────┤  │                         │  │ + GlobalVisibleState│  │
-│  │ CandidateWindow│  │                         │  ├─────────────────────┤  │
-│  │ StatusController│ │                         │  │ Engine (per session)│  │
-│  │ LanguageBar    │  │                         │  ├─────────────────────┤  │
-│  └────────────────┘  │                         │  │ DictionaryMonitor   │  │
-└──────────────────────┘                         │  └─────────────────────┘  │
-          ▲                                      └───────────────────────────┘
-          │ IPC（按键 / 编辑会话 / 状态）                      ▲
-┌──────────────────────┐                                     │
-│ zhiyi-settings.exe  │─────────────────────────────────────┘
-│ 配置编辑 / 用户数据管理 │   控制通道（配置快照、用户配置与词库写入、备份）
-└──────────────────────┘
-```
+每种输入方式打开或关闭哪些功能（英文单词、日期、U/V 模式、模型怎样读按键等）集中在 `engine/src/method_traits.cc`。
+专题文档：[方案](schemes.md)、[注音](zhuyin.md)、[粤拼](jyutping.md)、[码表](shape-tables.md)、[辅助码](aux-code.md)、[U / V 模式](uv-mode.md)。
 
-**输入流程：** 按键 → TSF DLL → IPC → Server（SessionManager → Engine）→ IPC → TSF DLL → 上屏/候选窗口
+## 3. 模块
 
-**状态流程：** 可见状态（中英文/Caps/全半角/标点/模式）为服务端全局状态，经 IPC（GET_STATUS / 心跳）同步给各 TSF 客户端，驱动任务栏输入指示器（语言栏）。
+### 3.1 引擎（`engine/`）
 
----
+| 部分 | 主要类或文件 | 作用 |
+|---|---|---|
+| 按键处理 | `PinyinProcessor`、`WubiProcessor`、`ZhuyinProcessor`、`SymbolProcessor`、`UvModeProcessor` | 把按键变成编码，处理选词、翻页、删除 |
+| 音节切分 | `Syllabifier`、`SpellingsIndex`、`PinyinSegmentor` | 简拼、模糊音、双拼的各种读法 |
+| 查词 | `PinyinTranslator`、`WubiTranslator`、`Dict`、`ShortCodeCache` | 查主词典和短码索引，见[词典系统设计](dictionary.md) |
+| 组句 | `PinyinComposer`、`engine/src/laya/decoder_composer.*` | 词频组句和模型组句 |
+| 用户词 | `UserLexicon` | 用户词、学习记录、手动顺序，见[用户词库与候选偏好](user-dictionary.md) |
+| 模型 | `LayaRerank`、`engine/src/laya/` | 按上文选词、组长句、联想，见[开发说明](development.md#推荐模型laya) |
+| 英文 | `EnglishLexicon` | 单词补全、拼写纠错 |
+| 码表 | `engine/src/table_*` | 导入和编译形码码表 |
+| 简繁 | `script_convert.h`、`hant_forms` | 简繁转换和台湾、香港字形 |
+| 翻译 | `glossary`、`machine_translation` | 语言包查词和离线翻译的提示词，见[学习模式](learning-mode.md) |
+| 语音识别 | `voice_recognizer`、`qwen_asr` | 语音模型的推理，见[语音输入](voice-input.md) |
+| 状态与输出 | `AsciiComposer`、`OutputComposer` | 中英文切换、全半角、大小写 |
+| 配置 | `Config` | 读取、检查、合并 JSON 配置 |
+| 记录 | `ExperienceLog`、`ProfileStats` | 用户体验改进计划（默认关闭）和个人主页统计，见[隐私说明](privacy.md) |
 
-## 3. 模块划分
+候选怎样排序见 [候选排序](candidate-ordering.md)。
 
-### 3.1 Engine（输入引擎核心）
+### 3.2 服务端（`server/`）
 
-| 子模块 | 功能 | 实现 |
-|--------|------|------|
-| **Processor** | 拼音按键处理 | `PinyinProcessor` |
-| **WubiProcessor** | 五笔按键处理（编码输入、Z 键通配、候选选择） | `WubiProcessor` |
-| **Translator** | 拼音→汉字候选翻译（Syllabifier 主路径 + PinyinSegmentor 回退，长拼音查询页缓存） | `PinyinTranslator` |
-| **WubiTranslator** | 五笔→汉字候选翻译（按编码精确/前缀查找） | `WubiTranslator` |
-| **Segmentor** | 音节切分 | `Syllabifier`（BFS+DFS）+ `PinyinSegmentor`（回退） |
-| **SpellingsIndex** | Patricia trie 拼写索引（缩写扩展，Prism 层） | `SpellingsIndex` |
-| **AsciiComposer** | 可配置中英文切换，CapsLock overlay | `AsciiComposer` |
-| **OutputComposer** | 输出合成（全角/CapsLock/按键拦截） | `OutputComposer` |
-| **ShortCodeCache** | 短码候选缓存（DAT-16 Top-N 索引，Darts trie 查找，短输入快速路径） | `ShortCodeCache` |
-| **Dict** | 词典加载与查询 | 二进制加载主词典 + 内存用户词库 / 候选偏好 / 手动候选顺序 |
-| **Config** | 配置加载 | JSON（nlohmann/json） |
-| **LayaRerank** | 上文推荐：按上文从同类候选中挑选首选（中文覆盖全部拼音的候选、英文补全） | `LayaRerank`（`engine/src/laya_rerank.cc`、`engine/src/laya/`） |
-| **English** | 英文单词补全、拼写纠错、中英混输 | `EnglishLexicon`（`engine/src/english_lexicon.cc`） |
-| **ExperienceLog** | 用户体验改进计划的本地记录（两档，默认关闭） | `ExperienceLog`（见 [隐私说明](privacy.md)） |
+| 部分 | 作用 |
+|---|---|
+| `SharedResources` | 词典、拼写表、标点、模型等共享资源的快照，换配置时整体替换，见 [共享资源预加载](shared-resources.md) |
+| `SessionManager` | 会话和全局状态（中英文、全半角、标点、输入方式） |
+| `ConfigStore`、`ConfigWriteCoordinator` | 读取配置；所有写入排队后由它一处完成，再发布给各方 |
+| `UiPresentationRouter`、`UiPresentationController` | 收各程序的界面快照，决定显示谁的候选框 |
+| `ContinuationWorker`、`NextWordsWorker` | 后台算长句和联想 |
+| `VoiceService` | 录音、识别、语音条 |
+| `MachineTranslator` | 启动和调用离线翻译模型 |
+| `plugin::Host` | 模型插件，见 [模型插件](model-plugins.md) |
+| `McpService` | 让 AI 软件查看和修改设置，见 [让 AI 调设置](settings-mcp.md) |
+| `PhraseService`、`WordListService`、`AuxCodeService`、`UserBackupService` | 快捷短语、自定义词表、辅助码、备份 |
+| `SkinLoader` | 读取皮肤，见 [皮肤](skins.md) |
+| `DictionaryMonitor` | 词典清单变化时重新加载词典 |
+| `DiagnosticLogMaintenanceWorker` | 清理旧日志，见 [日志与追踪](observability.md) |
 
-**数据存储：**
-- **主词典：** 二进制词典 + Patricia trie 拼写索引（只读映射、整体预取），详见 [词典系统设计](dictionary.md)
-- **用户数据：** 用户词库（手工词条，多路索引）、候选偏好（学习记录）与手动候选顺序，TSV 文件持久化，详见 [用户词库与候选偏好](user-dictionary.md)
+### 3.3 输入法模块（`tsf/`、`legacy_ime/`）
 
-### 3.2 TSF DLL（输入法前端）
+`zhiyi_tsf_x64.dll` 和 `zhiyi_tsf_x86.dll` 是同一份源码的两种位数，用 `regsvr32` 注册。主类是 `TextService`，
+按职责分在 `tsf/src/text_service_*.cpp` 里：
 
-实现的 TSF 接口：
+- 接收按键和焦点变化，改写程序里的输入文字。
+- 读取光标前的文字作为模型的上文；密码框和标为私密的输入框不读（`text_before_caret.cpp`）。
+- 量光标位置，见 [候选框](candidate-window.md#打字时候选框的位置)。
+- 显示任务栏“中/英”和它的右键菜单。图标跟着任务栏的深浅色变。
+- 处理个别宿主的特殊情况（`host_compatibility/`）。
 
-```
-ITfTextInputProcessorEx     — 输入处理器激活/停用
-ITfKeyEventSink             — 按键事件接收
-ITfCompositionSink          — 组合输入管理
-ITfEditSession              — 编辑会话回调
-ITfDisplayAttributeProvider — 显示属性（下划线等）
-ITfThreadFocusSink          — 线程焦点通知
-```
+`legacy_ime/` 生成 `zhiyi_ime_<x64|x86>.ime`，给只支持 IMM 的老程序用。
 
-**关键流程：**
+### 3.4 候选框（`ui/`）
 
-```
-1. Windows TSF 加载 DLL → DllGetClassObject → ITfTextInputProcessorEx
-2. 应用获焦 → ActivateEx() → 创建 IPC 连接
-3. 用户按键 → OnKeyDown() → IPC 发送到 Server → 返回候选
-4. 用户选词 → select_candidate → IPC 提交 → 插入文本到应用
-5. 应用失焦 → Deactivate() → 断开 IPC
-```
+默认用 Direct2D 和 DirectWrite 画，可以改成 GDI（`style.render_backend`）。支持竖排（默认）、横排和横排展开。
+`cxxime-ui` 是候选框本身；`cxxime-ui-skin`（`ui/skin/`）画皮肤的图片，只链接进需要它的程序，不进 TSF 模块。
+见 [候选框](candidate-window.md) 和 [皮肤](skins.md)。
 
-**注册方式：** `regsvr32` 注册 COM DLL，在 `HKLM\SOFTWARE\Microsoft\CTF\TIP\` 下注册输入处理器；x64 与 x86 DLL 分别注册，系统按进程位数加载。
+### 3.5 设置程序（`settings/`）
 
-### 3.3 Server（后台服务进程）
+`zhiyi-settings.exe` 是一个 WebView2 窗口，页面在 `settings/web/`。页面经 `web_bridge.cc` 和 `web_api*.cc` 调用本机代码，
+配置和用户数据的修改经控制管道交给服务端写入。界面文字在 `data/ui.<语言>.json`。各页面见 [设置指南](settings-guide.md)。
 
-| 功能 | 说明 |
-|------|------|
-| 共享资源 | 词典/拼写索引/配置/标点映射启动时加载一次，所有 session 共享 |
-| 会话管理 | 创建/销毁输入会话，per-session Engine 引用共享资源 |
-| 全局可见状态 | GlobalVisibleState 保证跨窗口中英文/模式等状态一致 |
-| 候选窗口 | 服务端绘制候选窗口（UI 管道接收各 TSF 客户端的呈现快照） |
-| IPC 服务 | 命名管道监听（IOCP），处理请求/响应 |
-| 热重载 | 控制通道 `ConfigWriteCoordinator`（配置/词库写入）、DictionaryMonitor（manifest 轮询） |
+### 3.6 其他程序和目录
 
-### 3.4 UI（候选窗口）
+| 目录 | 内容 |
+|---|---|
+| `shared/` | 各模块共用的类型、管道协议、路径函数、日志、皮肤包格式 |
+| `ipc/` | 三个命名管道的客户端和服务端 |
+| `update/` | 检查更新、下载、验证签名 |
+| `installer/` | 安装辅助程序：版本目录、占用检查、写入安装时的选择 |
+| `resource/` | 图标和资源 DLL |
+| `tools/zhiyi_skin`、`tools/zhiyi_scheme` | 命令行工具：新建、检查和安装皮肤；检查和编译双拼方案 |
+| `tools/zhiyi_mcp` | AI 软件启动的 MCP 服务程序 |
+| `tools/topn_index` | 生成拼音短码索引 |
+| `diagnostics/` | 排查宿主程序问题的诊断模块，默认不编译 |
+| `data/` | 词典源数据、默认配置、界面文字、词典工具，见 [data/README.md](../data/README.md) |
+| `scripts/` | 下载依赖、准备词典、打包、发版，见 [scripts/README.md](../scripts/README.md) |
+| `third_party/` | 第三方源码；ONNX Runtime 和 WebView2 SDK 下载到这里 |
 
-- **渲染后端：** Direct2D + DirectWrite（默认），GDI 可选（`render_backend` 配置）
-- **布局：** 横排（默认）/ 竖排，跟随光标定位，不超出屏幕工作区（不盖任务栏），DPI 感知，圆角窗口
-- **主题：** 12 套配色预设（`themes.json`，兼容 Weasel 配色格式）
-- **状态显示：** 没有悬浮状态窗口；任务栏输入指示器显示中/英/大写（繁體中文为“繁”），右键菜单只列勾选的语言和当前语言勾选的输入方式（`ime_menu_items`），并切换各项状态。
-  图标按任务栏主题（`SystemUsesLightTheme`、`ColorPrevalence`、高对比度）从资源库里的三套中选一套
-  （`tsf/src/indicator_theme.*`）；每个进程用 `RegNotifyChangeKeyValue` + 系统线程池监视主题键，变化时通知各
-  TSF 线程刷新（`tsf/src/taskbar_theme_watcher.*`），焦点切换和心跳每 1.5 秒最多读一次作兜底
+## 4. 数据
 
-### 3.5 IPC 层
+- **程序数据**随安装包放在版本目录的 `data\`，只读。
+- **用户数据**默认在 `%USERPROFILE%\zhiyi\`，**本机缓存和下载的模型**默认在 `%LOCALAPPDATA%\zhiyi\`。两处都可以在设置里换位置。
 
-Named Pipe（每用户 `\\.\pipe\<username>\ZhiyiIME`），Server 端 IOCP 线程池（2-4 worker），Client 端同步 I/O。固定结构体 + memcpy 序列化。
+完整的文件列表见 [路径解析](path-resolution.md)。
 
-协议定义见 `shared/include/cxxime/ipc_protocol.h`（`IPCCommand` / `IPCRequest` / `IPCResponse` / `ImeStatus`），涵盖会话、按键、候选、状态切换、用户词典管理与重载命令。架构细节见 [IPC 架构设计](ipc-architecture.md)。
+中文词典在构建时由 SQLite 源数据编成二进制文件，运行时只读映射，不占服务端的私有内存。简体拼音词库来自雾凇拼音（rime-ice），
+五笔来自极点五笔 86；繁体拼音、粤拼、注音声调和内置码表的来源见 [data/README.md](../data/README.md)。文件格式见 [词典系统设计](dictionary.md)。
 
-### 3.6 配置系统
+配置是两层 JSON：安装目录的 `default.json` 给出默认值，用户目录的 `default.json` 覆盖它。服务端写入后立即生效，不用重启。
 
-JSON 配置（`default.json` + `themes.json`），设置程序（WebView2 页面）修改后经控制通道（`ConfigWriteCoordinator`）写入，服务端发布新快照并在各 session 下次按键时热重载。配置项与界面说明详见 [设置指南](settings-guide.md)，中英文切换配置详见 [中英文切换机制](ascii-composer.md)。
+## 5. 主要依赖
 
----
+| 依赖 | 用途 |
+|---|---|
+| ONNX Runtime 1.24.4（DirectML 版） | 推荐模型只用 CPU；语音模型也可以用显卡 |
+| WebView2 | 设置窗口；用系统里的 WebView2 运行时 |
+| nlohmann/json | 配置和各种 JSON |
+| darts-clone | 短码索引查找 |
+| miniz | 备份和皮肤等压缩包 |
+| Silero VAD | 语音断句 |
+| SQLite | 只在构建词典时使用 |
+| NSIS | 生成安装包 |
 
-## 4. 技术选型
+离线翻译另用 llama.cpp，由用户在设置里下载，不在安装包中。版本、下载地址和 SHA-256 固定在 `scripts/deps.lock.json`，
+许可见 [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt)。
 
-| 技术领域 | 选型 | 理由 |
-|----------|------|------|
-| 引擎 | 自研（C++17） | 按需实现拼音/五笔，无需完整输入法框架 |
-| 输入处理器 | TSF + IMM 兼容模块 | TSF 为主；`zhiyi_ime_<arch>.ime` 覆盖传统 IMM 应用 |
-| 序列化 | 固定结构体 + memcpy | 简单高效 |
-| IPC | Named Pipe + IOCP | 零外部依赖，< 1ms 往返 |
-| 词典 | 只读映射的二进制词典 + DAT-16 Top-N 索引 | 启动时整体预取，Darts trie O(k) 查找，运行时无 SQLite |
-| 配置 | nlohmann/json | header-only，轻量 |
-| UI 渲染 | Direct2D/DirectWrite（默认）+ GDI（可选） | 高质量渲染，双后端可配置 |
-| 日志 | CXXIME_LOG（自研 OutputDebugString 宏） | 零依赖 |
-| 安装 | NSIS | 成熟的 Windows 安装方案 |
-| 运行库 | VC++ 运行时随安装包放在程序目录 | 无需另装 vcredist（ONNX Runtime 需要动态运行时） |
-| 推理 | ONNX Runtime 1.24.4（DirectML 版） | Laya 模型 int8 量化后在 CPU 上推理，可选在显卡上推理（DirectML，固定输入形状；DirectML 版 ORT 只更新到 1.24.4） |
-| 更新 | GitHub Releases 和魔搭镜像（同时询问，先到的有效答复胜出）+ ECDSA P-256 签名的 `latest.json` | 设置程序检查、下载、校验后以更新模式运行安装程序（`update/`） |
+我们自己的程序静态链接 C 运行库。ONNX Runtime 需要动态运行库，所以安装包把 VC++ 运行库放在程序目录里，用户不用另装。
 
-### 依赖清单
+更新从 GitHub Releases 和国内镜像下载；`latest.json` 的签名和安装包的 SHA-256 都对得上才安装。
 
-| 依赖 | 用途 | 获取方式 |
-|------|------|----------|
-| Windows SDK | TSF/COM/Direct2D/GDI | 系统自带 |
-| SQLite3 | 构建工具、sqlite_query 工具 | 源码编译（amalgamation，FTS5 + JSON1） |
-| Darts-clone | Top-N 索引键查找（Double Array Trie） | 源码编译（bundled in third_party/） |
-| nlohmann/json | 配置解析 | 头文件 only |
-| miniz | 备份与词库包读写 | 源码编译（bundled in third_party/） |
-| ONNX Runtime | Laya 模型推理 | `scripts/fetch_deps.py`（或 `fetch_onnxruntime.py`）按 `scripts/deps.lock.json` 下载 |
-| Laya 模型 | 上文推荐 | `scripts/fetch_deps.py`（或 `fetch_model.py`）从 Hugging Face 下载，n-gram 从 zhiyi_models 的 GitHub Release 下载 |
-| Python 3.10+ | 词典数据工具 | 可选（仅构建词典时需要） |
+## 6. 相关文档
 
----
-
-## 5. 项目目录结构
-
-```text
-cxx-ime/
-├── shared/          共享类型、IPC 协议、日志、数据路径解析
-├── engine/          输入引擎：音节切分、翻译器（拼音/五笔/混输）、词典、配置
-├── ipc/             命名管道 IPC 客户端/服务端（IOCP）
-├── server/          后台服务进程（共享资源 + 会话管理 + 配置/词典热重载）
-├── tsf/             TSF 文本服务 DLL（由 Windows 加载）
-├── ui/              候选窗口（D2D / GDI 双后端渲染）
-├── settings/        设置程序（WebView2 窗口，页面在 settings/web，含“更新”页）
-├── update/          更新检查、下载与签名校验
-├── installer/       安装辅助程序（生命周期、锁检查、配置写入）
-├── legacy_ime/      IMM 兼容模块
-├── docs/            项目文档（设计与实现、安装、配置指南）
-├── data/            词典文件、Python 工具和默认配置
-├── resource/        图标与资源 DLL 素材
-├── scripts/         依赖下载、词典准备与校验、诊断脚本
-├── tools/topn_index/ Top-N 索引构建器（生成词典时使用）
-└── third_party/     sqlite3, nlohmann/json, darts-clone, miniz（ONNX Runtime 下载到此处）
-```
-
----
-
-## 6. 词典数据架构
-
-三层架构（详见 [词典系统设计](dictionary.md)）：
-
-| 层 | 格式 | 用途 |
-|----|------|------|
-| **Spelling Algebra** | Python 构建时规则引擎（`pinyin.schema.json`） | 预计算缩写/模糊音变体 |
-| **Prism**（SpellingsIndex） | Patricia trie 二进制堆加载 | 输入串→音节序列映射，前缀搜索 |
-| **Table**（Dict） | 二进制堆加载（按音节 ID 序列索引） | 词条精确查询，二分查找 |
-
-**SQLite 的角色：** 仅用于构建时源数据，运行时无 SQLite 依赖。
-
-**词典来源：** rime-ice（雾凇拼音）修正音节后约 146 万词条（全部单字 + 权重不低于默认值 100 的词，含 3～4 字的 tencent 词）+ rime-wubi86-jidian（五笔 86）；
-英文词表 `english.words.tsv` 来自 rime-ice，词频来自 wordfreq。
-
-**主要二进制文件：**
-
-| 文件 | 大小 | 说明 |
-|------|------|------|
-| `pinyin.dict.bin` | ~61 MB | 拼音主词典（按 syllable_ids 排序） |
-| `pinyin.dict.idx` | ~37 MB | 拼音整数 ID 索引（音节→词条映射） |
-| `pinyin.topn.bin` | ~39 MB | 拼音 Top-N 候选索引（CXTOPN v4，Darts trie 查找） |
-| `pinyin.spellings.bin` | ~36 KB | Patricia trie 拼写索引 |
-| `pinyin.reverse.idx` | ~5.6 MB | 拼音词语反查索引 |
-| `wubi86.dict.bin` | ~2.6 MB | 五笔主词典 |
-| `wubi86.dict.idx` | ~2.4 MB | 五笔完整前缀索引 |
-| `wubi86.reverse.idx` | ~0.4 MB | 五笔词语反查索引 |
-| `english.words.tsv` | ~0.5 MB | 英文词表（词与词频） |
-| `opencc\*.txt` | ~1.2 MB | OpenCC 简繁转换表和台灣 / 香港字形表（按词简繁转换，`script_convert.h`） |
-
----
-
-## 7. 相关文档
-
-- [候选排序](candidate-ordering.md) — 查词与默认排序、学习偏好与手动固定、上文推荐、固定位置的候选、分页
-- [查询预算与候选收集](query-control.md) — QueryBudget、TopKCollector、扫描限制、超时检查点
-- [中英文切换机制](ascii-composer.md) — AsciiComposer 配置与状态同步链路
-- [词典系统设计](dictionary.md) — 三层架构、二进制格式、查询流程
-- [用户词库与候选偏好](user-dictionary.md) — 手工词条与学习记录的独立存储与索引
-- [IPC 架构设计](ipc-architecture.md) — IOCP 事件循环、管道安全、测试与性能基准
-- [共享资源预加载](shared-resources.md) — 共享资源、全局状态与热重载
-- [短输入快速路径](short-input-fast-path.md) — ShortCodeCache 与 topn.bin 缓存
-- [可观测性设计](observability.md) — QueryTrace、TSF 事件追踪、日志、benchmark
-- [安装与卸载](installation.md) — 打包、多版本安装、卸载、诊断包
-- [设置指南](settings-guide.md) — 设置界面、任务栏菜单与配置文件
-- [路径解析](path-resolution.md) — 数据目录、多版本安装布局与脚本路径规则
-- [隐私说明](privacy.md) — 用户体验改进计划记录的内容
-- [开发说明](development.md) — 构建、模型、发布与文档索引
+全部文档的索引在 [开发说明](development.md#文档索引)。

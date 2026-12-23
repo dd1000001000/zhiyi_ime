@@ -1,29 +1,48 @@
 # Auxiliary codes
 
-After the pinyin, press the **lead key** and type a few **shape-code** letters of the character you want: the candidates whose character has a code starting with those letters move to the front, and the other candidates with that reading follow in their usual order. Nothing is removed. It helps with syllables that have many characters (`ji`, `yi`, `zhang`) without paging.
-
-Off by default; on the Languages & input page of Settings click full pinyin (or shuangpin), turn on "Aux codes" in its panel and choose the scheme under "Shape code" just below it; the lead key, "Which character", "Show the code after single-character candidates" and "My code table" are there too (since 1.9 each pinyin method has its own, settings `methods.<language>.<method>.aux_code*`; 1.8 had them on the General and Advanced pages as `advanced.aux_code*`). 中文：[辅助码](aux-code.md).
-
-## Typing
+When a syllable has many characters, type a few **shape-code** letters after the pinyin to bring the one you want to the front. Press the **lead key** first (the backtick key `` ` `` by default), then the shape code:
 
 ```
-zhang`gc    张 first (parts: 弓 g + 长 c, one of its initials g/c)
+zhang`gc    张 first (parts: 弓 g + 长 c)
 zhang`lz    章 first (立 l + 早 z)
-zhang`xt    张 (Wubi 86: xtay; the first two or three keys work too)
 ma`mz       马 (a single-part character: its initial m + its first stroke, turning z)
 ```
 
-- The **lead key** is the backtick key `` ` `` by default, or the slash key `/`. Every letter after it is an aux code.
-- **Uppercase letters work too**: right after the pinyin, hold Shift and type the code letters (uppercase), e.g. Xiaohe `uiR` = shi + aux r. The matching candidates come first, and page 1 ends with the sentence with the letter itself (e.g. 是R) for when you want the letter. The lead key and lowercase letters are the unambiguous way.
-- Full pinyin (including abbreviations) and all six built-in shuangpin schemes all work the same, e.g. Xiaohe `vh`, lead key, `gc` gives 张.
-- Words and long sentences work too: by default the **last character** is looked at (`shijian`mr` puts 时间 first: 间 = 门 + 日); a setting looks at **any character of the word** instead.
-- After the lead key, the first three automatically composed sentences for each reading take priority. Once you type an aux code, the IME filters matches before ranking them. More matching sentences fill any remaining slots. Learned and pinned sentences are exempt.
-- The aux letters are shown after the pinyin (the composition reads `zhang`gc`).
-- A matching candidate shows the aux letters you typed in parentheses, only those, in the case you typed them: `shiR` gives 是(R) 时(R), `` shi`r `` gives 是(r); a word shows the letters alone, `shijianMR` gives 时间(MR). A candidate that already shows a fuzzy-pinyin reading keeps one pair of parentheses, the reading first: 是(shi · R) (when both do not fit, the aux letters alone). Candidates that do not match, the sentence with the letters themselves (是R) and the state where nothing matches show no aux letters (with "show the code after single-character candidates" on, such single characters still show their first code).
+Candidates whose shape code starts with those letters come first. The others with the same reading follow in their usual order; nothing is removed. It works in full pinyin (abbreviations included) and shuangpin, Simplified and Traditional.
+
+中文：[辅助码](aux-code.md)
+
+## Turning it on
+
+It is off by default. On the "Languages & input" page of Settings, click full pinyin or shuangpin and turn on "Pick characters by auxiliary code". The shape code, the lead key and the other settings appear below it (see [Settings](#settings)). Each pinyin method has its own settings and can use its own shape code.
+
+## Typing
+
+- Every letter after the lead key is shape code. The composition reads `zhang`gc`.
+- Words and sentences work too. By default the **last character** is looked at: `shijian`mr` puts 时间 first (间 = 门 + 日). "Which character" can be set to "Any character of the word".
+- **Uppercase letters work too**: right after the pinyin, hold Shift and type the shape code, such as Xiaohe shuangpin `uiR` = shi + code r. Page 1 then ends with a candidate that keeps the letter itself (是R), for when you meant the letter. The lead key with lowercase letters has no such ambiguity.
+- A matching candidate shows the shape-code letters you typed in parentheses, such as 是(r) or 时间(mr).
+- When nothing matches, the candidates turn grey, and Space, number keys and punctuation **commit nothing**, so a mistyped code never commits a wrong character. Press Backspace and fix the code. If you still want a grey candidate, click it.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| Space, number keys | Commit a candidate |
+| Letters | Go on with the shape code; after a full code the next letter starts the next syllable |
+| The lead key again | Ends the code, so you can go on with the pinyin; does nothing before the first code letter |
+| Backspace | Deletes a code letter; when none is left, the next one deletes the lead key and you are back in plain pinyin |
+| `←`, Home | Move the cursor back into the pinyin; the code stays |
+| `Ctrl+←`, `Ctrl+→` | Move by one character in the pinyin; works without aux codes too |
+| Enter | Commits the letters as typed, lead key and shape code included |
+| Esc | Cancels the whole input |
+| `;`, `'` | Do nothing while you type a shape code |
+
+With aux codes on, the lead key no longer commits "·" or `/` while you are typing. With nothing being typed it works as usual.
 
 ## Aux codes inside a sentence
 
-After an aux code you can go on with the pinyin without committing first (#96). The code belongs to the character of the syllable before it, and only characters with that code come there:
+After a shape code you can go on with the pinyin without committing first. The code belongs to the character before it, and only matching characters come in that place:
 
 ```
 zhen`jsxian            针线 (针 = js)
@@ -33,148 +52,123 @@ vf`jsxm                针线 (Xiaohe shuangpin)
 zhen`j`zi              镇子: the code is not full, the lead key again ends it
 ```
 
-- **When a code ends**: when it has the scheme's full length (2 letters for the built-in components scheme, 8 for strokes); or when no character's code goes on with the next letter, which then starts the next syllable; or when you press the lead key again. With Wubi, strokes, your own table and imported schemes without a fixed length, a code that is not full usually needs the lead key again.
-- A sentence can have several codes, and one more at its end. Words, sentences, candidates for a part of the input and the sentences the model writes all keep to them; what does not match is not listed. Full pinyin and every shuangpin scheme, Simplified and Traditional alike.
-- A code inside a sentence always belongs to the one character before it, whatever "Which character" is set to.
-- Picking the first words keeps the codes after them. Only the pinyin is learned, as without codes.
-- With codes inside, no English words, emoji, custom phrases or dates are listed and the pinyin is not corrected.
-- Uppercase letters (Shift) inside a sentence stay letters; only at the end are they an aux code.
-- The shuangpin gather key works inside a sentence too: `vfjs/xm` (see [Shuangpin direct aux codes](#shuangpin-direct-aux-codes)).
+- **A code ends in one of three ways**: it reaches the scheme's length (2 letters for part initials, 8 for strokes); the next letter fits no character's code, and then starts the next syllable; or you press the lead key again. With Wubi, strokes and your own table, a code that is not full usually needs the lead key again.
+- A sentence can have several codes. A code inside it always belongs to the one character before it, whatever "Which character" is set to.
+- Picking the first words keeps the codes after them.
+- With codes in the input, no English words, emoji, custom phrases or dates are listed, and mistyped pinyin is not corrected.
+- Uppercase letters inside a sentence are the letters themselves; only at the end are they a shape code.
+- Only the pinyin is learned, as without codes.
 
 ## Correcting one character afterwards
 
-When a character of the finished sentence is wrong, move the cursor into its pinyin (or right after it), press the lead key and type its code (#96):
+When one character of the finished sentence is wrong, move the cursor into its pinyin (or right after it), press the lead key and type its shape code:
 
 ```
-tabumianzaixiang gives 他不免在想, the cursor in ta, `n      ta`nbumianzaixiang, 她不免在想
+tabumianzaixiang       他不免在想 is first; move the cursor into ta
+ta`nbumianzaixiang     lead key, then n: 她不免在想
 ```
 
-- The cursor need not be at the syllable's end; at the very front the code is the first character's. The highlighted candidate tells where each character's pinyin ends.
-- `Ctrl+Left` and `Ctrl+Right` go one character back or on (in every pinyin method, also without aux codes); with nothing being typed the program gets them as usual.
-- The code ends when it is full, with the lead key again, or with a letter no code goes on with. The cursor is then back at the end: go on typing, or press Space.
-- A code the character already has is replaced.
-- **While you correct, only that character changes**: in the candidates for the whole sentence the other characters stay as in the highlighted sentence when the lead key was pressed. So each wrong character needs its own correction. Candidates for the first few characters are not limited and can be picked as usual.
-- **When you type on, only the corrected characters stay**: once you type more pinyin (or delete some), a corrected character remains the very one on screen, not another with the same code; the other characters are free again and are composed anew with the new letters, as in ordinary typing. Several corrected characters all stay. They also stay when Backspace deletes the letters typed after them; Backspace into a character's code lets that one go.
-- While the last syllable is unfinished (`gu` giving 瓜) the last character is not fixed. When no sentence has both the code and the other characters, the others may change; when no sentence can hold a corrected character (its pinyin was changed, say), only the code counts.
-- Backspace right after goes back into the code; with its letters and the lead key gone, the sentence is what it was, the old code included.
-- With the cursor at the end the code is the last character's, as before, and when you type on any character with that code may stand there. The gather key works at the end only.
-- A part locked with Tab (the "Tab key" setting) has to be let go with Backspace first. Codes are locked with their characters and come back with them.
-
-## Keys
-
-| Key | What it does |
-|---|---|
-| Space, number keys | Commit a candidate (when something matches, the first one is a match) |
-| Letters | After a full code the next letter starts the next syllable (with Shift too, read as lower case) |
-| Backspace | Delete the letter before the cursor, of a code inside the sentence too; once a code's letters are gone, the next one deletes the lead key and you are back in plain pinyin |
-| `←`, Home | Move the cursor back into the pinyin; the code stays. The lead key then [corrects the character there](#correcting-one-character-afterwards) |
-| `Ctrl+Left`, `Ctrl+Right` | Go one character back or on in the pinyin |
-| Enter | Commit the letters as typed (lead key and aux letters included, e.g. `zhang`gc`) |
-| Esc | Cancel the whole input |
-| The lead key again | Ends the code, so you can go on with the pinyin; does nothing before the first code letter |
-| `;`, `'` | Do nothing inside aux codes |
-
-**When nothing matches**, the list stays (in its usual order) but greys, and Space, number keys and punctuation **commit nothing**, so a mistyped code never commits a wrong character; press Backspace and fix it. Enter still commits the typed letters, and clicking a candidate commits it. The same when no character has a code inside the sentence: the text from the last code on takes the error colour, and only the parts before the code that fails are listed (greyed).
-
-While this is on, the lead key no longer commits `·` (backtick) or `/` while you type; outside of typing nothing changes.
+- The cursor need not be at the end of the syllable. At the very front it is the first character that you correct.
+- When the code ends, the cursor goes back to the end: type on, or press Space. A code the character already had is replaced.
+- While you correct, only this character changes; the others stay as in the sentence that was highlighted when you pressed the lead key. Correct each wrong character in turn.
+- When you type on, the corrected characters stay and the rest is composed anew with the new letters, as usual. Backspace into a character's code lets it go.
+- While the last syllable is unfinished, the last character is not fixed. When no sentence can hold both the corrected character and the others, the others change too.
+- A part locked with Tab ("Tab key" set to "Lock the characters so far") has to be let go first, with Tab again or Backspace.
 
 ## Shuangpin direct aux codes
 
-Shuangpin only (#93), off by default. When on, aux codes work without the lead key. The examples below are Xiaohe shuangpin with the Xiaohe shape aux codes (the imported Xiaohe shape table: 镇 = jb, 针 = ju):
+Shuangpin only, off by default. With "Direct aux codes" on, shape codes work without the lead key. The examples are Xiaohe shuangpin with the Xiaohe shape table (imported; 镇 = jb, 针 = ju):
 
 ```
-vfj        Xiaohe vf = zhen, the extra j is an aux code: the usual first candidate stays, 镇(j) and 针(j) come 2nd and 3rd
-vfjb/      two letters, then the gather key: vf + aux jb, only the matching characters first (镇)
-wovfjb/    after a sentence too: the last syllable takes the two letters (我镇)
+vfj        vf = zhen, the extra j is a shape code: the first candidate stays, 镇(j) and 针(j) come 2nd and 3rd
+vfjb/      two code letters and the gather key: only vf + code jb, 镇 first
+wovfjb/    after a sentence too, for the last syllable: 我镇
 ```
 
-- **One letter**: with an odd number of keys the last letter is also read as an aux code (the keys before it as shuangpin). The usual reading's first candidate stays first; the aux reading's best 1-2 candidates (characters or words) go 2nd and 3rd; the rest as before, so plain typing keeps its first candidate. Picking one of them takes all the keys. Only the last letter: for a syllable inside a sentence use the lead key, the gather key, or [direct aux codes in sentences](#direct-aux-codes-in-sentences) below.
-- **Two letters + gather key**: the gather key is the slash `/` by default, the backtick `` ` `` when the lead key is `/`; it can also be the comma `,`, and is never the lead key. It needs two letters (the code) and at least two shuangpin keys before them; then it works as the lead key does: matches first, greyed and Space commits nothing when none match. Backspace puts the two letters back into the code, Enter commits what was typed (`vfjb/`), more letters are the next syllable (`vfjb/zi`). Anywhere else the key does what it did.
-- **The comma as the gather key**: it gathers only in the places above; elsewhere it commits and types a comma as always. But a comma after four or more keys of ordinary shuangpin (two syllables) gathers too; when nothing matches, the list greys and Backspace goes back. After a gathered code with matches, and after an aux code typed with the lead key, a comma commits the candidate and types a comma.
-- A custom phrase's code may end in the gather key (`jmzz/`): it is offered when the gather key is pressed after `jmzz`, before the matching characters, and never for `jmzz` alone. The phrase file always writes `/`, whichever key is set ([custom phrases](custom-phrases.md#以聚拢键结尾的编码), in Chinese).
-- `;` is never an aux letter (a final in Microsoft and Sogou shuangpin); an input that already has the lead key or uppercase aux letters gets no direct reading.
-- The aux scheme chosen in Settings is used. Two-letter schemes (Xiaohe shape, Ziranma aux and others, added with "Import…") work best; the built-in components scheme works too; Wubi and strokes have codes of any length and are not recommended.
-- The extra reading on each odd key takes at most `advanced.aux_direct_budget_ms` ms (8); past it that key shows the usual page. Past `advanced.aux_direct_max_keys` keys (15) there is no extra reading (long sentences rarely finish it in time and rarely change the page).
+- **One letter**: with an odd number of keys, the last letter is also read as a shape code, and the best one or two results take places 2 and 3. The first candidate stays, so ordinary typing is not disturbed.
+- **Two letters and the gather key**: the gather key is `/` by default and can be `` ` `` or `,`, but not the lead key. It then works as the lead key does: matches first, all grey when nothing matches. Backspace puts the two letters back; more letters are the next syllable (`vfjb/zi`). Anywhere else the key does what it does without this setting.
+- With the comma as the gather key, a comma after two full syllables of ordinary typing gathers too; if nothing matches, the list turns grey and you have to press Backspace first.
+- Two-letter schemes (Xiaohe shape, Ziranma aux codes and others, which you import yourself) suit this best. The built-in part initials work too. Wubi and strokes have codes of varying length and are not recommended.
+- `;` is never a shape code: it is a final in Microsoft and Sogou shuangpin.
+- The code of a custom phrase can also end in the gather key; see [custom phrases](custom-phrases.md#以聚拢键结尾的编码) (in Chinese).
 
 ### Direct aux codes in sentences
 
-A switch of its own below "Direct aux codes" (#96, `advanced.aux_direct_sentence`), off by default; it needs both "Aux codes" and "Direct aux codes" on. When on, an aux letter may also follow a syllable's shuangpin inside the sentence, with no marker. The examples are Xiaohe shuangpin with the components scheme:
+A separate switch below "Direct aux codes", off by default. With it on, a shape-code letter can also follow a syllable inside the sentence. The examples are Xiaohe shuangpin with part initials:
 
 ```
-vfjxm      vf + aux j, xm: 针线(j)
-wosmf      wo + aux s, mf: 我们(s)
-wosmfr     one letter for each of two characters: 我们(sr)
+vfjxm      vf + code j, xm: 针线(j)
+wosmf      wo + code s, mf: 我们(s)
+wosmfr     one letter for each of the two characters: 我们(sr)
 ```
 
-- **The first candidate never changes**: the keys are read as plain shuangpin first, and that reading's first candidate stays first. The aux readings only take places 2 and 3 (as many as `advanced.aux_direct_slots`), with the letters read as aux codes in brackets.
-- **One letter** (an odd number of keys): up to 25 keys, 12 syllables (`advanced.aux_sentence_max_keys`); this also applies to a letter at the very end, instead of 15.
-- **Two letters** (an even number of keys): each after a different syllable, the second possibly at the end; up to 16 keys, 7 syllables (`advanced.aux_sentence_two_max_keys`, 0 = two letters are not read). An even number of keys is also what plain full syllables have, so in short sentences an aux reading may show up in places 2 and 3 when you meant none.
-- **No rare characters**: with a letter inside the sentence the aux readings only use common characters (level 1 of the 通用规范汉字表, 3500; for Traditional the common characters of Big5); otherwise plain typing would bring rare ones up in places 2 and 3. Words you picked before, added or pinned are not limited. For a rare character use the lead key or the gather key.
-- Three or more letters, or two for the same character, are not read without a marker: use the lead key or the gather key.
-- An input that already has codes from the lead key or the gather key, or uppercase letters, gets no such reading.
-- Picking an aux reading takes all the keys and learns the same as picking that word without codes.
-- It shares the time per key of the one-letter reading, `advanced.aux_direct_budget_ms`; past it, what has been read so far is used.
+- **The first candidate never changes.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code.
+- A sentence can have two such letters at most, each after a different syllable. With one letter the input can have up to 25 keys, with two up to 16.
+- An even number of keys is also what plain full syllables have, so in short sentences places 2 and 3 may show a word you did not mean.
+- With a letter inside the sentence only common characters are offered, besides words you picked or added yourself. For a rare character, or two code letters for one character, use the lead key or the gather key.
 
-## Importing a code table
+## Uppercase letters
 
-"Import..." beside "Shape code" takes a scheme pack `.zip` and, since 1.9 (#91), a plain code table file too, such as the public Ziranma, Xiaohe, Moqi, Wubi-first-two or Cangjie aux tables. The format is found by itself:
+While you type pinyin, shuangpin or Wubi, Shift + a letter types an uppercase letter:
 
-| Format | Example |
-|---|---|
-| `char=code` (one code a line; a character may have several lines) | `张=gi` |
-| `char<Tab>code`; the column after the codes that is neither codes nor numbers is kept as the split hint; a column of the character's pinyin is not taken as a code | `张	gi	弓长` |
-| `char code` (a space between) | `张 gi gc` |
-| code first: `code=char`, `code<Tab>char`, `code char`; several characters may follow, split by spaces or tabs (joined ones are a word and not imported) | `gi	张	弡` |
-| a Rime `.dict.yaml`: the header from `---` to `...` is skipped, then as above; the code may also be `pinyin;aux` or `shuangpin[aux` (the character tables of Wanxiang, Moqi and Moran); with several schemes after the `;` the import asks which | `张	zhāng;gi` / `张	vh[gi` |
-| a CSV, one scheme a column, cells `[split ]code` (such as Wanxiang's `aux_code.csv`, or just two columns `char,code`; the header row may be missing); with several columns the import asks which | `#,万象,墨奇,自然码` / `张,弓长 gi,弓长 gi,弓长gi` |
-
-- Several codes of a character may be on one line, split by commas, spaces, `/` or `｜`, or in a column each.
-- Encodings: UTF-8 (BOM or not), UTF-16, GBK / GB18030, Big5, found by themselves. Lines starting with `#` and blank lines are skipped.
-- A code is 1 to 24 letters a-z (upper case is lowered); a character's codes are merged in file order, 16 at most; a code that is the start of another code of the same character (`阿=e` beside `阿=ek`) is dropped, since typing its letters still matches the longer one.
-- Skipped lines: the first column is not one Chinese character (a word, a radical, broken text), or there is no valid code; the message after the import gives the characters read, the lines skipped and an example. A file with more skipped lines than the share in `tables.import_max_bad_ratio` (default 0.05), or with no code at all, is not imported, and the message lists the formats that are.
-- When a line that is read has a code or a character that is not recognized (the `l1` of `张=lz,l1`), or a character has more than 16 codes, the message after the import says how many were left out.
-- When the codes start with the character's reading (full pinyin or one of the six built-in shuangpin schemes, such as Xiaohe's `张	vhgi` = vh + gi), the reading is taken off and the aux code after it kept, and the message says so; characters with only a reading are not imported. When more codes than the share in `tables.import_max_bad_ratio` do not start with it, it is not clear which part is the aux code and the file is not imported; nor is a table of readings only.
-- Sogou-style phrase tables (`code,position=text`, such as `weiehh,1=隈`) are refused: their codes carry the pinyin, so they are not aux-code tables.
-- The result is an ordinary aux-code scheme pack (`scheme.json` + `chars.tsv`) kept with the imported packs (`schemes\aux_code\<id>\`): its id and name come from the file name (a name with Chinese characters adds a short number to the id, so that 小鹤 v1 and 自然码 v1 do not clash; the id is `aux-` and a number when the name has no Latin letters or digits; a file with several schemes adds the column number to the id and the column name to the name), and the scheme's block shows the original file and format as its source. A name already taken asks, as for a pack, to replace it or keep both. To change codes, use "Open folder" and edit `chars.tsv`, or export, edit and import again.
-- Zhiyi does not ship these tables; import only tables you have the right to use.
+- **Aux codes off**: it is the letter itself. The first candidate of `nihaoW` is 你好W, and you can type on: `nihaoWshijie` gives 你好W世界.
+- **Aux codes on**: uppercase letters at the end are first read as a shape code, and page 1 ends with a candidate that keeps them as letters. In the middle they are still the letters themselves.
 
 ## Shape codes
 
-The switch and the scheme are in each pinyin method's panel on the Languages & input page of Settings (the "Aux codes" switch; once it is on, the "Shape code" row below it: the list and "Import..."; the chosen scheme opens its own block right below: code length, code keys, description and example, source and its manage buttons), with the lead key, which character, showing the code and my code table in that block too. Choose one under "Shape code":
-
 | Scheme | Code | Examples |
 |---|---|---|
-| Initials of the parts (default) | the initials of the first and the last part's reading, 2 letters | 张 = 弓 + 长 = `gc` / `gz`; 名 = 夕 + 口 = `xk`; 春 = 龹 + 日 = `jr` |
-| Wubi 86 | the full Wubi code; its first one, two or three keys work too | 张 = `xtay`; 章 = `ujj` |
-| Strokes | the first 8 strokes: h horizontal, s vertical, p left-falling, n dot, z turning | 张 = `zhzphzn` |
-| My code table | your own table `aux_user.tsv` (below) | |
-| Imported schemes | aux-code scheme packs or code table files added with "Import..." (`custom:<id>`; see "Importing a code table" below and the scheme pack docs, `schemes.md`, in Chinese) | |
+| Part initials (Sogou style), the default | the initials of the first and the last part's reading, 2 letters | 张 = 弓 + 长 = `gc` / `gz`; 名 = 夕 + 口 = `xk`; 春 = 龹 + 日 = `jr` |
+| Wubi 86 (the first two keys are enough) | the full Wubi code; its first keys work too | 张 = `xtay`; 章 = `ujj` |
+| Strokes (hspnz) | the first 8 strokes: h horizontal, s vertical, p left-falling, n dot, z turning | 张 = `zhzphzn` |
+| My code table | your own `aux_user.tsv`, see [My code table](#my-code-table) | |
+| Imported schemes | scheme packs or code table files added with "Import..." | |
 
-Rules of the parts scheme:
+Rules of the part initials:
 
 - A part with several readings takes the initial of any of them (长 is `c` or `z`).
-- **Single-part characters** (not split further, or made of single strokes only): the reading's initial plus the first stroke, put first. 马 = `mz`, 门 = `mn`, 一 = `yh`, 口 = `ks`.
+- Single-part characters (they cannot be split) take the initial of their reading and their first stroke: 马 = `mz`, 门 = `mn`, 一 = `yh`, 口 = `ks`.
 - A character has at most 4 codes.
 
-## The shape data
+The data of the three built-in schemes comes with the installer. Nothing is downloaded, and it works offline. If Settings says that built-in data is missing, reinstall Zhiyi IME.
 
-The shape data of the three built-in schemes comes with the installer (since 2026-12-08); nothing is downloaded. Each scheme is a scheme pack (`components.scheme.json` + `components.chars.tsv` + `components.LICENSE.txt`, the same for wubi and strokes, about 1.3 MB in all) in the program's `data\auxcode\` folder, updated with the program by the installer. Tick "Aux codes" and it works, fully offline.
+The chosen scheme shows its description and buttons below the list: you can view its code table and export it, and an imported scheme can also be imported again or deleted. When a scheme's files cannot be read, aux codes do nothing for the time being and the candidate window says so once.
 
-- The line under the aux scheme in the panel shows the scheme's state: a built-in scheme "comes with the program"; an imported scheme shows its own state (ready / files changed / failed to load / files not there); "My code table" shows whether `aux_user.tsv` is there.
-- When the built-in data is missing or broken (an incomplete install), that line says so; reinstall Zhiyi IME.
-- Data an older version downloaded into `%USERPROFILE%\zhiyi\auxcode\` (`state.json`, `aux_chars.v<N>.tsv`, `licenses\` and the packs) is no longer used (the program's own data comes first); it is harmless and can be deleted by hand. Your own `aux_user*.tsv` in that folder keep working.
-- A built-in scheme's block has "Code table" and "Export…": it shows the code table and exports it as a scheme pack (to make a scheme of your own from it and import that), but cannot delete it.
+## Importing a code table
+
+"Import..." beside "Shape code" takes a [scheme pack](schemes.md) (in Chinese) `.zip`, and also a plain code table file, such as the public Ziranma, Xiaohe, Moqi or Cangjie aux-code tables. The format is found by itself:
+
+| Format | Example |
+|---|---|
+| `char=code`, one a line; a character may have several lines | `张=gi` |
+| `char<Tab>code`, with a split hint in a further column if there is one | `张<Tab>gi<Tab>弓长` |
+| `char code`, with a space between | `张 gi gc` |
+| code first: `code=char`, `code<Tab>char`, `code char`; several characters may follow | `gi<Tab>张<Tab>弡` |
+| a Rime `.dict.yaml`; the code may also be `pinyin;aux` or `shuangpin[aux` | `张<Tab>zhāng;gi` |
+| a CSV, one scheme a column, cells `[split ]code` | `张,弓长 gi,弓长 gi` |
+
+- When a file has several schemes, the import asks which one.
+- Several codes of a character may be on one line, separated by commas, `、`, spaces, `/` or `｜`.
+- The text encoding is found by itself: UTF-8, UTF-16, GBK / GB18030, Big5. Blank lines and lines starting with `#` are skipped.
+- A code is 1 to 24 letters, upper case read as lower case; a character has at most 16 codes.
+- Lines that are not about a single Chinese character (words, radicals) are skipped. The message after the import says how many characters were read and how many lines skipped, with an example.
+- A file with more than 5% of its lines skipped, or without any code, is not imported. The share is `tables.import_max_bad_ratio` in the config file.
+- When the codes carry the character's reading (such as Xiaohe's `vhgi` = vh + gi), the reading is taken off and the shape code kept. When it is not clear which part is the reading, the file is not imported.
+- Sogou-style phrase tables (`code,position=text`) are not shape-code tables and are not imported.
+- An imported table becomes an ordinary scheme pack named after the file. If the name is taken, you are asked whether to replace the old one or keep both. To change codes, use "Open folder" and edit `chars.tsv`.
+- Zhiyi does not come with third-party tables. Import only tables you have the right to use.
 
 ## My code table
 
-Put your own tables into the `auxcode` folder ("Open folder" on the card); they are used with no other switch and read again a few seconds after a change:
+Click "Open folder" beside "My code table" (`%USERPROFILE%\zhiyi\auxcode\` by default) and put your own tables there. They are read again within a few seconds after a change, without a restart. All pinyin methods share these files.
 
 | File | Use |
 |---|---|
-| `aux_user.tsv` | A scheme of its own, "My code table": used alone when it is the chosen shape code |
-| `aux_user.components.tsv`, `aux_user.wubi.tsv`, `aux_user.strokes.tsv` | Codes added to that built-in scheme, after the built-in ones; `-code` takes this built-in code of the character away |
+| `aux_user.tsv` | A scheme of its own: used alone when the shape code is "My code table" |
+| `aux_user.components.tsv`, `aux_user.wubi.tsv`, `aux_user.strokes.tsv` | Add codes to that built-in scheme; `-code` takes this built-in code of the character away |
+| `aux_user.custom_<id>.tsv` | Adds codes to an imported scheme; `<id>` is the scheme's id |
 
-Format: UTF-8 (with or without a BOM), one character a line, `char<TAB>code1,code2` (a line without a tab may also be `char=code` or `char code`); a code is 1 to 6 letters a-z; lines starting with `#` are comments. The "My code table" row in Settings shows the file name, the format and an example; "Format" opens this section:
+Format: UTF-8, one character a line, `char<Tab>code1,code2`; `char=code` and `char code` work too. A code is 1 to 6 letters. Lines starting with `#` are comments:
 
 ```
 # my table
@@ -182,40 +176,36 @@ Format: UTF-8 (with or without a BOM), one character a line, `char<TAB>code1,cod
 章	-wz,lz
 ```
 
-Lines that do not parse are skipped; the card shows "N characters read, M lines skipped" and why; a file that is not UTF-8 cannot be read at all, and the card says that too. We do not ship outside tables (Ziranma, Xiaohe shape codes and the like); use only tables you have the right to use.
+Lines in another format are skipped; Settings shows how many characters were read, how many lines were skipped and why. A file that is not UTF-8 cannot be read at all, and Settings says so too.
 
 ## Settings
 
-| Setting | Key | Default |
+In each pinyin method's panel on the "Languages & input" page:
+
+| Setting | Choices | Default |
 |---|---|---|
-| Aux codes (the main switch: when off, "Show the code…" does nothing either) | `advanced.aux_code` | off |
-| Shape code | `advanced.aux_code_scheme`: `components` `wubi` `strokes` `user`, or an imported `custom:<id>` | `components` |
-| Lead key | `advanced.aux_code_key`: `` ` `` or `/` | `` ` `` |
-| Which character | `advanced.aux_code_match`: `last` the last character, `any` any character | `last` |
-| Show the code after single-character candidates | `advanced.aux_code_show`: a character's first code after it, also without aux codes typed | off |
-| Direct aux codes (shuangpin only) | `advanced.aux_direct` | off |
-| Direct aux codes in sentences (shuangpin only, needs direct aux codes) | `advanced.aux_direct_sentence` | off |
-| Gather key (shuangpin only) | `advanced.aux_gather_key`: `/`, `` ` `` or `,`, never the lead key (the other one then) | `/` |
-| (not in Settings) candidates put in for one letter | `advanced.aux_direct_slots`: 0-3 | 2 |
-| (not in Settings) time of the one-letter reading per key | `advanced.aux_direct_budget_ms`: ms, 0-100, 0 = the key's own deadline only | 8 |
-| (not in Settings) most keys for the one-letter reading | `advanced.aux_direct_max_keys`: no reading past it, 0 = no limit | 15 |
-| (not in Settings) most keys with one aux letter in a sentence | `advanced.aux_sentence_max_keys`: 3-64 | 25 |
-| (not in Settings) most keys with two aux letters in a sentence | `advanced.aux_sentence_two_max_keys`: 0-64, 0 = two letters are not read | 16 |
-| (not in Settings) the model writes sentences with the codes | `laya.compose_in_aux`: when off, the model writes no sentence while there is an aux code | on |
+| Pick characters by auxiliary code | the main switch; when off, nothing below works | off |
+| Shape code | see [Shape codes](#shape-codes) | Part initials |
+| Lead key | the backtick key `` ` ``, the slash key `/` | `` ` `` |
+| Which character | the last character, any character of the word | the last character |
+| Show the code after single-character candidates | shows a character's first code after it, also when no shape code is typed | off |
+| Direct aux codes (shuangpin only) | see [Shuangpin direct aux codes](#shuangpin-direct-aux-codes) | off |
+| Direct aux codes in sentences (shuangpin only) | needs direct aux codes | off |
+| Gather key (shuangpin only) | `/`, `` ` ``, `,`; not the same as the lead key | `/` |
 
-Since 1.9 the settings window writes each pinyin method's own copy: `methods.<language>.<method>.` plus the name above without `advanced.` (such as `methods.zh_hans.full.aux_code_key`). The `advanced.*` keys above are 1.8's: while the config file has no `methods`, every method reads them.
+The lead key and the gather key go by their place on the keyboard: on German, French, Japanese and other keyboards it is the key where the US keyboard has that character. Settings shows what the key types on the current keyboard.
 
-- The lead key is a **physical key**: on German, French, Japanese and other keyboards it is the key where the US keyboard has the backtick or the slash; Settings shows the character it types on the current keyboard.
-- The 1.8 development builds' "Shuangpin: code right after the syllables" (`advanced.aux_code_direct`) is gone: ignored when read, not written back. Today's direct aux codes are "Shuangpin direct aux codes" above, key `aux_direct`.
+These can only be changed in the [config file](settings-guide.md#配置文件) (in Chinese):
 
-## Uppercase letters
-
-While typing pinyin, shuangpin or Wubi, Shift + a letter types an **uppercase letter**, a segment of its own (the composition reads `ni'hao'W`):
-
-- **Aux codes off**: an uppercase letter is always the letter itself. The first candidate converts everything and keeps the letter (你好W); the others cover the first part only. Picking 你好 keeps composing, and then `W` offers only "W". Lowercase after the letter converts as usual: `nihaoWshijie` gives 你好W世界.
-- **Aux codes on**: uppercase letters right after the code are first an aux code (matching candidates first; when nothing matches the list greys and Space commits nothing, as above), and page 1 ends with the sentence with the letter itself. An uppercase letter in the middle (`nihaoWshijie`) is still the letter itself.
-- Enter commits the letters as typed, case kept. Shift + a letter outside of typing works as before.
+| Key | Use | Default |
+|---|---|---|
+| `advanced.aux_direct_slots` | How many candidates direct aux codes put in, 0-3 | 2 |
+| `advanced.aux_direct_budget_ms` | The most extra milliseconds a key press may take for direct aux codes, 0-100; 0 = no limit of its own. Past it only the ordinary reading is shown | 8 |
+| `advanced.aux_direct_max_keys` | With more keys than this, the last letter is no longer read as a shape code; 0 = no limit | 15 |
+| `advanced.aux_sentence_max_keys` | Direct aux codes in sentences: the most keys with one letter, 3-64 | 25 |
+| `advanced.aux_sentence_two_max_keys` | The most keys with two letters, 0-64; 0 = two letters are not read | 16 |
+| `laya.compose_in_aux` | The model still writes sentences when there is a shape code | `true` |
 
 ## Sources
 
-The shape data is generated by `data/tools/build_aux_data.py` in the repository: part splits from 漢語拆字字典 (kfcd/chaizi, CC BY 3.0), strokes from rime-stroke (LGPL-3.0), part readings from mozillazg/pinyin-data (MIT), Wubi from rime-wubi86-jidian (Apache-2.0), and the characters, frequencies and common readings from rime-ice (GPL-3.0); see `THIRD_PARTY_NOTICES.txt`.
+The built-in shape-code data is generated by `data/tools/build_aux_data.py`: part splits from 漢語拆字字典 (kfcd/chaizi, CC BY 3.0), strokes from rime-stroke (LGPL-3.0), part readings from mozillazg/pinyin-data (MIT), Wubi from rime-wubi86-jidian (Apache-2.0), and the characters, frequencies and common readings from rime-ice (GPL-3.0). See `THIRD_PARTY_NOTICES.txt`.

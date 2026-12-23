@@ -11,13 +11,13 @@
 | 词典源数据 | `pinyin_additions.tsv` | 是 | 手工补进拼音词典的词（rime-ice 没有的，如 #59 的 对勾），每行“词、音节、权重”，打包时加进临时库 |
 | 词典源数据 | `pinyin_letter_words.tsv` | 是 | 字母词（U盘、B站、卡拉OK），同上格式；来自 rime-ice `others/cn_en.txt`（GPL-3.0-only，文件头记着 commit 和 SHA-256），由 `tools/build_letter_words.py` 生成：只留汉字加 ASCII 字母、每段字母是一个字母或全大写的词，字母的音节是它自己的小写，汉字按拼音词典注音，权重按语料次数换算（最低 100）。不要手改 |
 | 词典源数据 | `wubi86.dict.db.zip` | 是 | 未修改的五笔 86 词典源数据 |
-| 词典源数据 | `pinyin-hant.dict.db.zip` | 是 | 繁體拼音 SQLite 词典（#62），由 `tools/build_hant_pinyin_dictionary.py` 生成，不要手改；不进安装包（繁體数据另行下载） |
-| 词典源数据 | `pinyin-hant.regions.tsv` | 是 | 繁體词库的台灣 / 香港用词权重（#62），与上面同一次生成，不要手改；随繁體数据分发 |
+| 词典源数据 | `pinyin-hant.dict.db.zip` | 是 | 繁體拼音 SQLite 词典（#62），由 `tools/build_hant_pinyin_dictionary.py` 生成，不要手改；打包时生成运行时文件 `pinyin-hant.*`，随安装包分发 |
+| 词典源数据 | `pinyin-hant.regions.tsv` | 是 | 繁體词库的台灣 / 香港用词权重（#62），与上面同一次生成，不要手改；随安装包分发 |
 | 简繁转换表 | `opencc/*.txt` | 是 | OpenCC ver.1.4.2 的 `STPhrases`、`STCharacters`、`TSPhrases`、`TSCharacters`、`TWVariants`、`HKVariants`（Apache-2.0），原样不改（SHA-256 与 `tools/dict_builder/opencc_tables.py` 固定的一致）；引擎的 `script_convert.h` 读它按词简繁转换、换台灣 / 香港字形，随安装包分发 |
 | 英文词表 | `english.words.tsv`、`english/` | 是 | 英文单词与词频（`tools/build_english_dictionary.py` 由 `english/` 下的 rime-ice 词表和 wordfreq 生成） |
-| 界面文字 | `ui.zh-CN.json`、`ui.en-US.json` | 是 | 设置程序的中英文界面文字 |
+| 界面文字 | `ui.zh-CN.json`、`ui.zh-TW.json`、`ui.en-US.json` | 是 | 设置程序的简体、繁體、英文界面文字，三份的键必须一致 |
 | 授权材料 | `licenses/rime-ice-GPL-3.0.txt` | 是 | 雾凇拼音 GPL-3.0-only 完整许可证 |
-| 可审查派生数据 | `symbols.json` | 是 | 从五笔源词典拆出的独立符号分类 |
+| 可审查派生数据 | `symbols.json` | 是 | 由 `symbol_catalog.json` 生成的符号分类，见“独立符号清单维护” |
 | 默认配置 | `default.json`、`themes.json` 等 | 是 | 安装包使用的出厂配置 |
 | AI 可改设置的名单 | `settings_catalog.json` | 是 | AI 软件经 `zhiyi-mcp.exe` 能查看和修改的设置：页面、文字键、可选的值、归哪个方法（`settings/settings_catalog.h` 读它，见 [让 AI 调设置](../docs/settings-mcp.md)）；随安装包分发 |
 | 注音字调表 | `zhuyin-tones.bin` | 是 | 每个字在每个读音上的声调（#62 Z2），由 `tools/build_zhuyin_tones.py` 从 libchewing-data `tsi.csv`（LGPL-2.1+）生成，不要手改；随安装包分发 |
@@ -156,7 +156,7 @@ python data\tools\build_runtime_dictionary.py ^
     --input data\pinyin.dict.db --output data\pinyin
 ```
 
-五笔完整前缀索引必须显式指定，且输入必须是已经由 `split_wubi_symbols.py` 过滤符号扩展项的
+五笔完整前缀索引必须显式指定，且输入必须是已经由 `filter_dictionary_symbols.py` 过滤符号扩展项的
 临时 SQLite 词典：
 
 ```bat
@@ -182,7 +182,7 @@ python data\tools\build_runtime_dictionary.py ^
 | `letter_units.py` | 字母单位的规则（和 `engine/include/cxxime/letter_units.h` 一致） |
 | `generate_pinyin_syllable_ids.py` | 为拼音 SQLite 词典生成音节 ID 分段字段（最长匹配，会切错 `xi'an` 这类词；打包时由下一项修正） |
 | `repair_pinyin_dictionary.py` | 按每个字的读音修正拼音词的音节，为 tencent 无注音词注音（打包时在临时库上运行） |
-| `split_wubi_symbols.py` | 从五笔源词典生成符号表和过滤后的临时词典 |
+| `filter_dictionary_symbols.py` | 从五笔和拼音源词典的临时副本里去掉纯符号、emoji 和五笔的符号扩展码 |
 | `build_hant_pinyin_dictionary.py` | 生成繁體拼音源词库 `pinyin-hant.dict.db.zip`（只在更新来源时运行） |
 | `check_hant_dictionary.py` | 检查繁體拼音词库（回归词、简体专用字、读音、音节表、大小），`--samples` 打印常见输入的候选，`--wubi` 再查繁體五笔码表 |
 | `build_hant_wubi.py` | 推导繁體五笔 86 码表（`.dict.db`，打包时现推，不入库） |
@@ -213,7 +213,7 @@ pinyin.dict.db.zip
   -> 临时 SQLite
   -> 加入 pinyin_additions.tsv 的手工补词、pinyin_letter_words.tsv 的字母词
   -> repair_pinyin_dictionary.py 修正音节、为 tencent 词注音，裁剪到权重 ≥100
-  -> 拼写规则与六种内置双拼映射分别展开
+  -> 按拼音 schema 生成全拼拼写表，再由 zhiyi-scheme.exe 从 schemes/shuangpin/ 的六个方案编译双拼拼写表
   -> 共享 dict.bin + 七份 spellings.bin（全拼一份、双拼六份） + syllable idx + reverse idx
 ```
 

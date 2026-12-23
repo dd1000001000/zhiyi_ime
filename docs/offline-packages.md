@@ -1,31 +1,35 @@
 # 离线包
 
-翻译模型、语音模型和学习模式的语言包都要在设置里下载（辅助码的形码数据随安装包提供，不用下载），从 GitHub 或它在魔搭的镜像下载（1.8.0 起两边同时询问，用先答复的一边，断线或太慢时换另一边）。如果两边都连不上，或者要装到不能上网的电脑上（[#52](https://github.com/dd1000001000/zhiyi_ime/issues/52)），可以改用离线包：在别处下载好一个文件，再在设置里导入。
+翻译模型、语音模型和学习模式的语言包平时在设置里点“下载”就能装。下载失败，或者要装到不能上网的电脑上时，用离线包：在别处下载好一个文件，再在设置里导入。
 
 ## 下载
 
-设置里每处“下载”按钮旁边都有“离线包下载页”，打开的是魔搭社区上的 [知意输入法离线包](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files)，国内可以直接下载；链接上点右键可以复制地址，交给浏览器或下载工具。
+打开魔搭社区的 [知意输入法离线包](https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files)（设置里的“离线包下载页”也是它），下载要用的 zip：
 
-| 离线包 | 内容 | 在哪里导入 |
+| 离线包 | 内容 | 在设置的哪里导入 |
 |---|---|---|
-| `zhiyi-offline-translator-v<N>.zip` | 离线翻译模型和它的运行库 | “模型”页 → “翻译”一行下面 |
-| `zhiyi-offline-voice-sensevoice-v<N>.zip` | 语音模型 SenseVoice | “模型”页 → “语音”一行下面 |
-| `zhiyi-offline-voice-qwen3-asr-v<N>.zip` | 语音模型 Qwen3-ASR | “模型”页 → “语音”一行下面（导入后自动切到这个模型） |
-| `zhiyi-offline-glossary-<日期>.zip` | 全部语言包 | “学习”页 → 语言包（右上角） |
+| `zhiyi-offline-translator-v<N>.zip` | 离线翻译模型和它的运行库 | “学习”页 →“内置翻译模型” |
+| `zhiyi-offline-glossary-<日期>.zip` | 全部语言包 | “学习”页 →“语言包” |
+| `zhiyi-offline-voice-sensevoice-v<N>.zip` | 语音模型 SenseVoice-Small | “语音输入”页 →“内置语音模型” |
+| `zhiyi-offline-voice-qwen3-asr-v<N>.zip` | 语音模型 Qwen3-ASR-0.6B | “语音输入”页 →“内置语音模型” |
+
+`installers/windows/` 里是 Windows 安装包。
 
 ## 导入
 
-点“从文件导入…”，选下载好的 `.zip`。也可以把 GitHub Release（或魔搭镜像 `releases/` 下）的文件一个个下载到同一个文件夹，选其中的清单（`translator.json`、`voice.json`、`voice-qwen3-asr.json` 或 `glossary.json`，旁边要有同名的 `.sig` 和清单列出的文件）。
+1. 在上表的位置点“从文件导入…”，选下载好的 zip，不用解压。“学习”页的两个按钮都会自动认出是语言包还是翻译模型；选错了页面会提示该去哪里。
+2. 导入后打开相应的开关：翻译在“学习”页，语音在“语音输入”页（还要设快捷键）。语言包导入后就能在“候选翻译”里选。
 
-导入和在线下载用的是同一套检查和安装流程：
+- 导入时检查签名、每个文件的大小和 SHA-256，只接受知意发布的、完整的包。对不上时请重新下载。
+- 提示需要更新的版本时，先更新知意输入法。
+- 翻译模型和语音模型：和已安装的版本相同时不导入，比已安装的旧时会先问一声。
+- 语言包：一次导入包里所有没装过的和比本机新的。
 
-1. 清单的签名用输入法内置的公钥核对，只接受知意发布的包；
-2. 清单要求的最低版本（`min_app`）比当前输入法新时不导入，提示先更新输入法（清单可能还有可选的 `min_app_mac`，那是给 macOS 版看的，Windows 版不读）；
-3. 每个文件取出时核对大小和 SHA-256，对不上就停下，提示重新下载；
-4. 装到和下载相同的位置，装好后和下载完成一样自动打开并试用一次。
+## 不用 zip
 
-和已安装的版本相同时不导入（提示已经是这个版本）；比已安装的旧时会先问一声。语言包一次导入包里所有比本机新的语言包（没装过的也装上），导入后可以在“候选翻译”里选。
+也可以把发布的文件一个个下载到同一个文件夹，导入时选其中的清单：`translator.json`、`voice.json`、`voice-qwen3-asr.json` 或 `glossary.json`。
+同一个文件夹里要有同名的 `.sig` 和清单列出的文件（语言包可以只有一部分）。这些文件在 GitHub 的
+[translator](https://github.com/dd1000001000/zhiyi_ime/releases/tag/translator)、[voice](https://github.com/dd1000001000/zhiyi_ime/releases/tag/voice) 和
+[glossary](https://github.com/dd1000001000/zhiyi_ime/releases/tag/glossary) 三个 Release 里，魔搭的 `releases/` 下也有。
 
-## 包的格式
-
-一个不压缩（stored）的 zip：发布时的签名清单和它的 `.sig`，加上清单列出的全部文件，文件名不带目录。清单和在线下载时读的完全相同，所以离线包不需要单独签名。发布新版本时由打包脚本从发布文件生成，上传到魔搭。
+离线包就是这些文件的 zip（不压缩，文件不放在子文件夹里），签名和在线下载时用的是同一份。

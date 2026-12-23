@@ -1,186 +1,144 @@
 # Releasing Zhiyi IME
 
-From 1.8.0 on, every official installer is built by GitHub Actions from a pushed tag, with a build
-provenance attestation, and the workflow itself puts it into the release. Nobody uploads an
-installer built on their own computer. This file says how
-a release is made, how you can check one, and how you can build the installer yourself.
+GitHub Actions builds every official installer from a pushed tag, attests where it came from and puts
+it into a draft release. Nobody uploads an installer built on their own computer.
+
+This file is for the maintainer who makes a release and for anyone who wants to know how a release can
+be trusted. To build the installer yourself, or to check one you downloaded, start with
+[Building the installer yourself](docs/build-installer.en.md) ([中文](docs/build-installer.md)).
+
+Replace `<version>` with the version number, for example `1.9.2`.
 
 ## What a release contains
 
-| File | Made by | What it is |
-|---|---|---|
-| `zhiyi-v<version>-setup.exe` | [release-installer.yml](.github/workflows/release-installer.yml) | the installer |
-| `dist-v<version>.zip` | the same run | every file the installer was compiled from (the NSIS input) |
-| `build-info.json` | the same run | the commit, build time and the exact tools (MSVC, Windows SDK, VC runtime, NSIS, Python) |
-| `SHA256SUMS` | the same run | SHA-256 of the three files above (`sha256sum --check` format) |
-| `latest.json`, `latest.json.sig` | the same run (job `sign`, approved by the maintainer after the checks below) | the update manifest that Settings > Updates reads, signed with the update key |
+| File | What it is |
+|---|---|
+| `zhiyi-v<version>-setup.exe` | the installer |
+| `dist-v<version>.zip` | every file the installer was compiled from |
+| `build-info.json` | the commit, the build time and the exact tools |
+| `SHA256SUMS` | SHA-256 of the three files above |
+| `latest.json`, `latest.json.sig` | the update manifest that Settings > Updates reads, and its signature |
 
-The workflow attaches the first four files to a draft release. The maintainer checks the draft on
-their own computer (below), and only then approves the signing; the workflow adds `latest.json` and
-`latest.json.sig` to the draft, and the maintainer publishes it by hand. The first four files carry
-a build provenance attestation; from 1.8.2 on, `latest.json` and `latest.json.sig` do too.
+All of them are made by one run of [release-installer.yml](.github/workflows/release-installer.yml),
+and all of them carry a build provenance attestation.
 
-From 1.8.2 on, `latest.json` is signed by the workflow. The update signing key is never in the
-repository: the key file, encrypted with a passphrase, and the passphrase are secrets of the GitHub
-environment `release`. That environment only accepts `v*` tags and needs the maintainer's approval
-for every run; only the job `sign` uses it, it runs only for a pushed tag, after the job `verify`
-and the draft, and only one step of it gets the two secrets; the key file it writes is deleted when
-the job ends. Because a signature can not be taken back, the maintainer approves the job only after
-the rebuild, the comparison and the end-to-end tests on this installer passed; a build that fails
-them is never signed. The program carries the public half of the key
-(`update/src/update_public_key.inc`) and installs an update only when `latest.json` verifies and
-the installer's SHA-256 matches it. (1.8.0 was signed on the maintainer's computer;
-`finish_release.py --sign-local` remains the fallback for a draft that gets no `latest.json` from
-the workflow.)
+The program carries the public half of the update key (`update/src/update_public_key.inc`). It installs
+an update only when the signature of `latest.json` verifies and the installer has the SHA-256 that
+`latest.json` names.
 
 ## Checking a release
 
-1. Provenance of the installer (needs the [GitHub CLI](https://cli.github.com/)):
+The commands are in
+[Checking a downloaded release](docs/build-installer.en.md#checking-a-downloaded-release).
 
-   ```
-   gh attestation verify zhiyi-v1.8.0-setup.exe --repo dd1000001000/zhiyi_ime ^
-     --signer-workflow dd1000001000/zhiyi_ime/.github/workflows/release-installer.yml ^
-     --source-ref refs/tags/v1.8.0 --source-digest <commit SHA>
-   ```
-
-   This proves the file was built by that workflow, on a GitHub-hosted runner, from that commit
-   of the tag. Take `<commit SHA>` from the release page: a tag may be pushed again while its
-   release is a draft, and only the commit tells the released build from an earlier run.
-   `dist-v<version>.zip`, `build-info.json` and `SHA256SUMS` are attested the same way.
-   `sha256sum -c --ignore-missing SHA256SUMS` checks the files you downloaded against the
-   `SHA256SUMS` of the release page.
-
-2. The update manifest (needs Python 3 and `pip install cryptography`), in a checkout of the
-   release's tag (`check` compares with the release notes and the public key of that checkout):
-
-   ```
-   python scripts\update_signing.py verify-pub latest.json latest.json.sig
-   python scripts\update_signing.py check latest.json --installer zhiyi-v1.8.2-setup.exe --version 1.8.2
-   ```
-
-   The first checks the signature with the public key the program ships; the second also checks
-   that `latest.json` is exactly the manifest of that installer (version, address, size, SHA-256,
-   release notes). From 1.8.2 on, `latest.json` and `latest.json.sig` are attested like the other
-   files (`gh attestation verify latest.json ...` as above): they were made by the job `sign` of
-   the run that built the installer.
+Always pass the commit from the release page as `--source-digest`. A tag may be pushed again while its
+release is a draft, so only the commit tells the released build from an earlier run of the same tag.
 
 ## How a release is made
 
-1. `VERSION` and `docs/release-notes/<version>.{zh-CN,en-US}.md` are updated, committed and pushed.
-2. The first time, or after workflow changes: a trial run of *Release installer* (Run workflow on the
-   branch) and a dry run of the local checks (`finish_release.py v<version> --dry-run --no-e2e`).
-3. The tag `v<version>` is pushed. The workflow checks that the tag and `VERSION` agree, downloads
-   every dependency at the URL and SHA-256 of [scripts/deps.lock.json](scripts/deps.lock.json), checks
-   the tools against [scripts/toolchain.lock.json](scripts/toolchain.lock.json), builds x64 and x86 and
-   packages (job `build`, read-only). Job `attest` checks `SHA256SUMS` and attests the four files.
-   Job `verify`, on a clean runner, verifies the attestations and that the installer holds exactly
-   the files of the dist archive. Job `draft-release` creates a **draft** release with the four
-   files. Job `sign` then waits for the maintainer's approval (environment `release`, step 4).
-4. On the maintainer's computer, [scripts/finish_release.py](scripts/finish_release.py):
-   - downloads the draft's files and verifies their four attestations (signer workflow, tag,
-     commit, GitHub-hosted runner),
-   - rebuilds the tag in a clean git worktree with the same lock files and build time, and compares
-     the two builds file by file (rules below),
-   - runs NSIS again on the dist archive: the result must be the released installer, byte for byte,
-   - waits until the maintainer has installed **this installer**, then runs the end-to-end and
-     smoke tests (a local hook),
-   - asks the maintainer to approve the job `sign` now, and waits.
-5. Job `sign` checks the installer again (the one `verify` checked, `SHA256SUMS`, `build-info.json`,
-   the tag still at the run's commit, the release notes), signs `latest.json` for it
-   (`scripts/update_signing.py ci-sign`) and checks the signature with the public key of the tagged
-   source; without the secrets it fails and signs nothing. Job `attest-manifest` attests
-   `latest.json` and `latest.json.sig`, and job `add-manifest` adds them to the draft (it never
-   replaces a `latest.json` the draft has). Each job has only the permissions it needs; only
-   `draft-release` and `add-manifest` may write to the repository, and only on a tag.
-6. `finish_release.py` downloads the two files, verifies their attestations, and checks that the
-   signature verifies with the public key of the tagged source and that the manifest is byte for
-   byte the one `update_signing.py` makes for this installer (only the signing day may differ). It
-   uploads nothing. When the workflow adds no `latest.json` (1.8.0, or the job `sign` failed or was
-   rejected), `--sign-local` signs on the maintainer's computer instead and adds the two files to
-   the draft (`gh release upload --clobber`).
-7. The maintainer checks the draft and publishes it by hand.
+1. Update `VERSION` and write `docs/release-notes/<version>.zh-CN.md` and `<version>.en-US.md`. Commit
+   and push.
+2. After changes to the workflow or the build scripts, rehearse first: start *Release installer* by hand
+   (Run workflow), then run `python scripts\finish_release.py v<version> --dry-run --no-e2e`. A run
+   started by hand builds and attests but never makes a release.
+3. Push the tag `v<version>`. The workflow builds the installer and creates the draft release (jobs
+   below). Its job `sign` then waits for approval. **Do not approve it yet.**
+4. Run `python scripts\finish_release.py v<version>` on your own computer. It checks the build (steps
+   below) and asks you to install this installer, so that the end-to-end tests run on it.
+5. When the script asks for it, approve the job `sign` on the run's page. The workflow signs
+   `latest.json` and adds it to the draft. The script waits for it and checks it.
+6. Look over the draft and publish it by hand.
 
-A manual run of the workflow (Run workflow) is a rehearsal: it builds and attests, and makes no
-release, also when it is started on a tag. Only a pushed tag makes the draft.
+A signature can not be taken back. That is why the approval comes only after the rebuild, the comparison
+and the tests passed.
 
-A tag may be deleted and pushed again only while its release is a draft and nothing was signed
-for it (delete the draft first). Once `latest.json` is signed, or the release is published, a fix
-gets a new version number. The runs of one tag share a concurrency group that cancels nothing: a
-run of the re-pushed tag queues behind an earlier run whose job `sign` still waits for approval.
-Reject that approval (or cancel the old run) first.
+### Jobs of the workflow
 
-### The approval of the job `sign`
+| Job | What it does |
+|---|---|
+| `build` | checks that the tag agrees with `VERSION`, downloads the dependencies pinned in [deps.lock.json](scripts/deps.lock.json), checks the tools against [toolchain.lock.json](scripts/toolchain.lock.json), builds x64 and x86, packages |
+| `attest` | checks `SHA256SUMS` and attests the four files |
+| `verify` | on a clean runner, verifies the attestations and that the installer holds exactly the files of the dist archive |
+| `draft-release` | creates the draft release with the four files |
+| `sign` | after the approval: checks that the installer is the one `verify` checked and that the tag still points to this commit, signs `latest.json`, checks the signature with the public key |
+| `attest-manifest` | attests `latest.json` and `latest.json.sig` |
+| `add-manifest` | adds the two files to the draft; it never replaces a `latest.json` that is there |
 
-- GitHub keeps a pending approval open for at most 30 days. After that the job `sign` fails and
-  nothing is signed: re-run it from the run's page once the checks passed (it waits for approval
-  again), or sign with `finish_release.py --sign-local`.
-- Before `--sign-local`, reject a job `sign` of the tag that still waits for approval (Review
-  deployments, Reject): approved later, it would sign the same version a second time.
-- `ZHIYI_UPDATE_KEY_PEM` and `ZHIYI_UPDATE_KEY_PASSPHRASE` exist only as secrets of the environment
-  `release`, never as repository or organization secrets of the same names. A workflow that names
-  a deleted environment re-creates it without protection rules; repository or organization secrets
-  of those names would then reach the job `sign` without any approval.
-- `finish_release.py` stops at step 1 when the draft holds `latest.json` before its checks ran
-  (the job was approved too early). Delete both files from the draft, run the script again and
-  re-run the job `sign` when it asks for the approval, or continue knowingly with
-  `--manifest-only` if an earlier run in the same work folder passed the end-to-end tests first.
+The jobs from `draft-release` on run only for a pushed tag. Each job has only the permissions it needs:
+only `draft-release` and `add-manifest` may write to the repository.
+
+### What finish_release.py checks
+
+1. The tag, `VERSION` and the release notes agree, and the draft has no `latest.json` yet.
+2. It downloads the four files of the draft.
+3. Their attestations and checksums are right, and the tools match `toolchain.lock.json`.
+4. It rebuilds the tag in a clean git worktree with the same lock files and build time.
+5. It compares the two builds file by file (rules under
+   [Reproducing an official build](#reproducing-an-official-build)).
+6. It runs NSIS on the dist archive again. The result must be the released installer, byte for byte.
+7. It waits until you have installed the released installer, checks the installed files, and runs the
+   maintainer's own end-to-end tests (`ZHIYI_RELEASE_HOOKS`).
+8. It waits for the signed `latest.json`, then checks its attestation, its signature and that it is
+   exactly the manifest of this installer.
+9. It checks that the draft still holds the files it checked.
+
+The exit code is the number of the step that stopped. The script uploads nothing, unless `--sign-local`
+is used, and never publishes a release. It needs git, the GitHub CLI (logged in), Python 3.13 with
+`cryptography`, 7-Zip and the build tools of the release. `python scripts\finish_release.py --help` lists the options.
+
+## The update key
+
+The key file is encrypted with a passphrase. The file and the passphrase are the secrets
+`ZHIYI_UPDATE_KEY_PEM` and `ZHIYI_UPDATE_KEY_PASSPHRASE` of the GitHub environment `release`.
+
+- The environment accepts only `v*` tags and needs the maintainer's approval for every run.
+- Only the job `sign` uses it, and only one step of that job gets the secrets. The key file is deleted
+  when the job ends.
+- **Never store the two secrets as repository or organization secrets.** A workflow that names a deleted
+  environment creates it again without protection, and such secrets would then reach the job `sign`
+  without any approval.
+
+## When something goes wrong
+
+| Situation | What to do |
+|---|---|
+| The build or a check fails before anything was signed | delete the draft, fix, push the tag again |
+| The same, but `latest.json` is signed or the release is published | make a new version number |
+| A new run of the tag does not start | an earlier run still waits for its approval: reject it or cancel that run |
+| The approval waited for more than 30 days | GitHub fails the job; re-run it from the run's page |
+| `finish_release.py` stopped waiting for the approval | run it again with `--manifest-only`; this needs a run in the same work folder that passed the tests |
+| `sign` was approved too early, so the script stops at step 1 | delete `latest.json` and `latest.json.sig` from the draft, run the script again, and re-run the job `sign` when it asks |
+| The workflow can not sign | reject the waiting job `sign`, then run the script with `--sign-local` |
+
+`--sign-local` signs with a key file on the maintainer's computer and uploads the two files to the draft.
+Reject the waiting job first: approved later, it would sign the same version a second time. Files
+signed this way have no attestation.
 
 ## Building the installer yourself
 
-Requirements: Windows 10/11 x64, Visual Studio 2022 (17.14) or 2026 with the C++ desktop workload,
-Python 3.13, git. Everything else is downloaded and checked by `scripts\fetch_deps.py`: the model and
-n-gram, Silero VAD, the two built-in language packs, ONNX Runtime and DirectML, the WebView2 SDK and
-NSIS 3.13.
-
-```
-git clone https://github.com/dd1000001000/zhiyi_ime
-cd zhiyi_ime
-package_laya.bat
-```
-
-The installer is written to `out\`. `package_laya.bat` finds Visual Studio with vswhere, runs
-`scripts\fetch_deps.py` and then `scripts\package.py`; extra arguments go to `package.py`
-(`python scripts\package.py --help`). Settings, all optional:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `VS_PATH`, `VS_GENERATOR` | newest Visual Studio with C++ tools | which Visual Studio and CMake generator |
-| `ZHIYI_VCVARS_VER`, `ZHIYI_TOOLSET` | the Visual Studio's defaults | MSVC tools; the release uses `14.44` and `v143` |
-| `ZHIYI_VC_REDIST_VERSION` | `scripts\toolchain.lock.json` | which VC runtime folder is shipped beside ONNX Runtime |
-| `ZHIYI_OUTPUT_DIR` | `out\` | where the installer goes |
-| `SOURCE_DATE_EPOCH` | the commit time | the build time written into the dictionary manifest and the installer's file times |
-| `NSIS_DIR` | NSIS 3.13 from `fetch_deps.py` | another makensis |
-
-A missing model, n-gram, VAD, language pack or `dumpbin` stops the build (`--allow-missing` makes
-a development package without them).
+See [Building the installer yourself](docs/build-installer.en.md) for the requirements, the commands and
+the environment variables.
 
 ### Reproducing an official build
 
-Check out the tag and use the tools and build time of the release's `build-info.json`:
-
-```
-git checkout v1.8.0
-set ZHIYI_VCVARS_VER=14.44
-set ZHIYI_TOOLSET=v143
-set SOURCE_DATE_EPOCH=<source_date_epoch from build-info.json>
-package_laya.bat --archive --check-toolchain
-```
-
-`ZHIYI_TOOLSET=v143` needs Visual Studio 2022 17.14 (or its Build Tools): with Visual Studio 2026,
-CMake's Visual Studio generator only offers the v145 toolset, even when the 14.44 tools are
-installed. There, build without these two variables and without `--check-toolchain`; our programs
-then agree with the release only in structure (see the table below). A source archive has no git
-history: set `SOURCE_DATE_EPOCH` there, or the build stops at once.
-
-`--check-toolchain` stops when your tools differ from `scripts\toolchain.lock.json`. Then unpack
-your `out\dist-v1.8.0.zip` and the release's `dist-v1.8.0.zip` and compare them file by file:
+The commands are in
+[Comparing with an official release](docs/build-installer.en.md#comparing-with-an-official-release).
+This is what to expect when you compare your dist archive with the released one:
 
 | Files | Expected |
 |---|---|
-| downloads (model, n-gram, VAD, language packs, ONNX Runtime, DirectML), copied data, skins, schemes, settings page, licenses, NSIS scripts, generated dictionaries, aux-code packs, shuangpin tables, `install-manifest.json` | identical |
-| `zhiyi*.exe`, `zhiyi*.dll`, `zhiyi*.ime` | identical with exactly the same `cl`, `link` and Windows SDK versions as `build-info.json` (Release builds use `/Brepro` and `/pathmap`); with other versions only the structure agrees: imported DLLs, the functions imported from every DLL but `kernel32.dll` (the static C runtime of another MSVC version imports other `kernel32.dll` functions), exports, sections, version resource |
-| `msvcp140*.dll`, `vcruntime140*.dll` | identical with the same VC runtime folder; otherwise Microsoft-signed files of the version `build-info.json` records |
-| the installer | identical when everything above is identical: `makensis` of the same dist with NSIS 3.13 and the same file times gives the same bytes |
+| downloads (model, n-grams, VAD, language packs, ONNX Runtime, DirectML), copied data, skins, schemes, settings pages, licenses, NSIS scripts, generated dictionaries and tables, `install-manifest.json` | identical |
+| `zhiyi*.exe`, `zhiyi*.dll`, `zhiyi*.ime` | identical with exactly the `cl`, `link` and Windows SDK versions of `build-info.json`; otherwise the same structure |
+| `msvcp140*.dll`, `vcruntime140*.dll` | identical with the same VC runtime folder; otherwise files signed by Microsoft, of the version in `build-info.json` |
+| the installer | identical when everything above is |
 
-Line endings matter for copied text files: build from a git checkout (the repository's
-`.gitattributes` decides them), not from a source archive edited on Windows.
+"The same structure" means the same imported DLLs, the same functions imported from every DLL but
+`kernel32.dll`, and the same exports, sections and version resource. The `kernel32.dll` functions may
+differ, because the static C runtime of another MSVC version uses other ones.
+
+Two things can spoil a comparison:
+
+- **Line endings.** Build from a git checkout. `.gitattributes` decides the line endings of the copied
+  text files, and a source archive edited on Windows may have others.
+- **The build time.** A source archive has no git history. Set `SOURCE_DATE_EPOCH` there, or the build
+  stops at once.

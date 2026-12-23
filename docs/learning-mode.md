@@ -246,7 +246,7 @@ value  1–3 个义项：{词性 u8, 译文 UTF-8 \0}，以词性 0xFF 结尾
   发布脚本 `bench/translator_release.py` 加 `--min-app-mac 1.9.0` 时才写这一项（语言包的 `bench/glossary/build_packs.py` 也一样）。
   “学习”页发现清单的版本比已装的新时显示“v<已装>，可更新到 v<版本>”，按钮变成“更新到 v<版本>”；装好后结束旧版本的模型服务、删掉它的文件夹，
   `zhiyi-server` 下一页要翻译时发现装的模型换了，就启动新模型、清空旧模型的译文缓存（1.5.7 及以前要等模型空闲卸载或重启输入法服务才换，缓存要重启才清）。
-- **显卡或 CPU**：在“学习”页的“运行在”选在哪里运行：Vulkan 能用、自带显存约 1 GB 以上的独立显卡，或 CPU（列在最后，没有独立显卡时只有它）。显卡列表直接问 Vulkan（`list_translator_gpus`，`engine/src/vulkan_gpus.cc`），名称和 llama-server 的 `--list-devices` 一致；推荐模型那套 Direct3D 12 的条件不适用；显存门槛在配置文件的 `learning.translator_min_gpu_memory_mb`（默认 1000 MB）。选了显卡后先试翻一个词，能用再在这块显卡和 CPU 上各翻三页常用词，提示两边一页的耗时，显卡更慢时建议改用 CPU。
+- **显卡或 CPU**：在“学习”页的“运行在”选在哪里运行：Vulkan 能用、自带显存约 1 GB 以上的独立显卡，或 CPU（列在最后，没有独立显卡时只有它）。显卡列表直接问 Vulkan（`list_translator_gpus`，`engine/src/vulkan_gpus.cc`），名称和 llama-server 的 `--list-devices` 一致；推荐模型那套 Direct3D 12 的条件不适用；显存门槛在配置文件的 `learning.translator_min_gpu_memory_mb`（默认 1000 MB）。选了显卡后先试翻一个词，能用再在这块显卡和 CPU 上各翻三页常用词，提示两边一页的耗时，显卡更慢时建议改用 CPU。结果按显卡、驱动和模型版本记在本机数据目录的 `translator-gpu.json`，AI 换掉正在用的显卡时也记在里面：[让 AI 调设置](settings-mcp.md) 只能选记着能用的显卡。
   第 3 版在 RTX 5070 Ti 上一页中位数 73 ms、约占 1.1 GB 显存；Ryzen 5 9600X 的 CPU 上一页中位数 0.28 秒（较慢的 10% 约 0.44 秒），
   用最多 4 个线程，约占 1 GB 内存（第 2 版 90 ms、0.37 秒）。第 1 版模型也能在 CPU 上运行，但一页约 1 秒。
 - **提示词缓存关闭**：模型服务以 `--cache-ram 0` 启动。llama-server 默认在内存里缓存最多 8 GB 的提示词，

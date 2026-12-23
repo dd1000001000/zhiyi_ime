@@ -2,7 +2,8 @@
 //
 // Modified by Zhiyi IME Contributors: English learning data, privacy choices kept per
 // computer, items that cannot be used left out and named; the folders of imported schemes and tables, skins and model
-// plugins, and Traditional Chinese's user data (#62: one backup to move to another computer).
+// plugins, and Traditional Chinese's user data (#62: one backup to move to another computer); typing statistics, the
+// record of AI changes and the input state.
 
 #include "phrase_service.h"
 #include "user_backup_service.h"
@@ -28,6 +29,7 @@
 #include <cxxime/input_methods.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/manual_candidate_order.h>
+#include <cxxime/profile_stats.h>
 #include <cxxime/scheme_package.h>
 #include <cxxime/shuangpin_pack.h>
 #include <cxxime/skin_manage.h>
@@ -50,7 +52,7 @@ struct UserDataMapping {
     const char* file_name;
     cxxime::UserBackupComponent component;
     // Not in older backups (shared/src/user_backup.cc): one without it imports the rest. Empty
-    // (learning_fuzzy.txt without picks): left out of a backup, which then reads in older versions.
+    // (learning_fuzzy.txt without picks): left out of a backup.
     bool optional = false;
 };
 
@@ -876,18 +878,14 @@ bool export_path_overwrites_user_data(const std::wstring& path) {
                        });
 }
 
-nlohmann::json take_device_settings(nlohmann::json* config) {
+// Takes the privacy choices out of `config`. They are consent given on this computer
+// (docs/privacy.md); they do not move to another one with the portable settings.
+nlohmann::json take_privacy_settings(nlohmann::json* config) {
     nlohmann::json device = nlohmann::json::object();
-    // The privacy choices are consent given on this computer (docs/privacy.md); they do not
-    // move to another one with the portable settings.
-    for (const char* section : {"diagnostics", "privacy"}) {
-        if (config->contains(section)) {
-            device[section] = (*config)[section];
-            config->erase(section);
-        }
+    if (config->contains("privacy")) {
+        device["privacy"] = (*config)["privacy"];
+        config->erase("privacy");
     }
-    // What AI apps may do is switched on by hand on each computer: neither saved nor restored.
-    config->erase("playground");
     return device;
 }
 
@@ -924,7 +922,7 @@ bool split_config(const std::string& config_json, std::string* portable, std::st
             return false;
         }
         complete_punctuation_tables(&config, true);
-        const nlohmann::json device_config = take_device_settings(&config);
+        const nlohmann::json device_config = take_privacy_settings(&config);
         *portable = config.dump(4) + "\n";
         *device = device_config.dump(4) + "\n";
         return true;
@@ -948,7 +946,7 @@ void remove_other_keys(const nlohmann::json& local, nlohmann::json* patch) {
 // computer, its tables and their settings.
 nlohmann::json replaced_settings(const std::string& local_config) {
     nlohmann::json local = nlohmann::json::parse(local_config);
-    take_device_settings(&local);
+    take_privacy_settings(&local);
     local.erase("shape_tables");
     if (local.contains("methods") && local["methods"].is_object()) {
         for (auto& language : local["methods"]) {
@@ -977,7 +975,7 @@ bool make_config_patch(const cxxime::UserBackupArchive& archive, std::uint32_t c
             if (!portable.is_object()) {
                 return false;
             }
-            take_device_settings(&portable);
+            take_privacy_settings(&portable);
             // A backup from before 1.9: its Simplified punctuation keys are Traditional's too.
             complete_punctuation_tables(&portable, false);
             imported.merge_patch(portable);
@@ -990,6 +988,13 @@ bool make_config_patch(const cxxime::UserBackupArchive& archive, std::uint32_t c
                 }
             }
             if (entry->note == cxxime::kWholeSettingsNote) {
+                // No fuzzy pairs is written out: settings without the key are an earlier version's
+                // (settle_fuzzy_pairs in config_store.cc).
+                nlohmann::json& engine = imported["engine"];
+                if (engine.is_null()) engine = nlohmann::json::object();
+                if (engine.is_object() && !engine.contains("fuzzy_groups")) {
+                    engine["fuzzy_groups"] = nlohmann::json::array();
+                }
                 remove_other_keys(replaced_settings(local_config), &imported);
             }
             if (imported.contains("methods") && imported["methods"].is_object()) {
@@ -1016,7 +1021,10 @@ bool make_config_patch(const cxxime::UserBackupArchive& archive, std::uint32_t c
             if (!imported_device.is_object()) {
                 return false;
             }
-            imported.merge_patch(take_device_settings(&imported_device));
+            // Backups of 1.9.2 and before have the diagnostics settings here.
+            for (const char* section : {"diagnostics", "privacy"}) {
+                if (imported_device.contains(section)) imported[section] = imported_device[section];
+            }
         }
         *patch = imported.dump();
         return true;
@@ -1217,6 +1225,74 @@ void merge_builtin_table_files(SessionManager* sessions, const std::wstring& sta
     }
 }
 
+// The files whose contents are in memory while the server runs (all with the settings): the entry
+// is made from there and an import goes in there, so a later save does not undo it.
+constexpr char kInputStatePath[] = "state/input_state.json";
+constexpr char kProfileStatsPath[] = "state/profile_stats.json";
+constexpr char kAiChangesPath[] = "state/ai_changes.json";
+constexpr std::size_t kMaxStateFileSize = 16 * 1024 * 1024;
+
+std::string state_file_name(const std::string& archive_path) {
+    return archive_path.substr(archive_path.find('/') + 1);
+}
+
+void add_state_entries(SessionManager* sessions, const AiChangesBackup& ai_changes,
+                       std::vector<cxxime::UserBackupEntry>* entries, UserBackupProblems* problems) {
+    const auto add = [&](const char* path, std::string contents) {
+        if (contents.size() > kMaxStateFileSize) {
+            add_problem(problems, cxxime::kBackupTooLarge, state_file_name(path));
+        } else if (!contents.empty()) {
+            entries->push_back({cxxime::UserBackupComponent::kSettings, path, std::move(contents)});
+        }
+    };
+    add(kInputStatePath, sessions->input_state_json());
+    const nlohmann::json stats = cxxime::ProfileStats::instance().to_json();
+    if (!stats["days"].empty()) add(kProfileStatsPath, stats.dump(1));
+    std::string changes;
+    if (ai_changes.save && !ai_changes.save(&changes)) {
+        add_problem(problems, cxxime::kBackupBroken, state_file_name(kAiChangesPath));
+    }
+    add(kAiChangesPath, std::move(changes));
+}
+
+// The statistics and the input state are saved again later when they cannot be written now.
+const char* merge_profile_stats(const std::string& contents, bool* changed) {
+    cxxime::ProfileStats& stats = cxxime::ProfileStats::instance();
+    if (!stats.merge(nlohmann::json::parse(contents, nullptr, false), changed)) {
+        return cxxime::kBackupBroken;
+    }
+    return !*changed || stats.flush(true) ? nullptr : cxxime::kBackupNotWritten;
+}
+
+const char* import_input_state(SessionManager* sessions, const std::string& contents, bool* changed) {
+    if (!sessions->import_input_state(contents, changed)) return cxxime::kBackupBroken;
+    return !*changed || sessions->save_input_state() ? nullptr : cxxime::kBackupNotWritten;
+}
+
+// After the settings: the statistics' latency bounds, the record's length and the ticked languages
+// are the backup's then.
+void import_state_entries(const cxxime::UserBackupArchive& archive, SessionManager* sessions,
+                          const AiChangesBackup& ai_changes, UserDataImport* import) {
+    const auto take = [&](const char* path, const auto& merge) {
+        const auto* entry = find_entry(archive, path);
+        if (!entry) return;
+        bool changed = false;
+        const char* problem = entry->contents.size() > kMaxStateFileSize
+                                  ? cxxime::kBackupTooLarge
+                                  : merge(without_bom(entry->contents), &changed);
+        if (problem) {
+            add_problem(import->problems, problem, state_file_name(path));
+        } else if (changed) {
+            ++import->imported;
+        }
+    };
+    take(kProfileStatsPath, &merge_profile_stats);
+    if (ai_changes.merge) take(kAiChangesPath, ai_changes.merge);
+    take(kInputStatePath, [&](const std::string& contents, bool* changed) {
+        return import_input_state(sessions, contents, changed);
+    });
+}
+
 // Gives the skins that came in (`moved`, move_folder_items) the names the user had given them.
 void restore_skin_names(const cxxime::UserBackupArchive& archive,
                         const std::vector<std::pair<std::wstring, std::wstring>>& moved,
@@ -1241,9 +1317,11 @@ void restore_skin_names(const cxxime::UserBackupArchive& archive,
 } // namespace
 
 UserBackupService::UserBackupService(SessionManager* session_manager,
-                                     ConfigWriteCoordinator* config_writer)
+                                     ConfigWriteCoordinator* config_writer,
+                                     AiChangesBackup ai_changes)
     : session_manager_(session_manager)
-    , config_writer_(config_writer) {}
+    , config_writer_(config_writer)
+    , ai_changes_(std::move(ai_changes)) {}
 
 bool UserBackupService::handle_request(const std::string& payload, std::string* response_payload) {
     cxxime::UserBackupControlRequest request;
@@ -1429,6 +1507,9 @@ void UserBackupService::import_backup(const std::wstring& path,
     if (phrases) {
         merge_custom_phrases_backup(phrases->contents, &data.imported, data.problems);
     }
+    if (includes(request->components, cxxime::UserBackupComponent::kSettings)) {
+        import_state_entries(archive, session_manager_, ai_changes_, &data);
+    }
     result->imported_count += data.imported + moved_items;
     result->skipped_count += data.skipped + skipped_items;
     result->succeeded = true;
@@ -1449,9 +1530,12 @@ bool UserBackupService::export_backup(const std::wstring& path, std::uint32_t co
         return false;
     }
     auto entries = make_entries(snapshot_config, current_user_data, components);
+    if (!entries.empty() && includes(components, cxxime::UserBackupComponent::kSettings)) {
+        add_state_entries(session_manager_, ai_changes_, &entries, problems);
+    }
     if (!entries.empty() && includes(components, cxxime::UserBackupComponent::kPhrases)) {
         std::string phrases = snapshot_custom_phrases(problems);
-        if (!phrases.empty()) {  // none: left out, the backup reads in older versions
+        if (!phrases.empty()) {  // none: left out
             entries.push_back({cxxime::UserBackupComponent::kPhrases, "phrases/phrases.ini",
                                std::move(phrases)});
         }

@@ -1486,6 +1486,40 @@ bool SessionManager::initialize(const std::string& dict_path,
     return true;
 }
 
+void SessionManager::read_input_state(const nlohmann::json& j, GlobalVisibleState& state) {
+    auto read = [&j](const char* key, bool& value) {
+        if (j.contains(key) && j[key].is_boolean()) value = j[key].get<bool>();
+    };
+    auto read_language = [&j](const char* key) -> std::optional<cxxime::Language> {
+        if (!j.contains(key) || !j[key].is_string()) return std::nullopt;
+        return cxxime::parse_language_id(j[key].get<std::string>());
+    };
+    // Issue #62: "language"; a file from before it has only "chinese_mode" (Chinese was
+    // Simplified then). A language no longer ticked: align_session_to_global.
+    bool chinese_mode = true;
+    read("chinese_mode", chinese_mode);
+    state.language = read_language("language").value_or(
+        chinese_mode ? cxxime::Language::kHans : cxxime::Language::kEnglish);
+    const auto last_chinese = read_language("last_chinese");
+    if (state.chinese()) {
+        state.last_chinese = state.language;
+    } else if (last_chinese && *last_chinese != cxxime::Language::kEnglish) {
+        state.last_chinese = *last_chinese;
+    }
+    read("chinese_punct", state.chinese_punct);
+    read("full_shape", state.full_shape);
+}
+
+std::string SessionManager::write_input_state(const GlobalVisibleState& state) {
+    nlohmann::json j;
+    j["language"] = std::string(cxxime::language_id(state.language));
+    j["last_chinese"] = std::string(cxxime::language_id(state.last_chinese));
+    j["chinese_mode"] = state.chinese();  // as older versions read it
+    j["chinese_punct"] = state.chinese_punct;
+    j["full_shape"] = state.full_shape;
+    return j.dump(4);
+}
+
 void SessionManager::reset_global_state(const SharedResourceSnapshot& resources) {
     GlobalVisibleState state;
     if (resources.runtime) {
@@ -1504,27 +1538,7 @@ void SessionManager::reset_global_state(const SharedResourceSnapshot& resources)
     if (file.is_open()) {
         try {
             const nlohmann::json j = nlohmann::json::parse(file);
-            auto read = [&j](const char* key, bool& value) {
-                if (j.contains(key) && j[key].is_boolean()) value = j[key].get<bool>();
-            };
-            auto read_language = [&j](const char* key) -> std::optional<cxxime::Language> {
-                if (!j.contains(key) || !j[key].is_string()) return std::nullopt;
-                return cxxime::parse_language_id(j[key].get<std::string>());
-            };
-            // Issue #62: "language"; a file from before it has only "chinese_mode" (Chinese was
-            // Simplified then). A language no longer ticked: align_session_to_global.
-            bool chinese_mode = true;
-            read("chinese_mode", chinese_mode);
-            state.language = read_language("language").value_or(
-                chinese_mode ? cxxime::Language::kHans : cxxime::Language::kEnglish);
-            const auto last_chinese = read_language("last_chinese");
-            if (state.chinese()) {
-                state.last_chinese = state.language;
-            } else if (last_chinese && *last_chinese != cxxime::Language::kEnglish) {
-                state.last_chinese = *last_chinese;
-            }
-            read("chinese_punct", state.chinese_punct);
-            read("full_shape", state.full_shape);
+            read_input_state(j, state);
             saved = true;
         } catch (const nlohmann::json::exception&) {
             cxxime::log_problem("input_state", "input_state.json is not valid JSON; defaults used");
@@ -1562,15 +1576,9 @@ bool SessionManager::save_input_state() {
         input_state_dirty_ = false;
         state = global_state_;
     }
-    nlohmann::json j;
-    j["language"] = std::string(cxxime::language_id(state.language));
-    j["last_chinese"] = std::string(cxxime::language_id(state.last_chinese));
-    j["chinese_mode"] = state.chinese();  // as older versions read it
-    j["chinese_punct"] = state.chinese_punct;
-    j["full_shape"] = state.full_shape;
     const std::wstring path = utf8_path_to_wide(input_state_path());
     const std::wstring temporary = path + L".tmp";
-    const std::string contents = j.dump(4);
+    const std::string contents = write_input_state(state);
     bool written = false;
     HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1589,6 +1597,25 @@ bool SessionManager::save_input_state() {
         input_state_dirty_ = true;  // tried again next time
         return false;
     }
+    return true;
+}
+
+std::string SessionManager::input_state_json() { return write_input_state(snapshot_global_state()); }
+
+bool SessionManager::import_input_state(const std::string& contents, bool* changed) {
+    *changed = false;
+    const nlohmann::json j = nlohmann::json::parse(contents, nullptr, false);
+    if (!j.is_object()) return false;
+    const bool language = j.contains("language") && j["language"].is_string() &&
+                          cxxime::parse_language_id(j["language"].get<std::string>());
+    if (!language && !(j.contains("chinese_mode") && j["chinese_mode"].is_boolean())) return false;
+    GlobalVisibleState state = snapshot_global_state();
+    const std::string before = write_input_state(state);
+    read_input_state(j, state);
+    if (write_input_state(state) == before) return true;
+    *changed = true;
+    commit_global_state(state);  // the sessions follow at their next request (align_session_to_global)
+    tell_input_switched();
     return true;
 }
 

@@ -20,6 +20,7 @@
 #include <cxxime/problem_log.h>
 #include <cxxime/punctuation.h>
 #include <cxxime/skin_manage.h>
+#include <cxxime/user_backup_control.h>
 #include <cxxime/utf8_path.h>
 
 #include "basic_view_model.h"
@@ -201,7 +202,26 @@ Json difference(const Json& from, const Json& to) {
     return patch;
 }
 
+// The two device settings.
 constexpr char kVoiceDevice[] = "voice.device";
+constexpr char kTranslatorDevice[] = "learning.translator_device";
+
+// The card a device setting has now, "" for the processor.
+std::string card_in_use(const Config& config, const std::string& device) {
+    if (device == kVoiceDevice) return config.voice_device;
+    return config.mt_device == cxxime::mt::kCpuDevice ? "" : config.mt_device;
+}
+
+// The cards a device setting's model was tried on.
+struct TriedCards {
+    const char* file;
+    const Json& tests;
+    const std::string& model;
+};
+TriedCards tried_cards(const models_page::ModelFacts& models, const std::string& device) {
+    if (device == kVoiceDevice) return {models_page::kVoiceCards, models.voice_tests, models.voice_model_id};
+    return {models_page::kTranslatorCards, models.translator_tests, models.translator_model_id};
+}
 
 // The row of the plugin that `setting` lets work, "" for another setting.
 std::string row_switched_by(const std::string& setting) {
@@ -462,7 +482,8 @@ struct McpService::Edit {
 
 struct McpService::Checked {
     std::set<std::pair<std::string, std::string>> plugins;  // a row and the plugin that can work for it
-    std::vector<cxxime::GpuAdapter> voice_cards;
+    std::vector<cxxime::GpuAdapter> voice_cards, translator_cards;  // tried before, not in use
+    std::map<std::string, cxxime::GpuAdapter> cards_left;  // by device setting: the card in use, to be changed
     std::string gone_card;  // the translator's, no longer in the computer
 };
 
@@ -540,7 +561,7 @@ std::unique_ptr<McpService::Look> McpService::look(const std::string& user_confi
         plugin.voice_confirmed = plugin.confirmed && !consent->second.voice_ack.empty() &&
                                  consent->second.voice_ack == consent->second.hash;
     }
-    // Only the card in use: any other is tried in Settings first.
+    // Only the card in use: other_tried_cards finds those tried before.
     if (!look->config.mt_device.empty() && look->config.mt_device != cxxime::mt::kCpuDevice) {
         look->models.translator_gpus = {{look->config.mt_device, look->config.mt_device}};
     }
@@ -561,26 +582,27 @@ std::unique_ptr<McpService::Look> McpService::look(const std::string& user_confi
     return look;
 }
 
-// The cards that voice input was tried on in Settings and runs on.
-std::vector<cxxime::GpuAdapter> McpService::tested_voice_cards(const Look& look) const {
-    const models_page::ModelFacts& models = look.models;
-    const auto runs = [](const Json& test) { return test.value("gpu_ms", -1.0) > 0; };
+// The computer's cards for a device setting. Asking for them takes long.
+std::vector<cxxime::GpuAdapter> McpService::cards_now(const Config& config, const std::string& device) const {
+    return device == kVoiceDevice ? environment_.voice_cards(config.voice_min_gpu_memory_mb)
+                                  : environment_.translator_cards(config.mt_min_gpu_memory_mb);
+}
+
+// The cards that the model ran on, in Settings' test or in use before, without the one in use now.
+std::vector<cxxime::GpuAdapter> McpService::other_tried_cards(const Look& look, const std::string& device) const {
+    const TriedCards tried = tried_cards(look.models, device);
+    const std::string in_use = card_in_use(look.config, device);
     std::vector<cxxime::GpuAdapter> cards;
-    // Asking Windows for the cards takes long: not without a test that went well.
-    const Json tests = models.voice_tests.value("tests", Json::array());
-    if (std::none_of(tests.begin(), tests.end(), runs)) return cards;
-    for (cxxime::GpuAdapter& card : environment_.voice_cards(look.config.voice_min_gpu_memory_mb)) {
-        const Json* test = models_page::find_voice_test(models.voice_tests, card, models.voice_model_id);
-        if (test && runs(*test) && card.key != look.config.voice_device) cards.push_back(std::move(card));
+    if (!models_page::another_card_ran(tried.tests, in_use)) return cards;
+    for (cxxime::GpuAdapter& card : cards_now(look.config, device)) {
+        if (card.key != in_use && models_page::card_runs(tried.tests, card, tried.model)) cards.push_back(std::move(card));
     }
     return cards;
 }
 
 bool McpService::translator_card_gone(const Config& config) const {
-    if (config.mt_device.empty() || config.mt_device == cxxime::mt::kCpuDevice) return false;
-    const std::vector<cxxime::GpuAdapter> cards = environment_.translator_cards(config.mt_min_gpu_memory_mb);
-    return std::none_of(cards.begin(), cards.end(),
-                        [&](const cxxime::GpuAdapter& card) { return card.key == config.mt_device; });
+    const std::string in_use = card_in_use(config, kTranslatorDevice);
+    return !in_use.empty() && !cxxime::find_gpu_adapter(cards_now(config, kTranslatorDevice), in_use);
 }
 
 // The consent zhiyi-server would run it with now, "" for none: the checks of plugin_host.cc, with every
@@ -863,8 +885,8 @@ Json McpService::list_settings(const Look& look, const Json& arguments) const {
             } else {
                 if (!enabled) one["needs"] = item->needs;
                 look.put_possible(&one, *item);
-                if (enabled && item->path == kVoiceDevice) {
-                    for (const cxxime::GpuAdapter& card : tested_voice_cards(look)) one["allowed"].push_back(card.key);
+                if (enabled && item->entry->values == CatalogValues::kDevice) {
+                    for (const cxxime::GpuAdapter& card : other_tried_cards(look, item->path)) one["allowed"].push_back(card.key);
                 }
             }
         }
@@ -988,8 +1010,20 @@ McpService::Checked McpService::check_first(const std::string& method, const Jso
         if (!item || item->entry->method != method) continue;
         const auto off = [&](const std::string& v) { return v == "false" || v == item->entry->blank; };
         const std::string now = look->view->value(look->config, *item);
-        if (value == now || off(value)) continue;
-        if (item->path == kVoiceDevice) checked.voice_cards = tested_voice_cards(*look);
+        if (value == now) continue;
+        if (item->entry->values == CatalogValues::kDevice) {
+            const std::string in_use = card_in_use(look->config, item->path);
+            if (!in_use.empty()) {
+                const std::vector<cxxime::GpuAdapter> cards = cards_now(look->config, item->path);
+                const cxxime::GpuAdapter* card = cxxime::find_gpu_adapter(cards, in_use);
+                if (card) checked.cards_left[item->path] = *card;
+            }
+            if (value != cxxime::mt::kCpuDevice) {
+                (item->path == kVoiceDevice ? checked.voice_cards : checked.translator_cards) =
+                    other_tried_cards(*look, item->path);
+            }
+        }
+        if (off(value)) continue;
         const bool built_in_translates =
             item->path == "learning.translator"
                 ? models_page::row_value(look->config, cxxime::settings::models::kTranslateRow) ==
@@ -1029,6 +1063,7 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
         std::unique_ptr<Look> one = look(config);
         std::vector<cxxime::GpuAdapter>& cards = one->models.voice_gpus;
         cards.insert(cards.end(), checked.voice_cards.begin(), checked.voice_cards.end());
+        one->models.translator_other_gpus = checked.translator_cards;
         return one;
     };
     const std::unique_ptr<Look> before = look_at(user);
@@ -1082,7 +1117,9 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
         if (item->entry->values == CatalogValues::kKey) {
             KeyChoice choice;
             if (!cxxime::settings::parse_key_choice(one.value, &choice)) {
-                throw Refusal("bad_value", "This value is not good. Nothing was changed.",
+                const bool f12 = lower(one.value).find("f12") != std::string::npos;
+                const std::string why = f12 ? "F12 cannot be used: Windows keeps it for debuggers." : "This value is not good.";
+                throw Refusal("bad_value", why + " Nothing was changed.",
                               {{"name", shown}, {"format", view.format(before->config, *item)}});
             }
             one.value = cxxime::settings::key_choice_name(choice);
@@ -1112,34 +1149,33 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
         throw Refusal("key_taken", "This key is taken: " + whose + ". Nothing was changed.", more);
     }
 
-    // The order asked for does not matter. One that is refused is tried again once others are set (its
-    // parent switched on); when that does not help, all start again with it first (its parent
-    // is switched off by another).
-    Config config;
-    std::vector<Wanted> tries;
-    for (std::size_t round = 0; round <= wanted.size(); ++round) {
-        config = start;
-        tries = wanted;
-        for (bool progress = true; progress;) {
-            progress = false;
-            for (Wanted& one : tries) {
-                if (one.done) continue;
-                const std::string now = view.value(config, *one.item);
-                one.error = view.set(config, *one.item, one.value);
-                // Grayed and already so: fine.
-                if (one.error == SetError::kDisabled && now == one.value) one.error = SetError::kNone;
-                if (one.error != SetError::kNone) continue;
-                one.value = view.value(config, *one.item);
-                one.done = progress = true;
-            }
+    // The order asked for does not matter. After each one that is set, those refused before are tried
+    // again (its parent is on now); one that would gray another not set yet (its parent switched off)
+    // waits until nothing else can be set.
+    Config config = start;
+    const auto grays_another = [&](const Wanted& one, const Config& next) {
+        return std::any_of(wanted.begin(), wanted.end(), [&](const Wanted& other) {
+            return !other.done && &other != &one && view.enabled(config, *other.item) && !view.enabled(next, *other.item);
+        });
+    };
+    const auto set_one = [&](bool may_gray) {
+        for (Wanted& one : wanted) {
+            if (one.done) continue;
+            Config next = config;
+            one.error = view.set(next, *one.item, one.value);
+            // Grayed and already so: fine.
+            if (one.error == SetError::kDisabled && view.value(config, *one.item) == one.value) one.error = SetError::kNone;
+            if (one.error != SetError::kNone || (!may_gray && grays_another(one, next))) continue;
+            config = std::move(next);
+            one.value = view.value(config, *one.item);
+            one.done = true;
+            return true;
         }
-        std::vector<Wanted> first, rest;
-        for (std::size_t i = 0; i < tries.size(); ++i) (tries[i].done ? rest : first).push_back(wanted[i]);
-        if (first.empty()) break;
-        first.insert(first.end(), rest.begin(), rest.end());
-        wanted = std::move(first);
+        return false;
+    };
+    while (set_one(false) || set_one(true)) {
     }
-    for (const Wanted& one : tries) {
+    for (const Wanted& one : wanted) {
         const bool no_pairs = one.done && one.item->entry->values == CatalogValues::kFuzzyPairs &&
                               one.value == kNone && view.enabled(config, *one.item);
         if (one.done && !no_pairs) continue;
@@ -1149,9 +1185,11 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
         }
         Json more = {{"name", one.item->path}};
         if (one.item->entry->values == CatalogValues::kDevice) {
+            before->put_possible(&more, *one.item);
             more["needs"] = "the user has chosen it in Zhiyi Settings > " + before->page(one.item->entry->page);
-            throw Refusal("not_available", "This device has not been tried: the user must choose it in Zhiyi Settings > " +
-                                               before->page(one.item->entry->page) + ". Nothing was changed.", more);
+            throw Refusal("not_available",
+                          "This device has not been tried, did not work or is not in this computer: the user must choose it in "
+                          "Zhiyi Settings > " + before->page(one.item->entry->page) + ". Nothing was changed.", more);
         }
         before->put_possible(&more, *one.item);
         throw Refusal("bad_value", "This value is not good. Nothing was changed.", more);
@@ -1165,7 +1203,7 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
     // Each reads as asked for once all are set.
     const auto check_together = [&](const CatalogView& last_view, const Config& last) {
         std::set<std::string> conflicts;
-        for (const Wanted& one : tries) {
+        for (const Wanted& one : wanted) {
             if (!same_value(*one.item, last_view.value(last, *one.item), one.value)) conflicts.insert(one.item->path);
         }
         if (conflicts.empty()) return;
@@ -1296,6 +1334,12 @@ Json McpService::change(const std::string& method, const std::string& client, co
     const std::unique_ptr<Look> look = look_now();
     Json changed = Json::array();
     for (const Json& item : edit.items) {
+        // The card it had can be chosen again.
+        const auto card = checked.cards_left.find(item["name"].get<std::string>());
+        if (card != checked.cards_left.end() && item["old"] == card->second.key) {
+            const TriedCards tried = tried_cards(look->models, card->first);
+            environment_.remember_used_card(tried.file, card->second, tried.model);
+        }
         const Json shown = described(*look, item);
         changed.push_back({{"name", item["name"]}, {"title", shown["title"]}, {"old", item["old"]}, {"new", item["new"]}});
     }
@@ -1311,10 +1355,50 @@ bool McpService::record(const std::string& method, const std::string& client, co
     std::lock_guard<std::mutex> lock(mutex_);
     changes_.push_back({{"time", local_time()}, {"client", client}, {"method", method}, {"items", items}});
     if (changes_.size() > keep) changes_.erase(changes_.begin(), changes_.end() - static_cast<std::ptrdiff_t>(keep));
-    // The whole file each time, so a change that could not be written comes with the next one.
+    return write_changes();
+}
+
+// The whole file each time, so a change that could not be written comes with the next one.
+bool McpService::write_changes() const {
     if (cxxime::write_file_atomically(environment_.history_file, dump({{"changes", changes_}}) + "\n")) return true;
     cxxime::log_problem("mcp", "ai_changes.json cannot be written: " + cxxime::windows_error_text(GetLastError()));
     return false;
+}
+
+bool McpService::backup_changes(std::string* contents) {
+    contents->clear();
+    if (!prepare()) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!changes_.empty()) *contents = dump({{"changes", changes_}}) + "\n";
+    return true;
+}
+
+const char* McpService::merge_changes(const std::string& contents, bool* changed) {
+    *changed = false;
+    const Json file = Json::parse(contents, nullptr, false);
+    if (!file.is_object() || !file.contains("changes") || !file["changes"].is_array()) return cxxime::kBackupBroken;
+    std::size_t keep = 0;
+    try {
+        if (!prepare()) return cxxime::kBackupNotWritten;
+        keep = static_cast<std::size_t>(std::max(look_now()->config.mcp.history_count, 0));
+    } catch (const std::exception&) {
+        return cxxime::kBackupNotWritten;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<Json> merged = changes_;
+    std::set<std::string> have;
+    for (const Json& change : changes_) have.insert(dump(change));
+    for (const Json& change : file["changes"]) {
+        if (well_formed(change) && have.insert(dump(change)).second) merged.push_back(change);
+    }
+    std::stable_sort(merged.begin(), merged.end(), [](const Json& a, const Json& b) {
+        return a["time"].get_ref<const std::string&>() < b["time"].get_ref<const std::string&>();
+    });
+    if (merged.size() > keep) merged.erase(merged.begin(), merged.end() - static_cast<std::ptrdiff_t>(keep));
+    if (merged == changes_) return nullptr;
+    changes_ = std::move(merged);
+    *changed = true;
+    return write_changes() ? nullptr : cxxime::kBackupNotWritten;
 }
 
 // A kept item with what the page shows: {page, name, title, old, new, old_text, new_text}.

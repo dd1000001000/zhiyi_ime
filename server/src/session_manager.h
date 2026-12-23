@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include <json.hpp>
+
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/config.h>
 #include <cxxime/engine.h>
@@ -503,6 +505,11 @@ public:
     // when switched since the last call (the save worker calls it every second and at exit),
     // read when the server starts. Each language's method is in the settings (persist_*).
     bool save_input_state();
+    // For a backup: input_state.json as it would be written now, and a backup's taken over as a
+    // switch is (save_input_state then writes it). A language not ticked here gives way as at start.
+    // False: not such a file. *changed: it was another state.
+    std::string input_state_json();
+    bool import_input_state(const std::string& contents, bool* changed);
     // The settings file still holds "initial_state" from an older version (its values went into
     // input_state.json when that did not exist yet): remove it.
     void drop_legacy_initial_state();
@@ -548,6 +555,9 @@ private:
     std::shared_ptr<SessionEntry> lookup_session(uint32_t id);
 
     void reset_global_state(const SharedResourceSnapshot& resources);
+    // The state from and to input_state.json.
+    static void read_input_state(const nlohmann::json& j, GlobalVisibleState& state);
+    static std::string write_input_state(const GlobalVisibleState& state);
     GlobalVisibleState snapshot_global_state();
     void commit_global_state(GlobalVisibleState next);
     void align_session_to_global(SessionEntry& entry);

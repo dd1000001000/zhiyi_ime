@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // What is on this computer for the models' settings (models_settings.h): the installed plugins, the
-// downloaded built-in models and the voice model's speed tests. Reads files only.
+// downloaded built-in models and the graphics cards that voice input and the translator ran on. Reads
+// files only.
 
 #ifndef CXXIME_SETTINGS_INSTALLED_MODELS_H_
 #define CXXIME_SETTINGS_INSTALLED_MODELS_H_
@@ -47,16 +48,27 @@ std::vector<PluginInfo> installed_plugins(const std::string& plugins_dir);
 Installed installed_translator();
 Installed installed_voice_model(bool qwen);
 
-// ---- voice-gpu.json: the speed tests of SenseVoice per card, driver and model version
+// ---- The cards SenseVoice and the translator were tried on, per driver and model version. "tests":
+// Settings' speed tests (gpu_ms 0: it does not run there). "used": cards that were in use when an AI app
+// chose another device.
+constexpr char kVoiceCards[] = "voice-gpu.json";  // in local_data_dir()
+constexpr char kTranslatorCards[] = "translator-gpu.json";
 
-// What the tests are kept for: the installed SenseVoice's version ("" without one).
+// What the tests are kept for: the installed model's version ("" without one).
 std::string voice_model_id();
-nlohmann::json read_voice_tests();  // {"tests": [...]}, never anything else
+std::string translator_model_id();
+nlohmann::json read_card_tests(const std::string& file);  // {"tests": [...], "used": [...]}
 // The recorded test of this card with this driver and model, or nullptr.
-const nlohmann::json* find_voice_test(const nlohmann::json& state, const GpuAdapter& adapter,
-                                      const std::string& model);
-// Replaces the card's record (one per card).
-void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms, double cpu_ms);
+const nlohmann::json* find_card_test(const nlohmann::json& state, const GpuAdapter& adapter,
+                                     const std::string& model);
+// The model runs on this card: its test says so, or it was in use and has no test.
+bool card_runs(const nlohmann::json& state, const GpuAdapter& adapter, const std::string& model);
+// A card other than `in_use` is recorded as running it, with whatever driver and model.
+bool another_card_ran(const nlohmann::json& state, const std::string& in_use);
+// Each replaces the card's record (one per card).
+void remember_card_test(const std::string& file, const GpuAdapter& adapter, const std::string& model, double gpu_ms,
+                        double cpu_ms);
+void remember_used_card(const std::string& file, const GpuAdapter& adapter, const std::string& model);
 
 }  // namespace models_page
 }  // namespace settings

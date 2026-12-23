@@ -10,6 +10,7 @@
 
 #include <cxxime/data_path.h>
 #include <cxxime/machine_translation.h>
+#include <cxxime/skin_package.h>
 #include <cxxime/voice_files.h>
 
 #include "plugin_manifest.h"
@@ -19,7 +20,34 @@ namespace settings {
 namespace models_page {
 namespace {
 
-std::filesystem::path test_state_path() { return std::filesystem::u8path(local_data_path("voice-gpu.json")); }
+const nlohmann::json* find_card(const nlohmann::json& state, const char* list, const GpuAdapter& adapter,
+                                const std::string& model) {
+    if (!state.is_object() || !state.contains(list) || !state[list].is_array()) return nullptr;
+    for (const auto& card : state[list]) {
+        if (card.is_object() && card.value("key", "") == adapter.key &&
+            card.value("driver", std::uint64_t{0}) == adapter.driver_version && card.value("model", "") == model) {
+            return &card;
+        }
+    }
+    return nullptr;
+}
+
+bool test_went_well(const nlohmann::json& test) { return test.value("gpu_ms", -1.0) > 0; }
+
+// Written whole: Settings and zhiyi-server both read it.
+void replace_card(const std::string& file, const char* list, const nlohmann::json& record) {
+    nlohmann::json state = read_card_tests(file);
+    auto& cards = state[list];
+    cards.erase(std::remove_if(cards.begin(), cards.end(),
+                               [&](const nlohmann::json& card) {
+                                   return card.is_object() && card.value("key", "") == record["key"];
+                               }),
+                cards.end());
+    cards.push_back(record);
+    const std::string path = local_data_path(file.c_str());
+    CreateDirectoryW(std::filesystem::u8path(path).parent_path().c_str(), nullptr);
+    write_file_atomically(path, state.dump(2) + "\n");
+}
 
 }  // namespace
 
@@ -77,45 +105,55 @@ std::string voice_model_id() {
     return voice::find_installed(&installed) ? "sensevoice-v" + std::to_string(installed.version) : "";
 }
 
-nlohmann::json read_voice_tests() {
-    std::ifstream file{test_state_path()};
-    nlohmann::json state = nlohmann::json::parse(file, nullptr, false);
-    if (!state.is_object() || !state.contains("tests") || !state["tests"].is_array()) {
-        state = {{"tests", nlohmann::json::array()}};
+std::string translator_model_id() {
+    const Installed installed = installed_translator();
+    return installed.present ? "translator-v" + std::to_string(installed.version) : "";
+}
+
+nlohmann::json read_card_tests(const std::string& file) {
+    std::ifstream stream{std::filesystem::u8path(local_data_path(file.c_str()))};
+    nlohmann::json state = nlohmann::json::parse(stream, nullptr, false);
+    if (!state.is_object()) state = nlohmann::json::object();
+    for (const char* list : {"tests", "used"}) {
+        if (!state.contains(list) || !state[list].is_array()) state[list] = nlohmann::json::array();
     }
     return state;
 }
 
-const nlohmann::json* find_voice_test(const nlohmann::json& state, const GpuAdapter& adapter,
-                                      const std::string& model) {
-    if (!state.is_object() || !state.contains("tests") || !state["tests"].is_array()) return nullptr;
-    for (const auto& test : state["tests"]) {
-        if (test.is_object() && test.value("key", "") == adapter.key &&
-            test.value("driver", std::uint64_t{0}) == adapter.driver_version && test.value("model", "") == model) {
-            return &test;
-        }
-    }
-    return nullptr;
+const nlohmann::json* find_card_test(const nlohmann::json& state, const GpuAdapter& adapter,
+                                     const std::string& model) {
+    return find_card(state, "tests", adapter, model);
 }
 
-void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms, double cpu_ms) {
-    nlohmann::json state = read_voice_tests();
-    auto& tests = state["tests"];
-    tests.erase(std::remove_if(tests.begin(), tests.end(),
-                               [&](const nlohmann::json& test) {
-                                   return test.is_object() && test.value("key", "") == adapter.key;
-                               }),
-                tests.end());
-    tests.push_back({{"key", adapter.key},
-                     {"name", adapter.name},
-                     {"driver", adapter.driver_version},
-                     {"model", model},
-                     {"gpu_ms", gpu_ms},
-                     {"cpu_ms", cpu_ms}});
-    const std::filesystem::path path = test_state_path();
-    CreateDirectoryW(path.parent_path().c_str(), nullptr);
-    std::ofstream file{path, std::ios::binary | std::ios::trunc};
-    file << state.dump(2) << "\n";
+bool card_runs(const nlohmann::json& state, const GpuAdapter& adapter, const std::string& model) {
+    const nlohmann::json* test = find_card(state, "tests", adapter, model);
+    return test ? test_went_well(*test) : find_card(state, "used", adapter, model) != nullptr;
+}
+
+bool another_card_ran(const nlohmann::json& state, const std::string& in_use) {
+    const auto another = [&](const nlohmann::json& card) { return card.is_object() && card.value("key", "") != in_use; };
+    const nlohmann::json none = nlohmann::json::array();
+    const nlohmann::json tests = state.value("tests", none), used = state.value("used", none);
+    return std::any_of(used.begin(), used.end(), another) ||
+           std::any_of(tests.begin(), tests.end(),
+                       [&](const nlohmann::json& test) { return another(test) && test_went_well(test); });
+}
+
+void remember_card_test(const std::string& file, const GpuAdapter& adapter, const std::string& model, double gpu_ms,
+                        double cpu_ms) {
+    replace_card(file, "tests", {{"key", adapter.key},
+                                 {"name", adapter.name},
+                                 {"driver", adapter.driver_version},
+                                 {"model", model},
+                                 {"gpu_ms", gpu_ms},
+                                 {"cpu_ms", cpu_ms}});
+}
+
+void remember_used_card(const std::string& file, const GpuAdapter& adapter, const std::string& model) {
+    replace_card(file, "used", {{"key", adapter.key},
+                                {"name", adapter.name},
+                                {"driver", adapter.driver_version},
+                                {"model", model}});
 }
 
 }  // namespace models_page

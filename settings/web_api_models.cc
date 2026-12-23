@@ -283,7 +283,7 @@ private:
 
     std::vector<GpuAdapter> voice_cards() const { return models_page::voice_cards(facts_); }
     const json* find_voice_test(const GpuAdapter& adapter) const {
-        return models_page::find_voice_test(facts_.voice_tests, adapter, facts_.voice_model_id);
+        return models_page::find_card_test(facts_.voice_tests, adapter, facts_.voice_model_id);
     }
     std::vector<std::pair<std::string, std::string>> voice_devices() {
         std::vector<std::pair<std::string, std::string>> items = {{"", cpu_label()}};
@@ -1643,8 +1643,13 @@ private:
         mt_hint_warn_ = false;
         emit_change();
         off_thread([this, device] { return sv().test_translator(device); },
-                   [this](TranslatorTest tested) {
+                   [this, device](TranslatorTest tested) {
                        mt_.busy = Busy::kNone;
+                       // An AI app may choose this card again, or no more (zhiyi-server reads it).
+                       if (const GpuAdapter* card = find_gpu_adapter(facts_.translator_gpus, device)) {
+                           const int gpu_ms = tested.device_ms > 0 ? tested.device_ms : 1;  // it may run and not be timed
+                           sv().remember_translator_test(*card, tested.works ? gpu_ms : 0, tested.cpu_ms);
+                       }
                        if (!tested.works) {
                            // R4: it does not run there: translation turns off (never to the CPU by itself) and
                            // the page says why.

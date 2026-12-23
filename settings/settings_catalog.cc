@@ -365,8 +365,10 @@ std::string CatalogView::format(const Config& config, const CatalogItem& item) c
     case CatalogValues::kRange:
         return "a whole number from " + std::to_string(entry.min) + " to " + std::to_string(entry.max);
     case CatalogValues::kKey:
-        return "keys pressed together, e.g. Ctrl+Shift+P, Shift+Space or F8; or one pressed alone: Shift, Ctrl or Alt, or only "
-               "one side of it, e.g. Left Shift or Right Alt; or none";
+        return "keys pressed together: Ctrl or Alt or both, Shift too if wanted, with a letter, a digit, Space or one of "
+               "` - = [ ] \\ ; ' , . /, e.g. Ctrl+Shift+P; or Shift+Space; or F1 to F11, with or without Ctrl, Alt and Shift "
+               "(not F12: Windows keeps it for debuggers); or one pressed alone: Shift, Ctrl or Alt, or only one side of it, "
+               "e.g. Left Shift or Right Alt; or none";
     case CatalogValues::kFuzzyPairs:
         return some + join(all_fuzzy_pairs()) + "; none only while fuzzy_pinyin is false";
     case CatalogValues::kLanguages:

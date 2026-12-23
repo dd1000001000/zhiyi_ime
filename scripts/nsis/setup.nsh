@@ -42,7 +42,7 @@ FunctionEnd
 
 ; A new user gets the full default config before the helper changes it (set-ui-language,
 ; set-privacy): a config with only those keys would make zhiyi-server take the user for an
-; earlier one (keep_earlier_fuzzy_pairs). An existing config is kept.
+; earlier one (settle_fuzzy_pairs). An existing config is kept.
 Function CopyDefaultUserConfig
     CreateDirectory "$UserDataDir"
     ${IfNot} ${FileExists} "$UserConfigPath"

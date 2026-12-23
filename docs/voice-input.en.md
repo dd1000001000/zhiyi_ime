@@ -90,7 +90,7 @@ In both modes the text comes out as with the built-in models: committed directly
   a graphics card can also be chosen (DirectML: a discrete card that Direct3D 12 can use with 1 GB or more of its own memory; integrated graphics are not listed; the threshold is `voice.min_gpu_memory_mb`). When a card is chosen, Settings first times it:
   the model recognizes three pieces of sound of about 5 s and different lengths on that card and on the CPU, the times of both are shown, and when the card is slower a warning color suggests the CPU
   (the choice stays); a card the model cannot run on goes back to the CPU and is not listed again until the driver or the model is updated. Results are kept per card, driver and model version in
-  `voice-gpu.json` in the local data folder. After a model is downloaded it is also timed once on the chosen device.
+  `voice-gpu.json` in the local data folder; a card in use that an AI app changes is kept there too, so that it can be chosen again. After a model is downloaded it is also timed once on the chosen device.
   DirectML has to prepare once for each new recording length, and every utterance has a different length, so a graphics card is often slower than the CPU (an
   RTX 5070 Ti about 0.2 s, the CPU about 0.05 s); the CPU is usually the better choice. On a graphics card only basic graph optimizations are used (ONNX Runtime 1.24's higher
   optimizations crash while building this model on DirectML); when loading on the card fails, the server switches to the CPU by itself.

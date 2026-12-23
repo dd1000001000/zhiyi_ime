@@ -110,8 +110,10 @@ bool atomic_write_file(const std::wstring& path, const std::string& contents,
 
 // Before 1.5.16 the package turned on the fuzzy pairs en=eng and in=ing; now none are on. Someone
 // who used an earlier version (settings or learned words in the user folder) and never chose
-// the pairs keeps the old ones: they are written into the user's settings once.
-bool keep_earlier_fuzzy_pairs(const std::wstring& user_path, nlohmann::json* user_config) {
+// the pairs keeps the old ones: they are written into the user's settings once. For a new user
+// "none" is written, so the files typing makes do not pass for an earlier version's at the next
+// start. False: the settings have the pairs already.
+bool settle_fuzzy_pairs(const std::wstring& user_path, nlohmann::json* user_config) {
     if (user_config->contains("engine") && (*user_config)["engine"].is_object() &&
         (*user_config)["engine"].contains("fuzzy_groups")) {
         return false;
@@ -123,13 +125,11 @@ bool keep_earlier_fuzzy_pairs(const std::wstring& user_path, nlohmann::json* use
         earlier_user = earlier_user ||
                        GetFileAttributesW((folder + name).c_str()) != INVALID_FILE_ATTRIBUTES;
     }
-    if (!earlier_user) {
-        return false;
-    }
     if (!(*user_config)["engine"].is_object()) {
         (*user_config)["engine"] = nlohmann::json::object();
     }
-    (*user_config)["engine"]["fuzzy_groups"] = nlohmann::json::array({"en_eng", "in_ing"});
+    (*user_config)["engine"]["fuzzy_groups"] =
+        earlier_user ? nlohmann::json::array({"en_eng", "in_ing"}) : nlohmann::json::array();
     return true;
 }
 
@@ -184,10 +184,10 @@ bool ConfigStore::initialize(const std::string& base_config_path,
             }
             return false;
         }
-        const bool kept_fuzzy_pairs = keep_earlier_fuzzy_pairs(user_path, &parsed);
+        const bool settled_fuzzy_pairs = settle_fuzzy_pairs(user_path, &parsed);
         user_json = parsed.dump(4);
         unsigned long write_error = ERROR_SUCCESS;
-        if (kept_fuzzy_pairs && !atomic_write_file(user_path, user_json + "\n", &write_error)) {
+        if (settled_fuzzy_pairs && !atomic_write_file(user_path, user_json + "\n", &write_error)) {
             cxxime::log_problem("config", "cannot write " + user_config_path + ": " +
                                               cxxime::windows_error_text(write_error));
         }

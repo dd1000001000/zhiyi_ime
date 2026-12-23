@@ -84,6 +84,10 @@ void read_counts(const nlohmann::json& in, std::map<std::string, std::uint64_t>&
     }
 }
 
+void take_larger(const std::map<std::string, std::uint64_t>& theirs, std::map<std::string, std::uint64_t>& mine) {
+    for (const auto& [name, value] : theirs) mine[name] = (std::max)(mine[name], value);
+}
+
 }  // namespace
 
 ProfileStats& ProfileStats::instance() {
@@ -308,6 +312,40 @@ bool ProfileStats::clear() {
     if (path.empty()) return true;
     const std::wstring wide = utf8_to_wide_path(path);
     return DeleteFileW(wide.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
+bool ProfileStats::merge(const nlohmann::json& file, bool* changed) {
+    *changed = false;
+    if (!file.is_object() || !file.contains("days") || !file["days"].is_object()) return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    ProfileStats theirs;
+    theirs.bounds_ = bounds_;
+    theirs.from_json_locked(file);
+    if (theirs.days_.empty()) return true;
+    const nlohmann::json before = to_json_locked();
+    if (days_.empty()) prune_anchor_ = (std::min)(today_locked(), theirs.days_.rbegin()->first);  // as load()
+    if (first_day_.empty() || theirs.first_day_ < first_day_) first_day_ = theirs.first_day_;
+    names_.insert(theirs.names_.begin(), theirs.names_.end());
+    for (const auto& [date, day] : theirs.days_) {
+        Day& mine = days_[date];
+        for (const auto& [language, methods] : day.typing) {
+            for (const auto& [method, counts] : methods) take_larger(counts, mine.typing[language][method]);
+        }
+        for (const auto& [provider, scenes] : day.models) {
+            for (const auto& [name, scene] : scenes) {
+                SceneStats& stats = mine.models[provider][name];
+                take_larger(scene.counts, stats.counts);
+                if (stats.lat.size() < scene.lat.size()) stats.lat.resize(scene.lat.size());
+                for (std::size_t i = 0; i < scene.lat.size(); ++i) {
+                    stats.lat[i] = (std::max)(stats.lat[i], scene.lat[i]);
+                }
+            }
+        }
+    }
+    prune_locked();
+    *changed = to_json_locked() != before;
+    dirty_ = dirty_ || *changed;
+    return true;
 }
 
 nlohmann::json ProfileStats::to_json() const {

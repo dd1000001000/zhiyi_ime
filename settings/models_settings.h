@@ -30,9 +30,13 @@ struct ModelFacts {
     Installed translator;
     Installed voice[2];  // SenseVoice, Qwen3-ASR
     std::vector<GpuAdapter> translator_gpus;
+    // For zhiyi-server: cards the translator ran on, not in use. Listed last, so none is taken by itself.
+    std::vector<GpuAdapter> translator_other_gpus;
     std::vector<GpuAdapter> voice_gpus;
-    nlohmann::json voice_tests = {{"tests", nlohmann::json::array()}};
+    nlohmann::json voice_tests = {{"tests", nlohmann::json::array()}};  // read_card_tests
+    nlohmann::json translator_tests = {{"tests", nlohmann::json::array()}};
     std::string voice_model_id;
+    std::string translator_model_id;
 };
 
 struct RowDef {

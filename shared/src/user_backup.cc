@@ -54,6 +54,11 @@ struct KnownBackupPath {
 constexpr KnownBackupPath kKnownPaths[] = {
     {"config/settings.json", UserBackupComponent::kSettings},
     {"config/device.json", UserBackupComponent::kDeviceSettings},
+    // Chinese/English and punctuation, the Profile page's counts and the record of AI changes
+    // (since 1.9.3): each left out when there is none.
+    {"state/input_state.json", UserBackupComponent::kSettings, false, true},
+    {"state/profile_stats.json", UserBackupComponent::kSettings, false, true},
+    {"state/ai_changes.json", UserBackupComponent::kSettings, false, true},
     {"lexicon/user_pinyin.tsv", UserBackupComponent::kUserLexicon},
     {"lexicon/user_wubi.tsv", UserBackupComponent::kUserLexicon},
     {"ranking/candidate_order_pinyin.tsv", UserBackupComponent::kCandidateOrder},

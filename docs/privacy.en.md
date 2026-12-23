@@ -89,7 +89,7 @@ as the recommendation model's.
 
 The numbers on Settings > Profile are added up per **local date** by the background service in
 `%USERPROFILE%\zhiyi\profile_stats.json` (under `<data folder>\zhiyi\` when you chose another data folder).
-They **stay on this computer, are never uploaded and are not part of backups**; uninstalling with "Remove user data"
+They **stay on this computer and are never uploaded**; a backup you export has them. Uninstalling with "Remove user data"
 deletes them. The switch and the "Clear statistics" button are on Settings > Privacy, config key `profile.enabled`
 (the installer's user experience improvement program page has the same box, checked by default). Turned off, nothing
 more is counted and the numbers stay until you clear them. Only the last `profile.keep_days` days (400) are kept.
@@ -218,7 +218,7 @@ usually send it to their own provider:
     online (see "Model plugins" above). While this method is off, the AI cannot switch on something a plugin does; when
     it is already on, another input method can still let the plugin receive more.
 - The changes are recorded in `ai_changes.json` in the user data folder: time, the name the AI app gives itself, the
-  method, what was changed, old and new values. The last 200 are kept; the file is not in backups.
+  method, what was changed, old and new values. The last 200 are kept; a backup you export has them.
 - The switches only cover an AI that uses MCP. One that can read files or run commands on this computer can read
   Zhiyi's files without it.
 
@@ -275,9 +275,10 @@ characters by auxiliary code happens on this computer.
 ## Backups (not part of this program)
 
 A backup made with "Export…" in Settings > Dictionary holds the settings, the lexicon and the
-learning records (and imported schemes, the skins and model plugins you installed), so it holds words you typed; it is written only to the folder you choose and is
-never uploaded. The two privacy choices and the settings of the Playground page are not in it: importing a backup
-from another computer does not change this computer's choices.
+learning records (and imported schemes, the skins and model plugins you installed, the Profile statistics and the record of AI changes), so it holds words you typed; it is written only to the folder you choose and is
+never uploaded. The two privacy choices are not in it: importing a backup from another computer does not change this
+computer's choices. The diagnostic log switch and the settings of the Playground page (the main switch of "Let AI change
+settings" too) are in it: after an import they are as on the computer the backup came from; turn off what you do not want.
 
 ## Problem log (not part of this program)
 

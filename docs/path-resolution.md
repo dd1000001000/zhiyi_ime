@@ -129,6 +129,7 @@ C:\Users\<username>\AppData\Local\zhiyi\laya-cache\
     ├── laya.data             权重，按本机 CPU 预打包（约 125 MB）
     └── tokenizer.bin         分词器的紧凑镜像（排好序的词表与 merges，约 13 MB）
 C:\Users\<username>\AppData\Local\zhiyi\laya-gpu.json   显卡测速结果（按显卡、驱动版本和模型），设置程序写入
+C:\Users\<username>\AppData\Local\zhiyi\voice-gpu.json、translator-gpu.json   语音识别和离线翻译试过的显卡，设置程序和 zhiyi-server 写入
 C:\Users\<username>\AppData\Local\zhiyi\translator\    离线翻译模型与运行库（学习模式，设置程序下载）
 ```
 

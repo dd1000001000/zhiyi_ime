@@ -251,7 +251,13 @@ public:
     }
     // Worker: voice::time_recognition of the installed SenseVoice, ms (0: it does not run there).
     virtual double time_voice(int gpu_index) { (void)gpu_index; return 0.0; }
-    // voice-gpu.json (models_install.h).
+    // translator-gpu.json (installed_models.h). gpu_ms 0: it does not run there.
+    virtual void remember_translator_test(const GpuAdapter& adapter, double gpu_ms, double cpu_ms) {
+        (void)adapter;
+        (void)gpu_ms;
+        (void)cpu_ms;
+    }
+    // voice-gpu.json (installed_models.h).
     virtual std::string voice_model_id() { return {}; }
     virtual nlohmann::json voice_tests() { return {{"tests", nlohmann::json::array()}}; }
     virtual void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms,

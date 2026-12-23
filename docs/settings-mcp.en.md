@@ -70,8 +70,10 @@ Think before you turn on two of these:
   in Settings > Privacy.
 
 Some things the AI cannot do; you do them in Settings: open methods for it, run a plugin for the first time or confirm
-it again after its files changed, download, delete, import, export, choose another graphics card for translation, or one
-that has not been tried for voice. When a setting belongs to a method that is off, the AI tells you which one to turn on.
+it again after its files changed, download, delete, import, export, or choose a graphics card that has not been tried for
+translation or voice. The AI can choose a card again when it worked in Settings, or was in use when the AI changed it,
+but not after a later try in Settings failed. When a setting belongs to a method that is off, the AI tells you which one
+to turn on.
 
 If you changed Traditional's quote and bracket keys to something else (Settings shows "Custom punctuation"), the AI
 cannot switch the punctuation preset: that would replace your keys, and the record could not bring them back.

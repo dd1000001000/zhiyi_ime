@@ -564,7 +564,7 @@
     "dictionary.clear_done": "Learning data cleared.",
     "dictionary.clear_failed": "Could not clear the learning data. Make sure the IME is running and try again.",
     "backup.card": "Moving to another computer: export all settings and data / import a backup",
-    "backup.hint": "One file: all settings (each input method's own), your words and learning records, custom word lists, quick phrases, imported schemes and tables, and the skins and model plugins you installed. Privacy choices stay on this computer. On import settings are replaced and words merged; schemes, skins and plugins this computer already has under the same name are kept. The file holds what you typed: keep it safe.",
+    "backup.hint": "One file: all settings (each input method's own), your words and learning records, custom word lists, quick phrases, imported schemes and tables, the skins and model plugins you installed, typing statistics and the record of AI changes. Privacy choices stay on this computer. On import settings are replaced and words merged; schemes, skins and plugins this computer already has under the same name are kept. The file holds what you typed: keep it safe.",
     "backup.export": "Export…",
     "backup.import": "Import…",
     "backup.pick_folder": "Choose a folder to export to",

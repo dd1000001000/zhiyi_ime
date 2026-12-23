@@ -79,6 +79,11 @@ public:
     // Forgets every count and deletes the file. False when the file stays.
     bool clear();
 
+    // Adds the counts of a backup's file: day by day and count by count the larger of the two, so
+    // the same backup twice changes nothing; also while counting is switched off. False: `file` is
+    // not such a file. *changed: something is to be written.
+    bool merge(const nlohmann::json& file, bool* changed);
+
     // The file's content as it would be written now.
     nlohmann::json to_json() const;
 

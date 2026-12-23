@@ -638,11 +638,15 @@ public:
 #endif
     }
 
+    void remember_translator_test(const GpuAdapter& adapter, double gpu_ms, double cpu_ms) override {
+        remember_card_test(kTranslatorCards, adapter, translator_model_id(), gpu_ms, cpu_ms);
+    }
+
     std::string voice_model_id() override { return models_page::voice_model_id(); }
-    nlohmann::json voice_tests() override { return models_page::read_voice_tests(); }
+    nlohmann::json voice_tests() override { return read_card_tests(kVoiceCards); }
     void remember_voice_test(const GpuAdapter& adapter, const std::string& model, double gpu_ms,
                              double cpu_ms) override {
-        models_page::remember_voice_test(adapter, model, gpu_ms, cpu_ms);
+        remember_card_test(kVoiceCards, adapter, model, gpu_ms, cpu_ms);
     }
 
     std::string voice_key_text(const Config& config) override {

@@ -140,13 +140,16 @@ std::vector<std::string> translator_devices(const ModelFacts& facts) {
         for (const GpuAdapter& adapter : facts.translator_gpus) devices.push_back(adapter.key);
     }
     devices.push_back(mt::kCpuDevice);
+    if (facts.translator.present) {
+        for (const GpuAdapter& adapter : facts.translator_other_gpus) devices.push_back(adapter.key);
+    }
     return devices;
 }
 
 std::vector<GpuAdapter> voice_cards(const ModelFacts& facts) {
     std::vector<GpuAdapter> cards;
     for (const GpuAdapter& adapter : facts.voice_gpus) {
-        const nlohmann::json* test = find_voice_test(facts.voice_tests, adapter, facts.voice_model_id);
+        const nlohmann::json* test = find_card_test(facts.voice_tests, adapter, facts.voice_model_id);
         if (!test || test->value("gpu_ms", -1.0) > 0) cards.push_back(adapter);
     }
     return cards;

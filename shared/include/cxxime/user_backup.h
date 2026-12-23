@@ -11,6 +11,8 @@
 namespace cxxime {
 
 enum class UserBackupComponent : std::uint32_t {
+    // With what the server keeps beside the settings: input_state.json, profile_stats.json and
+    // ai_changes.json.
     kSettings = 1u << 0,
     kUserLexicon = 1u << 1,
     kCandidateOrder = 1u << 2,
@@ -18,7 +20,7 @@ enum class UserBackupComponent : std::uint32_t {
     kDisabledSystemLexicon = 1u << 4,
     kDeviceSettings = 1u << 5,
     // The imported word lists (server/src/word_list_service.cc), one entry for all of them;
-    // left out of a backup when there is none, so older versions still read it.
+    // left out of a backup when there is none.
     kWordLists = 1u << 6,
     // The custom phrases (server/src/phrase_service.cc, phrases/phrases.ini); left out of a
     // backup when there is none, as the word lists.

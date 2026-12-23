@@ -49,8 +49,10 @@ cxxime::settings::models_page::ModelFacts installed_models() {
     facts.translator = models_page::installed_translator();
     facts.voice[0] = models_page::installed_voice_model(false);
     facts.voice[1] = models_page::installed_voice_model(true);
-    facts.voice_tests = models_page::read_voice_tests();
+    facts.voice_tests = models_page::read_card_tests(models_page::kVoiceCards);
+    facts.translator_tests = models_page::read_card_tests(models_page::kTranslatorCards);
     facts.voice_model_id = models_page::voice_model_id();
+    facts.translator_model_id = models_page::translator_model_id();
     return facts;
 }
 
@@ -242,6 +244,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     mcp.models = &installed_models;
     mcp.voice_cards = &cxxime::list_gpu_adapters;
     mcp.translator_cards = &cxxime::list_translator_gpus;
+    mcp.remember_used_card = &cxxime::settings::models_page::remember_used_card;
     mcp.glossary_installed = [](const std::string& source, const std::string& target) {
         return cxxime::settings::installed_pack(source, target).installed;
     };
@@ -272,7 +275,12 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 }
                 if (request_type == cxxime::ControlMessageType::kUserBackupRequest) {
                     *response_type = cxxime::ControlMessageType::kUserBackupResult;
-                    UserBackupService backup(&session_mgr_, &config_writer_);
+                    UserBackupService backup(
+                        &session_mgr_, &config_writer_,
+                        {[this](std::string* contents) { return mcp_->backup_changes(contents); },
+                         [this](const std::string& contents, bool* changed) {
+                             return mcp_->merge_changes(contents, changed);
+                         }});
                     return backup.handle_request(payload, response_payload);
                 }
                 if (request_type == cxxime::ControlMessageType::kWordListRequest) {

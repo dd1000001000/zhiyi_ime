@@ -48,6 +48,8 @@ public:
         std::function<cxxime::settings::models_page::ModelFacts()> models;  // the built-in ones, without cards
         std::function<std::vector<cxxime::GpuAdapter>(int min_memory_mb)> voice_cards;
         std::function<std::vector<cxxime::GpuAdapter>(int min_memory_mb)> translator_cards;
+        // Its file (installed_models.h), the card, the model's id.
+        std::function<void(const std::string&, const cxxime::GpuAdapter&, const std::string&)> remember_used_card;
         std::function<bool(const std::string& source, const std::string& target)> glossary_installed;
         std::function<cxxime::Language()> typing_language;
         std::function<bool()> windows_light;    // Windows' app mode
@@ -60,6 +62,12 @@ public:
 
     // A kMcpRequest payload -> the kMcpResult payload; false: not a request. From any thread.
     bool handle_request(const std::string& payload, std::string* response);
+    // The record of changes for a backup, as ai_changes.json; "" when there is none. False: it cannot
+    // be read now.
+    bool backup_changes(std::string* contents);
+    // Adds a backup's record to this computer's, in time order. *changed: something was new. Returns why
+    // it could not (kBackupBroken, kBackupNotWritten: user_backup_control.h), else null.
+    const char* merge_changes(const std::string& contents, bool* changed);
     // The server exits: a request that is reading a plugin's folder gives up.
     void stop() { stopping_ = true; }
 
@@ -87,7 +95,8 @@ private:
     void check_switches(const cxxime::Config& config, const std::string& method, const Look& look) const;
     void count_call(const cxxime::Config::McpConfig& limits, bool write);
     Checked check_first(const std::string& method, const Json& changes) const;
-    std::vector<cxxime::GpuAdapter> tested_voice_cards(const Look& look) const;
+    std::vector<cxxime::GpuAdapter> cards_now(const cxxime::Config& config, const std::string& device) const;
+    std::vector<cxxime::GpuAdapter> other_tried_cards(const Look& look, const std::string& device) const;
     bool translator_card_gone(const cxxime::Config& config) const;
     void check_choice(const Look& look, const cxxime::settings::CatalogItem& item, const std::string& value,
                       const Checked& checked) const;
@@ -96,6 +105,7 @@ private:
                               const Checked& checked, Edit* edit) const;
     std::string edit_skin(const std::string& id, const std::string& mode, const std::string& user, Edit* edit) const;
     bool record(const std::string& method, const std::string& client, const Json& items, std::size_t keep);
+    bool write_changes() const;  // under mutex_
     Json described(const Look& look, const Json& item) const;
 
     ConfigWriteCoordinator* writer_;

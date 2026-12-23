@@ -727,7 +727,7 @@ licenses 文件夹。同样点一下打开、右键复制。
 | `playground.mcp.history_count` | 200 | 改动记录留最近多少次 |
 | `playground.mcp.history_shown` / `changes_per_reply` | 5 / 20 | “最近的改动”先显示几条 / 每次再取几条（给 AI 的也是一次这么多条） |
 | `playground.mcp.settings_per_reply` / `changes_per_call` | 60 / 20 | 一次最多列几项设置 / 改几项设置 |
-| `playground.mcp.calls_per_minute` / `writes_per_minute` | 60 / 10 | 所有 AI 软件合起来每分钟最多调用 / 修改几次 |
+| `playground.mcp.calls_per_minute` / `writes_per_minute` | 120 / 60 | 所有 AI 软件合起来每分钟最多调用 / 修改几次（修改也算调用；一次修改可以改多项设置） |
 | `playground.mcp.name_max_chars` | 40 | AI 软件的名字最多留几个字 |
 | `update.notify` | true | 打开设置时检查更新 |
 | `startup.autostart` | true | 登录时启动后台服务；false = 第一次切换到知意输入法时再启动 |

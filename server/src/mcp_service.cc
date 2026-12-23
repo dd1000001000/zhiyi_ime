@@ -70,7 +70,7 @@ const Definition kDescriptions[] = {
      "Zhiyi input method: list the installed skins (colours and shape of the candidate window) and which one is in use."},
     {"list_changes",
      "Zhiyi input method: list changes made through these tools, newest first, with old and new values. To put "
-     "something back, set the old value with the method named there. For use_skin, the item name is the mode and old is "
+     "something back, set the old value with the method named there, several settings in one call. For use_skin, the item name is the mode and old is "
      "the id; skip \"none\". Changes the user made by hand are not included."},
     {"change_appearance",
      "Zhiyi input method: change the candidate window's font size (not the typeface), layout, pinyin in candidates and "
@@ -658,6 +658,7 @@ Json McpService::tools(const Json& request) {
         } else if (method.write) {
             properties["changes"] = {
                 {"type", "array"},
+                {"description", "All the settings to change with this method: put them in one call, not one call each"},
                 {"minItems", 1},
                 {"maxItems", mcp.changes_per_call},
                 {"items",

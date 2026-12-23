@@ -105,8 +105,8 @@
             "changes_per_reply": 20,
             "settings_per_reply": 60,
             "changes_per_call": 20,
-            "calls_per_minute": 60,
-            "writes_per_minute": 10,
+            "calls_per_minute": 120,
+            "writes_per_minute": 60,
             "name_max_chars": 40
         }
     },

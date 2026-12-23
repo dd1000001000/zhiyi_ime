@@ -171,8 +171,8 @@ struct Config {
         int changes_per_reply = 20;    // changes in one answer
         int settings_per_reply = 60;   // settings in one answer
         int changes_per_call = 20;     // settings changed by one call
-        int calls_per_minute = 60;     // all apps together
-        int writes_per_minute = 10;
+        int calls_per_minute = 120;    // all apps together, changes included
+        int writes_per_minute = 60;
         int name_max_chars = 40;       // an app's name, cut to this
 
         bool method_on(const std::string& name) const {

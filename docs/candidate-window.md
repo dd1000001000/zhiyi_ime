@@ -25,6 +25,8 @@
 - **Qt 程序（微信 4.x）的行高**：程序告诉系统“候选框放在这一行的底边，别盖住这一行”（`CFS_EXCLUDE`），
   兼容层只把底边那个点转给输入法。直接当光标用，候选框翻到上方时会盖住正在打的拼音，所以再从 IMM 读回这一行的上下边
   （`take_imm_caret_line`；日志里是 `branch=imm_caret_line`）。
+  读不到这一行时（微信自己就是），按系统缩放在那个点上面让出一行（`clear_line_above_imm_point`），下方的位置不变；
+  程序回答了什么在日志的 `caret_alternatives` 事件里（`imm`、`imm_rc`）。
 - **显示时**（`TextService::_candidate_anchor_rect`）：x 取开始位置，y 和高度取光标。屏幕边上的避让照旧。
 
 **排查**：诊断日志里 `caret_position` 事件 `action=composition_start` 是量到的开始位置；每次查询本身（程序的回答 `hr`、原始框）在 `caret_normalize` 事件里。

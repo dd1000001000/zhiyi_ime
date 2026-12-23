@@ -144,7 +144,11 @@ bool imm_candidate_caret_rect(HWND hwnd, RECT* rect, TextExtRectTrace* trace = n
 // program (WeChat 4) asks for the candidate window at the bottom of the caret's line, the line itself to be
 // kept clear (CFS_EXCLUDE), and the layer passes on that point alone: a candidate window above it covered
 // the text. `rect` gets the line's top and bottom then; false when it does not start at such a line's bottom.
-bool take_imm_caret_line(HWND hwnd, RECT* rect);
+bool take_imm_caret_line(HWND hwnd, RECT* rect, TextExtRectTrace* trace = nullptr);
+// When the line cannot be read (WeChat 4 itself): a point `answered` by the layer is where the candidate
+// window goes, under the line. `rect` then starts a usual line's height higher, so that a window above does not
+// cover the text; its bottom stays, so a window below is where it was.
+void clear_line_above_imm_point(HWND hwnd, const RECT& answered, RECT* rect);
 // The system caret of `foreground`'s thread, on any of its windows (a game's single top-level
 // window too), in screen coordinates; false when it has none inside the window. `focus` gets
 // that thread's focus window when given.

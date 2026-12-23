@@ -150,6 +150,8 @@ bool get_range_caret_rect(TextService* service,
     HWND view_hwnd = nullptr;
     pView->GetWnd(&view_hwnd);
     HWND foreground = GetForegroundWindow();
+    const HWND window = view_hwnd ? view_hwnd : foreground;
+    bool imm_point = false;
     if (resolved) {
         if (trace_enabled) {
             trace.view_hwnd = view_hwnd;
@@ -157,9 +159,12 @@ bool get_range_caret_rect(TextService* service,
         }
         resolved = cxxime_tsf::normalize_text_ext_rect(
             view_hwnd, foreground, &rc, trace_enabled ? &trace : nullptr);
-        if (resolved && context_is_imm_document(context) &&
-            cxxime_tsf::take_imm_caret_line(view_hwnd ? view_hwnd : foreground, &rc) && trace_enabled) {
-            trace.branch = "imm_caret_line";
+        if (resolved && context_is_imm_document(context)) {
+            if (cxxime_tsf::take_imm_caret_line(window, &rc, trace_enabled ? &trace : nullptr)) {
+                trace.branch = "imm_caret_line";
+            } else {
+                imm_point = true;
+            }
         }
     }
     // GetTextExt is defined in screen coordinates. Prefer a successfully normalized host
@@ -169,6 +174,9 @@ bool get_range_caret_rect(TextService* service,
     if (resolved && has_view_rect &&
         cxxime_tsf::text_rect_is_outside_view(S_OK, view_rect, S_OK, rc, false)) {
         resolved = false;
+    }
+    if (resolved && imm_point) {
+        cxxime_tsf::clear_line_above_imm_point(window, raw_rect, &rc);
     }
     // Every source that answered, chosen by cxxime_tsf::choose_caret_source (A5: the real
     // caret first). No caret, or one with no height (issue #24: Age of Empires II DE answers its

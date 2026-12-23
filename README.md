@@ -9,7 +9,7 @@
 [![Windows CI](https://img.shields.io/github/actions/workflow/status/dd1000001000/zhiyi_ime/windows-ci.yml?branch=main&label=Windows%20CI&style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/actions/workflows/windows-ci.yml)
 [![Release](https://img.shields.io/github/v/release/dd1000001000/zhiyi_ime?style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/releases/latest)
 [![License](https://img.shields.io/github/license/dd1000001000/zhiyi_ime?style=flat-square)](LICENSE)
-[![Models](https://img.shields.io/badge/Models-zhiyi__models-6E40C9?style=flat-square&logo=github)](https://github.com/dd1000001000/zhiyi_models)
+[![Models](https://img.shields.io/badge/Models-Hugging_Face-6E40C9?style=flat-square&logo=huggingface)](https://huggingface.co/zhiyi-ime)
 
 > 轻量 · 开源 · 懂上文 —— 根据光标前的文字推荐候选的 Windows 中英文输入法；Mac 版见 [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac)
 
@@ -66,8 +66,8 @@
 
 ## 模型
 
-上文推荐的选词模型、词语 n-gram 和离线翻译模型都是知意自己训练的，放在单独的仓库
-[zhiyi_models](https://github.com/dd1000001000/zhiyi_models)：各版模型的结构、训练数据、评测结果和下载都在那里。输入法现在带的是选词和联想模型
+上文推荐的选词模型、词语 n-gram 和离线翻译模型都是知意自己训练的。最新的模型见
+[Hugging Face](https://huggingface.co/zhiyi-ime)，各个模型卡里有结构、训练和评测结果。输入法现在带的是选词和联想模型
 zhen-feather-1222（[Hugging Face](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)）和词语 n-gram ng1017；学习模式的离线翻译用翻译模型 V5（设置里显示为 v5），在设置的“模型”页“翻译”一行下载。
 
 ## 安装说明

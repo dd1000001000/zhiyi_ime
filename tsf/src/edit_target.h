@@ -125,8 +125,8 @@ CaretChoice choose_first_real_caret(const CaretChoice* choices, std::size_t coun
 RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start);
 // Issue #100: a Qt program (WeChat 4) gives IMM the bottom of the caret's line, where a candidate window under
 // the line goes, so one above it covered the text. Its answers change between a point and a 20 px box, and
-// the line's real height cannot always be read, so for every answer `rect` starts the same usual line's height
-// higher: the window does not move between them. The bottom stays: a window below is where it was.
+// the line's real height cannot always be read, so for every answer `rect` becomes a usual line that ends at
+// the answer's top: the window does not move between them, and one below is right under the line.
 void clear_line_of_qt_program(HWND focus, RECT* rect);
 
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,

@@ -547,6 +547,7 @@ void clear_line_of_qt_program(HWND focus, RECT* rect) {
         return;
     }
     const UINT dpi = GetDpiForWindow(focus);
+    rect->bottom = rect->top;
     rect->top -= MulDiv(kLineDip, dpi ? static_cast<int>(dpi) : 96, 96);
 }
 } // namespace cxxime_tsf

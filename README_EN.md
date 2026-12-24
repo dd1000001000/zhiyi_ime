@@ -92,6 +92,12 @@ More, in Chinese: [first steps](docs/getting-started.md), [every setting](docs/s
 - **Uninstalling**: Windows Settings > Apps > Installed apps. You can keep your personal data (`%USERPROFILE%\zhiyi\`);
   see [installation](docs/installation.md#卸载) (in Chinese).
 
+## User group
+
+There is a QQ group (in Chinese), number **477643111**: scan the code or search for the number in QQ.
+
+<img src="docs/media/qq-group.png" alt="QR code of the Zhiyi QQ group, number 477643111" width="240">
+
 ## Models
 
 The model for word choice, sentences and next words, the word n-grams and the offline translation model are trained by Zhiyi. Their

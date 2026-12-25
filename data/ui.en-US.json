@@ -1587,6 +1587,7 @@
     "playground.uni.mixed_desc": "Type pinyin, English and numbers together; Tab turns them into a sentence",
     "playground.uni.mixed_back": "Back to Advanced model",
     "playground.uni.mixed_space": "Space between Chinese and English",
+    "playground.uni.mixed_expand": "Down opens more words (horizontal layout)",
     "playground.uni.correct": "Correct text",
     "playground.uni.correct_desc": "Select text and press the shortcut; without a selection, the sentence before the caret",
     "playground.uni.correct_key": "Shortcut",

@@ -11,7 +11,8 @@
 //   languages.zh_hant.input_style
 //   languages.zh_hant.variant (Traditional's punctuation: its own table, web_api_basic.cc)
 //   methods.<l>.<m>.<field>                            one method's settings (paths(): the table)
-//   methods.mixed.hans / .hant / .space                混输's own, shown on the page 高级模型
+//   methods.mixed.hans / .hant / .space /              混输's own, shown on the page 高级模型; the last one
+//     .expand_on_down                                  only in the horizontal layout
 //
 // Pinyin methods (full / shuangpin, both Chinese) also have shift_letter (PR #88: english | capital,
 // what Shift+letter does with nothing typed) and tab_key (issue #96: cycle | lock, Tab moves through

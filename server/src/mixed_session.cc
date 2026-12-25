@@ -206,9 +206,23 @@ MixedSession::Outcome MixedSession::key(const cxxime::KeyEvent& event, const cxx
 MixedSession::Outcome MixedSession::pick(int index) {
     if (!reader_) return {};
     input_.clear_changed();
-    Outcome outcome = input_.pick(index);
+    return picked(input_.pick(index));
+}
+
+MixedSession::Outcome MixedSession::pick_word(int index) {
+    if (!reader_) return {};
+    input_.clear_changed();
+    return picked(input_.pick_word(index));
+}
+
+MixedSession::Outcome MixedSession::picked(Outcome outcome) {
     if (outcome.handled) after_input(outcome.what);
     return outcome;
+}
+
+MixedSession::Outcome MixedSession::panel(cxxime::ExpandedPanelAction action) {
+    input_.clear_changed();
+    return input_.panel(action);
 }
 
 void MixedSession::after_input(MixedInput::Do what) {

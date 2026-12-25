@@ -18,7 +18,7 @@
   var cards = [
     window.ZhiyiMcp.create({ card: "mcp-enable", server: "mcp-server", methods: "mcp-methods", changes: "mcp-changes" }),
     window.ZhiyiAdvanced.create({ enable: "uni-enable", model: "uni-model", offline: "uni-offline", device: "uni-device",
-      mixed: "uni-mixed", hans: "uni-mixed-hans", hant: "uni-mixed-hant", space: "uni-mixed-space",
+      mixed: "uni-mixed", hans: "uni-mixed-hans", hant: "uni-mixed-hant", space: "uni-mixed-space", expand: "uni-mixed-expand",
       correct: "uni-correct", shortcut: "uni-correct-key", memory: "uni-memory", auto: "uni-memory-auto", list: "uni-memory-list",
       choice: "uni-choice", predict: "uni-predict" }),
   ];
@@ -162,6 +162,7 @@
     { id: "uni-mixed-hans", title: "mcp.short_zh_hans", path: "methods.mixed.hans", options: ["input.m_full", "input.m_shuangpin"], keywords: "混输 简体 mixed typing simplified" },
     { id: "uni-mixed-hant", need: "", title: "mcp.short_zh_hant", path: "methods.mixed.hant", options: ["input.m_pinyin", "input.m_zhuyin", "input.m_jyutping"], keywords: "混输 繁體 混輸 mixed typing traditional" },
     { id: "uni-mixed-space", title: "playground.uni.mixed_space", path: "methods.mixed.space", keywords: "混输 空格 中英 mixed typing space between" },
+    { id: "uni-mixed-expand", title: "playground.uni.mixed_expand", path: "methods.mixed.expand_on_down", keywords: "混输 混輸 展开 展開 下箭头 方向键 横排 mixed typing expand down arrow horizontal" },
     { id: "uni-correct", title: "playground.uni.correct", desc: "playground.uni.correct_desc", path: "playground.uni.correct.enable", keywords: "高级模型 改错 错字 错别字 润色 校对 整理 語病 correct proofread typo polish" },
     { id: "uni-correct-key", title: "playground.uni.correct_key", path: "shortcuts.correct", keywords: "高级模型 改错 快捷键 按键 correct key hotkey shortcut" },
     { id: "uni-memory", title: "playground.uni.memory", desc: "playground.uni.memory_desc", path: "playground.uni.memory.enable", keywords: "高级模型 记忆 记住 个人信息 名字 advanced model memory notes" },

@@ -3218,6 +3218,15 @@ void SessionManager::prepare_mixed(SessionEntry& s) {
     s.mixed->prepare(setup);
 }
 
+void SessionManager::set_mixed_window(SessionEntry& s, bool expand_supported, uint32_t visible) {
+    // The settings as they are now: the window follows a new layout at once, an open line keeps its runtime.
+    const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
+    const bool allowed = expand_supported && expanded_panel_client(s) && loaded &&
+                         loaded->config().layout == "horizontal" &&
+                         loaded->config().input_methods.mixed_settings.expand_on_down;
+    s.mixed->set_window(allowed, static_cast<int>(visible));
+}
+
 std::string SessionManager::commit_mixed(SessionEntry& s, const MixedSession::Outcome& outcome,
                                          const cxxime::OutputOptions& opts, bool count) {
     std::string text = outcome.commit;
@@ -3507,6 +3516,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     }
     if (mixed_takes_key(s, event)) {
         prepare_mixed(s);
+        set_mixed_window(s, expand_supported, visible_candidate_count);
         const MixedSession::Outcome typed = s.mixed->key(event, opts);
         if (typed.handled) {
             // Shift held for a capital letter is no tapped Shift.
@@ -3988,7 +3998,7 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
     if (s.mixed->composing()) {
         const CandidateStateToken candidate_state_before = candidate_state_token(s);
         prepare_mixed(s);
-        const MixedSession::Outcome picked = global ? MixedSession::Outcome{} : s.mixed->pick(index);
+        const MixedSession::Outcome picked = global ? s.mixed->pick_word(index) : s.mixed->pick(index);
         if (!picked.handled) {
             ret.status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
             ret.result = cxxime::ProcessResult::REJECTED;
@@ -4498,6 +4508,14 @@ ProcessKeyResult SessionManager::expanded_panel_action(uint32_t id,
     // Nothing typed, or an action this server does not know (a newer client): nothing changes.
     const bool known_action = action >= cxxime::ExpandedPanelAction::kOpen &&
                               action <= cxxime::ExpandedPanelAction::kStepPrevious;
+    if (s.mixed->composing() && known_action) {
+        const CandidateStateToken candidate_state_before = candidate_state_token(s);
+        prepare_mixed(s);
+        set_mixed_window(s, expand_supported, visible_candidate_count);
+        const MixedSession::Outcome moved = s.mixed->panel(action);
+        return finish_mixed(s, mixed_answer(id, s, moved, {}, cxxime::OutputOptions::from(s.ime_status)),
+                            candidate_state_before);
+    }
     if (!s.engine->context().is_composing() || !known_action) {
         ret.status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
         fill_session_presentation(s, ret);
@@ -4519,9 +4537,10 @@ bool SessionManager::expanded_candidate_view(uint32_t id, cxxime::ExpandedCandid
     if (!entry || !view) return false;
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (entry->closing) return false;
-    *view = entry->engine->expanded_candidate_view();
+    const bool mixed = entry->mixed->composing();
+    *view = mixed ? entry->mixed->panel_view() : entry->engine->expanded_candidate_view();
     view->candidate_revision = entry->candidate_revision;
-    add_expanded_glosses(*entry, *view);
+    if (!mixed) add_expanded_glosses(*entry, *view);  // the words of 混输 have no translations
     return true;
 }
 

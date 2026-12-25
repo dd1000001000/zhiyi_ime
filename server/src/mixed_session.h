@@ -68,6 +68,11 @@ public:
     // A key-down without Ctrl or Alt. `handled` false: not a key of the line. kCommit: `commit` is what the program gets.
     Outcome key(const cxxime::KeyEvent& event, const cxxime::OutputOptions& opts);
     Outcome pick(int index);  // a click, 0-based on the page shown
+    // The words in several rows. After prepare().
+    void set_window(bool allowed, int visible) { input_.set_window(allowed, visible); }
+    Outcome panel(cxxime::ExpandedPanelAction action);
+    Outcome pick_word(int index);  // a click there: of all words
+    cxxime::ExpandedCandidateView panel_view() const { return input_.panel_view(); }
     // Space or Enter came while converting: the commit, before `event` is typed (or with no key, when the client asks for
     // the page). A letter does not wait for the model any more: the engine's sentence goes.
     Outcome take_due_commit(const cxxime::KeyEvent* event = nullptr, const cxxime::OutputOptions& opts = {});
@@ -122,6 +127,7 @@ private:
     };
 
     std::optional<LineKey> line_key(const cxxime::KeyEvent& event, const cxxime::OutputOptions& opts) const;
+    Outcome picked(Outcome outcome);
     void after_input(cxxime::MixedInput::Do what);
     void convert();
     cxxime::MemoryScheme note_scheme() const;

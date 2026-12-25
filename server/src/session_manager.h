@@ -681,6 +681,8 @@ private:
     // The key-down goes to 混输: its line is open, or it is the language typed and the engine composes nothing.
     bool mixed_takes_key(const SessionEntry& s, const cxxime::KeyEvent& event);
     void prepare_mixed(SessionEntry& s);
+    // Whether the words of a group may open over several rows, and how many of them the window shows (0: not known).
+    void set_mixed_window(SessionEntry& s, bool expand_supported, uint32_t visible);
     // The text the program gets for a commit of the line: counted, learned, and the context of what follows.
     std::string commit_mixed(SessionEntry& s, const cxxime::MixedInput::Outcome& outcome,
                              const cxxime::OutputOptions& opts, bool count);

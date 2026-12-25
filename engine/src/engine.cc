@@ -4401,117 +4401,49 @@ void Engine::fill_expanded_cells(int row) {
     // view gives the window the same ones.
     std::vector<std::string> hints = shown_hints(cells);
     for (std::size_t i = 0; i < cells.size(); ++i) cells[i].hint = std::move(hints[i]);
-    const int read_end = start + static_cast<int>(cells.size());
-    if (read_end >= known_end) {
-        // New candidates: their spans, and the rows again (the earlier ones do not move).
-        for (int i = known_end - start; i < static_cast<int>(cells.size()); ++i) {
-            const CandidateEntry& entry = cells[static_cast<std::size_t>(i)];
-            const int units = expanded_candidate_units(entry.candidate.text, entry.hint,
-                                                       entry.candidate.recommended);
-            panel.spans.push_back(expanded_span(units, panel.columns));
-        }
-        // Read to the end of the known ones: whether more come is known again (none new and
-        // ended: the list ends there).
-        panel.has_more = !ended;
-        panel.row_first = pack_expanded_rows(panel.spans, panel.columns);
-        for (int& first : panel.row_first) first += panel.row0_offset;
-    }
-    if (static_cast<int>(cells.size()) > capacity) {
-        cells.erase(cells.begin() + capacity, cells.end());
-    }
-    panel.cells_offset = start;
-    panel.cells = std::move(cells);
+    expanded_take_cells(panel, start, std::move(cells), ended);
 }
 
 bool Engine::open_expanded_panel() {
     if (context_.expanded_panel().open || !can_expand()) return false;
     ExpandedPanelState& panel = context_.expanded_panel();
-    const std::uint64_t revision = panel.revision;
-    panel.open = true;
-    panel.columns = (std::clamp)(runtime_->config().page_size, 1,
-                                 static_cast<int>(kCandidateCapacity));
-    panel.row0_offset = context_.page_offset();
-    panel.row0_count = context_.selectable_candidate_count();
-    panel.grid_offset = panel.row0_offset + panel.row0_count;
-    panel.scroll_row = 0;
-    panel.goal_column = 0;
-    panel.row_first = {panel.row0_offset};
+    const int visible = context_.selectable_candidate_count();
     panel.composition_revision = context_.preedit_revision();
     panel.caret = context_.preedit_cursor();
-    panel.lead = paging_lead_key(context_, panel.row0_count);
-    fill_expanded_cells(0);
-    if (panel.row_first.size() < 2) {
+    panel.lead = paging_lead_key(context_, visible);
+    if (!expanded_open(panel, runtime_->config().page_size, context_.page_offset(), visible,
+                       [this](int row) { fill_expanded_cells(row); })) {
         // Everything fits in row 0, nothing after the page, or its pool cut by the deadline:
         // Down does what it did.
-        panel = {};
-        panel.revision = revision;
         return false;
     }
-    // Row 1's first candidate (a page candidate when row 0 could not take the whole page).
-    panel.highlighted = panel.row_first[1];
+    highlight_page_as_panel();
+    return true;
+}
+
+// A page candidate: the page's highlight follows, so it stays there when the panel closes.
+void Engine::highlight_page_as_panel() {
+    const ExpandedPanelState& panel = context_.expanded_panel();
     if (panel.highlighted < panel.grid_offset) {
         context_.set_highlighted(panel.highlighted - panel.row0_offset);
     }
-    panel.revision = revision + 1;
-    return true;
-}
-
-void Engine::show_expanded_row(int row) {
-    ExpandedPanelState& panel = context_.expanded_panel();
-    // The whole panel scrolls, row 0 too (user 12-16): kExpandedVisibleRows rows from scroll_row,
-    // one row at a time when the highlight goes past the top or the bottom one.
-    if (row < panel.scroll_row) {
-        panel.scroll_row = row;
-    } else if (row >= panel.scroll_row + kExpandedVisibleRows) {
-        panel.scroll_row = row - kExpandedVisibleRows + 1;
-    }
-    fill_expanded_cells(panel.scroll_row);
-}
-
-bool Engine::highlight_expanded(int index, const ExpandedPanelState& before) {
-    ExpandedPanelState& panel = context_.expanded_panel();
-    if (!panel.open || index < panel.row0_offset || index >= expanded_known_end(panel)) {
-        panel = before;  // no such candidate
-        return false;
-    }
-    show_expanded_row(expanded_row_of(panel, index));
-    panel.highlighted = index;
-    if (panel.highlighted == before.highlighted && panel.scroll_row == before.scroll_row) {
-        return false;
-    }
-    // A page candidate: the page's highlight follows, so it stays there when the panel closes.
-    if (index < panel.grid_offset) context_.set_highlighted(index - panel.row0_offset);
-    ++panel.revision;
-    return true;
 }
 
 bool Engine::move_expanded_row(int row) {
-    ExpandedPanelState& panel = context_.expanded_panel();
-    if (!panel.open || row < 0) return false;
-    const ExpandedPanelState before = panel;
-    // A row not read yet (a read the deadline cut): read on from the last row first.
-    if (row >= static_cast<int>(panel.row_first.size()) && panel.has_more) {
-        fill_expanded_cells(static_cast<int>(panel.row_first.size()) - 1);
-    }
-    if (row >= static_cast<int>(panel.row_first.size())) {
-        panel = before;
+    if (!expanded_move_to_row(context_.expanded_panel(), row,
+                              [this](int first) { fill_expanded_cells(first); })) {
         return false;
     }
-    show_expanded_row(row);  // the row read whole before its cell under the goal column is picked
-    return highlight_expanded(expanded_index_covering(panel, row, panel.goal_column), before);
+    highlight_page_as_panel();
+    return true;
 }
 
 bool Engine::step_expanded_highlight(int step) {
-    ExpandedPanelState& panel = context_.expanded_panel();
-    if (!panel.open) return false;
-    const ExpandedPanelState before = panel;
-    const int target = panel.highlighted + step;
-    // A candidate not read yet (a read the deadline cut): read on from the last row first.
-    if (target >= expanded_known_end(panel) && panel.has_more) {
-        fill_expanded_cells(static_cast<int>(panel.row_first.size()) - 1);
+    if (!expanded_step(context_.expanded_panel(), step,
+                       [this](int row) { fill_expanded_cells(row); })) {
+        return false;
     }
-    if (!highlight_expanded(target, before)) return false;
-    panel.goal_column = expanded_column_of(panel, panel.highlighted);
+    highlight_page_as_panel();
     return true;
 }
 
@@ -4611,39 +4543,16 @@ bool Engine::expanded_panel_action(ExpandedPanelAction action, int visible_candi
 ExpandedCandidateView Engine::expanded_candidate_view() const {
     const ExpandedPanelState& panel = context_.expanded_panel();
     const bool current = expanded_panel_current();
-    ExpandedCandidateView view;
-    // A panel gone stale reads as closed, one revision on (as closing it will make it).
-    view.revision = panel.open && !current ? panel.revision + 1 : panel.revision;
-    view.allowed = context_.expand_allowed;
-    if (!current) {
-        view.expandable = can_expand();
+    if (current) {
+        ExpandedCandidateView view = expanded_view(panel);
+        view.allowed = context_.expand_allowed;
         return view;
     }
-    view.expandable = true;
-    view.open = true;
-    view.columns = panel.columns;
-    view.row0_offset = panel.row0_offset;
-    view.row0_count = panel.row0_count;
-    view.grid_offset = panel.grid_offset;
-    view.highlighted = panel.highlighted;
-    view.first_index = panel.cells_offset;
-    view.scroll_row = panel.scroll_row;
-    view.known_rows = static_cast<int>(panel.row_first.size());
-    view.has_more = panel.has_more;
-    view.cells.reserve(panel.cells.size());
-    view.places.reserve(panel.cells.size());
-    for (std::size_t i = 0; i < panel.cells.size(); ++i) {
-        const CandidateEntry& entry = panel.cells[i];
-        Candidate candidate = entry.candidate;
-        candidate.comment = entry.hint;
-        view.cells.push_back(std::move(candidate));
-        const int index = panel.cells_offset + static_cast<int>(i);
-        ExpandedCellPlace place;
-        place.row = expanded_row_of(panel, index);
-        place.column = expanded_column_of(panel, index);
-        place.span = expanded_span_of(panel, index);
-        view.places.push_back(place);
-    }
+    ExpandedCandidateView view;
+    // A panel gone stale reads as closed, one revision on (as closing it will make it).
+    view.revision = panel.open ? panel.revision + 1 : panel.revision;
+    view.allowed = context_.expand_allowed;
+    view.expandable = can_expand();
     return view;
 }
 

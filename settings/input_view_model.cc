@@ -23,6 +23,7 @@ const std::vector<Language> kAllLanguages = {Language::kHans, Language::kEnglish
 constexpr char kMixedHans[] = "methods.mixed.hans";
 constexpr char kMixedHant[] = "methods.mixed.hant";
 constexpr char kMixedSpace[] = "methods.mixed.space";
+constexpr char kMixedExpand[] = "methods.mixed.expand_on_down";
 
 // What kind of settings a method has.
 enum class MethodKind { kNone, kPinyin, kShuangpin, kTable, kWords, kZhuyin, kJyutping };
@@ -471,9 +472,9 @@ general::SetError set_current(Config& config, Language language, const std::stri
 }
 
 general::SetError set_mixed(MixedSettings& mixed, const std::string& path, const nlohmann::json& value) {
-    if (path == kMixedSpace) {
+    if (path == kMixedSpace || path == kMixedExpand) {
         if (!value.is_boolean()) return general::SetError::kWrongType;
-        mixed.space = value.get<bool>();
+        (path == kMixedSpace ? mixed.space : mixed.expand_on_down) = value.get<bool>();
         return general::SetError::kNone;
     }
     if (!value.is_string()) return general::SetError::kWrongType;
@@ -607,6 +608,7 @@ std::vector<std::string> paths(const Config& config, bool hant_ready) {
     out.push_back(kMixedHans);
     if (hant_ready) out.push_back(kMixedHant);
     out.push_back(kMixedSpace);
+    out.push_back(kMixedExpand);
     return out;
 }
 
@@ -640,6 +642,7 @@ nlohmann::json value(const Config& config, const std::string& path, bool hant_re
     if (path == kMixedHans) return m.mixed_settings.hans;
     if (path == kMixedHant) return m.mixed_settings.hant;
     if (path == kMixedSpace) return m.mixed_settings.space;
+    if (path == kMixedExpand) return m.mixed_settings.expand_on_down;
     if (split_method_path(path, &language, &method, &field)) return method_values(m, language, method)[field];
     return nullptr;
 }
@@ -647,6 +650,8 @@ nlohmann::json value(const Config& config, const std::string& path, bool hant_re
 bool enabled(const Config& config, const std::string& path) {
     Language language = Language::kHans;
     std::string method, field;
+    // As style.expand_on_down: the vertical layout has no panel.
+    if (path == kMixedExpand) return config.layout == "horizontal";
     if (!split_method_path(path, &language, &method, &field)) return true;
     const nlohmann::json values = method_values(config.input_methods, language, method);
     if (field == "fuzzy_groups") return values.value("fuzzy_pinyin", false);
@@ -695,7 +700,8 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
     } else if (path == "languages.order" || path == "languages.cycle" ||
                split_list_path(path, &language, &ticked)) {
         error = set_list(changed, path, value, context.hant_ready);
-    } else if (path == kMixedHans || path == kMixedHant || path == kMixedSpace) {
+    } else if (path == kMixedHans || path == kMixedHant || path == kMixedSpace || path == kMixedExpand) {
+        if (!enabled(config, path)) return general::SetError::kDisabled;
         error = set_mixed(changed.input_methods.mixed_settings, path, value);
     } else if (split_method_path(path, &language, &method, &field)) {
         error = set_method_path(changed, language, method, field, value, context);

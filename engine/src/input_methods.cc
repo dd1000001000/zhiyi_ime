@@ -465,6 +465,7 @@ void load_input_methods(const nlohmann::json& layer, Config& config) {
             read_string(*mixed, "hans", m.mixed_settings.hans);
             read_string(*mixed, "hant", m.mixed_settings.hant);
             read_bool(*mixed, "space", m.mixed_settings.space);
+            read_bool(*mixed, "expand_on_down", m.mixed_settings.expand_on_down);
         }
         m.methods_loaded = true;
     } else if (!m.methods_loaded) {
@@ -525,7 +526,8 @@ void write_input_methods(const Config& config, nlohmann::json& j) {
         {"zh_hans", hans},
         {"en", {{"words", {{"correction", m.en_words.correction}, {"auto_space", m.en_words.auto_space}}}}},
         {"zh_hant", hant},
-        {"mixed", {{"hans", m.mixed_settings.hans}, {"hant", m.mixed_settings.hant}, {"space", m.mixed_settings.space}}},
+        {"mixed", {{"hans", m.mixed_settings.hans}, {"hant", m.mixed_settings.hant}, {"space", m.mixed_settings.space},
+                   {"expand_on_down", m.mixed_settings.expand_on_down}}},
     };
     j["shape_tables"] = shape_tables_json(m.shape_tables);
 }

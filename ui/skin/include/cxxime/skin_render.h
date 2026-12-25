@@ -38,6 +38,7 @@ struct SkinPreviewState {
     bool high_contrast = false;
     MixedView mixed;           // open: the line of 混输 over the page
     MixedTexts mixed_texts;
+    ExpandedCandidateView expanded;  // issue #69: open (horizontal), or closed with its button
     SIZE monitor = {1920, 1080};
 };
 

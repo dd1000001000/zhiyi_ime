@@ -11,7 +11,7 @@
 //                  "en": {"words": {...}},
 //                  "zh_hant": {"full": {...}, "shuangpin": {...}, "zhuyin": {...}, "jyutping": {...},
 //                              "wubi": {...}, "table:<id>": {...}},
-//                  "mixed": {"hans", "hant", "space"} },
+//                  "mixed": {"hans", "hant", "space", "expand_on_down"} },
 //   "shape_tables": [ {"id", "name", "lang", "file", "schema", "entries", "sha256"}, ... ]
 //
 // Issue #76: a shape-code table is a method of one Chinese language: Wubi 86 ("wubi") or an
@@ -158,6 +158,7 @@ struct MixedSettings {
     std::string hans = "full";    // full | shuangpin
     std::string hant = "zhuyin";  // full | zhuyin | jyutping
     bool space = true;            // spaces between Chinese and English
+    bool expand_on_down = true;   // Down opens the words of a group over several rows (horizontal layout)
 };
 
 // A language's methods: the list order (all of them) and the ticked ones, in that order.

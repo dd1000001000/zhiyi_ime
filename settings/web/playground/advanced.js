@@ -60,7 +60,8 @@
       return U.card(
         U.row({ anchor: anchors.hans, title: esc(t("mcp.short_zh_hans")), ctl: U.seg("methods.mixed.hans", [["full", "input.m_full"], ["shuangpin", "input.m_shuangpin"]]) }) +
         (input.hantReady ? U.row({ anchor: anchors.hant, title: esc(t("mcp.short_zh_hant")), ctl: U.seg("methods.mixed.hant", hant) }) : "") +
-        U.row({ anchor: anchors.space, title: esc(t("playground.uni.mixed_space")), ctl: U.sw("methods.mixed.space") }));
+        U.row({ anchor: anchors.space, title: esc(t("playground.uni.mixed_space")), ctl: U.sw("methods.mixed.space") }) +
+        U.row({ anchor: anchors.expand, title: esc(t("playground.uni.mixed_expand")), ctl: U.sw("methods.mixed.expand_on_down") }));
     }
 
     function update(view) {

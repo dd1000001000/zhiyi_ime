@@ -425,10 +425,7 @@ void Context::replace_composition(CompositionState&& state, TranslationResult&& 
 }
 
 void Context::close_expanded_panel() {
-    if (!expanded_panel_.open) return;
-    const std::uint64_t revision = expanded_panel_.revision + 1;
-    expanded_panel_ = {};
-    expanded_panel_.revision = revision;
+    expanded_close(expanded_panel_);
 }
 
 const CandidateEntry* Context::expanded_highlight_cell() const {

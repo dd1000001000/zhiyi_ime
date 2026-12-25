@@ -322,7 +322,8 @@ public:
         const auto found = pending_expanded_.find(session_id);
         const cxxime::ExpandedCandidateView before =
             found != pending_expanded_.end() ? found->second : cxxime::ExpandedCandidateView{};
-        const bool same = before.revision == view.revision &&
+        // `open` too: the engine and 混输 count their revisions apart.
+        const bool same = before.revision == view.revision && before.open == view.open &&
                           before.expandable == view.expandable && before.allowed == view.allowed;
         if (!view.open && !view.allowed) {
             // The panel off (style.expand_on_down off, the vertical layout, a program's own

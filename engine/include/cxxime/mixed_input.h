@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include <cxxime/expanded_panel.h>
+#include <cxxime/ipc_protocol.h>
 #include <cxxime/mixed_align.h>
 
 namespace cxxime {
@@ -38,6 +40,14 @@ public:
     Outcome key(Key key, std::string_view text = {}, bool starts = false);
     Outcome pick(int index);  // a click, 0-based on the page shown
 
+    // The words in several rows (issue #69's panel, expanded_panel.h). `allowed`: the horizontal layout, the setting and
+    // a window that draws it; `visible`: how many words of the page the window shows, 0 when that is not
+    // known (the last count stays).
+    void set_window(bool allowed, int visible);
+    Outcome panel(ExpandedPanelAction action);  // its button and the wheel
+    Outcome pick_word(int index);  // a click in it: of all words
+    ExpandedCandidateView panel_view() const;
+
     State state() const { return state_; }
     // Changes with the line, a pick, Tab, Esc, Backspace, a commit; not with the caret, the focus, the list opened or
     // closed, or commit_waits.
@@ -58,7 +68,7 @@ public:
     void list(std::vector<CandidateEntry> words);  // after kOpenList; empty: the list does not open
     const std::vector<CandidateEntry>& words() const { return words_; }
     int page() const;
-    int highlighted() const;  // of the page
+    int highlighted() const;  // of the page; the open panel's highlight is in panel_view()
     // Groups up to and with the last changed one: they are given to the model as `written`. 0: whole conversion.
     std::size_t kept_groups() const;
     bool commit_waits() const;  // Space or Enter came while converting
@@ -77,12 +87,19 @@ private:
     Outcome letters_key(Key key, std::string_view text);
     Outcome converted_key(Key key, std::string_view text);
     Outcome list_key(Key key, std::string_view text);
+    std::optional<Outcome> panel_key(Key key, std::string_view text);  // none: the key leaves the list
     Outcome type(std::string_view text, bool number_pad);
     Outcome erase(std::size_t begin, std::size_t end);
     void back_to_letters();  // the whole line, or behind a kept sentence what was typed after it
     Outcome commit(std::string text, bool as_typed);
     Outcome pick_entry(std::size_t entry);
     void close_list();
+    void drop_words();
+    bool open_panel(ExpandedPanelState& panel) const;  // false: the words after the page need no second row, or it is off
+    void hold_words(ExpandedPanelState& panel, int row) const;
+    void move_panel_to_row(int row);
+    void step_panel(int step);
+    void highlight_as_panel();
     void take_rewritten(MixedSentence sentence);
     std::size_t next_group(std::size_t from, bool forward) const;  // the next that is no symbol; none: groups_.size()
     std::size_t first_letter() const { return tail_ == kNoTail ? 0 : tail_; }
@@ -110,7 +127,10 @@ private:
     bool rewriting_ = false;  // the groups behind the last picked one are asked for again
 
     std::vector<CandidateEntry> words_;
-    std::size_t highlighted_ = 0;  // of all words
+    std::size_t highlighted_ = 0;  // of all words; while the panel is open the row's, on the page it was opened over
+    bool panel_allowed_ = false;
+    int visible_words_ = 0;  // of the open list's page; 0: not known yet
+    ExpandedPanelState panel_;
     std::optional<MixedSentence> rewritten_;  // came while the list was open
 };
 

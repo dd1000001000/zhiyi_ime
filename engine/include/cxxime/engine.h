@@ -537,18 +537,10 @@ private:
     // them) unless it holds them already; the new candidates' spans, the rows and has_more
     // follow.
     void fill_expanded_cells(int row);
-    // Scrolls the panel as little as shows row `row`, then reads the cells from the first row on
-    // screen.
-    void show_expanded_row(int row);
-    // Moves the highlight to global index `index` (a known candidate), scrolling to show it;
-    // `before`: the panel as it was (kept when nothing moved). False when nothing moved.
-    bool highlight_expanded(int index, const ExpandedPanelState& before);
-    // The highlight to row `row`: its candidate under the goal column (the row's last when it
-    // ends before).
+    // expanded_move_to_row and expanded_step on the panel; the page's highlight goes with them.
     bool move_expanded_row(int row);
-    // The highlight one candidate on (`step` 1) or back (-1), across rows; the goal column
-    // follows.
     bool step_expanded_highlight(int step);
+    void highlight_page_as_panel();
     // Commits the candidate at global index `index` after the page (as the page it is on).
     bool select_grid_candidate(int index);
     // The candidate at global index `index` (the page shown or a later one), as

@@ -1835,6 +1835,10 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         request.list_below = list_below;
         mixed_layout_ = calculate_mixed_layout(hdc, request);
         move_list_down(mixed_layout_.height);
+        // The panel's button and scroll bar stay at the right edge under a line wider than the panel.
+        for (RECT* part : {&expanded.expand_button, &expanded.scrollbar_track, &expanded.scrollbar_thumb}) {
+            if (!IsRectEmpty(part)) OffsetRect(part, mixed_layout_.width - lr.width, 0);
+        }
         lr.width = mixed_layout_.width;
         lr.height = mixed_layout_.height + (list_below ? lr.height : cfg.margin_y * 2);
     }

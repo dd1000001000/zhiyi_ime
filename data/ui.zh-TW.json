@@ -1587,6 +1587,7 @@
     "playground.uni.mixed_desc": "拼音、英文、數字混著打，按 Tab 轉成整句",
     "playground.uni.mixed_back": "返回進階模型",
     "playground.uni.mixed_space": "中英文之間加空格",
+    "playground.uni.mixed_expand": "橫排時按 ↓ 展開更多詞",
     "playground.uni.correct": "改錯",
     "playground.uni.correct_desc": "選取文字按快速鍵；沒選取時改游標前的一句",
     "playground.uni.correct_key": "快速鍵",

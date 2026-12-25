@@ -150,6 +150,12 @@ MixedInput::Outcome MixedInput::converted_key(Key key, std::string_view text) {
 }
 
 MixedInput::Outcome MixedInput::list_key(Key key, std::string_view text) {
+    if (panel_.open) {
+        if (std::optional<Outcome> outcome = panel_key(key, text)) return *outcome;
+    } else if (key == Key::kDown && open_panel(panel_)) {
+        highlight_as_panel();
+        return handled();
+    }
     const std::size_t page = highlighted_ / page_size_;
     switch (key) {
     case Key::kText:
@@ -180,6 +186,35 @@ MixedInput::Outcome MixedInput::list_key(Key key, std::string_view text) {
     // Letters and ← → Home End leave the list and do what they do without it.
     close_list();
     return converted_key(key, text);
+}
+
+// The keys of issue #69's panel (docs/candidate-window.md).
+std::optional<MixedInput::Outcome> MixedInput::panel_key(Key key, std::string_view text) {
+    const int row = expanded_row_of(panel_, panel_.highlighted);
+    switch (key) {
+    case Key::kText: {
+        if (text.size() != 1 || text[0] < '0' || text[0] > '9') return std::nullopt;
+        const int place = text[0] == '0' ? 9 : text[0] - '1';
+        if (place >= expanded_row_size(panel_, row)) return handled();
+        return pick_word(panel_.row_first[static_cast<std::size_t>(row)] + place);
+    }
+    case Key::kSpace:
+    case Key::kEnter: return pick_word(panel_.highlighted);
+    case Key::kDown:
+    case Key::kPageDown: move_panel_to_row(row + 1); break;
+    case Key::kUp:
+        if (row == 0) expanded_close(panel_);
+        else move_panel_to_row(row - 1);
+        break;
+    case Key::kPageUp: move_panel_to_row(row - 1); break;
+    case Key::kRight:
+    case Key::kTab: step_panel(1); break;
+    case Key::kLeft:
+    case Key::kShiftTab: step_panel(-1); break;
+    case Key::kEscape: expanded_close(panel_); break;
+    default: return std::nullopt;
+    }
+    return handled();
 }
 
 MixedInput::Outcome MixedInput::type(std::string_view text, bool number_pad) {
@@ -254,6 +289,12 @@ MixedInput::Outcome MixedInput::pick(int index) {
     return pick_entry(entry);
 }
 
+MixedInput::Outcome MixedInput::pick_word(int index) {
+    if (state_ != State::kList) return {};
+    if (index < 0 || static_cast<std::size_t>(index) >= words_.size()) return handled();
+    return pick_entry(static_cast<std::size_t>(index));
+}
+
 MixedInput::Outcome MixedInput::pick_entry(std::size_t entry) {
     CandidateEntry word = std::move(words_[entry]);
     MixedGroup& group = groups_[focus_];
@@ -284,7 +325,7 @@ MixedInput::Outcome MixedInput::pick_entry(std::size_t entry) {
     // What stands behind the word may read otherwise now. An earlier question for it is dropped by this pick: asked again.
     const bool rewrite = last && next < groups_.size() && (!same || rewriting_);
     if (next < groups_.size()) focus_ = next;
-    words_.clear();
+    drop_words();
     rewritten_.reset();
     state_ = State::kConverted;
     rewriting_ = rewrite;
@@ -296,13 +337,83 @@ void MixedInput::list(std::vector<CandidateEntry> words) {
     if (state_ != State::kConverted || focus_ >= groups_.size() || words.empty()) return;
     words_ = std::move(words);
     highlighted_ = 0;
+    visible_words_ = 0;
     state_ = State::kList;
 }
 
 void MixedInput::close_list() {
-    words_.clear();
+    drop_words();
     state_ = State::kConverted;
     if (rewritten_) take_rewritten(*std::exchange(rewritten_, std::nullopt));
+}
+
+void MixedInput::drop_words() {
+    expanded_close(panel_);
+    words_.clear();
+}
+
+// ---- The words in several rows ----
+
+void MixedInput::set_window(bool allowed, int visible) {
+    panel_allowed_ = allowed;
+    if (visible > 0) visible_words_ = visible;
+    if (!allowed) expanded_close(panel_);
+}
+
+bool MixedInput::open_panel(ExpandedPanelState& panel) const {
+    if (!panel_allowed_ || state_ != State::kList) return false;
+    const std::size_t offset = highlighted_ / page_size_ * page_size_;
+    std::size_t shown = (std::min)(page_size_, words_.size() - offset);
+    if (visible_words_ > 0) shown = (std::min)(shown, static_cast<std::size_t>(visible_words_));
+    if (offset + shown >= words_.size()) return false;
+    return expanded_open(panel, static_cast<int>(page_size_), static_cast<int>(offset), static_cast<int>(shown),
+                         [&](int row) { hold_words(panel, row); });
+}
+
+// All the words are known: every row is from the start.
+void MixedInput::hold_words(ExpandedPanelState& panel, int row) const {
+    const int start = panel.row_first[static_cast<std::size_t>(row)];
+    expanded_take_cells(panel, start, {words_.begin() + start, words_.end()}, true);
+}
+
+void MixedInput::move_panel_to_row(int row) {
+    if (expanded_move_to_row(panel_, row, [this](int first) { hold_words(panel_, first); })) highlight_as_panel();
+}
+
+void MixedInput::step_panel(int step) {
+    if (expanded_step(panel_, step, [this](int row) { hold_words(panel_, row); })) highlight_as_panel();
+}
+
+// On a word of the row it was opened over the highlight stays when the panel closes.
+void MixedInput::highlight_as_panel() {
+    if (panel_.highlighted < panel_.grid_offset) highlighted_ = static_cast<std::size_t>(panel_.highlighted);
+}
+
+MixedInput::Outcome MixedInput::panel(ExpandedPanelAction action) {
+    if (state_ != State::kList) return {};
+    switch (action) {
+    case ExpandedPanelAction::kOpen:
+        if (!panel_.open && open_panel(panel_)) highlight_as_panel();
+        break;
+    case ExpandedPanelAction::kClose: expanded_close(panel_); break;
+    case ExpandedPanelAction::kStepNext: step_panel(1); break;
+    case ExpandedPanelAction::kStepPrevious: step_panel(-1); break;
+    default: break;
+    }
+    return handled();
+}
+
+ExpandedCandidateView MixedInput::panel_view() const {
+    ExpandedCandidateView view;
+    if (panel_.open) {
+        view = expanded_view(panel_);
+    } else {
+        ExpandedPanelState opened;
+        view.revision = panel_.revision;
+        view.expandable = open_panel(opened);
+    }
+    view.allowed = panel_allowed_;
+    return view;
 }
 
 // ---- The owner's answers ----
@@ -415,7 +526,7 @@ void MixedInput::clear(bool keep_for_restore) {
     line_.clear();
     number_pad_.clear();
     groups_.clear();
-    words_.clear();
+    drop_words();
     rewritten_.reset();
     tail_ = kNoTail;
     caret_ = focus_ = highlighted_ = 0;

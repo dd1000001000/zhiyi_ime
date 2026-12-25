@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
+#include <cxxime/candidate.h>
 #include <cxxime/input_limits.h>
 #include <cxxime/translation_result.h>
 
@@ -21,6 +23,9 @@ namespace cxxime {
 // one taking several cells (expanded_cells.h); row 0 starts at the page's first candidate. Opening,
 // moving and closing never change the pages (Context's page history, PagingState's seen sets); a
 // commit, an input change or a caret move closes the panel.
+//
+// The words of a group in 混输 (mixed_input.h) open in the same panel: the state and the functions
+// below are shared, only where the candidates come from differs (ExpandedFill).
 
 struct ExpandedPanelState {
     bool open = false;
@@ -103,6 +108,27 @@ inline int expanded_index_covering(const ExpandedPanelState& panel, int row, int
     }
     return first + size - 1;
 }
+
+// Has the panel hold the candidates from row `row`'s first one on (expanded_take_cells).
+using ExpandedFill = std::function<void(int row)>;
+
+// The panel's cells are now `cells`, the candidates from global index `start` on (hints as the bar
+// shows them); `ended`: no more come after them. New ones get their spans and rows, the earlier
+// rows do not move. Cells past kExpandedCandidateCapacity are dropped again.
+void expanded_take_cells(ExpandedPanelState& panel, int start, std::vector<CandidateEntry> cells,
+                         bool ended);
+// Opens the closed panel over the page of `row0_count` candidates from `row0_offset` on, the
+// highlight on row 1's first candidate. False, and still closed, when there is no row 1.
+bool expanded_open(ExpandedPanelState& panel, int columns, int row0_offset, int row0_count,
+                   const ExpandedFill& fill);
+void expanded_close(ExpandedPanelState& panel);
+// The highlight to row `row`: its candidate under the goal column (the row's last when it ends
+// before). As expanded_step, it scrolls as little as shows it, and is false when nothing moved.
+bool expanded_move_to_row(ExpandedPanelState& panel, int row, const ExpandedFill& fill);
+// The highlight one candidate on (`step` 1) or back (-1), across rows; the goal column follows.
+bool expanded_step(ExpandedPanelState& panel, int step, const ExpandedFill& fill);
+// The open panel as the window draws it.
+ExpandedCandidateView expanded_view(const ExpandedPanelState& panel);
 
 } // namespace cxxime
 

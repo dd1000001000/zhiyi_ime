@@ -26,6 +26,9 @@
 #include "lexicon_control_handler.h"
 #include "glossary_packs.h"
 #include "machine_translator.h"
+#include "memory_store.h"
+#include "memory_worker.h"
+#include "uni_queue.h"
 #include "user_backup_service.h"
 #include "word_list_service.h"
 
@@ -54,6 +57,29 @@ cxxime::settings::models_page::ModelFacts installed_models() {
     facts.voice_model_id = models_page::voice_model_id();
     facts.translator_model_id = models_page::translator_model_id();
     return facts;
+}
+
+// 高级选词 and 高级联想 ask the 0.5B through the queue all its functions share.
+ScoreModel queue_model() {
+    ScoreModel model;
+    model.ready = [] { return UniQueue::instance().ready(); };
+    model.can = [](cxxime::uni::Lora lora) {
+        cxxime::uni::InstalledModel installed;
+        return cxxime::uni::find_installed(&installed) ? installed.can(lora) : std::vector<std::string>();
+    };
+    model.score = [](const cxxime::Config& config, cxxime::uni::Lora lora, cxxime::uni::Prompt prompt,
+                     std::vector<std::string> candidates, int timeout_ms,
+                     std::function<void(cxxime::uni::Scores)> done) {
+        UniQueue::Options options;
+        return uni_options(config, &options) &&
+               UniQueue::instance().score(options, UniQueue::Priority::kTyping, lora, std::move(prompt),
+                                          std::move(candidates), timeout_ms, std::move(done)) != 0;
+    };
+    model.read_ahead = [](const cxxime::Config& config, cxxime::uni::Lora lora, const cxxime::uni::Prompt& prompt, int timeout_ms) {
+        UniQueue::Options options;
+        if (uni_options(config, &options)) UniQueue::instance().read_ahead(options, lora, prompt, timeout_ms);
+    };
+    return model;
 }
 
 std::wstring utf8_to_wide(const std::string& text) {
@@ -111,6 +137,14 @@ bool response_copy_field(char* dst, size_t dst_size, const std::string& src) {
 
 } // namespace
 
+CorrectionModel correction_model(SessionManager& sessions) {
+    CorrectionModel model = CorrectionModel::of_server();
+    model.add_notes = [&sessions](const std::string& piece, cxxime::uni::Prompt* prompt) {
+        sessions.add_notes_for_text(piece, prompt);
+    };
+    return model;
+}
+
 bool ServerApp::initialize(const std::string& dict_path, const std::string& config_path,
                            const std::wstring& pipe_suffix) {
     std::string resolved_dict = dict_path.empty() ? cxxime::data_path("pinyin.dict.bin") : dict_path;
@@ -147,6 +181,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     // Settings first: load() trims by keep_days and keeps latency buckets only for the same bounds.
     cxxime::ProfileStats::instance().configure(*initial_config);
     cxxime::ProfileStats::instance().load(cxxime::user_data_path("profile_stats.json"));
+    MemoryStore::instance().configure(*initial_config);  // settings first here too: load() applies the limits
+    MemoryStore::instance().load(cxxime::user_data_path("notes.json"));
     if (!session_mgr_.initialize(resolved_dict, initial_config)) {
         CXXIME_LOG(L"%s", L"ServerApp: input engine initialization failed");
         std::wstring msg = L"输入引擎初始化失败。\n\n";
@@ -168,6 +204,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     plugin_host_->set_context_caps(initial_config->context);  // F4: before the settings, for the first request
     plugin_host_->configure(initial_config->plugins);
     session_mgr_.set_plugin_host(plugin_host_.get());
+    session_mgr_.set_score_model(queue_model(), initial_config);  // 高级选词, 高级联想
     MachineTranslator::instance().set_plugin_host(plugin_host_.get());  // F3: a translate plugin
 
     WNDCLASSEXW wc = {};
@@ -202,6 +239,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 if (!config->skin_package) cxxime::release_skin_images();
                 ui_presentation_controller_.update_config(config);
                 voice_.update_config(config);
+                correction_.update_config(config);
                 aux_codes_.update_config(aux_schemes_in_use(*config));
                 // New plugin settings: a composition kept across the change asks the newly chosen
                 // plugin now (its candidates are refreshed), not at the next key. Unchanged plugin
@@ -291,6 +329,10 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                     *response_type = cxxime::ControlMessageType::kMcpResult;
                     return mcp_->handle_request(payload, response_payload);
                 }
+                if (request_type == cxxime::ControlMessageType::kMemoryRequest) {
+                    *response_type = cxxime::ControlMessageType::kMemoryResult;
+                    return MemoryStore::instance().handle_request(payload, response_payload);
+                }
                 return false;
             },
             cxxime::CONTROL_PIPE_BASE_NAME + pipe_suffix)) {
@@ -341,11 +383,27 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     if (!voice_.start(std::move(voice_sessions), initial_config)) {
         CXXIME_LOG(L"%s", L"voice: window failed to start");
     }
+    CorrectionService::Sessions correction_sessions;
+    correction_sessions.describe = [this](uint32_t id, bool* may_use_model, bool* traditional, std::string* after) {
+        return session_mgr_.correction_session(id, may_use_model, traditional, after);
+    };
+    correction_sessions.user_word = [this](const std::string& text) { return session_mgr_.is_user_word(text); };
+    correction_sessions.apply = [this](uint32_t id) {
+        cxxime::UiEndpointId endpoint = {};
+        cxxime::UiCommand command;
+        if (ui_presentation_router_.make_session_command(id, cxxime::UiCommandType::kApplyCorrection, &endpoint, &command)) {
+            ui_presentation_router_.send_command(endpoint, command);
+        }
+    };
+    if (!correction_.start(std::move(correction_sessions), initial_config)) {
+        CXXIME_LOG(L"%s", L"correct: window failed to start");
+    }
 
     ipc_server_.set_handler_ex(
         [this](const cxxime::IPCRequest& req, std::string_view tail) { return handle_request(req, tail); });
     ipc_server_.set_disconnect_handler([this](uint32_t session_id) {
         voice_.session_ended(session_id);
+        correction_.close(session_id);
         session_mgr_.destroy_session(session_id);
     });
     if (!ipc_server_.start(cxxime::IPC_PIPE_BASE_NAME + pipe_suffix)) {
@@ -477,9 +535,15 @@ void ServerApp::finalize() {
     if (plugin_host_) plugin_host_->stop();
     // The microphone and the voice model.
     voice_.stop();
+    correction_.stop();
+    // 自动记忆 waits for an answer of UniQueue, which stops below.
+    MemoryWorker::instance().stop();
+    MemoryStore::instance().stop();
     // The model server: it holds the graphics card and the model file.
     MachineTranslator::instance().set_callback({});
     MachineTranslator::instance().stop();
+    // 高级模型 the same; what waits there is answered now, before the sessions it reports to end.
+    UniQueue::instance().stop();
     // Before the presentation it reports to.
     session_mgr_.stop_background_continuation();
     diagnostic_log_maintenance_.stop();
@@ -595,6 +659,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
 
     case cxxime::IPCCommand::END_SESSION:
         voice_.session_ended(request.session_id);
+        correction_.close(request.session_id);
         session_mgr_.destroy_session(request.session_id);
         CXXIME_LOG(L"END_SESSION: session=%u", request.session_id);
         break;
@@ -724,8 +789,21 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         break;
     }
 
+    case cxxime::IPCCommand::SET_TEXT_AFTER_CARET: {
+        const std::string text = cxxime::context_text_of(request, {});
+        response.status = session_mgr_.set_text_after_caret(request.session_id, text)
+                              ? cxxime::IPCStatus::OK
+                              : cxxime::IPCStatus::ERR_INVALID_SESSION;
+        break;
+    }
+
+    case cxxime::IPCCommand::CORRECTION:
+        correction_.handle(request, tail, response);
+        break;
+
     case cxxime::IPCCommand::FOCUS_OUT: {
         voice_.focus_out(request.session_id);
+        correction_.close(request.session_id);
         const auto r = session_mgr_.focus_out(request.session_id);
         fill_process_response(r, &response);
         break;
@@ -912,6 +990,11 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         if (request.command == cxxime::IPCCommand::END_SESSION ||
             session_mgr_.expanded_candidate_view(request.session_id, &view)) {
             ui_presentation_controller_.set_expanded_view(request.session_id, view);
+        }
+        // 混输's line, the same way.
+        cxxime::MixedView mixed;
+        if (request.command == cxxime::IPCCommand::END_SESSION || session_mgr_.mixed_view(request.session_id, &mixed)) {
+            ui_presentation_controller_.set_mixed_view(request.session_id, mixed);
         }
     }
     return response;

@@ -117,6 +117,13 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(diagnostics.trace_mode);
     KEEP_PAGE_EDIT(mcp.enable);  // the Playground page
     KEEP_PAGE_EDIT(mcp.methods);
+    KEEP_PAGE_EDIT(uni.enable);
+    KEEP_PAGE_EDIT(uni.device);
+    KEEP_PAGE_EDIT(uni.correct.enable);
+    KEEP_PAGE_EDIT(uni.memory.enable);
+    KEEP_PAGE_EDIT(uni.memory.model_access);
+    KEEP_PAGE_EDIT(uni.choice.enable);
+    KEEP_PAGE_EDIT(uni.predict.enable);
     KEEP_PAGE_EDIT(update_notify);
     KEEP_PAGE_EDIT(autostart);
     KEEP_PAGE_EDIT(laya.rank);
@@ -177,6 +184,10 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
         if (ui.input_methods.hant_input_style == before.input_methods.hant_input_style) {
             merged.input_methods.hant_input_style = disk.input_methods.hant_input_style;
         }
+        // So is 混输's script.
+        if (ui.input_methods.mixed_input_style == before.input_methods.mixed_input_style) {
+            merged.input_methods.mixed_input_style = disk.input_methods.mixed_input_style;
+        }
         flat_from_input_methods(merged);
     }
     // The switch keys move together, so a merge never repeats a key.
@@ -185,13 +196,15 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
         ui.english_style_shortcut != before.english_style_shortcut ||
         ui.punct_toggle_shortcut != before.punct_toggle_shortcut ||
         ui.shape_toggle_shortcut != before.shape_toggle_shortcut ||
-        ui.voice_input_shortcut != before.voice_input_shortcut) {
+        ui.voice_input_shortcut != before.voice_input_shortcut ||
+        ui.correct_shortcut != before.correct_shortcut) {
         merged.ascii_switch_key = ui.ascii_switch_key;
         merged.ascii_toggle_shortcut = ui.ascii_toggle_shortcut;
         merged.english_style_shortcut = ui.english_style_shortcut;
         merged.punct_toggle_shortcut = ui.punct_toggle_shortcut;
         merged.shape_toggle_shortcut = ui.shape_toggle_shortcut;
         merged.voice_input_shortcut = ui.voice_input_shortcut;
+        merged.correct_shortcut = ui.correct_shortcut;
     }
     return merged;
 }

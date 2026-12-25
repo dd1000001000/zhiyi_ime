@@ -1,9 +1,9 @@
-// The switch-key boxes, shared by the Keys page (the four switch keys) and the Voice page (the voice key,
-// 2026-12-10: dev/settings_models_pages/DESIGN.md 2.4). A box captures a key: in the window the program's
+// The switch-key boxes, shared by the Keys page (the four switch keys), the Voice page (the voice key,
+// 2026-12-10: dev/settings_models_pages/DESIGN.md 2.4) and 高级模型 (the key of 改错). A box captures a key: in the window the program's
 // keyboard hook reads it first (before other programs' hotkeys and the IME, as the Win32 box) and sends
 // keys.captured; without the hook (test mode) the page sends what it sees (keys.press / keys.tap). Every rule
 // is in C++ (basic_view_model.cc keys::). Slots are the program's: 0 中英切换, 1 输入方式, 2 标点, 3 全/半角,
-// 4 语音.
+// 4 语音, 5 改错.
 //
 //   var boxes = ZhiyiKeyBoxes.create({ page: "keys", slots: [{slot, path, title}], restore: [slots], confirm: key })
 //   boxes.box(slot) -> html of the box;  boxes.note(slot) -> html of its note line
@@ -18,7 +18,7 @@
 
   var MODIFIERS = { ShiftLeft: 1, ShiftRight: 1, ControlLeft: 1, ControlRight: 1, AltLeft: 1, AltRight: 1, MetaLeft: 1, MetaRight: 1 };
   var TAKEN_MS = 2500;  // the Win32 box's notice time
-  var PAGE_ANCHOR = { keys: "switch-ascii", voice: "voice-key" };
+  var PAGE_ANCHOR = { keys: "switch-ascii", voice: "voice-key", playground: "uni-correct-key" };
 
   // "Shift", "左 Shift" ("Left Shift"), "Ctrl + Shift + E", "无".
   function modText(key) { return t({ shift: "keys.mod_shift", ctrl: "keys.mod_ctrl", alt: "keys.mod_alt" }[key] || "keys.mod_shift"); }
@@ -41,7 +41,7 @@
     var state = {
       capturing: -1,   // the box that waits for a key
       hooked: false,   // the program's hook reads the keys (the page only shows them)
-      notes: [],       // keys.notes: one per slot (all five)
+      notes: [],       // keys.notes: one per slot (all six)
       notice: {},      // per slot: {text, error, keep} shown for a moment (taken, refused)
       noticeTimer: {},
       shown: "",       // the values the notes were checked for

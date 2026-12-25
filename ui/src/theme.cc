@@ -36,6 +36,11 @@ static int preedit_font_size(const Config& cfg) {
     return std::clamp(size, 1, 72);
 }
 
+// 混输's dotted line on a dark background; a light one keeps Theme's own amber.
+static constexpr Color kUnsureOnDark{255, 184, 77, 255};
+
+static bool is_dark(const Color& c) { return c.r * 299 + c.g * 587 + c.b * 114 < 128000; }
+
 static Theme theme_from_scheme(const Config& cfg, const std::string& name) {
     const Config::SchemeColors* s = find_scheme(cfg, name);
     if (!s) s = find_scheme(cfg, "aqua");
@@ -85,12 +90,14 @@ Theme build_theme_from_config(const Config& cfg, bool system_uses_light_apps) {
     if (!cfg.skin_applied && is_glass_scheme(scheme)) {
         // User 2026-12-09: the built-in themes are the glass look (candidate_glass.h).
         Theme t = glass_theme(scheme == "moon_dark");
+        if (t.dark) t.unsure = kUnsureOnDark;
         t.font_size = cfg.font_size;
         t.preedit_font_size = preedit_font_size(cfg);
         t.font_name = to_wstr(cfg.font_name);
         return t;
     }
     Theme t = theme_from_scheme(cfg, scheme);
+    if (is_dark(t.background)) t.unsure = kUnsureOnDark;
     t.backdrop = cfg.skin_applied && cfg.skin_glass;
     return t;
 }

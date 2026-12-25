@@ -50,7 +50,12 @@ bool translation_wants_context(const Config& config);
 // plugin its number (a translate plugin while learning mode shows translations), the built-in model
 // min(number, approx_builtin_cap) (word choice: English completion's 1.5 times too while laya.english is on).
 int role_read_units(const Config& config, ContextRole role);
-// How many UTF-16 units the TSF module reads: the most any role uses (role_read_units), at most 1024.
+// The same for 高级选词 and 高级联想, which have numbers of their own (playground.uni.choice / predict): context.* are
+// the small models' and the plugins'.
+int uni_read_units(const Config& config);
+// And of the text after the caret (after_chars of the two); 混输 has its own number.
+int uni_after_units(const Config& config);
+// How many UTF-16 units the TSF module reads: the most any role uses (role_read_units, uni_read_units), at most 1024.
 // With 0 the box is still asked whether it is private.
 int context_read_units(const Config& config);
 // Clamps context.* to 0..1024 and fills the members derived from them for the built-in models

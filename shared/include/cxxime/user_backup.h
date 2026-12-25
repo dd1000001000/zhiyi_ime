@@ -11,8 +11,8 @@
 namespace cxxime {
 
 enum class UserBackupComponent : std::uint32_t {
-    // With what the server keeps beside the settings: input_state.json, profile_stats.json and
-    // ai_changes.json.
+    // With what the server keeps beside the settings: input_state.json, profile_stats.json,
+    // ai_changes.json and notes.json.
     kSettings = 1u << 0,
     kUserLexicon = 1u << 1,
     kCandidateOrder = 1u << 2,

@@ -23,6 +23,22 @@
 .exp-sub { font-size: 12.5px; font-weight: 600; color: var(--text-2); margin: 10px 16px 0; }
 .exp-empty { padding: 14px 16px 16px; font-size: 12.5px; color: var(--text-2); }
 
+/* A card with a sub-page of its own (its look: input.css .in-*): › instead of the arrow down. */
+.exp-goes .exp-toggle > svg { transform: rotate(-90deg); }
+
+/* 高级模型 (../playground/advanced.js). */
+.tile.t-uni { background: linear-gradient(160deg, #4fb6f5, #1c6fe0); }
+[data-exp-page] > .card + .section { margin-top: 24px; }
+.uni-links { padding: 0 16px 12px; margin-top: -4px; }
+.uni-links + .row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--divider); }
+
+/* 记忆 (../playground/memory.js). */
+.uni-memory-tools { display: flex; gap: 10px; margin: 16px 0; }
+.uni-memory-tools .text-input { flex: 1; min-width: 0; }
+.uni-memory-text { width: 100%; box-sizing: border-box; }
+.uni-memory-clear { display: flex; justify-content: flex-end; margin-top: 16px; }
+[data-exp-page="memory"] .row-title { overflow-wrap: anywhere; user-select: text; }
+
 /* The MCP card (../playground/mcp.js). */
 .tile.t-mcp { background: linear-gradient(160deg, #a283ff, #6743e6); }
 .mcp-server {

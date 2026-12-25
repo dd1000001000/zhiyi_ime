@@ -25,6 +25,7 @@
 #include <cxxime/key_event.h>
 #include <cxxime/lexicon_control.h>
 #include <cxxime/mcp_control.h>
+#include <cxxime/memory_control.h>
 #include <cxxime/punctuation.h>
 #include <cxxime/server_launcher.h>
 #include <cxxime/update.h>
@@ -269,6 +270,7 @@ public:
     bool mcp_history(const std::string& request, std::string* answer) override {
         return send_mcp_request(request, answer, CONTROL_TIMEOUT_MS) == McpAnswer::kAnswered;
     }
+    bool memory_request(const std::string& request, std::string* answer) override { return send_memory_request(request, answer); }
 
     bool delete_logs() override { return ExperienceLog::delete_all_logs(); }
 

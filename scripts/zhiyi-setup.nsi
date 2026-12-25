@@ -627,17 +627,19 @@ Section "Uninstall"
         DeleteRegKey /ifempty HKCU "Software\ZhiyiIME"
     ${Else}
         ; Machine-specific data (regenerated or downloaded again): the Laya model's prepacked weight
-        ; cache (~340 MB), graphics card tests and the offline translation model: always removed,
-        ; in %LOCALAPPDATA%\zhiyi or the chosen data folder's zhiyi\local.
+        ; cache (~340 MB), graphics card tests, the offline translation model and the 0.5B model:
+        ; always removed, in %LOCALAPPDATA%\zhiyi or the chosen data folder's zhiyi\local.
         ${If} $UninstallLocalDataDir != ""
             RMDir /r "$UninstallLocalDataDir\laya-cache"
             RMDir /r "$UninstallLocalDataDir\translator"
+            RMDir /r "$UninstallLocalDataDir\uni"
             Delete "$UninstallLocalDataDir\laya-gpu.json"
             RMDir "$UninstallLocalDataDir"
         ${EndIf}
         ${If} $UninstallChosenDir != ""
             RMDir /r "$UninstallChosenDir\zhiyi\local\laya-cache"
             RMDir /r "$UninstallChosenDir\zhiyi\local\translator"
+            RMDir /r "$UninstallChosenDir\zhiyi\local\uni"
             Delete "$UninstallChosenDir\zhiyi\local\laya-gpu.json"
             RMDir "$UninstallChosenDir\zhiyi\local"
         ${EndIf}

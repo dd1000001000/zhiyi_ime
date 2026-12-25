@@ -483,6 +483,24 @@ subtitles, news, books, web text and other sources; see the wordfreq README for
 the full attribution. https://creativecommons.org/licenses/by-sa/4.0/
 
 
+English words inside Chinese text (data/mixed_english.tsv)
+----------------------------------------------------------
+
+data/mixed_english.tsv says how often an English word is written inside Chinese
+sentences. The words and their numbers were counted by 知意输入法 on the texts below;
+the file holds no text of them.
+
+- FineWeb-2, cmn_Hani (Penedo et al., 2025),
+  https://huggingface.co/datasets/HuggingFaceFW/fineweb-2, ODC-By 1.0
+  (https://opendatacommons.org/licenses/by/1-0/), also Common Crawl's terms of use
+  (https://commoncrawl.org/terms-of-use);
+- CSL, the Chinese Scientific Literature dataset (Li et al., COLING 2022),
+  https://github.com/ydli-ai/CSL, Apache License 2.0;
+- LCCC (Wang et al., 2020), https://github.com/thu-coai/CDial-GPT, MIT License;
+- WildChat-1M (Zhao et al., 2024), https://huggingface.co/datasets/allenai/WildChat-1M,
+  ODC-By 1.0.
+
+
 Laya decision model
 -------------------
 
@@ -664,6 +682,19 @@ https://github.com/dd1000001000/zhiyi_ime, each with its license file:
   License: MIT License (licenses\silero-vad-MIT.txt). The ONNX file as published at
   https://huggingface.co/csukuangfj/vad , unchanged. The installer also puts a copy next to
   zhiyi-server.exe, for voice input plugins (finding where speech ends).
+
+
+Advanced model (downloaded separately, not in the installer)
+------------------------------------------------------------
+
+Settings > Playground downloads it from the release tagged "advanced" of
+https://github.com/dd1000001000/zhiyi_ime, with its license files:
+
+- The base model (base-Q8_0.gguf) and its LoRAs (lora-*.gguf): Qwen2.5-0.5B, Qwen Team, Alibaba
+  Group, https://huggingface.co/Qwen/Qwen2.5-0.5B . License: Apache License 2.0.
+  Modified by Zhiyi IME: trained further for typing, converted to GGUF and quantized to 8 bits.
+- llama.cpp (llama-server.exe and its libraries), https://github.com/ggml-org/llama.cpp .
+  License: MIT License. Modified by Zhiyi IME: scripts/llama_server_pos.
 
 
 Aux code scheme packs (in the installer)

@@ -23,6 +23,7 @@ public:
 
 private:
     void draw_preedit(const RenderContext& ctx);
+    void draw_mixed(const RenderContext& ctx);
     // Laya recommendation: the gradient wash under the candidate, and the star over it.
     // `glass`: the glass look's colours (else the old ones, or the skin's).
     void draw_recommend_wash(const D2D1_ROUNDED_RECT& box, const RECT& mark, float t,

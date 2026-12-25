@@ -1,8 +1,8 @@
 @echo off
-rem Zhiyi IME: builds llama-server with the part-of-speech patch (apply_patch.py) in
+rem Zhiyi IME: builds llama-server with Zhiyi's patch (apply_patch.py) in
 rem <llama.cpp folder>\build-zhiyi\bin. Only llama-server.exe, llama-server-impl.dll,
-rem llama-common.dll and mtmd.dll are used; the backends (Vulkan, CPU variants) stay those of the
-rem official b11480 release (make_runtime.py).
+rem llama-common.dll and mtmd.dll are used, and llama.dll for the 0.5B model; the backends (Vulkan,
+rem CPU variants) stay those of the official b11480 release (make_runtime.py).
 rem
 rem     build.bat <llama.cpp folder>
 rem

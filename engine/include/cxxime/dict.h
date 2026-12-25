@@ -243,6 +243,17 @@ public:
     // User dictionary version for cache invalidation (the extension's changes included)
     uint64_t user_dict_version() const;
     bool has_user_entry(const std::string& text) const;
+    // The user added this word: to the user dictionary, an enabled word list or a table's own words.
+    bool added_by_user(const std::string& text) const;
+    // What 高级模型 is told of the user's words. `word`, a candidate, is one when the user added it or the program learned it
+    // as new, and the system dictionary does not hold it, under whatever reading or code (index_texts). Two characters
+    // or more; no composed sentence, but a short learned one is a word: a name picked character by character.
+    bool is_own_word(const Candidate& word) const;
+    // The system dictionary's texts, for is_own_word: once, about 80 ms and 11 MB for pinyin, so only while 高级模型 is on
+    // (EngineRuntimeState::create). Without them a word held under another reading or code counts as the user's.
+    void index_texts();
+    // Pinyin: all of them with this reading, the user's most used first (`learned`: those the program learned too).
+    std::vector<Candidate> own_words_read_as(const std::vector<std::string>& syllables, bool learned) const;
     size_t user_entry_count() const;
 
     // Internal indexed user dictionary query methods
@@ -277,6 +288,8 @@ private:
                                int frequency_boost) const;
     // A system word's text (standard forms) is `text` as shown: the same, or in the 字形's forms.
     bool shown_text_is(std::string_view stored, std::string_view text) const;
+    bool system_holds(const Candidate& candidate, CandidateSource source) const;
+    bool system_has_text(std::string_view text) const;  // false without index_texts
     bool preference_candidate_available(const Candidate& candidate,
                                         CandidateSource source) const;
     bool resolve_manual_candidate(const ManualCandidateOrderEntry& entry,
@@ -319,6 +332,7 @@ private:
 
     // Read with std::atomic_load, replaced with std::atomic_store (set_extension).
     std::shared_ptr<const ExtensionLexicon> extension_;
+    std::shared_ptr<const std::vector<std::size_t>> text_hashes_;  // sorted; index_texts
     std::atomic<uint64_t> extension_generation_{0};
     // A code table's word lists and own words, kept to build extension_ from both (WUBI only).
     std::mutex extension_words_mutex_;

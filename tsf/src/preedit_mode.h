@@ -95,6 +95,12 @@ struct CompositionMarks {
     size_t corrected_end = 0;
 };
 
+// style.preedit_type for the text typed now. A line of 混输 is never replaced by a candidate: it is always
+// shown as in the composition style.
+inline std::string preedit_type_shown(const std::string& preedit_type, bool mixed_typing) {
+    return mixed_typing ? "composition" : preedit_type;
+}
+
 inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& preedit_type,
                                       PreeditText logical_preedit,
                                       PreeditText display_preedit,

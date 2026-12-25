@@ -132,6 +132,8 @@ void TextService::_clear_effective_edit_target(const char* source, bool target_u
     _focusGapTarget = {};
     _end_key_gestures();
     _stop_voice_poll(true);  // the recording was for the input box left
+    _close_correction();
+    _keptVoiceText.clear();
     invalidate_composition_edit_requests();
     const cxxime_tsf::EffectiveEditTargetSnapshot previous = _effectiveEditTarget;
     const cxxime_tsf::EffectiveEditTargetSnapshot unavailable;

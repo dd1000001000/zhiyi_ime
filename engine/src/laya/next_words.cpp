@@ -555,7 +555,8 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
                                                size_t beam, const Ngram* ngram, double weight, size_t pool,
                                                size_t ngram_pool, double min_probability, int min_chars,
                                                int max_chars, double relative_probability,
-                                               const MarkOptions& mark_options) const {
+                                               const MarkOptions& mark_options,
+                                               std::vector<NextWord>* gathered) const {
   const auto lit = langs_.find(code);
   if (lit == langs_.end()) return {};
   const Lang& lang = lit->second;
@@ -586,7 +587,7 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
       pages.cap > 0 ? mark_texts(lang, code, mark_options.style, ends_with_space(context)) : MarkTexts{};
   const size_t room = mark_rows.empty() ? 0 : (k + pages.page - 1) / pages.page * pages.cap;
   std::vector<NextWord> found =
-      search(block(context, code), code, (mixed ? (std::max)(pool, k) : k) + room, beam, word, min_chars, max_chars,
+      search(block(context, code), code, (mixed || gathered ? (std::max)(pool, k) : k) + room, beam, word, min_chars, max_chars,
              mark_rows);
   // The marks (2026-12-12: the model's own, one source): ranked by the decoder's probability, with the n-gram as a
   // word both sides give that probability ((1 + weight) x ln P). Against the n-gram marks they replaced (its 7 marks,
@@ -604,7 +605,13 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
       marks.push_back({std::move(w), value});
     }
   }
+  if (gathered) *gathered = gen;
+  const auto gather_marks = [&] {
+    if (!gathered) return;
+    for (const RankedWord& mark : marks) gathered->push_back(mark.word);
+  };
   if (!mixed) {
+    gather_marks();
     std::vector<RankedWord> words;
     for (NextWord& w : cut(std::move(gen))) {
       const double value = w.ln_p;
@@ -626,8 +633,11 @@ std::vector<NextWord> NextWords::predict_mixed(const std::string& context, const
   }
   // Scored as the list was searched (its softmax with the marks when it has them), so the two are on one scale.
   const std::vector<double> sc = score_rows(context, code, to_score, word, !mark_rows.empty());
-  for (size_t i = 0; i < to_score.size(); ++i)
+  for (size_t i = 0; i < to_score.size(); ++i) {
     if (!std::isnan(sc[i])) dec[to_score[i]] = sc[i];
+    if (gathered) gathered->push_back({to_score[i], sc[i], false});
+  }
+  gather_marks();
   if (dec.empty() && ng.empty()) return {};
   double fd = std::numeric_limits<double>::infinity(), fn = std::numeric_limits<double>::infinity();
   for (const auto& [w, v] : dec) fd = (std::min)(fd, v);

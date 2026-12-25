@@ -11,6 +11,7 @@
 //   languages.zh_hant.input_style
 //   languages.zh_hant.variant (Traditional's punctuation: its own table, web_api_basic.cc)
 //   methods.<l>.<m>.<field>                            one method's settings (paths(): the table)
+//   methods.mixed.hans / .hant / .space                混输's own, shown on the page 高级模型
 //
 // Pinyin methods (full / shuangpin, both Chinese) also have shift_letter (PR #88: english | capital,
 // what Shift+letter does with nothing typed) and tab_key (issue #96: cycle | lock, Tab moves through
@@ -91,6 +92,10 @@ struct SetContext {
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value,
                       const SetContext& context);
 
+// 混输's switch on the page 高级模型: "mixed" in languages.cycle. The other languages and those in use stay.
+bool mixed_ticked(const Config& config);
+void tick_mixed(Config& config, bool on);
+
 // The method a language uses now ("full", "words", ...).
 std::string current_method(const Config& config, Language language);
 
@@ -117,10 +122,11 @@ void replace_scheme(Config& config, SchemeKind kind, const std::string& from, co
 // and each method's path when the file has "methods"); an empty object when nothing uses `from`.
 nlohmann::json scheme_patch(const Config& saved, SchemeKind kind, const std::string& from, const std::string& to);
 
-// The page's "now": {language, method}. `state`: input_state.json as zhiyi-server writes it
+// The page's "now": {language, method, mixed}. `state`: input_state.json as zhiyi-server writes it
 // ({"language": "zh_hans"} or, before 1.9, {"chinese_mode": true}); a language not shown or not
-// ticked reads as the first ticked one. method: that language's method in use in `saved`.
-nlohmann::json now_json(const Config& saved, const nlohmann::json& state, bool hant_ready);
+// ticked reads as the first ticked one. method: that language's method in use in `saved`. mixed: 混输 is in
+// use (this page does not show it): then no language of the page is.
+nlohmann::json now_json(const Config& saved, const nlohmann::json& state, bool hant_ready, bool mixed_ready = false);
 
 // The Zhuyin panel's keyboard (ZHUYIN_JYUTPING_DESIGN §7) for `layout` of data\zhuyin_layouts.json
 // (its text: `layouts_json`), in the form schemes.keys gives a shuangpin scheme's (settings/web/sp_keyboard.js):

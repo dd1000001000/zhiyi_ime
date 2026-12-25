@@ -36,6 +36,7 @@ constexpr int kPreeditCursorTextGapDips = 1;
 constexpr int kPreeditCursorIdleAccentPercent = 65;
 constexpr UINT_PTR kPreeditCursorEmphasisTimerId = 1;
 constexpr UINT_PTR kSparkleTimerId = 2;
+constexpr UINT_PTR kMixedChangedTimerId = 3;
 constexpr UINT kPreeditCursorEmphasisDurationMs = 160;
 // Layered windows only: they are not painted through WM_PAINT.
 constexpr UINT kRedrawMessage = WM_APP + 1;
@@ -95,6 +96,7 @@ Theme theme_for_rendering(const Theme& configured, bool high_contrast) {
     result.hilited_text = system_color(COLOR_HIGHLIGHTTEXT);
     result.hilited_back = system_color(COLOR_HIGHLIGHT);
     result.border = system_color(COLOR_WINDOWTEXT);
+    result.unsure = system_color(COLOR_WINDOWTEXT);
     result.prev_page = system_color(COLOR_WINDOWTEXT);
     result.next_page = system_color(COLOR_WINDOWTEXT);
     // The glass look keeps its layout; its own colours become the system's too (NOTES §1).
@@ -1003,6 +1005,7 @@ void CandidateWindow::clear_preedit_cursor_emphasis() {
 void CandidateWindow::recreate_renderers_for_dpi() {
     ScopedDpiAwarenessContext dpi_context(GetWindowDpiAwarenessContext(hwnd_));
     refresh_preedit_cursor_width();
+    mixed_width_ = 0;  // in pixels of the old DPI
     if (gdi_renderer_) {
         gdi_renderer_->finalize();
         gdi_renderer_->initialize(hwnd_, render_theme_, effective_dpi());
@@ -1026,6 +1029,7 @@ void CandidateWindow::destroy() {
     if (d2d_renderer_) { d2d_renderer_->finalize(); delete d2d_renderer_; d2d_renderer_ = nullptr; }
     release_glass_surface();
     if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
+    window_name_.clear();
     glass_window_ = false;
     glass_layered_ = false;
     glass_region_size_ = {};
@@ -1111,6 +1115,9 @@ void CandidateWindow::hide() {
     visible_candidate_count_ = 0;
     kept_gloss_lines_ = 0;
     kept_expanded_gloss_lines_ = 0;
+    mixed_width_ = 0;
+    set_mixed({});
+    name_window();
 }
 
 // Another program can minimize the window (screen capture tools hide windows
@@ -1452,11 +1459,36 @@ void CandidateWindow::move_to_screen_position(int x, int y) {
     sync_overlays();
 }
 
+void CandidateWindow::set_mixed(const MixedView& view, const MixedTexts& texts) {
+    // The changed words are marked for a moment; the same ones again are not marked anew.
+    const bool same_changed = view.changed == mixed_changed_;
+    const bool mark_over = same_changed && mixed_view_.changed.empty();
+    mixed_view_ = view;
+    mixed_texts_ = texts;
+    mixed_changed_ = view.changed;
+    if (mark_over) mixed_view_.changed.clear();
+    if (!view.open) mixed_width_ = 0;
+    if (!hwnd_ || offscreen_ || same_changed) return;
+    KillTimer(hwnd_, kMixedChangedTimerId);
+    if (!view.changed.empty()) {
+        SetTimer(hwnd_, kMixedChangedTimerId, static_cast<UINT>(config_->mixed.changed_ms), nullptr);
+    }
+}
+
+// Screen readers: the window's name is the sentence of 混输.
+void CandidateWindow::name_window() {
+    std::wstring name = mixed_view_.open ? utf8_to_wstring(mixed_view_.text) : std::wstring();
+    if (!hwnd_ || name == window_name_) return;
+    window_name_ = std::move(name);
+    SetWindowTextW(hwnd_, window_name_.c_str());
+}
+
 void CandidateWindow::rebuild_render_context(const LayoutConfig& cfg, int window_width) {
     render_ctx_.rects = &candidate_rects_;
     render_ctx_.theme = &render_theme_;
     render_ctx_.layout_cfg = &cfg;
-    render_ctx_.preedit = preedit_text_;
+    render_ctx_.mixed = mixed_view_.open ? &mixed_layout_ : nullptr;
+    render_ctx_.preedit = mixed_view_.open ? std::string() : preedit_text_;
     render_ctx_.preedit_cursor = preedit_cursor_;
     render_ctx_.preedit_cursor_emphasized = preedit_cursor_emphasized_;
     render_ctx_.preedit_cursor_idle = blend_color(
@@ -1774,8 +1806,40 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                              USER_DEFAULT_SCREEN_DPI));
     const int preedit_cursor_slot_width =
         preedit_cursor_width_ + preedit_cursor_text_gap * 2;
+    // The list goes under the preedit or the line of 混输.
+    const auto move_list_down = [&](int distance) {
+        for (auto& cr : lr.rects) {
+            cr.label_rect.top += distance;       cr.label_rect.bottom += distance;
+            cr.text_rect.top += distance;        cr.text_rect.bottom += distance;
+            cr.comment_rect.top += distance;     cr.comment_rect.bottom += distance;
+            cr.highlight_rect.top += distance;   cr.highlight_rect.bottom += distance;
+            cr.mark_rect.top += distance;        cr.mark_rect.bottom += distance;
+            cr.gloss_rect.top += distance;       cr.gloss_rect.bottom += distance;
+        }
+        OffsetRect(&expanded.expand_button, 0, distance);
+        OffsetRect(&expanded.scrollbar_track, 0, distance);
+        OffsetRect(&expanded.scrollbar_thumb, 0, distance);
+    };
+    if (mixed_view_.open) {
+        const bool list_below = !lr.rects.empty();
+        MixedLayoutRequest request;
+        request.view = &mixed_view_;
+        request.texts = &mixed_texts_;
+        request.cfg = &cfg;
+        request.font_name = theme_.font_name;
+        request.font_size = theme_.font_size;
+        request.small_font_size = theme_.preedit_font_size;
+        request.dpi = window_dpi;
+        request.min_width = (std::max)(lr.width, mixed_width_);
+        request.caret_width = (std::max)(preedit_cursor_width_, static_cast<int>(std::lround(2 * dpi_scale_)));
+        request.list_below = list_below;
+        mixed_layout_ = calculate_mixed_layout(hdc, request);
+        move_list_down(mixed_layout_.height);
+        lr.width = mixed_layout_.width;
+        lr.height = mixed_layout_.height + (list_below ? lr.height : cfg.margin_y * 2);
+    }
     // Preedit layout is measured once and shared by GDI and D2D renderers.
-    if (!preedit_text_.empty()) {
+    if (!mixed_view_.open && !preedit_text_.empty()) {
         HFONT hf = CreateFontW(-MulDiv(theme_.preedit_font_size,
                                       window_dpi, 72),
                                0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -1903,17 +1967,7 @@ void CandidateWindow::update_content(const CandidatePage& page) {
         }
 
         const int preedit_h = content_height + cfg.spacing;
-        for (auto& cr : lr.rects) {
-            cr.label_rect.top += preedit_h;       cr.label_rect.bottom += preedit_h;
-            cr.text_rect.top += preedit_h;        cr.text_rect.bottom += preedit_h;
-            cr.comment_rect.top += preedit_h;     cr.comment_rect.bottom += preedit_h;
-            cr.highlight_rect.top += preedit_h;   cr.highlight_rect.bottom += preedit_h;
-            cr.mark_rect.top += preedit_h;        cr.mark_rect.bottom += preedit_h;
-            cr.gloss_rect.top += preedit_h;       cr.gloss_rect.bottom += preedit_h;
-        }
-        OffsetRect(&expanded.expand_button, 0, preedit_h);
-        OffsetRect(&expanded.scrollbar_track, 0, preedit_h);
-        OffsetRect(&expanded.scrollbar_thumb, 0, preedit_h);
+        move_list_down(preedit_h);
         // GDI clips each run to its drawing bounds, including the last glyph's overhang: the
         // window is wide enough for it, and a scrolled line (below) keeps it in view too.
         const LONG ink_right = render_ctx_.preedit_runs.empty()
@@ -2069,6 +2123,11 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                                              : cfg.hilite_padding_y);
         if (nav_bottom > lr.height) lr.height = nav_bottom;
     }
+    if (mixed_view_.open) {
+        set_mixed_width(&mixed_layout_, lr.width, cfg.margin_x);
+        mixed_width_ = lr.width;
+    }
+    name_window();
     if (border > 0) {
         lr.width += border * 2;
         lr.height += border * 2;
@@ -2294,6 +2353,12 @@ LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     case WM_TIMER:
         if (self && wp == kSparkleTimerId) {
             self->tick_sparkle();
+            return 0;
+        }
+        if (self && wp == kMixedChangedTimerId) {
+            KillTimer(hwnd, kMixedChangedTimerId);
+            self->mixed_view_.changed.clear();
+            self->update_content(self->page_);
             return 0;
         }
         if (self && wp == kPreeditCursorEmphasisTimerId) {

@@ -26,7 +26,7 @@
 //   keys.restore {slots?} -> {view, cleared}  default keys (only the draft): slots 0-3 without `slots`
 //                                          (the Keys page), [4] from the Voice page; cleared: [{slot, label,
 //                                          page}] boxes of the other page that had a restored key
-//   keys.notes -> [note|null x 5]          hotkeys of other programs / Windows (checked each time)
+//   keys.notes -> [note|null x 6]          hotkeys of other programs / Windows (checked each time)
 //   punct.table {lang?, keys?} -> {keys, table}   the drawer's copy (default: the draft's); lang:
 //       zh_hans (default) | zh_hant | en, each language its own table (#62)
 //   punct.edit {lang?, keys, key, column, text} / punct.toggleJoin {lang?, keys, key} / punct.reset
@@ -39,7 +39,7 @@
 //   update.check -> {update};  update.download -> {job} (job.progress {done, total, status},
 //       job.done), then the installer (UAC, native) and the window closes;  update.skip {version}
 //   about.openLink / about.copyLink {link: website|project|upstream|glossary|privacy_doc|release|
-//     libchewing_data|rime_cantonese|wordshk|cc_by_4|lgpl_2_1}
+//     libchewing_data|rime_cantonese|wordshk|cc_by_4|lgpl_2_1};  copyLink also {link: qq_group}, the number
 //   events: keys.captured {slot, ...capture}, update.state {update}, update.prompt {version,
 //           current, notes} (the automatic check found a version: the page asks in a sheet)
 //   view: values of the paths above, options["advanced.aux_code_key"] and ["advanced.aux_gather_key"]
@@ -105,6 +105,7 @@ const char* link_url(const std::string& link, WebApiHost& host) {
     if (link == "project") return "https://github.com/dd1000001000/zhiyi_ime";
     if (link == "upstream") return "https://github.com/deanxyuan/cxx-ime";
     if (link == "glossary") return "https://github.com/dd1000001000/zhiyi-glossary";
+    if (link == "qq_group") return "477643111";  // a number to copy: allowed_url() keeps openLink from opening it
     if (link == "release") return "https://github.com/dd1000001000/zhiyi_ime/releases/latest";
     // The Traditional data's sources (ZHUYIN_JYUTPING_DESIGN §7, §10): the Zhuyin and Jyutping panels, About.
     if (link == "libchewing_data") return "https://github.com/chewing/libchewing-data/";
@@ -589,7 +590,7 @@ void register_basic_handlers(WebApi& api) {
         if (!args.contains(name)) return std::string(name) == "lang";  // "from" must be given
         if (!args[name].is_string()) return false;
         const auto parsed = parse_language_id(args[name].get<std::string>());
-        if (!parsed || (*parsed == Language::kHant && !self->hant)) return false;
+        if (!parsed || *parsed == Language::kMixed || (*parsed == Language::kHant && !self->hant)) return false;
         *language = *parsed;
         return true;
     };

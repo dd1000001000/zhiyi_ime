@@ -84,6 +84,7 @@ Some things the AI cannot do; you do them in Settings:
 - turn on methods for it. When a setting belongs to a method that is off, the AI tells you which one to turn on;
 - confirm a plugin, the first time or after its files changed;
 - download, delete, import, export;
+- turn on "Memory", change what "Automatic notes" may do, or see or change your notes;
 - choose a graphics card that has not been tried for translation or voice. The AI can choose a card that worked in Settings, or one
   that was in use when the AI changed it, but not after a later try in Settings failed;
 - replace Traditional quote and bracket keys you changed yourself (Settings shows "Custom punctuation"), because the record
@@ -95,7 +96,7 @@ Some things the AI cannot do; you do them in Settings:
 
 The settings the AI looks at and the names of skins, plugins and graphics cards are sent to its provider. It also sees
 the current values of settings whose method is off; it only cannot change them. Through MCP, Zhiyi never gives it
-what you type, your lexicon, phrases, learning records, statistics or logs; see
+what you type, your lexicon, phrases, learning records, statistics, notes or logs; see
 [Privacy](privacy.en.md#let-ai-change-settings-off-by-default-not-part-of-this-program).
 
 The switches are for an AI that uses MCP. They are not a security boundary: an AI that can run commands or edit files

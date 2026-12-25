@@ -82,7 +82,7 @@ zhiyi-v<版本>-setup.exe /S /D=D:\Apps\ZhiyiIME
 | `C:\Program Files\ZhiyiIME\maintenance\` | 安装状态 |
 | `%WINDIR%\System32\zhiyi.ime`、`%WINDIR%\SysWOW64\zhiyi.ime` | 系统输入法模块 |
 | `%USERPROFILE%\zhiyi\` | 用户数据，各版本共用 |
-| `%LOCALAPPDATA%\zhiyi\` | 本机缓存、下载的翻译模型和语音模型 |
+| `%LOCALAPPDATA%\zhiyi\` | 本机缓存、下载的翻译模型、语音模型和高级模型 |
 
 开始菜单里有“知意输入法设置”、Collect Diagnostics 和卸载。登录时启动后台服务的注册表启动项叫 `ZhiyiIMEServer`，
 在设置的“常规”页关掉“开机时自动启动”后，它启动后立即退出。目录的完整说明见 [路径解析](path-resolution.md)。
@@ -94,7 +94,7 @@ Windows“设置 > 应用 > 已安装的应用 > 知意输入法 > 卸载”，�
 | | 不勾“删除用户配置和词库数据”（默认） | 勾选 |
 |---|---|---|
 | 程序、注册项、快捷方式、启动项 | 删除 | 删除 |
-| 推荐模型的缓存、下载的翻译模型 | 删除 | 删除 |
+| 推荐模型的缓存、下载的翻译模型和高级模型 | 删除 | 删除 |
 | 设置、词库、学习记录、语言包、皮肤、插件（`%USERPROFILE%\zhiyi\`） | 保留 | **永久删除** |
 | `%LOCALAPPDATA%\zhiyi\` 里的语音模型、插件自己存的数据（可能很大）、编译后的码表和其他小文件 | 保留 | **永久删除** |
 

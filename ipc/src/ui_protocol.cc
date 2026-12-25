@@ -62,6 +62,7 @@ bool valid_command_type(UiCommandType type) {
     case UiCommandType::kRefreshCandidates:
     case UiCommandType::kSelectGlobalCandidate:
     case UiCommandType::kExpandedPanel:
+    case UiCommandType::kApplyCorrection:
         return true;
     default:
         return false;  // also the removed status window commands (4 - 8, 14)

@@ -85,8 +85,8 @@ bool is_candidate_command(cxxime::UiCommandType type) {
 bool command_is_allowed(const cxxime::UiPresentationSnapshot& snapshot,
                         cxxime::UiCommandType type) {
     // A refresh asks the client to fetch its page: next words come after the window closed at
-    // the commit (the client checks it is still current).
-    if (type == cxxime::UiCommandType::kRefreshCandidates) {
+    // the commit (the client checks it is still current). 改错's window belongs to no candidate page.
+    if (type == cxxime::UiCommandType::kRefreshCandidates || type == cxxime::UiCommandType::kApplyCorrection) {
         return true;
     }
     if (!is_candidate_command(type)) {

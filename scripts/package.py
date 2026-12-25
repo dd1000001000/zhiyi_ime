@@ -622,6 +622,9 @@ def copy_config(host_diagnostics: bool) -> None:
     # English word list: completions in English word mode and exact words in Chinese mode.
     shutil.copy2(os.path.join(DATA, "english.words.tsv"), data_dir)
     print("  english.words.tsv")
+    # How often English words stand inside Chinese text: tells English from pinyin in a mixed line.
+    shutil.copy2(os.path.join(DATA, "mixed_english.tsv"), data_dir)
+    print("  mixed_english.tsv")
 
     # U mode characters: strokes, readings and parts (docs/uv-mode.md).
     shutil.copy2(os.path.join(DATA, "uv_chars.tsv"), data_dir)
@@ -1176,6 +1179,7 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("    themes.json            Color themes")
     print("    punctuation.json       Punctuation mapping")
     print("    english.words.tsv      English word list")
+    print("    mixed_english.tsv      English words inside Chinese text")
     print("    uv_chars.tsv           U mode characters")
     print("    opencc/                OpenCC Simplified/Traditional tables")
     print("    ui.<language>.json     Settings UI strings")

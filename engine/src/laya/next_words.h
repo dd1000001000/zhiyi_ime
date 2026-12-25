@@ -137,10 +137,14 @@ class NextWords {
   // (1 + weight) x ln P), those below min_probability left out (not the relative cut-off), placed by place_marks.
   // The words are then searched and scored with the marks in the softmax, as the model was trained. No marks: the
   // list as before.
+  // `gathered` (高级联想; null: not wanted) gets what the list was made from, whatever the cut-off for words: the
+  // words of the search in its order (about `pool`), the n-gram's not among them, each with the decoder's ln p (NaN: it
+  // cannot write the word), then the marks at or above min_probability.
   std::vector<NextWord> predict_mixed(const std::string& context, const std::string& lang, size_t k, size_t beam,
                                       const Ngram* ngram, double weight, size_t pool, size_t ngram_pool,
                                       double min_probability, int min_chars = 2, int max_chars = 0,
-                                      double relative_probability = 0.0, const MarkOptions& marks = {}) const;
+                                      double relative_probability = 0.0, const MarkOptions& marks = {},
+                                      std::vector<NextWord>* gathered = nullptr) const;
   // The model writes punctuation marks in `lang` (next_rows.json marks_zh / marks_en).
   bool has_marks(const std::string& lang) const;
 

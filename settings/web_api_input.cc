@@ -7,6 +7,7 @@
 // Settings (config.view / config.set, saved with Apply): input::paths() — languages.order / cycle,
 //   languages.<l>.order / methods, engine.input_style, english.word_mode, languages.zh_hant.*,
 //   methods.<l>.<m>.<field>. Traditional's only once its data is installed (view.input.hantReady).
+//   methods.mixed.* too, which the page 高级模型 shows.
 // Messages:
 //   input.copyFrom {lang, method, fromLang, fromMethod} -> {view}  "copy settings from" (pinyin methods)
 //   input.reset {lang, method} -> {view}   the method's settings as in data\default.json (an
@@ -15,7 +16,7 @@
 //     data\zhuyin_layouts.json); {keys: {}} when it does not read
 // View: options["methods.<l>.<m>.shuangpin_scheme" | ".aux_code_scheme" | ".aux_code_key" | ".aux_gather_key"],
 //   auxStatusBy {<aux scheme>: line} for the schemes the methods use,
-//   input {hantReady, hantMissing, tableImport, now: {language, method}} (hantReady: Traditional's data
+//   input {hantReady, hantMissing, tableImport, now: {language, method, mixed}} (hantReady: Traditional's data
 //   installed, or the self-test / test mode; hantMissing: Traditional's built-in methods whose files
 //   are not installed, their rows not shown (impl_shape.md §2.8); now: input_state.json and the saved
 //   config; tableImport: input::kTableImportShown).
@@ -34,6 +35,7 @@
 #include <cxxime/data_path.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/input_methods.h>
+#include <cxxime/uni_model.h>
 #include <cxxime/utf8_path.h>
 
 #include "input_view_model.h"
@@ -85,7 +87,7 @@ std::string read_data_file(const char* name) {
 bool language_arg(const nlohmann::json& args, const char* key, bool hant, Language* language) {
     if (!args.contains(key) || !args[key].is_string()) return false;
     const auto parsed = parse_language_id(args[key].get<std::string>());
-    if (!parsed || (*parsed == Language::kHant && !hant)) return false;
+    if (!parsed || *parsed == Language::kMixed || (*parsed == Language::kHant && !hant)) return false;
     *language = *parsed;
     return true;
 }
@@ -148,7 +150,8 @@ void register_input_handlers(WebApi& api) {
         view["input"] = {{"hantReady", hant},
                          {"hantMissing", hant_missing},
                          {"tableImport", input::kTableImportShown},
-                         {"now", input::now_json(self->draft().loaded(), read_input_state(), hant)}};
+                         {"now", input::now_json(self->draft().loaded(), read_input_state(), hant,
+                                                  uni::mixed_ready(self->draft().loaded()))}};
     });
 
     api.on("input.copyFrom", [self, hant](const nlohmann::json& args, const WebBridge::Reply& reply) {

@@ -11,6 +11,8 @@
 #include <vector>
 
 #include <cxxime/config.h>
+#include <cxxime/mixed_layout.h>
+#include <cxxime/mixed_view.h>
 #include <cxxime/ui_channel.h>
 
 // Issue #69: the expanded panel the window draws with the client's snapshot of session
@@ -29,6 +31,16 @@ cxxime::ExpandedCandidateView expanded_view_for_snapshot(
 // was filled (the window draws it again).
 bool fill_expanded_glosses(cxxime::ExpandedCandidateView& view,
                            const std::vector<std::pair<std::string, std::string>>& glosses);
+
+// 混输: the line drawn with the client's snapshot of candidate revision `snapshot_revision`. `latest` is the session's
+// newest view (closed: none), `shown` the one the window draws now for this session. As above: a view comes before its
+// snapshot, and until then `shown` stays.
+cxxime::MixedView mixed_view_for_snapshot(const cxxime::MixedView& latest, const cxxime::MixedView& shown,
+                                          std::uint64_t snapshot_revision);
+
+// The words of the line's hint row in the UI table `json_text` (the text of a ui.<language>.json); English for what it
+// lacks.
+cxxime::MixedTexts mixed_texts_from(const std::string& json_text);
 
 class UiPresentationController {
 public:
@@ -57,6 +69,8 @@ public:
     // Issue #69: session `session_id`'s expanded panel (Engine::expanded_candidate_view), drawn
     // with that session's next or current presentation. The same revision again changes nothing.
     void set_expanded_view(std::uint32_t session_id, const cxxime::ExpandedCandidateView& view);
+    // 混输: session `session_id`'s line, drawn with the client's snapshot of the same candidate revision.
+    void set_mixed_view(std::uint32_t session_id, const cxxime::MixedView& view);
     std::uint32_t visible_candidate_count(
         std::uint32_t session_id, const cxxime::CandidateUiContext& context) const;
 

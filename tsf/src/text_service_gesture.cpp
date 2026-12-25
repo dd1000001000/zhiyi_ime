@@ -16,12 +16,13 @@ namespace {
 
 // GestureBinding ids. The switch key combinations use their slot (c_guidPreservedKey* order).
 constexpr int kGestureVoice = 4;          // the voice key combination (slot 4)
-constexpr int kGestureVoiceModifier = 5;  // a tapped Shift / Ctrl / Alt bound to toggle_voice
-constexpr int kGestureModifier = 6;       // a tapped Shift / Ctrl / Alt with another binding
-constexpr int kGesturePageUp = 7;
-constexpr int kGesturePageDown = 8;
-constexpr int kGestureSymbol = 9;         // \ (twice: 、)
-constexpr int kGestureTranslation = 10;   // Ctrl+0..9 in learning mode
+constexpr int kGestureCorrection = 5;     // 改错's (slot 5)
+constexpr int kGestureVoiceModifier = 6;  // a tapped Shift / Ctrl / Alt bound to toggle_voice
+constexpr int kGestureModifier = 7;       // a tapped Shift / Ctrl / Alt with another binding
+constexpr int kGesturePageUp = 8;
+constexpr int kGesturePageDown = 9;
+constexpr int kGestureSymbol = 10;        // \ (twice: 、)
+constexpr int kGestureTranslation = 11;   // Ctrl+0..9 in learning mode
 
 constexpr UINT kKeyGestureTickMs = 30;
 
@@ -68,7 +69,7 @@ uint32_t page_key_vk(char key) {
 void TextService::_configure_key_gestures() {
     std::vector<cxxime::GestureBinding> bindings;
     const bool voice_hold = _config.voice_key_mode == "hold";
-    for (int slot = 0; slot < 5; ++slot) {
+    for (int slot = 0; slot < kSwitchKeySlots; ++slot) {
         const cxxime::KeyboardShortcut key = _switch_key(slot);  // none for voice input off
         if (!key.enabled()) continue;
         cxxime::GestureBinding b;
@@ -125,7 +126,8 @@ bool TextService::_feed_key_gesture(uint32_t vk, bool up) {
     _handle_key_gestures(
         _keyGestures.key(vk, up, _get_modifiers(), _composing, GetTickCount64()));
     _update_key_gesture_timer();
-    return (up ? owner_before : _keyGestures.owner(vk)) == kGestureVoice;
+    const int owner = up ? owner_before : _keyGestures.owner(vk);
+    return owner == kGestureVoice || owner == kGestureCorrection;
 }
 
 void TextService::_end_key_gestures() {
@@ -168,6 +170,7 @@ void TextService::_handle_key_gestures(const std::vector<cxxime::Gesture>& gestu
     using cxxime::GestureType;
     const bool hold = _config.voice_key_mode == "hold";
     for (const cxxime::Gesture& g : gestures) {
+        if (g.id == kGestureCorrection && g.type == GestureType::kPress) _start_correction();
         if (g.id != kGestureVoice && g.id != kGestureVoiceModifier) {
             continue;  // the other shortcuts: their keys go on to the engine as before
         }

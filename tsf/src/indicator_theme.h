@@ -90,10 +90,10 @@ IndicatorTheme best_contrast_theme(COLORREF background);
 IndicatorTheme choose_indicator_theme(const TaskbarThemeFacts& facts,
                                       std::optional<IndicatorTheme> previous);
 
-// The icon of a theme and state; Caps Lock (A) comes before 中/英/繁. `traditional` (issue #62):
-// Chinese is Traditional, 繁 instead of 中.
+// The icon of a theme and state; Caps Lock (A) comes before 中/英/繁/混. `traditional` (issue #62):
+// Chinese is Traditional, 繁 instead of 中. `mixed`: 混输 is typed, 混 for either script.
 UINT indicator_icon_id(IndicatorTheme theme, bool chinese_mode, bool caps_lock,
-                       bool traditional = false);
+                       bool traditional = false, bool mixed = false);
 // The light-taskbar icon of the same state (when a dark or white icon cannot be loaded).
 UINT light_indicator_icon_id(UINT icon_id);
 

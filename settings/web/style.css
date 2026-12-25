@@ -377,7 +377,7 @@ html.sb-overlay .sidebar {
   position: relative;
   transition: opacity var(--t-mid) var(--ease);
 }
-.row + .row::before, .row + .sub::before, .sub + .row::before {
+.row + .row::before, .row + .sub::before, .sub + .row::before, .collapsible + .row::before {
   content: ""; position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: var(--divider);
 }
 .row-text { min-width: 0; }

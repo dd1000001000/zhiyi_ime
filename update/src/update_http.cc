@@ -220,6 +220,7 @@ ManifestPlace manifest_place(ManifestKind kind, const Bases& bases) {
     case ManifestKind::kVoice: return release(kVoiceReleasePath, kVoiceManifestFile);
     case ManifestKind::kQwenVoice: return release(kVoiceReleasePath, kQwenVoiceManifestFile);
     case ManifestKind::kGlossary: return release(kGlossaryReleasePath, "glossary.json");
+    case ManifestKind::kUni: return release(kUniReleasePath, kUniManifestFile);
     }
     return {};
 }
@@ -723,6 +724,26 @@ VoiceCheckResult check_voice(bool qwen) {
     return result;
 }
 
+UniCheckResult check_uni() {
+    UniCheckResult result;
+    const Bases bases = detail::bases();
+    UniManifest manifest;
+    const detail::ProbeResult probe = detail::probe_signed_manifest(
+        manifest_urls(ManifestKind::kUni, bases), [&](const std::string& text) {
+            return parse_uni_manifest(text, bases.github_download_prefix, &manifest, bases.mirror_base);
+        });
+    result.status = probe.status;
+    if (probe.status != Status::kOk) return result;
+    result.source = probe.source;
+    result.manifest = std::move(manifest);
+    const int source = static_cast<int>(probe.source);
+    result.manifest.runtime.checked_from = source;
+    result.manifest.base.checked_from = source;
+    for (UniLora& lora : result.manifest.loras) lora.file.checked_from = source;
+    for (TranslatorFile& file : result.manifest.licenses) file.checked_from = source;
+    return result;
+}
+
 Status download_translator_file(const TranslatorFile& file, const std::wstring& path,
                                 const Progress& progress, const std::atomic<bool>* cancel,
                                 const SourceChanged& on_source) {
@@ -777,6 +798,14 @@ SourceCheck check_source(Source source, ManifestKind kind) {
                 version += pack.id + " v" + std::to_string(pack.version);
                 if (!pack.min_app_mac.empty()) version += " (min_app_mac " + pack.min_app_mac + ")";
             }
+            return true;
+        }
+        case ManifestKind::kUni: {
+            UniManifest manifest;
+            if (!parse_uni_manifest(text, prefix, &manifest, bases.mirror_base)) return false;
+            version = std::to_string(manifest.version);
+            for (const UniLora& lora : manifest.loras) version += " " + lora.id;
+            if (!manifest.min_app_mac.empty()) version += " min_app_mac " + manifest.min_app_mac;
             return true;
         }
         }

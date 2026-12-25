@@ -129,7 +129,7 @@ values and arrays are replaced whole; `null` goes back to the default.
 | `geometry` | sizes, see below; those not given follow the user's layout settings |
 | `background_image` | `{ src, scale, slice, opacity }`, the background picture |
 | `highlight_image` | `{ src, scale, slice }`, the picture of the selected item |
-| `preedit_icon` | `{ src, scale, width, height, gap }`, a small icon left of the input line, 64 wide and high at most |
+| `preedit_icon` | `{ src, scale, width, height, gap }`, a small icon left of the input line, 64 wide and high at most; the window of mixed typing has no input line and does not show it |
 | `shadow` | `{ color, blur, offset }`; `blur` 0–32, `offset` is `[x, y]`, ±16 |
 | `decorations` | pictures around the box, 8 at most, see [Decorations](#decorations) |
 | `expanded` | only in `layouts.horizontal`: `{ "cell_min_width": 0–400 }`, the least width of a cell in the panel that Down opens in the horizontal layout; 0 is automatic |

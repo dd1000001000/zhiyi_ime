@@ -41,7 +41,9 @@ struct PluginRankQuery {
     std::string input;    // the typed code (english: the typed letters, as typed)
     std::string pinyin;   // the reading of the first candidate for the whole input ("ni'hao"); empty for english
     std::string context;  // the text before the caret, cut to the role's number (context.rank / compose)
+    std::string after;    // the text after the caret, already cut: for 高级模型 only, a plugin is never told it
     std::vector<PluginRankCandidate> candidates;  // english: the completions, all words
+    std::vector<std::string> user_words;  // the user's own words on the page: for 高级选词 only, as `after`
 };
 
 constexpr std::size_t kPluginMaxSentences = 16;        // sentences compared / proposed per page
@@ -71,6 +73,8 @@ public:
     // Compose: the chosen plugin's manifest says "generate": true, so it is also asked when the
     // composer made a single sentence, and may answer with sentences of its own.
     virtual bool generates() const { return false; }
+    // 高级选词: whether its model learned this scheme (PluginRankQuery::scheme).
+    virtual bool reads(const std::string& /*scheme*/) const { return true; }
     // The answer already in for exactly this query (under the current plugin settings); never
     // waits.
     virtual std::optional<PluginRankAnswer> cached(const PluginRankQuery& query) = 0;

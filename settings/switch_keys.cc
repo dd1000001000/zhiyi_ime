@@ -14,7 +14,8 @@ namespace {
 
 // The switch_key action of a tapped modifier for each switch, in box order; "noop" is none.
 constexpr const char* kTapActions[kSwitchKeyCount] = {"code", "toggle_style", "toggle_punct",
-                                                      "toggle_shape", "toggle_voice"};
+                                                      "toggle_shape", "toggle_voice",
+                                                      "toggle_correct"};  // never written: 改错 has combinations only
 
 // A tapped modifier: its left/right switch_key names, the generic VK (either side) and the two
 // side VKs.
@@ -51,7 +52,7 @@ bool is_toggle_action(const std::string& action) {
     return false;
 }
 
-// Whether a switch_key action belongs to a switch: any action but noop and the four others taps
+// Whether a switch_key action belongs to a switch: any action but noop and the others' taps
 // the Chinese/English switch (code, set_ascii_mode, clear ...).
 bool action_of_slot(const std::string& action, int slot) {
     if (slot == 0) return action != "noop" && !is_toggle_action(action);
@@ -108,7 +109,8 @@ KeyChoice switch_key_choice(const Config& config, int slot) {
                                         &config.english_style_shortcut,
                                         &config.punct_toggle_shortcut,
                                         &config.shape_toggle_shortcut,
-                                        &config.voice_input_shortcut};
+                                        &config.voice_input_shortcut,
+                                        &config.correct_shortcut};
     if (combos[slot]->enabled()) return KeyChoice::of(*combos[slot]);
     // Each side on its own (a hand-written config may give the two sides to two switches).
     for (const TapKeys& keys : kTapKeys) {
@@ -124,7 +126,7 @@ KeyChoice switch_key_choice(const Config& config, int slot) {
 void apply_switch_key_choices(Config& config, const KeyChoice (&choices)[kSwitchKeyCount]) {
     KeyboardShortcut* combos[] = {&config.ascii_toggle_shortcut, &config.english_style_shortcut,
                                   &config.punct_toggle_shortcut, &config.shape_toggle_shortcut,
-                                  &config.voice_input_shortcut};
+                                  &config.voice_input_shortcut, &config.correct_shortcut};
     const std::string language_action = language_tap_action(config);
     for (const TapKeys& keys : kTapKeys) {
         config.ascii_switch_key[keys.left] = "noop";

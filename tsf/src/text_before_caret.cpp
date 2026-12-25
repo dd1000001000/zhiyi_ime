@@ -28,6 +28,8 @@ bool is_private_scope(InputScope scope) {
     }
 }
 
+}  // namespace
+
 // The input scopes the app attached to the caret position.
 bool range_is_private(ITfContext* context, TfEditCookie ec, ITfRange* range) {
     com_ptr<ITfReadOnlyProperty> property;
@@ -62,6 +64,8 @@ bool is_chromium_document(ITfContext* context) {
            wcsncmp(name, L"Chrome_", 7) == 0;  // Chrome_RenderWidgetHostHWND, Chrome_WidgetWin_1
 }
 
+namespace {
+
 // The IUnknown part of the read sessions below.
 class ReadSessionBase : public ITfEditSession {
 public:
@@ -88,10 +92,40 @@ private:
     LONG _ref = 1;
 };
 
-// max_chars 0: only the input scope is asked (the result stays kUnavailable unless private).
+// Up to `max` characters before the caret (or the selection), or after it with `forward`.
+bool read_beside(TfEditCookie ec, ITfRange* caret, bool forward, size_t max, std::wstring* text) {
+    com_ptr<ITfRange> range;
+    if (FAILED(caret->Clone(&range)) || !range) return false;
+    // Typing replaces a selection: what is read is outside it.
+    range->Collapse(ec, forward ? TF_ANCHOR_END : TF_ANCHOR_START);
+    LONG shifted = 0;
+    const LONG units = static_cast<LONG>(max);
+    if (FAILED(forward ? range->ShiftEnd(ec, units, &shifted, nullptr)
+                       : range->ShiftStart(ec, -units, &shifted, nullptr))) {
+        return false;
+    }
+    std::wstring buffer(max, L'\0');
+    ULONG length = 0;
+    if (FAILED(range->GetText(ec, 0, buffer.data(), static_cast<ULONG>(buffer.size()), &length))) {
+        return false;
+    }
+    buffer.resize((std::min)(static_cast<size_t>(length), buffer.size()));
+    // Embedded objects (TS_CHAR_EMBEDDED) and region markers (TS_CHAR_REGION, a NUL) carry no text.
+    buffer.erase(std::remove_if(buffer.begin(), buffer.end(),
+                                [](wchar_t c) { return c == TS_CHAR_EMBEDDED || c == TS_CHAR_REGION; }),
+                 buffer.end());
+    // Either end may be inside a surrogate pair (a selection too): half of one is no character.
+    if (!buffer.empty() && IS_LOW_SURROGATE(buffer.front())) buffer.erase(buffer.begin());
+    if (!buffer.empty() && IS_HIGH_SURROGATE(buffer.back())) buffer.pop_back();
+    *text = std::move(buffer);
+    return true;
+}
+
+// max_chars 0: nothing before the caret is read (the result stays kUnavailable unless private).
 class ReadSession : public ReadSessionBase {
 public:
-    ReadSession(ITfContext* context, size_t max_chars) : _context(context), _max(max_chars) {}
+    ReadSession(ITfContext* context, size_t max_chars, size_t max_after)
+        : _context(context), _max(max_chars), _max_after(max_after) {}
 
     STDMETHODIMP DoEditSession(TfEditCookie ec) override {
         TF_SELECTION selection = {};
@@ -106,35 +140,22 @@ public:
             result = TextBeforeCaret::kPrivate;
             return S_OK;
         }
-        if (_max == 0) return S_OK;
-        com_ptr<ITfRange> range;
-        if (FAILED(caret->Clone(&range))) return E_FAIL;
-        range->Collapse(ec, TF_ANCHOR_START);  // typing replaces a selection: read before it
-        LONG shifted = 0;
-        if (FAILED(range->ShiftStart(ec, -static_cast<LONG>(_max), &shifted, nullptr))) return E_FAIL;
-        std::wstring buffer(_max, L'\0');
-        ULONG length = 0;
-        if (FAILED(range->GetText(ec, 0, buffer.data(), static_cast<ULONG>(buffer.size()), &length))) {
-            return E_FAIL;
+        if (_max != 0) {
+            if (!read_beside(ec, caret.Get(), false, _max, &text)) return E_FAIL;
+            result = TextBeforeCaret::kRead;
         }
-        buffer.resize((std::min)(static_cast<size_t>(length), buffer.size()));
-        // Embedded objects (TS_CHAR_EMBEDDED) and region markers (TS_CHAR_REGION, a NUL) carry no text.
-        buffer.erase(std::remove_if(buffer.begin(), buffer.end(),
-                                    [](wchar_t c) { return c == TS_CHAR_EMBEDDED || c == TS_CHAR_REGION; }),
-                     buffer.end());
-        // ShiftStart may stop inside a surrogate pair: its low half alone is no character.
-        if (!buffer.empty() && buffer.front() >= 0xDC00 && buffer.front() <= 0xDFFF) buffer.erase(buffer.begin());
-        text = std::move(buffer);
-        result = TextBeforeCaret::kRead;
+        if (_max_after != 0) read_beside(ec, caret.Get(), true, _max_after, &after);
         return S_OK;
     }
 
     TextBeforeCaret result = TextBeforeCaret::kUnavailable;
     std::wstring text;
+    std::wstring after;
 
 private:
     ITfContext* _context;
     size_t _max;
+    size_t _max_after;
 };
 
 // The UTF-16 unit just before `range` (forward false) or just after it; 0 at the start or end of
@@ -241,14 +262,15 @@ cxxime::CaretText caret_before_for_spacing(ITfContext* context, TfClientId clien
 }
 
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
-                                       std::wstring* text, bool* asked) {
+                                       std::wstring* text, bool* asked, size_t max_after,
+                                       std::wstring* after) {
     if (asked) *asked = false;
     // max_chars 0 (every context number 0, or no model on) still asks whether the box is private.
     if (!context || client_id == TF_CLIENTID_NULL) return TextBeforeCaret::kUnavailable;
     // Classic Win32 edit boxes: a read "succeeds" with no text, so none is read. They
     // are only asked whether the box is private.
     const bool imm = context_is_imm_document(context);
-    ReadSession* session = new (std::nothrow) ReadSession(context, imm ? 0 : max_chars);
+    ReadSession* session = new (std::nothrow) ReadSession(context, imm ? 0 : max_chars, imm ? 0 : max_after);
     if (!session) return TextBeforeCaret::kUnavailable;
     HRESULT session_hr = E_FAIL;
     const HRESULT hr = context->RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READ, &session_hr);
@@ -257,6 +279,7 @@ TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id
         result = session->result;
         if (asked) *asked = true;
         if (text) *text = std::move(session->text);
+        if (after) *after = std::move(session->after);
     }
     session->Release();
     return result;

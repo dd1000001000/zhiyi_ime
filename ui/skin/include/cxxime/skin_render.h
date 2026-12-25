@@ -16,6 +16,7 @@
 
 #include <cxxime/candidate.h>
 #include <cxxime/config.h>
+#include <cxxime/mixed_layout.h>
 #include <cxxime/skin_draw.h>
 #include <cxxime/skin_placement.h>
 
@@ -35,6 +36,8 @@ struct SkinPreviewState {
     int hovered = -1;          // candidate under the mouse
     bool above_caret = false;  // the caret is at the bottom of the screen
     bool high_contrast = false;
+    MixedView mixed;           // open: the line of 混输 over the page
+    MixedTexts mixed_texts;
     SIZE monitor = {1920, 1080};
 };
 

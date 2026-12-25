@@ -27,14 +27,15 @@ constexpr const wchar_t* kDataFolders[] = {
     L".backup-staging", L"auxcode", L"glossary", L"logs", L"phrases", L"plugins", L"schemes", L"skins",
     L"tables", L"updates", L"wordlists",
     // local_data_dir(), which has a "tables" too
-    L"laya-cache", L"plugin-data", L"translator", L"voice", L"voice-qwen3-asr", L"webview2",
+    L"laya-cache", L"plugin-data", L"translator", L"uni", L"voice", L"voice-qwen3-asr", L"webview2",
 };
 
 constexpr const wchar_t* kDataFiles[] = {
     // user_data_dir()
     L".zhiyi-write-test", L"ai_changes.json", L"backup-state.json", L"default.json",
     L"default.json.installer.tmp", L"input_state.json", L"learning_english.json", L"learning_fuzzy.txt",
-    L"learning_typo.txt", L"profile_stats.json", L"update-state.json",
+    L"learning_typo.txt", L"notes.json", L"notes.broken.json", L"notes.broken.2.json", L"profile_stats.json",
+    L"update-state.json",
     L"candidate_order_jyutping.tsv", L"candidate_order_pinyin.tsv", L"candidate_order_pinyin_hant.tsv",
     L"candidate_order_wubi.tsv", L"candidate_order_wubi_hant.tsv",
     L"disabled_jyutping.tsv", L"disabled_pinyin.tsv", L"disabled_pinyin_hant.tsv", L"disabled_wubi.tsv",

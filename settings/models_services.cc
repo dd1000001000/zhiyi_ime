@@ -26,6 +26,7 @@
 #include <cxxime/plugin_package_digest.h>
 #include <cxxime/problem_log.h>
 #include <cxxime/safe_zip.h>
+#include <cxxime/uni_model.h>
 #include <cxxime/update.h>
 #include <cxxime/version.h>
 #include <cxxime/voice_files.h>
@@ -545,6 +546,15 @@ public:
         case update::PackageKind::kGlossary:
             info.kind = OfflinePackageInfo::Kind::kGlossary;
             break;
+        case update::PackageKind::kUni:
+            info.kind = OfflinePackageInfo::Kind::kUni;
+            info.version = package.uni.version;
+            info.min_app = package.uni.min_app;
+            info.loras = lora_ids(package.uni);
+            info.total_mb = package.uni.runtime.size + package.uni.base.size;
+            for (const update::UniLora& lora : package.uni.loras) info.total_mb += lora.file.size;
+            info.total_mb >>= 20;
+            break;
         case update::PackageKind::kNone:
             break;
         }
@@ -567,6 +577,9 @@ public:
                 package.kind == update::PackageKind::kQwenVoice ? voice::VoiceModel::kQwen
                                                                 : voice::VoiceModel::kSenseVoice,
                 &package));
+        case update::PackageKind::kUni:
+            // Every function's: who installs from a file may have no network later.
+            return status_of(model_install::install_uni(package.uni, lora_ids(package.uni), cancel, progress, &package));
         default:
             return Status::kInvalid;
         }
@@ -585,6 +598,80 @@ public:
         fs::remove_all(model_install::voice_root(qwen ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice),
                        error);
         return !error;
+    }
+
+    // ---------------------------------------------------------------- 高级模型
+    UniInstalled uni() override {
+        UniInstalled result;
+        cxxime::uni::InstalledModel installed;
+        if (!cxxime::uni::find_installed(&installed)) return result;
+        result.present = true;
+        result.version = installed.version;
+        for (const cxxime::uni::InstalledLora& lora : installed.loras) {
+            result.loras.push_back(cxxime::uni::lora_id(lora.lora));
+        }
+        std::uint64_t bytes = 0;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(installed.dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code file_error;
+            if (it->is_regular_file(file_error)) bytes += it->file_size(file_error);
+        }
+        result.size_mb = bytes >> 20;
+        return result;
+    }
+
+    RemoteCheck check_uni() override {
+        const update::UniCheckResult checked = update::check_uni();
+        remember(checked.status, checked.manifest, &uni_checked_, &uni_shown_);
+        RemoteCheck result;
+        result.status = status_of(checked.status);
+        result.version = checked.manifest.version;
+        return result;
+    }
+
+    Status install_uni(const std::vector<std::string>& loras, const std::atomic<bool>* cancel,
+                       const ProgressMb& progress, std::string* needs_app) override {
+        if (no_downloads()) return Status::kCancelled;
+        update::UniCheckResult checked;  // the version shown, as install_translator
+        if (!recall(uni_checked_, uni_shown_, &checked.manifest)) {
+            checked = update::check_uni();
+        } else {
+            checked.status = update::Status::kOk;
+        }
+        if (checked.status != update::Status::kOk) return status_of(checked.status);
+        if (!checked.manifest.min_app.empty() &&
+            update::is_newer_release(checked.manifest.min_app, CXXIME_VERSION_STRING)) {
+            if (needs_app) *needs_app = checked.manifest.min_app;
+            return Status::kInvalid;
+        }
+        return status_of(model_install::install_uni(checked.manifest, loras, cancel, progress));
+    }
+
+    bool remove_uni() override { return model_install::remove_uni(); }
+
+    TranslatorTest test_uni(const std::string& device, int cpu_threads) override {
+        TranslatorTest tested;
+        cxxime::uni::InstalledModel installed;
+        if (!cxxime::uni::find_installed(&installed)) return tested;
+        if (test_mode() && device != mt::kCpuDevice) return tested;
+        // zhiyi-server may run the model too: two copies need 3 GB, and a small card would seem not to work.
+        model_install::end_model_servers(model_install::uni_root() / L"");
+        const auto time_on = [&](const std::string& where) {
+            cxxime::uni::Model model;
+            cxxime::uni::Model::Options options;
+            options.device = where;
+            options.threads = cpu_threads;
+            std::string error;
+            return model.start(installed, options, &error) ? model.time_conversion() : 0;
+        };
+        if (device != mt::kCpuDevice) {
+            tested.device_ms = time_on(device);
+            tested.works = tested.device_ms > 0;
+            if (!tested.works) return tested;
+        }
+        tested.cpu_ms = time_on(mt::kCpuDevice);
+        if (device == mt::kCpuDevice) tested.works = tested.cpu_ms > 0;
+        return tested;
     }
 
     // ---------------------------------------------------------------- devices
@@ -671,11 +758,19 @@ private:
         return known;
     }
 
+    static std::vector<std::string> lora_ids(const update::UniManifest& manifest) {
+        std::vector<std::string> ids;
+        for (const update::UniLora& lora : manifest.loras) ids.push_back(lora.id);
+        return ids;
+    }
+
     std::mutex checked_mutex_;
     bool translator_checked_ = false;
     update::TranslatorManifest translator_shown_;
     bool voice_checked_[2] = {};  // [qwen]
     update::VoiceManifest voice_shown_[2];
+    bool uni_checked_ = false;
+    update::UniManifest uni_shown_;
 
     // Staging folders a crashed import left behind (our own, older than an hour).
     static void clean_old_staging(const fs::path& plugins) {

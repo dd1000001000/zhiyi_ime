@@ -33,6 +33,7 @@ class ReadingUIElement;
 #include <cxxime/ui_channel.h>
 
 #include "candidate_presentation.h"
+#include "correction_target.h"
 #include "edit_target.h"
 #include "effective_edit_target.h"
 #include "input_indicator_controller.h"
@@ -370,6 +371,13 @@ private:
     // Enter); otherwise the text is kept and the key goes on as usual. Also true for the
     // auto-repeat of the Backspace / Esc that deleted the text (issue #64).
     bool _handle_voice_text_key(ITfContext* context, WPARAM key, LPARAM lParam);
+    // 改错 (text_service_correction.cpp).
+    void _start_correction();
+    bool _close_correction();  // true when the server's window was open
+    // A key while the window may be open: true when the window used it up.
+    bool _handle_correction_key(WPARAM key, LPARAM lParam);
+    bool _ask_correction(uint32_t key);  // a CorrectionAction::kKey
+    void _apply_correction();
     // Windows keeps a Chinese/English mode per input box (the IMM layer) and restores it when
     // the box gets focus. Like Microsoft Pinyin, the IME keeps one mode everywhere: such a
     // restore is written back over; a change by a program at another time is applied.
@@ -380,9 +388,10 @@ private:
     void _report_input_target();
     // Before the first key of a composition: the text before the caret becomes the
     // recommendation model's context (SET_CONTEXT). Returns what the read found; asked: the box
-    // was asked at all (read_text_before_caret); read_text: the text read (empty unless kRead).
+    // was asked at all (read_text_before_caret); read_text: the text read (empty unless kRead). The text after the
+    // caret goes too (SET_TEXT_AFTER_CARET), at least after_units of it.
     TextBeforeCaret _send_text_before_caret(ITfContext* context, bool* asked = nullptr,
-                                            std::wstring* read_text = nullptr);
+                                            std::wstring* read_text = nullptr, size_t after_units = 0);
     // Before a key typed in direct English with input collection on: no text is needed, the server only
     // hears when the box is private and the last one was not, or the other way round.
     void _report_private_box(ITfContext* context);
@@ -421,7 +430,7 @@ private:
                                 BOOL* eaten,
                                 TsfTrace* trace = nullptr);
     bool _ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten);
-    bool _defers_key_down(WPARAM key) const;
+    bool _defers_key_down(WPARAM key);
     bool _ProcessKeyUp(WPARAM wParam, LPARAM lParam);
     void _AbortComposition();
     void _reset_trace_composition(const char* reason);
@@ -547,6 +556,11 @@ private:
     bool _has_synced_ime_status() const noexcept {
         return _hasLastImeStatus.load(std::memory_order_acquire);
     }
+    // 混输 is the language typed.
+    bool _mixed_typing() {
+        std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
+        return _has_synced_ime_status() && _lastImeStatus.mixed_typing();
+    }
     // Publishes the UI presentation after an input target change (traced with `reason`).
     void _refresh_ui_presentation(const char* reason);
     void _show_candidate_window(const char* reason);
@@ -637,7 +651,10 @@ private:
     ITfCompartment* _openCloseCompartment = nullptr;
     ITfSource* _openCloseCompartmentSource = nullptr;
     DWORD _dwOpenCloseCompartmentCookie = TF_INVALID_COOKIE;
-    ULONGLONG _switchKeyTicks[5] = {};  // when each switch key was last run
+    // The switch keys, in c_guidPreservedKey* order.
+    static constexpr int kSwitchKeySlots = 6;
+    static constexpr int kCorrectionKeySlot = 5;
+    ULONGLONG _switchKeyTicks[kSwitchKeySlots] = {};  // when each switch key was last run
     ULONGLONG _focusChangeTick = 0;       // the last focus change in this thread
     ULONGLONG _conversionChangeTick = 0;  // an outside conversion change waiting to settle
     bool _applyingDeferredConversion = false;
@@ -701,13 +718,14 @@ private:
     // private one (_ask_box_for_log). Off until the first key after the edit target changed.
     bool _typedMayBeLogged = false;
     bool _contextReportedPrivate = false;  // the last SET_CONTEXT told the server of a private box
+    bool _textAfterCaretSent = false;      // the last read gave the server a text after the caret
     std::optional<std::wstring> _hostTerminationCompositionText;
     cxxime_tsf::CandidatePresentation _candidatePresentation;
     CandidateUIElement* _candidateUiElement = nullptr;
     ReadingUIElement* _readingUiElement = nullptr;
     cxxime::Config _config;
     // Registered preserved switch keys, in c_guidPreservedKey* order (disabled when unset).
-    cxxime::KeyboardShortcut _preservedSwitchKeys[5] = {};
+    cxxime::KeyboardShortcut _preservedSwitchKeys[kSwitchKeySlots] = {};
     cxxime::KeyboardShortcut _switch_key(int slot) const;
     std::unique_ptr<cxxime::CandidateWindow> _localCandidateWindow;
     std::uint64_t _localCandidatePlacementTargetGeneration = 0;
@@ -728,6 +746,12 @@ private:
     std::uint64_t _voiceTargetGeneration = 0;  // the input box it is for (_uiTargetGeneration)
     bool _voiceComposition = false;           // the voice text is shown, underlined
     std::wstring _voiceText;
+    // 改错: its text, and the input box it is for. The last voice text, until the next key: corrected as a whole.
+    CorrectionTarget _correctionTarget;
+    bool _correcting = false;  // the server's window may be open
+    std::uint64_t _correctionTargetGeneration = 0;
+    std::wstring _keptVoiceText;
+    WPARAM _correctionKey = 0;  // the key the window used last, while held
     WPARAM _voiceUndoKey = 0;  // the Backspace / Esc that deleted the voice text, while held
     UINT _translationKeyDown = 0;  // a Ctrl+0..9 taken, until its key-up
     std::optional<uint32_t> _modifierOverride;  // modifiers of a key taken by the hook

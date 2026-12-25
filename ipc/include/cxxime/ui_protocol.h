@@ -168,8 +168,10 @@ enum class UiCommandType : std::uint32_t {
     // Issue #69: the panel's button or the wheel: value is an ExpandedPanelAction. The client
     // sends IPCCommand::EXPANDED_PANEL.
     kExpandedPanel = 18,
+    // 改错: "替换" was clicked in its window; the client does what Enter does there. Clients from before ignore it.
+    kApplyCorrection = 19,
 };
-constexpr UiCommandType kLastUiCommandType = UiCommandType::kExpandedPanel;
+constexpr UiCommandType kLastUiCommandType = UiCommandType::kApplyCorrection;
 
 struct UiCommand {
     std::uint64_t session_id = 0;

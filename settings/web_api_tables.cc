@@ -134,7 +134,7 @@ public:
 bool chinese_arg(const Json& args, Language* language) {
     if (!args.contains("lang") || !args["lang"].is_string()) return false;
     const auto parsed = parse_language_id(args["lang"].get<std::string>());
-    if (!parsed || *parsed == Language::kEnglish) return false;
+    if (parsed != Language::kHans && parsed != Language::kHant) return false;
     *language = *parsed;
     return true;
 }

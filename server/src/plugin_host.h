@@ -84,6 +84,7 @@ struct NextResult {
     // {"text": ..., "p": 0.31} ("p" optional, a probability; absent = unknown); plain strings are still
     // accepted.
     std::vector<std::string> words;
+    std::vector<std::optional<double>> p;  // one per word, what the plugin wrote
 };
 
 struct RankCandidate {

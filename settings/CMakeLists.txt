@@ -71,6 +71,8 @@ add_executable(cxxime-settings WIN32
     web_api_tables.cc
     web_api_profile.cc
     web_api_playground.cc
+    web_api_uni.cc
+    web_api_memory.cc
     tables_service.cc
     tables_service.h
     data_pages.h

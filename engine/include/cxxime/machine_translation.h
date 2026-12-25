@@ -125,7 +125,7 @@ public:
     bool start(const InstalledModel& installed, const std::string& device_key, std::string* error);
     void stop();
     bool running() const;
-    const std::string& device() const { return device_; }
+    const std::string& device() const;
 
     // The translations, in the order of `items` (empty where it failed), asked in parallel; with
     // their parts of speech when the model has a head.
@@ -135,7 +135,6 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    std::string device_;
     std::string prompt_;  // InstalledModel::prompt of the running model
 };
 

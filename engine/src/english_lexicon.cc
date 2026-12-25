@@ -266,6 +266,17 @@ bool EnglishLexicon::contains(const std::string& code) const {
     return it != entries_.end() && it->key == key;
 }
 
+bool EnglishLexicon::added_by_user(const std::string& text) const {
+    std::string key = to_lower_ascii(text);
+    key.erase(std::remove(key.begin(), key.end(), ' '), key.end());
+    auto it = std::lower_bound(entries_.begin(), entries_.end(), key,
+                               [](const Entry& e, const std::string& k) { return e.key < k; });
+    for (; it != entries_.end() && it->key == key; ++it) {
+        if ((it->imported || it->user_listed) && it->text == text) return true;
+    }
+    return false;
+}
+
 bool EnglishLexicon::has_prefix(const std::string& code) const {
     const std::string key = to_lower_ascii(code);
     auto it = std::lower_bound(entries_.begin(), entries_.end(), key,

@@ -120,7 +120,7 @@ UTF-8，不超过 64 KB。机器可读的格式定义：
 | `geometry` | 尺寸，见下；没写的按用户的布局设置 |
 | `background_image` | `{ src, scale, slice, opacity }`，背景图 |
 | `highlight_image` | `{ src, scale, slice }`，选中项的图 |
-| `preedit_icon` | `{ src, scale, width, height, gap }`，编码行左边的小图标，宽高不超过 64 |
+| `preedit_icon` | `{ src, scale, width, height, gap }`，编码行左边的小图标，宽高不超过 64；混输的窗口没有编码行，不显示它 |
 | `shadow` | `{ color, blur, offset }`，`blur` 0–32，`offset` 是 `[x, y]`，±16 |
 | `decorations` | 框周围的图片，最多 8 个，见 [装饰](#装饰) |
 | `expanded` | 只写在 `layouts.horizontal` 里：`{ "cell_min_width": 0–400 }`，横排按 ↓ 展开的面板里格子的最小宽度，0 为自动 |

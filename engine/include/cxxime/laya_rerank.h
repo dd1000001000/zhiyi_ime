@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <cxxime/query_budget.h>
+#include <cxxime/word_scores.h>
 
 namespace cxxime {
 
@@ -69,6 +70,8 @@ struct LayaTyped {
     std::string text;
 };
 
+using SecondScores = std::function<std::vector<Score>(const std::vector<std::string>& texts)>;
+
 struct LayaApplyOptions {
     // The typed pinyin goes to the model as slots (a unified model reads it); off for Wubi
     // candidates, which the model judges by the context alone.
@@ -108,6 +111,9 @@ struct LayaApplyOptions {
     // Issue #78: the model's time is counted for the Profile page (ProfileStats). The engine sets it outside
     // private boxes.
     bool profile = false;
+    // 高级选词 (word_scores.h): the 0.5B's score of each of these candidates, averaged with the model's before the
+    // penalties; an empty list: none yet. Not asked on a page a composed sentence leads.
+    SecondScores second_scores;
 };
 
 struct LayaRerankStats {
@@ -199,9 +205,10 @@ public:
     // English word mode: moves the model's pick among the completions of `typed` (dictionary
     // order: exact match first, then by frequency) to the front; the pick maximizes
     // log P_laya + config.laya.english_freq_weight * log P_freq. The others keep their order.
-    // Returns true when the model ran (words.front() is then its pick). `profile`: as LayaApplyOptions::profile.
+    // Returns true when the model ran (words.front() is then its pick). `profile`, `second_scores`: as in
+    // LayaApplyOptions.
     bool apply_english(const Config& config, const std::string& context, const std::string& typed,
-                       std::vector<EnglishWord>& words, bool profile = false);
+                       std::vector<EnglishWord>& words, bool profile = false, const SecondScores& second_scores = {});
 
     // Tools: called with what the model would compare (context, input, candidate texts in
     // order) before it runs; returning false skips the model (the order stays). Not for the IME.
@@ -219,8 +226,11 @@ public:
     // `chinese_punctuation` (Chinese punctuation on), half-width otherwise (laya/next_words.h MarkStyle).
     // Blocks for the model: call it off the key path. Empty when the model has no next-word
     // decoder, is not loaded yet, or does not write `lang`.
+    // `pool` (高级联想, word_scores.h; null: not wanted) gets all the words the list was made from, the model's
+    // ln p of each, and the marks; the model then searches for `propose` words when that is more than the list needs.
     std::vector<std::string> next_words(const Config& config, const std::string& context, const std::string& lang,
-                                        size_t k, bool chinese_punctuation = false);
+                                        size_t k, bool chinese_punctuation = false,
+                                        std::vector<ProposedWord>* pool = nullptr, int propose = 0);
     bool has_next_words() const;  // the loaded model has the decoder
     // Starts loading the model in the background (no-op when already loaded or loading, or when no
     // scenario needs it: laya_needs(config).any()).

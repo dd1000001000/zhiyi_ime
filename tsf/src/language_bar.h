@@ -77,6 +77,7 @@ private:
     bool _chinese_mode = true;
     bool _caps_lock = false;
     bool _traditional = false;  // issue #62: 繁 instead of 中
+    bool _mixed = false;        // 混输: 混 instead of either
     cxxime::ImeStatus _status;  // the menu's check marks and the tooltip
     cxxime_tsf::IndicatorIconHooks _hooks;
     int _icon_cx = 0;

@@ -19,6 +19,7 @@
 
 #include <cxxime/data_path.h>
 #include <cxxime/translator_files.h>
+#include <cxxime/uni_files.h>
 
 namespace cxxime {
 namespace settings {
@@ -83,6 +84,7 @@ bool unzip(const fs::path& archive, const fs::path& to) {
         }
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         out.write(static_cast<const char*>(bytes), static_cast<std::streamsize>(size));
+        out.close();  // the last bytes: a full disk may show only here
         ok = static_cast<bool>(out);
         mz_free(bytes);
     }
@@ -103,6 +105,68 @@ struct Throttle {
         report((base + done) >> 20, total >> 20);
     }
 };
+
+// `from` as `to` too: a hard link, which takes no room, or a copy where the drive has none.
+bool link_or_copy(const fs::path& from, const fs::path& to) {
+    std::error_code error;
+    fs::remove(to, error);
+    return CreateHardLinkW(to.c_str(), from.c_str(), nullptr) || fs::copy_file(from, to, error);
+}
+
+// What uni.json says (uni_files.h).
+struct UniState {
+    struct Lora {
+        std::string id, base, file;
+        std::vector<std::string> can;
+    };
+    std::uint32_t version = 0;
+    std::string dir, base_version, base_file;
+    std::vector<Lora> loras;
+
+    const Lora* find(const std::string& id) const {
+        const auto found = std::find_if(loras.begin(), loras.end(), [&](const Lora& lora) { return lora.id == id; });
+        return found == loras.end() ? nullptr : &*found;
+    }
+};
+
+// False when nothing is installed, or the file cannot be used.
+bool read_uni_state(UniState* state) {
+    std::ifstream in(uni_root() / kUniInstalled, std::ios::binary);
+    const nlohmann::json json = nlohmann::json::parse(in, nullptr, false);
+    try {
+        UniState read;
+        read.version = json.at("version").get<std::uint32_t>();
+        read.dir = json.at("dir").get<std::string>();
+        read.base_version = json.at("base").at("version").get<std::string>();
+        read.base_file = json.at("base").at("file").get<std::string>();
+        for (const nlohmann::json& lora : json.at("loras")) {
+            read.loras.push_back({lora.at("id").get<std::string>(), lora.at("base").get<std::string>(),
+                                  lora.at("file").get<std::string>(), lora.value("can", std::vector<std::string>())});
+        }
+        *state = std::move(read);
+        return !state->dir.empty();
+    } catch (const nlohmann::json::exception&) {
+        return false;
+    }
+}
+
+// Written beside it and swapped, so uni.json is always a whole one.
+bool write_uni_state(const UniState& state) {
+    nlohmann::json loras = nlohmann::json::array();
+    for (const UniState::Lora& lora : state.loras) {
+        loras.push_back({{"id", lora.id}, {"base", lora.base}, {"file", lora.file}});
+        if (!lora.can.empty()) loras.back()["can"] = lora.can;
+    }
+    const nlohmann::json json = {{"version", state.version},
+                                 {"dir", state.dir},
+                                 {"base", {{"version", state.base_version}, {"file", state.base_file}}},
+                                 {"loras", loras}};
+    const std::wstring path = (uni_root() / kUniInstalled).wstring();
+    std::ofstream out(fs::path(path + L".tmp"), std::ios::binary | std::ios::trunc);
+    out << json.dump(2) << "\n";
+    out.close();
+    return out && MoveFileExW((path + L".tmp").c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
 
 }  // namespace
 
@@ -275,6 +339,142 @@ update::Status install_voice(const update::VoiceManifest& manifest, const std::a
         if (entry.is_directory() && entry.path() != final_dir) fs::remove_all(entry.path(), error);
     }
     return update::Status::kOk;
+}
+
+fs::path uni_root() { return fs::path(widen(local_data_dir())) / kUniDir; }
+
+update::Status install_uni(const update::UniManifest& manifest, const std::vector<std::string>& loras,
+                           const std::atomic<bool>* cancel, const ProgressMb& report,
+                           const update::OfflinePackage* package) {
+    for (const std::string& id : loras) {
+        if (std::none_of(manifest.loras.begin(), manifest.loras.end(),
+                         [&](const update::UniLora& lora) { return lora.id == id; })) {
+            return update::Status::kInvalid;
+        }
+    }
+    const fs::path root = uni_root();
+    const fs::path downloads = root / L"download";
+    std::error_code error;
+    auto has_size = [&error](const fs::path& path, std::uint64_t size) { return fs::file_size(path, error) == size; };
+
+    UniState old;
+    const bool have = read_uni_state(&old);
+    const fs::path old_dir = root / fs::u8path(old.dir);
+    // The same version, and whole: only LoRAs are added to it. The base is not hashed again.
+    const bool same = have && old.version == manifest.version &&
+                      has_size(old_dir / fs::u8path(manifest.base.file), manifest.base.size) &&
+                      fs::exists(old_dir / kUniRuntimeDir / kUniServerExe, error);
+
+    UniState state;
+    state.version = manifest.version;
+    state.dir = same ? old.dir : "v" + std::to_string(manifest.version);
+    state.base_version = manifest.base_version;
+    state.base_file = manifest.base.file;
+    struct Item {
+        const update::TranslatorFile* file;
+        fs::path old;  // the installed version's, used when it is the same file
+    };
+    std::vector<Item> items;
+    if (!same) {
+        items.push_back({&manifest.base, old_dir / fs::u8path(old.base_file)});
+        for (const update::TranslatorFile& file : manifest.licenses) items.push_back({&file, old_dir / fs::u8path(file.file)});
+    }
+    for (const update::UniLora& lora : manifest.loras) {
+        const UniState::Lora* before = old.find(lora.id);
+        if (!before && std::find(loras.begin(), loras.end(), lora.id) == loras.end()) continue;
+        state.loras.push_back({lora.id, manifest.base_version, lora.file.file, lora.can});
+        if (same && before && has_size(old_dir / fs::u8path(lora.file.file), lora.file.size)) continue;
+        items.push_back({&lora.file, before ? old_dir / fs::u8path(before->file) : fs::path()});
+    }
+
+    const fs::path final_dir = root / fs::u8path(state.dir);
+    const fs::path target = same ? final_dir : root / fs::u8path(state.dir + ".new");
+    if (!same) fs::remove_all(target, error);
+    fs::create_directories(target, error);
+    fs::create_directories(downloads, error);
+
+    Throttle progress{report};
+    for (const Item& item : items) progress.total += item.file->size;
+    if (!same) progress.total += manifest.runtime.size;
+    const update::Progress step = [&progress](std::uint64_t done, std::uint64_t size) { progress(done, size); };
+    // Downloads stay until the whole install is done: a failed try keeps what came.
+    auto fetch = [&](const update::TranslatorFile& file, const fs::path& path) {
+        if (fs::exists(path, error) && same_sha256(path, file.sha256)) {
+            progress(file.size, file.size);
+            return update::Status::kOk;
+        }
+        return package ? update::extract_offline_file(*package, file.file, file.size, file.sha256, path.wstring(), step,
+                                                      cancel)
+                       : update::download_translator_file(file, path.wstring(), step, cancel);
+    };
+    for (const Item& item : items) {
+        fs::path from = item.old;
+        if (!have || !has_size(from, item.file->size) || !same_sha256(from, item.file->sha256)) {
+            from = downloads / fs::u8path(item.file->file);
+            const update::Status status = fetch(*item.file, from);
+            if (status != update::Status::kOk) return status;
+        }
+        if (!link_or_copy(from, target / fs::u8path(item.file->file))) return update::Status::kDisk;
+        progress.base += item.file->size;
+    }
+    if (!same) {
+        const fs::path archive = downloads / fs::u8path(manifest.runtime.file);
+        const update::Status status = fetch(manifest.runtime, archive);
+        if (status != update::Status::kOk) return status;
+        // The archive is the signed one, so one that does not unpack could not be written.
+        if (!unzip(archive, target / kUniRuntimeDir)) return update::Status::kDisk;
+        if (!fs::exists(target / kUniRuntimeDir / kUniServerExe, error)) return update::Status::kInvalid;
+    }
+    if (cancel && cancel->load()) return update::Status::kCancelled;
+
+    // Into place: the version folder, then uni.json.
+    if (!same) {
+        end_model_servers(final_dir / L"");
+        fs::remove_all(final_dir, error);
+        fs::rename(target, final_dir, error);
+        if (error) return update::Status::kDisk;
+    }
+    if (!write_uni_state(state)) return update::Status::kDisk;
+    // Older versions and the downloads go. zhiyi-server may still run the previous model: it is ended,
+    // and zhiyi-server starts the new one for its next request (uni_queue.cc).
+    fs::remove_all(downloads, error);
+    for (const auto& entry : fs::directory_iterator(root, error)) {
+        if (!entry.is_directory() || entry.path() == final_dir) continue;
+        end_model_servers(entry.path() / L"");
+        fs::remove_all(entry.path(), error);
+    }
+    return update::Status::kOk;
+}
+
+bool remove_uni() {
+    // uni.json first, so that nothing starts the model again.
+    const fs::path root = uni_root();
+    std::error_code error;
+    fs::remove(root / kUniInstalled, error);
+    if (error) return false;
+    // zhiyi-server may just have started one: a few tries.
+    for (int i = 0; i < 5; ++i) {
+        if (i > 0) Sleep(200);
+        end_model_servers(root / L"");
+        fs::remove_all(root, error);
+        if (!fs::exists(root, error)) return true;
+    }
+    return false;
+}
+
+bool remove_uni_lora(const std::string& id) {
+    UniState state;
+    if (!read_uni_state(&state)) return true;
+    const UniState::Lora* lora = state.find(id);
+    if (!lora) return true;
+    const fs::path dir = uni_root() / fs::u8path(state.dir);
+    const fs::path file = dir / fs::u8path(lora->file);
+    state.loras.erase(state.loras.begin() + (lora - state.loras.data()));
+    if (!write_uni_state(state)) return false;
+    end_model_servers(dir / L"");  // it has the file open
+    std::error_code error;
+    fs::remove(file, error);
+    return !fs::exists(file, error);
 }
 
 int time_translator_pages(mt::LlamaServer& server) {

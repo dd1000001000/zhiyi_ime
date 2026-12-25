@@ -4,6 +4,7 @@
 #include <cxxime/letter_units.h>
 
 #include <algorithm>
+#include <numeric>
 #include <cmath>
 #include <set>
 #include <tuple>
@@ -248,6 +249,7 @@ std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_pinyin(
     std::sort(lexicon->by_compact_.begin(), lexicon->by_compact_.end(),
               [&](std::uint32_t a, std::uint32_t b) { return w[a].compact < w[b].compact; });
     lexicon->build_key_index();
+    lexicon->build_text_index();
     lexicon->withheld_.insert(withheld.begin(), withheld.end());
     return lexicon;
 }
@@ -269,8 +271,22 @@ std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_wubi(std::vector
         if (a.frequency != b.frequency) return a.frequency > b.frequency;
         return a.text < b.text;
     });
+    lexicon->build_text_index();
     lexicon->withheld_.insert(withheld.begin(), withheld.end());
     return lexicon;
+}
+
+void ExtensionLexicon::build_text_index() {
+    by_text_.resize(words_.size());
+    std::iota(by_text_.begin(), by_text_.end(), 0u);
+    std::sort(by_text_.begin(), by_text_.end(),
+              [&](std::uint32_t a, std::uint32_t b) { return words_[a].text < words_[b].text; });
+}
+
+bool ExtensionLexicon::contains_text(std::string_view text) const {
+    const auto it = std::partition_point(by_text_.begin(), by_text_.end(),
+                                         [&](std::uint32_t i) { return words_[i].text < text; });
+    return it != by_text_.end() && words_[*it].text == text;
 }
 
 void ExtensionLexicon::build_key_index() {

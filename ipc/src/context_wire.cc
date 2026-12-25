@@ -43,6 +43,11 @@ bool valid_utf8(std::string_view s) {
     return true;
 }
 
+// The commands whose text follows the request in the same message.
+bool carries_tail(IPCCommand command) {
+    return command == IPCCommand::SET_CONTEXT || command == IPCCommand::CORRECTION;
+}
+
 std::string_view field(const char* data, std::size_t size) {
     return std::string_view(data, strnlen_s(data, size));
 }
@@ -66,14 +71,14 @@ std::size_t request_field_bytes(const IPCRequest& request, std::size_t copied) {
     constexpr std::size_t kHeadFieldsEnd =
         offsetof(IPCRequest, context_head_bytes) + sizeof(IPCRequest::context_head_bytes);
     const std::size_t offset = request.context_head_offset;
-    if (request.command != IPCCommand::SET_CONTEXT || offset < kHeadFieldsEnd || offset >= copied) return copied;
+    if (!carries_tail(request.command) || offset < kHeadFieldsEnd || offset >= copied) return copied;
     return offset;
 }
 
 std::string context_head_of(const IPCRequest& request, const uint8_t* payload, std::size_t payload_size,
                             bool* malformed) {
     if (malformed) *malformed = false;
-    if (request.command != IPCCommand::SET_CONTEXT || request.context_head_bytes == 0 || !payload) return {};
+    if (!carries_tail(request.command) || request.context_head_bytes == 0 || !payload) return {};
     const std::uint64_t offset = request.context_head_offset;
     const std::uint64_t bytes = request.context_head_bytes;
     const bool ok = offset >= offsetof(IPCRequest, context_head_bytes) + sizeof(request.context_head_bytes) &&

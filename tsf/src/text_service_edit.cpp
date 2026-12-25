@@ -50,6 +50,8 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context, TfEditCookie edit_cooki
                     if (_ownSelection) _ownSelection->Release();
                     _ownSelection = nullptr;
                     now.range->Clone(&_ownSelection);
+                } else if (_correcting && !_correctionTarget.same_selection(edit_cookie, now.range)) {
+                    _close_correction();
                 } else if (_predicting && !_composing) {
                     BOOL same_start = FALSE, same_end = FALSE;
                     const bool same =

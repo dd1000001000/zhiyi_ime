@@ -19,6 +19,7 @@ Zhiyi runs on your computer and needs no account. This page lists what it reads,
 | User experience improvement program, tiers 1 and 2 | **off** | `logs` folder |
 | Diagnostic log | **off** | `logs` folder |
 | Voice recordings | **off** | in memory only |
+| Memory, automatic notes | **off** | user data folder |
 | Model plugins, Let AI change settings | **off** | handed to other programs |
 
 The user data folder is `%USERPROFILE%\zhiyi\` and the local data folder is `%LOCALAPPDATA%\zhiyi\`. With another data location
@@ -27,7 +28,7 @@ folder.
 
 Uninstalling with "Delete my settings and dictionary data" ticked deletes all of Zhiyi's data in both folders, including the records above, the
 voice models and what plugins saved, and the diagnostic logs of Store programs. It tells you where something could not be deleted.
-Without it, only the word-choice model's cache and the translation model are deleted.
+Without it, only the word-choice model's cache, the translation model and the advanced model are deleted; your notes stay.
 
 ## User experience improvement program
 
@@ -146,8 +147,8 @@ One entry per day, numbers only:
 
 Also kept: `first_day` (the first day counted), `names` (plugin ids with the plugin name last seen), `latency_bounds_ms` (the time
 ranges) and the file format's version. Languages are `hans` / `hant` / `en`. Methods are `full`, `shuangpin`, `zhuyin`, `jyutping`,
-`wubi`, `table:<id>`, `english`, `voice`, `next` (next words) and `translate` (committed translations). Providers are
-`builtin:<model name>` or `plugin:<plugin id>`.
+`wubi`, `table:<id>`, `mixed` (mixed typing), `english`, `voice`, `next` (next words) and `translate` (committed translations).
+Providers are `builtin:<model name>` or `plugin:<plugin id>`.
 
 **Never recorded**: what you type, the words picked, the candidates; the program typed in; the time of day (only the date);
 anything in password and private input boxes; the text of custom phrases and the built-in date and time. Punctuation, symbols,
@@ -155,6 +156,20 @@ emoji, digits and spaces are not counted.
 
 Known limits: letters typed in English mode go to the program without Zhiyi and are not counted; the few old programs that drop a
 commit are counted all the same; when another plugin takes over a plugin id, their numbers add up.
+
+## Text read by "Correct text" (not part of this program)
+
+"Correct text" (Playground > Advanced model, off by default) reads only when you press its shortcut, once: the selected text, or
+without a selection the sentence before the caret, and by default the 128 characters before that text and the 64 after it. The advanced model running on
+your computer gets them; they are only used in memory, **not sent over the network and not written to a file**. Boxes marked as
+password or private are not read.
+
+## Text read by advanced word choice and next words (off by default; not part of this program)
+
+With "Advanced word choice" or "Advanced next words" on (Playground > Advanced model), the letters you type, the candidates (for
+word choice also which of them are your own words, 5 at most) and the text before the caret (256 characters by default for word choice, 512
+for next words) and after it (16 characters by default) are given to the advanced model running on your computer. They are only
+used in memory, **not sent over the network and not written to a file**. Neither works in boxes marked as password or private.
 
 ## Context read by the recommendation model (not part of this program)
 
@@ -250,6 +265,34 @@ and video memory, **never sent over the network**; translations are kept in memo
 
 Language packs are looked up on this computer too. With a translation plugin instead, see "Model plugins" above.
 
+## Mixed typing (off by default; not part of this program)
+
+With "Mixed typing" on in Settings > Playground > Advanced model, the line you type in it, the text around the caret (512 characters
+before and 128 after by default) and those of your own words that match its readings (10 at most) are given to the advanced
+model running on this computer. It is llama.cpp's `llama-server.exe` too, listening on 127.0.0.1 only, with a random key.
+
+- The text is only processed in this computer's memory and video memory, **never sent over the network**, and written to no file or log.
+- What you commit with it counts in the profile statistics, and the words you pick are learned, as in Chinese input.
+- In boxes marked as password or private, the advanced model is not used and the text around the caret is not read.
+
+## Memory (off by default; not part of this program)
+
+What you write in Settings > Playground > Advanced model > Memory is kept in `notes.json` in the user data folder, not encrypted. With
+"Memory" on, the global notes and the notes whose reading matches what you type (10 at most in all) are given, together with what you
+type, the text to correct or the text before the caret, to the advanced model running on this computer, and **never sent over the network**.
+
+- "Automatic notes" is a choice of its own, "Read only" by default: the model uses the notes and changes none. With "Add" it can only
+  add new ones; with "Add, change, delete" it can also change and delete the other notes, never the global ones. With either of
+  these, Zhiyi keeps the last 512 characters you typed with Mixed typing in memory; after a pause of 30 seconds, if the advanced model is
+  running, it turns them into notes on this computer. They are then dropped and written to no file or log. It does not look at ordinary
+  typing, voice input, the text around the caret, quick phrases or translations. Going back to "Read only" drops them at once.
+- What it changes takes effect directly. The page lists the last 50 changes, with the text before and after.
+- In boxes marked as password or private, nothing is collected and no notes are used. Password boxes without the mark cannot be
+  recognized. What looks like a password, an ID number or a health condition is not noted automatically, but not every case can be
+  recognized.
+- AI apps cannot read the notes or change these two settings. A backup you export has the notes. Neither removing the advanced model nor
+  "Delete all records" deletes them: delete them on the Memory page.
+
 ## Voice input (not part of this program)
 
 Voice input is off by default. Once it is on, the microphone is opened only when you press the voice shortcut. It is closed as soon as
@@ -267,7 +310,8 @@ Zhiyi goes online only at these times. The Settings program downloads plain file
 - when Settings opens, to look for new versions of Zhiyi and of installed components such as language packs. Turn off "Tell me when a new version is
   available" in Settings > Updates (on by default, `update.notify`) and it no longer does;
 - when you click "Check now", "Check", "Check for updates" or "Update now";
-- when you click "Download" or "Update" for a language pack, the translation model or a voice model.
+- when you click "Download" or "Update" for a language pack, the translation model, a voice model or the advanced model;
+- when you turn on "Advanced model" in Settings > Playground and it is not downloaded yet.
 
 The shape-code data for aux codes comes with the installer and is not downloaded; picking by aux code happens on this computer only.
 
@@ -277,19 +321,20 @@ check asks **both at once** and uses the first valid answer; a download moves to
 missing or it is too slow. There is no setting for this, and your location is not guessed from your IP address or region.
 
 So on every check, GitHub and ModelScope both see your IP address, the program version (User-Agent) and the paths asked for. The paths
-tell which components are installed, such as the translation model or a voice model. No cookies and nothing else are sent.
+tell which components are installed, such as the translation model, the advanced model or a voice model. No cookies and nothing else are sent.
 
 Files from either host are used only after their signature and SHA-256 are verified; the mirror cannot change the content.
 
 ## Backups (not part of this program)
 
 A backup made with "Export…" in Settings > Dictionary holds the settings, the lexicon and the learning records, **so it holds words you
-typed**; also imported schemes, the skins and model plugins you installed, the Profile statistics and the record of AI changes. It is
-written only to the folder you choose and is never uploaded.
+typed**; also imported schemes, the skins and model plugins you installed, the Profile statistics, the record of AI changes and your
+notes (not encrypted). It is written only to the folder you choose and is never uploaded.
 
 The two choices of the improvement program are not in it: importing a backup from another computer does not change this computer's
 choices. The diagnostic log switch and the settings of the Playground page (the main switch of "Let AI change settings" included) are
 in it: after an import they are as on the computer the backup came from. Turn off what you do not want.
+Only the choice for "Automatic notes" stays as it was on this computer.
 
 ## Problem log (not part of this program)
 

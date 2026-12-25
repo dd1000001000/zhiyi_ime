@@ -97,6 +97,8 @@ public:
     // with run_worker; the server is not started for it).
     virtual std::string mcp_program() { return {}; }
     virtual bool mcp_history(const std::string& request, std::string* answer) { (void)request; (void)answer; return false; }
+    // A request about the notes of 记忆 to zhiyi-server (memory_control.h); as mcp_history.
+    virtual bool memory_request(const std::string& request, std::string* answer) { (void)request; (void)answer; return false; }
 
     // ---- Privacy: every log of both tiers and the diagnostic log (ExperienceLog::delete_all_logs). False
     // when something stays.

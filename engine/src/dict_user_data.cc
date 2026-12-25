@@ -16,6 +16,7 @@
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/manual_candidate_order.h>
+#include <cxxime/query_budget.h>
 #include <cxxime/user_lexicon.h>
 
 #include "binary_format.h"
@@ -24,6 +25,8 @@ namespace cxxime {
 namespace {
 
 constexpr int kFallbackCandidateScore = 1;
+// A learned sentence of up to so many characters is a new word, as in 造词 by typing (tables.auto_word_max_chars).
+constexpr std::size_t kLearnedWordCharacters = 4;
 
 std::string default_user_dict_path(UserDictKind kind) {
     wchar_t profile[MAX_PATH] = {};
@@ -114,6 +117,76 @@ std::string Dict::reverse_lookup(const std::string& text) {
 
 bool Dict::has_user_entry(const std::string& text) const {
     return user_lexicon_->contains_text(text);
+}
+
+bool Dict::added_by_user(const std::string& text) const {
+    const auto extension = std::atomic_load(&extension_);
+    return has_user_entry(text) || (extension && extension->contains_text(text) && !is_system_entry_disabled(text));
+}
+
+bool Dict::is_own_word(const Candidate& word) const {
+    if (word.source != CandidateSource::kPinyin && word.source != CandidateSource::kWubi) return false;
+    const auto characters = static_cast<std::size_t>(std::count_if(
+        word.text.begin(), word.text.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+    if (characters < 2) return false;
+    if (word.origin == CandidateOrigin::kComposed) {
+        if (!word.learned || characters > kLearnedWordCharacters) return false;
+    } else if (!word.learned && word.origin != CandidateOrigin::kUser && word.origin != CandidateOrigin::kLearned) {
+        const auto extension = std::atomic_load(&extension_);
+        if (!extension || !extension->contains(word.text, word.syllables.empty() ? word.code : word.syllables)) {
+            return false;
+        }
+    }
+    // By the reading too: 繁體 shows words in other forms than the dictionary's texts.
+    return !system_has_text(word.text) && !system_holds(word, word.source);
+}
+
+void Dict::index_texts() {
+    if (std::atomic_load(&text_hashes_)) return;
+    auto hashes = std::make_shared<std::vector<std::size_t>>();
+    hashes->reserve(dict_entry_count_);
+    for (std::uint32_t i = 0; i < dict_entry_count_; ++i) {
+        const auto& entry = dict_entries_[i];
+        hashes->push_back(std::hash<std::string_view>{}({dict_strings_ + entry.text_offset, entry.text_len}));
+    }
+    std::sort(hashes->begin(), hashes->end());
+    std::atomic_store(&text_hashes_, std::shared_ptr<const std::vector<std::size_t>>(std::move(hashes)));
+}
+
+bool Dict::system_has_text(std::string_view text) const {
+    const auto hashes = std::atomic_load(&text_hashes_);
+    return hashes && std::binary_search(hashes->begin(), hashes->end(), std::hash<std::string_view>{}(text));
+}
+
+std::vector<Candidate> Dict::own_words_read_as(const std::vector<std::string>& syllables, bool learned) const {
+    std::string reading, code;
+    for (const std::string& syllable : syllables) {
+        reading += (reading.empty() ? "" : ":") + syllable;
+        code += syllable;
+    }
+    std::vector<Candidate> words;
+    if (const auto extension = std::atomic_load(&extension_)) {
+        for (const ExtensionLexicon::Word* listed : extension->match_syllables(reading)) {
+            Candidate word;
+            word.text = listed->text;
+            word.code = code;
+            word.syllables = reading;
+            word.frequency = listed->frequency;
+            words.push_back(std::move(word));
+        }
+        filter_disabled_system_candidates(words);
+    }
+    const QueryBudget budget;
+    UserLookupStats stats;
+    for (Candidate& word : lookup_user_exact(code, static_cast<int>(budget.max_user_scan), budget, nullptr, &stats)) {
+        words.push_back(std::move(word));
+    }
+    if (learned) apply_candidate_preferences(code, CandidateSource::kPinyin, words, INT_MAX, false);
+    words.erase(std::remove_if(words.begin(), words.end(), [&](const Candidate& word) { return !is_own_word(word); }),
+                words.end());
+    std::stable_sort(words.begin(), words.end(),
+                     [](const Candidate& a, const Candidate& b) { return a.frequency > b.frequency; });
+    return words;
 }
 
 size_t Dict::user_entry_count() const { return user_lexicon_->entry_count(); }
@@ -338,10 +411,14 @@ bool Dict::preference_candidate_available(const Candidate& candidate,
             return true;
         }
     }
+    return system_holds(candidate, source);
+}
+
+bool Dict::system_holds(const Candidate& candidate, CandidateSource source) const {
     if (!dict_entries_) {
         return false;
     }
-
+    // Learned or added without its syllables: only the letters typed are known.
     if (candidate.syllables.empty() && source == CandidateSource::kPinyin &&
         short_cache_.is_loaded()) {
         const auto cached = short_cache_.lookup(candidate.code, 128);
@@ -350,7 +427,7 @@ bool Dict::preference_candidate_available(const Candidate& candidate,
             return true;
         }
     }
-    return contains_system_entry(candidate.text, target_code);
+    return contains_system_entry(candidate.text, candidate.syllables.empty() ? candidate.code : candidate.syllables);
 }
 
 std::vector<UserDictEntryInfo> Dict::query_candidate_preferences(const std::string& query,

@@ -44,6 +44,10 @@ void register_tables_handlers(WebApi& api);
 void register_profile_handlers(WebApi& api);
 // web_api_playground.cc: the Playground page, the switches of zhiyi-mcp and the changes AI made.
 void register_playground_handlers(WebApi& api);
+// web_api_uni.cc: the Playground page's 高级模型; called by register_playground_handlers.
+void register_uni_handlers(WebApi& api);
+// web_api_memory.cc: 高级模型's sub-page 记忆; called by register_playground_handlers.
+void register_memory_handlers(WebApi& api);
 
 }  // namespace settings
 }  // namespace cxxime

@@ -153,6 +153,9 @@ void register_playground_handlers(WebApi& api) {
         }
         reply.ok();
     });
+
+    register_uni_handlers(api);
+    register_memory_handlers(api);
 }
 
 }  // namespace settings

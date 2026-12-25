@@ -293,16 +293,9 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
                     _open_keyboard("indicator");
                     return;
                 }
-                CXXIME_LOG(L"toggle_chinese: sessionId=%u", _sessionId);
-                cxxime::IPCResponse resp = {};
-                if (_ensure_ipc_session()) {
-                    _client.toggle_chinese(_sessionId, resp);
-                }
-                CXXIME_LOG(L"toggle_chinese: result status=%d, chinese=%d",
-                           static_cast<int>(resp.status), resp.ime_status.chinese_mode());
-                if (resp.status == cxxime::IPCStatus::OK) {
-                    _sync_ime_status(resp.ime_status);
-                }
+                // As the language key: its answer has the text of what is still open.
+                const bool switched = _apply_switch_key(0);
+                CXXIME_LOG(L"indicator click: sessionId=%u, switched=%d", _sessionId, switched);
             },
             [this](cxxime::ImeMenuCommand command) { _handle_ime_menu_command(command); },
             cxxime::ime_menu_uses_chinese(_config.ui_language))) {
@@ -334,6 +327,7 @@ STDMETHODIMP TextService::Deactivate() {
     _unregister_conversion_compartment_sink();
     _unregister_open_close_compartment_sink();
     _stop_voice_poll(true);
+    _close_correction();
     _commit_voice_text(nullptr);
 
     if (_composing) {

@@ -325,6 +325,7 @@ bool Dict::open_dict_with_aux(const std::string& bin_path,
 }
 
 void Dict::unload_dict() {
+    std::atomic_store(&text_hashes_, std::shared_ptr<const std::vector<std::size_t>>());
     unload_id_index();
     short_cache_.unload();
     wubi_prefix_index_.reset();

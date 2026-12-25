@@ -58,6 +58,7 @@ def check_required_files(
         os.path.join("data", "zhuyin_layouts.json"),
         os.path.join("data", "settings_catalog.json"),
         os.path.join("data", "english.words.tsv"),
+        os.path.join("data", "mixed_english.tsv"),
         os.path.join("data", "uv_chars.tsv"),
         *(os.path.join("data", "opencc", f"{name}.txt") for name in (
             "STPhrases", "STCharacters", "TSPhrases", "TSCharacters", "TWVariants", "HKVariants")),

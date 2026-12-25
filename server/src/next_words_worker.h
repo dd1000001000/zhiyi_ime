@@ -7,6 +7,7 @@
 #ifndef CXXIME_SERVER_NEXT_WORDS_WORKER_H_
 #define CXXIME_SERVER_NEXT_WORDS_WORKER_H_
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,7 @@
 
 namespace cxxime {
 class EngineRuntimeState;
+struct PluginRankQuery;
 }  // namespace cxxime
 
 class NextWordsWorker {
@@ -35,6 +37,10 @@ public:
         // Issue #78: the built-in model's key (ProfileStats::provider_key) when its time is counted for the
         // Profile page (it alone is asked, not in a private box); empty = not counted.
         std::string profile_provider;
+        // 高级联想 (next_words_scored.h): the question to the 0.5B without its words, and until when the page waits
+        // for the answer; null: not asked.
+        std::shared_ptr<const cxxime::PluginRankQuery> second;
+        std::chrono::steady_clock::time_point until;
     };
     // The words for `request` (blocks for the model).
     using Compute = std::function<std::vector<std::string>(const Request& request)>;

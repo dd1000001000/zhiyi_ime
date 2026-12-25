@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The five switch keys of Settings > Keys (中英切换, 输入方式切换, 中英文标点, 全角/半角, 语音输入)
+// The six switch keys of the settings (中英切换, 输入方式切换, 中英文标点, 全角/半角, 语音输入, 改错)
 // and how they are stored: a combination in shortcuts.*, or a modifier tapped alone in
 // ascii_composer.switch_key (Shift_L / Shift_R / Control_L / Control_R). A tapped Alt is not
 // offered: Windows does not hand Alt keys to input methods (TSF passes no system keys).
@@ -42,12 +42,12 @@ uint32_t tap_key_on_side(uint32_t family, TapSide side);
 // and right Ctrl.
 bool tap_keys_overlap(uint32_t left, uint32_t right);
 
-constexpr int kSwitchKeyCount = 5;
+constexpr int kSwitchKeyCount = 6;
 // The key of a switch (box order) as the config stores it: its combination, else a tapped
 // modifier (one side when only that side has the switch's action), else none. Each side is read
 // on its own, so a hand-written config with the two sides on two switches shows (and keeps) both.
 KeyChoice switch_key_choice(const Config& config, int slot);
-// The five boxes (box order) into the config.
+// The six boxes (box order) into the config.
 void apply_switch_key_choices(Config& config, const KeyChoice (&choices)[kSwitchKeyCount]);
 
 // A key as text: "Ctrl+Shift+P", a modifier tapped alone "Shift", "Left Shift", "Right Alt", or "none".

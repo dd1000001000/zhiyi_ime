@@ -53,11 +53,12 @@
 - **候选框**：竖排或横排，横排时按 ↓ 可以[展开更多候选](docs/candidate-window.md#横排展开更多候选issue-69)；浅色、深色或自己的[皮肤](docs/skins.md)
 - **个人主页**：打字数、热力图和模型帮了多少忙，只有数字，不记内容
 - **[自定义模型插件](docs/model-plugins.md)**：选词、组句、联想、翻译、语音都可以换成你自己的模型
+- **[高级模型](docs/settings-guide.md#实验室)**：在“实验室”页下载后，在本机运行：拼音、英文、数字混着打再转成整句，改错别字，更准的选词和联想，默认关闭
 - **[让 AI 调设置](docs/settings-mcp.md)**：在“实验室”页打开后，支持 MCP 的 AI 软件可以查看和修改设置，默认关闭
 - **备份和迁移**：设置、词库和学习记录导出成一个文件，换电脑时导入；数据可以放到别的盘
 - 界面语言有简体中文、繁體中文和 English
 
-**隐私**：选词、组句、学习模式、翻译和语音识别的内置模型都在本机运行，输入内容不会上传。第三方模型插件和你连接的 AI 软件由它们自己决定是否联网。
+**隐私**：选词、组句、学习模式、翻译、语音识别的内置模型和高级模型都在本机运行，输入内容不会上传。第三方模型插件和你连接的 AI 软件由它们自己决定是否联网。
 用户体验改进计划默认关闭，记录只保存在本机。详见[隐私说明](docs/privacy.md)。
 
 <img src="docs/media/learning-mode.png" alt="学习模式：中文候选翻成英语和日语，英文候选翻成中文" width="100%">
@@ -89,7 +90,8 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 [Hugging Face](https://huggingface.co/zhiyi-ime) 上的模型卡。
 
 - **随安装包提供**：[zhen-feather-1222](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)（选词、组句、联想），简体和繁体各一份词语 n-gram。
-- **在设置里下载**：翻译模型 V5（约 360 MB，“学习”页）；语音模型 SenseVoice-Small（约 240 MB）或 Qwen3-ASR-0.6B（约 680 MB，“语音输入”页），这两个不是知意训练的。
+- **在设置里下载**：翻译模型 V5（约 360 MB，“学习”页）；语音模型 SenseVoice-Small（约 240 MB）或 Qwen3-ASR-0.6B（约 680 MB，“语音输入”页），这两个不是知意训练的；
+  高级模型（约 710 MB，“实验室”页），由知意在 Qwen2.5-0.5B 上微调。
 
 ## 致谢
 
@@ -103,10 +105,11 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 - [Hy-MT2](https://huggingface.co/tencent/Hy-MT2-7B)（腾讯混元）：离线翻译的第 1 版模型（1.8B）和蒸馏用的老师模型（7B，v4 起还有 [30B-A3B](https://huggingface.co/tencent/Hy-MT2-30B-A3B)）（Apache-2.0）
 - [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)（通义千问）：1.4V2-Long-L18 起各版模型选词、部分版本组句蒸馏用的老师模型，经 LoRA 微调（Apache-2.0）
 - [Qwen3-1.7B-Base](https://huggingface.co/Qwen/Qwen3-1.7B-Base) 与 [Qwen3-4B-Base](https://huggingface.co/Qwen/Qwen3-4B-Base)（通义千问）：联想蒸馏用的老师模型（Apache-2.0）
+- [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B)（通义千问）：高级模型的底座（Apache-2.0）
 - [幽默输入法](https://github.com/Sraw/youmo-ime)：词语 n-gram 的底座（它的拼音语言模型）和混合用的工具（LGPL-2.1-or-later）；其底座来自 [libime](https://github.com/fcitx/libime)（LGPL-2.1-or-later），混入的网页来自 [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By）和 [Common Crawl](https://commoncrawl.org)
 - [CSL](https://github.com/ydli-ai/CSL)（中文科学文献数据集，Apache-2.0）：词语 n-gram 混入的科研文本，以及 zhen-feather 系列的部分训练文本
 - [rime-stroke（五笔画）](https://github.com/rime/rime-stroke)（LGPL-3.0）、开放词典网的[汉语拆字字典](https://github.com/kfcd/chaizi)（CC BY 3.0）、[pinyin-data](https://github.com/mozillazg/pinyin-data)（MIT）：U 模式的笔画、拆字和读音
-- [llama.cpp](https://github.com/ggml-org/llama.cpp)：离线翻译模型的运行库（MIT，随模型下载）
+- [llama.cpp](https://github.com/ggml-org/llama.cpp)：离线翻译模型和高级模型的运行库（MIT，随模型下载）
 - [LCCC](https://github.com/thu-coai/CDial-GPT)（MIT）与 [C4](https://huggingface.co/datasets/allenai/c4) 中文部分（ODC-BY）：模型蒸馏的部分语料
 - [Tatoeba](https://tatoeba.org)（CC BY 2.0 FR）与 [C4](https://huggingface.co/datasets/allenai/c4) 的英、日、韩、法、德、西、俄、越文部分（ODC-BY）：离线翻译模型 v3 的外语原文
 - [SkyPile-150B](https://huggingface.co/datasets/Skywork/SkyPile-150B)（昆仑万维天工 Skywork，Skywork Community License）：长拼音组句的部分训练文本，离线翻译模型 v3 的中文句子，以及 1.4V2-Long-L18 / Long-L12 选词数据和 Long-L12 组句数据的一部分

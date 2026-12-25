@@ -5,11 +5,13 @@
 //
 //   "languages": { "order": [...], "cycle": [...],
 //                  "zh_hans": {"order": [...], "methods": [...]}, "en": {...},
-//                  "zh_hant": {"order": [...], "methods": [...], "input_style", "variant", "auto_variant"} },
+//                  "zh_hant": {"order": [...], "methods": [...], "input_style", "variant", "auto_variant"},
+//                  "mixed": {"input_style"} },
 //   "methods":   { "zh_hans": {"full": {...}, "shuangpin": {...}, "wubi": {...}, "table:<id>": {...}},
 //                  "en": {"words": {...}},
 //                  "zh_hant": {"full": {...}, "shuangpin": {...}, "zhuyin": {...}, "jyutping": {...},
-//                              "wubi": {...}, "table:<id>": {...}} },
+//                              "wubi": {...}, "table:<id>": {...}},
+//                  "mixed": {"hans", "hant", "space"} },
 //   "shape_tables": [ {"id", "name", "lang", "file", "schema", "entries", "sha256"}, ... ]
 //
 // Issue #76: a shape-code table is a method of one Chinese language: Wubi 86 ("wubi") or an
@@ -37,8 +39,11 @@ namespace cxxime {
 struct Config;
 struct DictionaryManifest;
 
-// Language ids in the files: "zh_hans", "en", "zh_hant".
-enum class Language { kHans, kEnglish, kHant };
+// Language ids in the files: "zh_hans", "en", "zh_hant", "mixed" (an older program drops an id it does not know).
+// kMixed is 混输: pinyin, 注音 or 粵拼 with English and numbers in one line. Only the code that switches or lists
+// languages sees it (always the last of them); everything that picks a dictionary, punctuation, 字形 or a user file is given its script, kHans
+// or kHant (mixed_scripts).
+enum class Language { kHans, kEnglish, kHant, kMixed };
 std::string_view language_id(Language language);
 std::optional<Language> parse_language_id(std::string_view id);
 
@@ -147,6 +152,14 @@ struct EnglishWordsSettings {
     bool auto_space = true;
 };
 
+// 混输's own settings (methods.mixed): how each script is typed in it. The shuangpin scheme, the zhuyin layout and
+// all else are those of 简体 / 繁體.
+struct MixedSettings {
+    std::string hans = "full";    // full | shuangpin
+    std::string hant = "zhuyin";  // full | zhuyin | jyutping
+    bool space = true;            // spaces between Chinese and English
+};
+
 // A language's methods: the list order (all of them) and the ticked ones, in that order.
 struct LanguageList {
     std::vector<std::string> order;
@@ -154,7 +167,7 @@ struct LanguageList {
 };
 
 struct InputMethodsConfig {
-    std::vector<Language> language_order = {Language::kHans, Language::kEnglish, Language::kHant};
+    std::vector<Language> language_order = {Language::kHans, Language::kEnglish, Language::kHant, Language::kMixed};
     std::vector<Language> language_cycle = {Language::kHans, Language::kEnglish};  // ticked
     // Ctrl+Space's order today: full pinyin, Wubi, shuangpin.
     LanguageList hans = {{"full", "wubi", "shuangpin"}, {"full", "wubi", "shuangpin"}};
@@ -163,6 +176,8 @@ struct InputMethodsConfig {
     LanguageList hant = {{"full", "shuangpin", "zhuyin", "jyutping", "wubi", "table:cangjie5", "table:cangjie3",
                           "table:quick3", "table:array30"},
                          {"full"}};
+    std::string mixed_input_style = "zh_hans";  // 混输's script in use (mixed_scripts: those it can have)
+    MixedSettings mixed_settings;
     std::string hant_input_style = "full";  // Traditional's current method
     // Simplified's table method while engine.input_style is a table (input_mode 1): "wubi", or
     // "table:<id>" when engine.input_style is that (an imported table no longer listed: "wubi").
@@ -217,8 +232,16 @@ void write_input_methods(const Config& config, nlohmann::json& j);
 // method). Unknown Traditional input style or variant: the default.
 void normalize_languages(InputMethodsConfig& methods);
 // The languages a switch key cycles through: the ticked ones that can be used (Traditional only
-// when hant_ready); none left: Simplified.
-std::vector<Language> usable_cycle(const Config& config, bool hant_ready);
+// when hant_ready, 混输 only when mixed_ready, uni_model.h); none left: Simplified.
+std::vector<Language> usable_cycle(const Config& config, bool hant_ready, bool mixed_ready = false);
+// The scripts 混输 can type now: those of the ticked languages, in their order, Traditional only when hant_ready; none
+// left: Simplified.
+std::vector<Language> mixed_scripts(const Config& config, bool hant_ready);
+// The method `script` (kHans or kHant) is typed with in 混输 (methods.mixed.hans / .hant).
+std::string mixed_method(const Config& config, Language script);
+// Traditional is typed at all, or `method` of it: in its own list, or 混输's method for it.
+bool hant_wanted(const Config& config);
+bool hant_method_wanted(const Config& config, std::string_view method);
 // The language after `now` in `cycle` (around to the first); `now` not in it: the first. One
 // language: itself (the switch keys do nothing).
 Language next_language(const std::vector<Language>& cycle, Language now);
@@ -276,7 +299,7 @@ bool hant_method_installed(const DictionaryManifest& manifest, std::string_view 
 std::vector<std::string> hant_methods_not_installed(const DictionaryManifest& manifest);
 // Each language's built-in methods in their default list order (imported tables follow them):
 // Simplified full, wubi, shuangpin; English words, letters; Traditional full, shuangpin, zhuyin,
-// jyutping, wubi, table:cangjie5, table:cangjie3, table:quick3, table:array30.
+// jyutping, wubi, table:cangjie5, table:cangjie3, table:quick3, table:array30; 混输 its scripts zh_hans, zh_hant.
 const std::vector<std::string>& builtin_methods(Language language);
 
 // Shared with config.cc: fuzzy pair names <-> FuzzyGroup bits, and the aux code values' checks

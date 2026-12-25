@@ -393,6 +393,15 @@ std::string tail_chars(const std::string& text, std::size_t max_chars) {
     return text.substr(begin);
 }
 
+std::string head_chars(const std::string& text, std::size_t max_chars) {
+    std::size_t end = 0;
+    for (; end < text.size(); ++end) {
+        const bool starts_character = (static_cast<unsigned char>(text[end]) & 0xC0) != 0x80;
+        if (starts_character && max_chars-- == 0) break;
+    }
+    return text.substr(0, end);
+}
+
 // F4 (context_budget.h, design 3.3): the history keeps the last kMaxContextChars (1024) characters (code
 // points), the most any role's number asks for. It is cut back to them only once it holds more than 1280, so
 // a commit does not copy the whole history every time.
@@ -825,6 +834,7 @@ void Engine::set_private_input(bool on) {
         clear_laya_context();
         rank_plugin_ = {};
         compose_plugin_ = {};
+        choice_page_ = {};
     }
 }
 
@@ -837,14 +847,26 @@ void Engine::set_text_before_caret(const std::string& text) {
         clear_laya_context();
         return;
     }
+    text_after_caret_.clear();
     laya_history_.clear();
     append_bounded(laya_history_, with_plain_line_breaks(text));  // F4: its last 1024 characters, no longer 512 bytes
     laya_history_read_ = true;
     laya_history_time_ = std::chrono::steady_clock::now();
 }
 
+void Engine::set_text_after_caret(const std::string& text) {
+    text_after_caret_ = private_input_ ? std::string() : with_plain_line_breaks(text);
+    // Many programs end every text with a line break: that is nothing to read.
+    if (text_after_caret_.find_first_not_of(" \t\n") == std::string::npos) text_after_caret_.clear();
+}
+
+std::string Engine::text_after_caret(int max_chars) const {
+    return head_chars(text_after_caret_, static_cast<std::size_t>((std::max)(max_chars, 0)));
+}
+
 void Engine::clear_laya_context() {
     end_table_run(false);  // a new input box
+    text_after_caret_.clear();
     laya_history_.clear();
     laya_history_read_ = false;
 }
@@ -870,6 +892,10 @@ std::string Engine::laya_context(const CompositionState& state) const {
     std::string context = tail_chars(live_laya_history(), chars);
     for (const auto& segment : state.converted_segments()) context += segment.text;
     return context;
+}
+
+std::string Engine::text_before(const CompositionState& state, std::size_t max_chars) const {
+    return tail_chars(laya_context(state), max_chars);
 }
 
 std::string Engine::continuation_key(const CompositionState& state) const {
@@ -2262,6 +2288,7 @@ void Engine::clear_composition() {
 void Engine::reset_composition_state() {
     rank_plugin_ = {};
     compose_plugin_ = {};
+    choice_page_ = {};
     context_.reset();
     ascii_composer_.finish_temporary_ascii();
 }
@@ -2798,7 +2825,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
     // A first page someone ranks fetches laya_candidate_count() candidates (2 * page_size by default) for
     // them to compare, and keeps page_size after the ranking (the rest: set_aside). Wubi's auto-commit is
     // unchanged: a unique four-key code is one candidate however many are fetched.
-    const bool fetch_wide = first_page && (builtin_rank || builtin_compose || plugin_on || compose_on);
+    const bool choice_alone = first_page && !plugin_on && choice_ranks_alone(request.scheme);
+    const bool fetch_wide = first_page && (builtin_rank || builtin_compose || plugin_on || compose_on || choice_alone);
     if (fetch_wide) {
         request.page_size = (std::max)(page_size, runtime_->config().laya_candidate_count());
     }
@@ -2808,6 +2836,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         if (!compose_on) compose_plugin_.forget_shown();
         rank_plugin_.forget_work();
         compose_plugin_.forget_work();
+        // Not by the pieces of a zhuyin sentence: they are translated after the page, whose question it is.
+        if (!zhuyin_span_text_) choice_page_.forget_work();
     }
     request.policy = translation_policy_;
     request.trace = trace_enabled_ ? &trace_ : nullptr;
@@ -2972,6 +3002,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         // Issue #93's own pass keeps its page as it was: the model once started runs to its end there.
         if (direct_aux_pass_ && runtime_->config().advanced.aux_direct_sentence) options.deadline = deadline;
         options.profile = may_record() && !direct_aux_pass_;  // issue #78
+        options.second_scores =
+            choice_for_page(state, result, typed.text, model_pinyin(request.input, result, ModelReading::kSyllables));
         // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
         std::unordered_set<std::string> bridge_codes;
         if (method.full_pinyin_bridge) bridge_codes = shuangpin_bridge_codes(result);
@@ -2995,7 +3027,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         if (sentence_limits.tail_letters != 0 && runtime_->config().unfinished_prefix_sentence) {
             align_finished_part(request.input, sentence_limits.tail_letters, result);
         }
-        if (plugin_on) rank_with_plugin(state, result, spells_exactly);
+        if (plugin_on) rank_with_plugin(state, result, spells_exactly, options.second_scores);
+        if (choice_alone && options.second_scores) rank_with_choice(state, result, options.second_scores);
         result.plugin_ordered =
             (compose_on && !compose_plugin_.shown_key.empty()) || (plugin_on && !rank_plugin_.shown_key.empty());
         shuangpin_bridge_learning_keys(bridge_codes, result);
@@ -3213,7 +3246,8 @@ std::function<bool(const Candidate&)> Engine::exact_spelling(const std::string& 
 }
 
 void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& result,
-                              const std::function<bool(const Candidate&)>& spells_exactly) {
+                              const std::function<bool(const Candidate&)>& spells_exactly,
+                              const SecondScores& second_scores) {
     const Config& config = runtime_->config();
     const std::string& input = state.active().input;
     const std::vector<std::size_t> compared = plugin_rank_entries(
@@ -3232,10 +3266,26 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
     if (compared.size() < 2) return;
 
     std::shared_ptr<PluginRankQuery> query = make_plugin_query(state, result, compared, ContextRole::kRank);
-    const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
+    std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
+    std::vector<Score> second;  // 高级选词
+    if (second_scores) {
+        std::vector<std::string> texts;
+        for (const std::size_t i : compared) texts.push_back(result.entries[i].candidate.text);
+        second = second_scores(texts);
+    }
     if (!answer) {
         rank_plugin_.work = std::move(query);
         rank_plugin_.work_key = key;
+    }
+    const bool plugin_scored = answer && answer->scores.size() == compared.size();
+    // Alone while the plugin has no answer, or no opinion on the page: then a word the 0.5B was not asked about (the
+    // longer words of a table) keeps the first place, as in rank_with_choice.
+    if (second.size() == compared.size() && (plugin_scored || second.front() || config.laya.promote_position == 2)) {
+        if (!answer) answer.emplace();
+        if (!plugin_scored) answer->scores.assign(compared.size(), std::nullopt);
+        answer->scores = average_scores(answer->scores, second, config.uni.choice.weight);
+    }
+    if (!answer) {
         for (const std::size_t i : compared) {
             if (!previous.empty() && result.entries[i].candidate.text == previous) {
                 rank_plugin_.shown_key = key;
@@ -3611,13 +3661,23 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
     const int chars = role_chars(config, ContextRole::kRank);
     query->context = tail_chars(laya_context(state), static_cast<std::size_t>(chars));
     for (const EnglishWord& word : words) query->candidates.push_back({word.text, false});
-    const std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
+    std::optional<PluginRankAnswer> answer = plugin_ranker_->cached(*query);
     if (!answer) {
-        // No answer yet: the dictionary order stays, and the question waits for the refresh path.
+        // No answer yet: the question waits for the refresh path.
         rank_plugin_.work = std::move(query);
         rank_plugin_.work_key = continuation_key(state);
-        return false;
     }
+    if (const SecondScores second_scores = choice_for_english(state, typed)) {  // 高级选词, as in rank_with_plugin
+        std::vector<std::string> texts;
+        for (const EnglishWord& word : words) texts.push_back(word.text);
+        const std::vector<Score> second = second_scores(texts);
+        if (second.size() == words.size()) {
+            if (!answer) answer.emplace();
+            if (answer->scores.size() != words.size()) answer->scores.assign(words.size(), std::nullopt);
+            answer->scores = average_scores(answer->scores, second, config.uni.choice.weight);
+        }
+    }
+    if (!answer) return false;  // the dictionary order stays
     const std::vector<std::size_t> order = order_plugin_english(*answer, words.size());
     if (order.empty()) return false;  // no opinion
     std::vector<EnglishWord> ordered;
@@ -3631,6 +3691,7 @@ void Engine::refresh_english_candidates() {
     const std::string typed = context_.composition().active().input;
     const auto& ec = runtime_->config().english;
     rank_plugin_.forget_work();  // a question of an earlier word is not asked
+    choice_page_.forget_work();
     // Two pages at least, as many as the model compares in pinyin (laya_candidate_count).
     const int count = (std::max)(2 * (std::max)(1, runtime_->config().page_size),
                                  runtime_->config().laya_candidate_count());
@@ -3683,7 +3744,8 @@ void Engine::refresh_english_candidates() {
             recommended = plugin_ranked = rank_english_with_plugin(context_.composition(), typed, words);
         } else {
             recommended = LayaRerank::instance().apply_english(
-                runtime_->config(), laya_context(context_.composition()), typed, words, may_record());
+                runtime_->config(), laya_context(context_.composition()), typed, words, may_record(),
+                choice_for_english(context_.composition(), typed));
         }
         // Issue #78: whose recommendation it is, and whether the model moved it first.
         RecommendedBy by = !recommended ? RecommendedBy::kNone
@@ -5148,8 +5210,13 @@ TranslationResult Engine::translate_zhuyin_span(std::size_t first, std::size_t c
         if (!state.set_active_input("'" + keys, keys.size() + 1) || !state.confirm_prefix(left)) state = {};
     }
     if (!state.is_composing() && !state.set_active_input(keys, keys.size())) return {};
+    return translate_run(state, tones, text, deadline, paging);
+}
+
+TranslationResult Engine::translate_run(const CompositionState& state, const std::vector<uint8_t>& tones,
+                                        const std::string& model_text, const QueryDeadline& deadline, int paging) {
     zhuyin_span_tones_ = &tones;
-    zhuyin_span_text_ = &text;
+    zhuyin_span_text_ = &model_text;
     TranslationResult result = translate_composition(state, 0, 0, deadline, paging);
     zhuyin_span_tones_ = nullptr;
     zhuyin_span_text_ = nullptr;
@@ -5668,8 +5735,9 @@ std::optional<FuzzyPinyin> Engine::fuzzy_pinyin(CompositionScheme scheme) const 
                        fuzzy_group_units(policy, runtime_->learning_dict().fuzzy_picks()));
 }
 
-void Engine::apply_commit_learning_plan() {
-    CommitLearningPlan plan = context_.take_commit_learning_plan();
+void Engine::apply_commit_learning_plan() { learn(context_.take_commit_learning_plan()); }
+
+void Engine::learn(const CommitLearningPlan& plan) {
     if (!may_learn() || plan.empty()) return;
     last_learning_ = {};
     note_table_pick(plan);

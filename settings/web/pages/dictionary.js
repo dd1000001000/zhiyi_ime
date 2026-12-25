@@ -166,6 +166,7 @@
   }
   function imported(r) {
     App().applyResult(r);
+    B.call("uni.imported").then(window.ZhiyiModelCards.showResult).catch(function () {});
     // Items this computer had under the same name were kept; plugins wait to be allowed here.
     var done = r && r.skipped ? named(t("backup.imported_skipped"), { count: r.skipped }) : t("backup.imported");
     if (r && r.plugins) done += " " + t("backup.plugins_reconsent");

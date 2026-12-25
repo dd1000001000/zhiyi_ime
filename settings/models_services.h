@@ -102,18 +102,47 @@ struct RemoteCheck {
 // An offline package (update::open_offline_package).
 struct OfflinePackageInfo {
     Status status = Status::kInvalid;
-    enum class Kind { kNone, kTranslator, kVoice, kQwenVoice, kGlossary } kind = Kind::kNone;
+    enum class Kind { kNone, kTranslator, kVoice, kQwenVoice, kGlossary, kUni } kind = Kind::kNone;
     std::uint32_t version = 0;
     std::string name;
     std::string min_app;     // the oldest program that runs it ("" = any)
     bool needs_app = false;  // min_app is newer than this program
     std::uint64_t total_mb = 0;
+    std::vector<std::string> loras;  // kUni: the ids in it
 };
+
+// The texts of "offline.wrong_kind" for a package that another page takes: what it is, where it goes ("{0}" is
+// the page `nav`). kind "": no page takes it.
+struct OfflinePlace {
+    const char* kind = "";
+    const char* place = "";
+    const char* nav = "";
+};
+inline OfflinePlace offline_place(OfflinePackageInfo::Kind kind) {
+    switch (kind) {
+    case OfflinePackageInfo::Kind::kTranslator:
+        return {"offline.kind_translator", "offline.place_translator_web", "nav.learning"};
+    case OfflinePackageInfo::Kind::kVoice:
+    case OfflinePackageInfo::Kind::kQwenVoice: return {"offline.kind_voice", "offline.place_voice_web", "nav.voice"};
+    case OfflinePackageInfo::Kind::kGlossary: return {"offline.kind_glossary", "offline.place_glossary", "nav.learning"};
+    case OfflinePackageInfo::Kind::kUni: return {"offline.kind_uni", "offline.place_uni_web", "nav.playground"};
+    case OfflinePackageInfo::Kind::kNone: break;
+    }
+    return {};
+}
 
 struct TranslatorTest {
     bool works = false;
     int device_ms = 0;  // the chosen card; 0: not timed (the CPU was chosen)
     int cpu_ms = 0;     // 0: not timed or it failed
+};
+
+// 高级模型 on disk (uni_files.h).
+struct UniInstalled {
+    bool present = false;
+    std::uint32_t version = 0;
+    std::uint64_t size_mb = 0;
+    std::vector<std::string> loras;  // ids (uni_model.h)
 };
 
 using ProgressMb = std::function<void(std::uint64_t done_mb, std::uint64_t total_mb)>;
@@ -234,6 +263,27 @@ public:
     // Deletes the model's files (the translator's model server ended first); false when some stay.
     virtual bool remove_translator() { return true; }
     virtual bool remove_voice(bool qwen) { (void)qwen; return true; }
+
+    // ---- 高级模型 (uni_model.h). Its offline package: open_offline and install_offline; the cards:
+    // translator_gpus(playground.uni.min_gpu_memory_mb).
+    virtual UniInstalled uni() { return {}; }
+    virtual RemoteCheck check_uni() { return {}; }  // worker
+    // Worker: as install_translator. `loras`: ids wanted besides those already installed.
+    virtual Status install_uni(const std::vector<std::string>& loras, const std::atomic<bool>* cancel,
+                               const ProgressMb& progress, std::string* needs_app) {
+        (void)loras;
+        (void)cancel;
+        (void)progress;
+        (void)needs_app;
+        return Status::kNetwork;
+    }
+    virtual bool remove_uni() { return true; }  // worker
+    // Worker: Model::time_conversion on `device` and on the processor; on "cpu" only cpu_ms is filled.
+    virtual TranslatorTest test_uni(const std::string& device, int cpu_threads) {
+        (void)device;
+        (void)cpu_threads;
+        return {};
+    }
 
     // ---- Devices
     virtual std::vector<GpuAdapter> translator_gpus(std::uint64_t min_memory_mb) {

@@ -34,10 +34,14 @@ bool is_status_key(WPARAM key) {
            key == VK_CAPITAL;
 }
 
-bool can_start_text_input(WPARAM key, uint32_t modifiers) {
+// mixed: 混输 is typed; there the digits of the number pad start a line too.
+bool can_start_text_input(WPARAM key, uint32_t modifiers, bool mixed) {
     constexpr uint32_t kControlOrAlt = 0x02 | 0x04;
     if ((modifiers & kControlOrAlt) != 0) {
         return false;
+    }
+    if (mixed && key >= VK_NUMPAD0 && key <= VK_NUMPAD9) {
+        return true;
     }
     if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) {
         return true;
@@ -172,6 +176,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
         return S_OK;
     }
 
+    if (_handle_correction_key(wParam, lParam)) {
+        *pfEaten = TRUE;
+        mark_key(_testKeyDownsEaten, wParam, true);
+        return S_OK;
+    }
     // The voice text shown: Backspace / Esc delete it, Enter keeps it, other keys keep it and
     // go on.
     if (_handle_voice_text_key(pic, wParam, lParam)) {
@@ -264,6 +273,10 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         return S_OK;
     }
     // Some apps call OnKeyDown without OnTestKeyDown (e.g. QQ2012)
+    if (_handle_correction_key(wParam, lParam)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
     if (_handle_voice_text_key(pic, wParam, lParam)) {
         *pfEaten = TRUE;
         return S_OK;
@@ -328,8 +341,9 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     bool status_key = is_status_key(wParam);
     uint32_t modifiers = _get_modifiers();
     const char* block_reason = _input_context_block_reason(pic);
+    const bool mixed = _mixed_typing();
     const bool starts_new_composition =
-        !_composing && !status_key && _chinese_mode && can_start_text_input(wParam, modifiers);
+        !_composing && !status_key && _chinese_mode && can_start_text_input(wParam, modifiers, mixed);
     const bool should_validate_edit_target =
         !_inputFocused || !_effectiveEditTarget.valid() || starts_new_composition ||
         !_context_matches_effective_edit_target(pic);
@@ -409,7 +423,7 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     }
     // Whatever is switched on, the box is asked at the start of every word whether it is private: the server
     // must know (it keeps nothing of such a box). Its text is read only for the models (context_budget.h).
-    const bool may_start_word = !status_key && can_start_text_input(wParam, modifiers);
+    const bool may_start_word = !status_key && can_start_text_input(wParam, modifiers, mixed);
     TextBeforeCaret context_read = TextBeforeCaret::kUnavailable;  // what that read found, and its text
     std::wstring context_text;
     auto send_text_before_caret = [&]() {
@@ -447,9 +461,11 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
     // engine.auto_space (word_gap.h): the letter that starts a composition in Chinese input (only letters start
     // one an English word can be in) tells the server the character before the caret, for a space before an
     // English word (or after one). From the text just read for the model when it was (no second read), else
-    // read alone; nothing from a password box or an IMM document (no space then).
-    const bool letter = wParam >= 'A' && wParam <= 'Z';
-    if (!caret.readable && starts_new_composition && letter && !_voicePolling && _config.mixed_spaced()) {
+    // read alone; nothing from a password box or an IMM document (no space then). A line of 混输, which has a
+    // setting of its own, starts with digits and the symbol keys of 注音 too.
+    const bool starts_word = mixed || (wParam >= 'A' && wParam <= 'Z');
+    const bool spaced = mixed ? _config.input_methods.mixed_settings.space : _config.mixed_spaced();
+    if (!caret.readable && starts_new_composition && starts_word && !_voicePolling && spaced) {
         caret = caret_before_for_spacing(pic, _clientId, context_read, context_text);
     }
 
@@ -602,12 +618,15 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
 // a composition has started (WM_IME_STARTCOMPOSITION), so typing in OnTestKeyDown ate the
 // shortcuts of Aegisub's audio display (#37), and Shift+letter ones (Shift+X starts temporary
 // English, #39). Only keys the engine always takes: Shift or no modifier, no Ctrl / Alt and no
-// Caps Lock, where it may type a letter as it is.
-bool TextService::_defers_key_down(WPARAM key) const {
-    if (_composing || !_chinese_mode || _voicePolling || key < 'A' || key > 'Z') {
-        return false;
-    }
-    return (_get_modifiers() & (0x02 | 0x04 | 0x08)) == 0;
+// Caps Lock, where it may type a letter as it is. A digit starts a line of 混输 the same way; not with the next
+// words shown, where it picks one.
+bool TextService::_defers_key_down(WPARAM key) {
+    if (_composing || !_chinese_mode || _voicePolling) return false;
+    const uint32_t modifiers = _get_modifiers();
+    if ((modifiers & (0x02 | 0x04 | 0x08)) != 0) return false;
+    if (key >= 'A' && key <= 'Z') return true;
+    const bool digit = (key >= '0' && key <= '9') || (key >= VK_NUMPAD0 && key <= VK_NUMPAD9);
+    return digit && (modifiers & 0x01) == 0 && !_predicting && _mixed_typing();
 }
 
 bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
@@ -683,11 +702,12 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* p
     *pfEaten = FALSE;
     const GUID* keys[] = {&c_guidPreservedKeyAsciiToggle, &c_guidPreservedKeyStyle,
                           &c_guidPreservedKeyPunct, &c_guidPreservedKeyShape,
-                          &c_guidPreservedKeyVoice};
+                          &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect};
     for (size_t i = 0; i < std::size(keys); ++i) {
         if (IsEqualGUID(rguid, *keys[i]) && _preservedSwitchKeys[i].enabled()) {
             const int slot = static_cast<int>(i);
             if (!_keyboardOpen) {
+                if (slot == kCorrectionKeySlot) break;  // the program's, as every key then
                 // Closed by a program or a hotkey: a switch key opens the keyboard, nothing more.
                 if (_claim_switch_key_press(slot)) _open_keyboard("switch_key_closed");
                 *pfEaten = TRUE;

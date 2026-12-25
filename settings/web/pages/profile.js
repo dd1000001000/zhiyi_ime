@@ -21,7 +21,7 @@
   var HEAT_VIEWS = [["daily", "profile.view_daily"], ["weekly", "profile.view_weekly"], ["total", "profile.view_total"]];
   var METHOD_KEYS = {
     full: "profile.m_full", shuangpin: "profile.m_shuangpin", zhuyin: "profile.m_zhuyin", jyutping: "profile.m_jyutping",
-    wubi: "profile.m_wubi", english: "profile.m_english", voice: "profile.m_voice",
+    wubi: "profile.m_wubi", english: "profile.m_english", mixed: "profile.m_mixed", voice: "profile.m_voice",
   };
   var LANG_KEYS = { hans: "profile.lang_hans", hant: "profile.lang_hant", en: "profile.lang_en" };
 

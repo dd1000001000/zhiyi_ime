@@ -451,6 +451,39 @@ bool IpcClient::set_context(uint32_t session_id, const std::string& text, uint32
     return send_request(req, resp, parts.head) && resp.status == IPCStatus::OK;
 }
 
+bool IpcClient::set_text_after_caret(uint32_t session_id, const std::string& text) {
+    IPCRequest req = {};
+    req.command = IPCCommand::SET_TEXT_AFTER_CARET;
+    req.session_id = session_id;
+    // The text next to the caret matters: its start, each part ending on a UTF-8 character.
+    const auto part_end = [&text](std::size_t start) {
+        std::size_t end = (std::min)(text.size(), start + sizeof(req.search_query) - 1);
+        while (end > start && end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+        return end;
+    };
+    const std::size_t first = part_end(0);
+    const std::size_t second = part_end(first);
+    std::memcpy(req.search_query, text.data(), first);
+    std::memcpy(req.search_result, text.data() + first, second - first);
+    IPCResponse resp = {};
+    return send_request(req, resp) && resp.status == IPCStatus::OK;
+}
+
+bool IpcClient::correction(uint32_t session_id, CorrectionAction action, uint32_t argument, std::string_view tail,
+                           IPCResponse& response) {
+    IPCRequest req = {};
+    req.command = IPCCommand::CORRECTION;
+    req.session_id = session_id;
+    req.candidate_index = static_cast<uint32_t>(action);
+    req.key_code = argument;
+    if (tail.size() > kMaxContextHeadBytes) return false;
+    if (!tail.empty()) {
+        req.context_head_offset = static_cast<uint32_t>(sizeof(IPCRequest));
+        req.context_head_bytes = static_cast<uint32_t>(tail.size());
+    }
+    return send_request(req, response, tail) && response.status == IPCStatus::OK;
+}
+
 bool IpcClient::focus_out(uint32_t session_id) {
     IPCRequest req = {};
     req.command = IPCCommand::FOCUS_OUT;

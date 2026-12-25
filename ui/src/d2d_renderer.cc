@@ -6,6 +6,7 @@
 #include <string>
 
 #include <cxxime/config.h>
+#include <cxxime/mixed_layout.h>
 #include <cxxime/skin_painter.h>
 
 #include "sparkle.h"
@@ -247,6 +248,48 @@ void D2DRenderer::draw_preedit(const RenderContext& ctx) {
     }
 }
 
+// 混输: the shapes and texts of MixedLayout as they are placed.
+void D2DRenderer::draw_mixed(const RenderContext& ctx) {
+    const auto draw = [&](const MixedShape& shape) {
+        const D2D1_RECT_F rect = D2D1::RectF(
+            static_cast<float>(shape.rect.left), static_cast<float>(shape.rect.top),
+            static_cast<float>(shape.rect.right), static_cast<float>(shape.rect.bottom));
+        const float radius = static_cast<float>(shape.radius);
+        ID2D1SolidColorBrush* brush = scratch(mixed_color(ctx, shape.paint));
+        if (shape.paint == MixedPaint::kKeyBox) {
+            render_target_->DrawRoundedRectangle(
+                {D2D1::RectF(rect.left + 0.5f, rect.top + 0.5f, rect.right - 0.5f, rect.bottom - 0.5f), radius,
+                 radius},
+                brush, 1.0f);
+        } else if (radius > 0) {
+            render_target_->FillRoundedRectangle({rect, radius, radius}, brush);
+        } else {
+            render_target_->FillRectangle(rect, brush);
+        }
+    };
+    for (const MixedShape& shape : ctx.mixed->behind) draw(shape);
+    for (const MixedText& text : ctx.mixed->texts) {
+        // As wide as GDI measured it, or the caret and the lines under words would drift from a long text.
+        const float height = static_cast<float>(text.rect.bottom - text.rect.top);
+        const UINT32 length = static_cast<UINT32>(text.text.length());
+        const int pixels = text.small_font ? ctx.mixed->small_font_px : ctx.mixed->font_px;
+        IDWriteTextLayout* layout = nullptr;
+        if (FAILED(dwrite_factory_->CreateGdiCompatibleTextLayout(
+                text.text.c_str(), length, fmt_left_,
+                static_cast<float>(text.rect.right - text.rect.left) + height, height, 1.0f, nullptr, FALSE,
+                &layout)) ||
+            !layout) {
+            continue;
+        }
+        layout->SetFontSize(static_cast<float>(pixels), {0, length});
+        render_target_->DrawTextLayout(
+            {static_cast<float>(text.rect.left), static_cast<float>(text.rect.top)}, layout,
+            scratch(mixed_color(ctx, text.paint)), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        layout->Release();
+    }
+    for (const MixedShape& shape : ctx.mixed->over) draw(shape);
+}
+
 HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx) {
     if (!render_target_) return E_POINTER;
     HRESULT hr = render_target_->BindDC(hdc, &rect);
@@ -367,7 +410,9 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
 
     if (!ctx.rects || ctx.rects->empty()) {
         // No candidates — show preedit if available, otherwise placeholder
-        if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left) {
+        if (ctx.mixed) {
+            draw_mixed(ctx);
+        } else if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left) {
             draw_preedit(ctx);
             draw_preedit_icon();
         } else {
@@ -381,6 +426,8 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         draw_border();
         return render_target_->EndDraw();
     }
+
+    if (ctx.mixed) draw_mixed(ctx);
 
     // Preedit
     if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left) {

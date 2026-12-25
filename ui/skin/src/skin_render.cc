@@ -85,6 +85,7 @@ bool render_skin_preview(const Config& config, std::shared_ptr<const SkinPackage
         window.set_preedit(state.preedit, cursor);
     }
     window.set_hovered_candidate(state.hovered);
+    window.set_mixed(state.mixed, state.mixed_texts);
     window.update(state.page);
     const SIZE size = window.layout_size();
     preview->box = render_box(window, size);

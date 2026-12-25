@@ -95,8 +95,24 @@ int role_read_units(const Config& config, ContextRole role) {
     return 0;
 }
 
+int uni_read_units(const Config& config) {
+    int units = 0;
+    if (!config.uni.enable) return 0;
+    if (config.uni.choice.enable && config.laya.rank) units = (std::max)(units, config.uni.choice.context_chars);
+    if (config.uni.predict.enable && config.laya.next_words) units = (std::max)(units, config.uni.predict.context_chars);
+    return units;
+}
+
+int uni_after_units(const Config& config) {
+    int units = 0;
+    if (!config.uni.enable) return 0;
+    if (config.uni.choice.enable && config.laya.rank) units = (std::max)(units, config.uni.choice.after_chars);
+    if (config.uni.predict.enable && config.laya.next_words) units = (std::max)(units, config.uni.predict.after_chars);
+    return units;
+}
+
 int context_read_units(const Config& config) {
-    int need = 0;
+    int need = uni_read_units(config);
     for (const ContextRole role :
          {ContextRole::kRank, ContextRole::kCompose, ContextRole::kNext, ContextRole::kTranslate}) {
         need = (std::max)(need, role_read_units(config, role));

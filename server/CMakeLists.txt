@@ -9,6 +9,9 @@ add_library(cxxime-plugin-host STATIC
     src/plugin_ranking.cc
     src/plugin_text.cc
     src/plugin_translation.cc
+    src/uni_scorer.cc
+    src/steady_notes.cc
+    src/next_words_scored.cc
 )
 target_include_directories(cxxime-plugin-host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -28,11 +31,18 @@ add_executable(cxxime-server WIN32
     src/next_words_worker.cc
     src/candidate_preference_save_worker.cc
     src/diagnostic_log_maintenance_worker.cc
+    src/correction_layout.cc
+    src/correction_painter.cc
+    src/correction_panel.cc
+    src/correction_panel_text.cc
+    src/correction_service.cc
     src/input_method_hotkey.cc
     src/ipc_response_builder.cc
     src/main.cc
     src/server_app.cc
     src/session_manager.cc
+    src/mixed_session.cc
+    src/mixed_session.h
     src/skin_loader.cc
     src/system_lifecycle_monitor.cc
     src/lexicon_control_handler.cc
@@ -41,6 +51,10 @@ add_executable(cxxime-server WIN32
     src/ui_candidate_page_conversion.cc
     src/ui_presentation_controller.cc
     src/ui_presentation_router.cc
+    src/uni_queue.cc
+    src/uni_queue.h
+    src/memory_store.cc
+    src/memory_worker.cc
     src/user_backup_service.cc
     src/voice_bar_text.cc
     src/voice_builtin.cc

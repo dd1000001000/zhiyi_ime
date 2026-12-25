@@ -59,12 +59,12 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
 
 }  // namespace basic
 
-// The five switch keys (switch_keys.h) of the Keys page, as boxes 0-4.
+// The switch keys (switch_keys.h), as boxes 0-5.
 namespace keys {
 
 inline constexpr int kSlotCount = kSwitchKeyCount;
 // shortcuts.ascii_toggle, shortcuts.english_style, shortcuts.punct_toggle, shortcuts.shape_toggle,
-// shortcuts.voice_input: the box's key (a tapped modifier is stored in ascii_composer.switch_key).
+// shortcuts.voice_input, shortcuts.correct: the box's key (a tapped modifier is stored in ascii_composer.switch_key).
 const std::vector<std::string>& paths();
 int slot_of(const std::string& path);  // -1 for another path
 // The box's label (ui.*.json; ends with a colon in the Win32 window).
@@ -91,7 +91,9 @@ void restore_defaults(Config& config);
 std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots);
 // The voice key's box: on the Voice page since 2026-12-10; the other four on the Keys page.
 constexpr int kVoiceSlot = 4;
-// The page a box is on ("keys" or "voice"), for "taken by ... on page ...".
+// 改错's: on 高级模型's page, a combination only, and nobody else's key is refused for it while 改错 is off.
+constexpr int kCorrectSlot = 5;
+// The page a box is on ("keys", "voice" or "playground"), for "taken by ... on page ...".
 const char* slot_page(int slot);
 
 // What a key does to a box while it captures (the old Win32 key box's rules).

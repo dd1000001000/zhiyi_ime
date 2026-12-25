@@ -22,6 +22,7 @@ constexpr UINT kVoicePollMs = 100;
 void TextService::_start_voice_poll() {
     if (!_configWindow) return;
     _voiceTargetGeneration = _uiTargetGeneration;
+    _keptVoiceText.clear();
     if (!_voicePolling) {
         _voicePolling = SetTimer(_configWindow, cxxime_tsf::TIMER_CXXIME_VOICE_POLL, kVoicePollMs,
                                  nullptr) != 0;
@@ -74,6 +75,7 @@ void TextService::_show_voice_text(const std::wstring& text, bool commit) {
         _enqueue_event_trace("voice_text", commit ? "commit" : "imm_insert");
         if (_composition) _end_composition(context);
         insert_text(text, true);
+        _keptVoiceText = text;
         context->Release();
         return;
     }
@@ -99,6 +101,7 @@ void TextService::_commit_voice_text(ITfContext* context) {
     ITfContext* own = context ? nullptr : _current_edit_context_for_composition();
     ITfContext* target = context ? context : own;
     if (target && _composition) _commit_text(target, text, true);
+    _keptVoiceText = text;
     _composing = false;
     clear_applied_inline_composition_text();
     if (own) own->Release();

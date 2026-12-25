@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include <cxxime/correction_wire.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/pipe_names.h>
 #include <cxxime/settings_route.h>
@@ -92,6 +93,11 @@ public:
     // SET_CONTEXT: the last ~510 bytes of `text` in the struct and up to 4096 older bytes after it
     // (cxxime/context_wire.h), all cut on character boundaries.
     bool set_context(uint32_t session_id, const std::string& text, uint32_t flags);
+    // SET_TEXT_AFTER_CARET: the first ~510 bytes of `text`, cut on a character boundary.
+    bool set_text_after_caret(uint32_t session_id, const std::string& text);
+    // 改错 (correction_wire.h). False: no answer, or a server without it.
+    bool correction(uint32_t session_id, CorrectionAction action, uint32_t argument, std::string_view tail,
+                    IPCResponse& response);
 
     bool toggle_chinese(uint32_t session_id, IPCResponse& response);
     bool set_chinese_mode(uint32_t session_id, bool chinese_mode, IPCResponse& response);

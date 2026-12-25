@@ -148,7 +148,7 @@ bool usable_word(const std::string& word) {
 // string is still accepted for compatibility ("..." == {"text": "..."}); nothing in the docs or the
 // SDK produces it any more.
 bool read_words(const Json& result, int count, double min_probability,
-                std::vector<std::string>* words) {
+                std::vector<std::string>* words, std::vector<std::optional<double>>* probabilities) {
     if (!result.is_object()) return false;
     const auto list = result.find("words");
     if (list == result.end() || !list->is_array()) return false;
@@ -156,6 +156,7 @@ bool read_words(const Json& result, int count, double min_probability,
     for (const Json& item : *list) {
         if (static_cast<int>(words->size()) >= count) break;
         const Json* text = &item;
+        std::optional<double> probability;
         if (item.is_object()) {
             const auto member = item.find("text");
             if (member == item.end()) continue;
@@ -166,10 +167,14 @@ bool read_words(const Json& result, int count, double min_probability,
                 (!p->is_number() || !(p->get<double>() >= min_probability))) {
                 continue;
             }
+            if (p != item.end() && p->is_number()) probability = p->get<double>();
         }
         if (!text->is_string()) continue;
         const std::string& word = text->get_ref<const std::string&>();
-        if (usable_word(word) && seen.insert(word).second) words->push_back(word);
+        if (usable_word(word) && seen.insert(word).second) {
+            words->push_back(word);
+            probabilities->push_back(probability);
+        }
     }
     return true;
 }
@@ -875,7 +880,7 @@ public:
             NextResult out;
             const Status status = outcome.status;
             out.status = status;
-            if (status == Status::kOk && (!result || !read_words(*result, count, minimum, &out.words))) {
+            if (status == Status::kOk && (!result || !read_words(*result, count, minimum, &out.words, &out.p))) {
                 out.status = Status::kAbstain;
             }
             done(std::move(out));

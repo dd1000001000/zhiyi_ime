@@ -63,6 +63,7 @@ struct Theme {
     Color hilited_text{255, 255, 255, 255}; // highlighted candidate text
     Color hilited_back{0, 120, 215, 255};   // highlighted candidate background
     Color border{200, 200, 200, 255};       // window/separator border
+    Color unsure{176, 96, 0, 255};          // 混输: the dotted line under a word the model is unsure of
     Color prev_page{128, 128, 128, 255};    // page nav arrow color
     Color next_page{128, 128, 128, 255};
     int font_size = 14;
@@ -156,6 +157,7 @@ Theme build_theme_from_config(const Config& cfg);
 struct LayoutConfig;
 struct SkinStyle;    // skin_painter.h
 class SkinPainter;
+struct MixedLayout;  // mixed_layout.h
 enum class CandidateHoverTarget { None, Candidate, PreviousPage, NextPage, ExpandButton };
 // AuxSuffix / AuxError: the aux-code lead key and letters (F1), in the accent colour, or in the
 // warning colour when they match no candidate. Corrected (issue #64): typed keys the highlighted
@@ -223,6 +225,8 @@ struct RenderContext {
     bool expand_button_open = false;
     RECT scrollbar_track_rect{};
     RECT scrollbar_thumb_rect{};
+    // 混输: the line being typed, instead of the preedit; null: none.
+    const MixedLayout* mixed = nullptr;
     // High contrast: the scroll bar's thumb in the full text colour, no faint track.
     bool scrollbar_solid = false;
 };

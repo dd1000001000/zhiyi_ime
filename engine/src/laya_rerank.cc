@@ -105,8 +105,7 @@ struct State {
     // an unload): a loader that finds it moved on drops its model instead of installing it.
     bool unloaded = false;
     std::uint64_t generation = 0;
-    std::unordered_map<std::string, std::vector<size_t>> cache;  // context|pinyin|cands -> order
-    // The scores behind those orders (pinyin and Wubi pages; LayaApplyOptions::scores).
+    // context|pinyin|cands -> the model's score of each, with the prior and the n-gram, before the penalties
     std::unordered_map<std::string, std::vector<double>> cache_scores;
     // Continuation scores: context and the typed units -> ln P per slot and character, at most
     // 2 x kContinuationCacheBytes.
@@ -195,10 +194,7 @@ std::string ngram_path(const Config& config) {
 bool traditional(const Config& config) { return config.script == Language::kHant; }
 
 // Traditional is in use or ticked among the languages: its n-gram is kept loaded.
-bool wants_traditional(const Config& config) {
-    const auto& cycle = config.input_methods.language_cycle;
-    return traditional(config) || std::find(cycle.begin(), cycle.end(), Language::kHant) != cycle.end();
-}
+bool wants_traditional(const Config& config) { return traditional(config) || hant_wanted(config); }
 
 // laya.ngram_hant as a path ("" when off).
 std::string ngram_hant_path(const Config& config) {
@@ -295,7 +291,6 @@ std::shared_ptr<laya::Reranker> get_model(const Config& config) {
         s.composer.reset();
         s.stats.ngram_ready = false;
         s.failed = false;
-        s.cache.clear();
         s.cache_scores.clear();
         s.continuation.clear();
         s.composed.clear();
@@ -414,6 +409,17 @@ const TextSelectionAction* text_action(const CandidateEntry& entry) {
     return std::get_if<TextSelectionAction>(&entry.selection);
 }
 
+// The model's scores averaged with the 0.5B's (one per word; another length: no answer, the model's stay as they are).
+std::vector<double> averaged(const std::vector<double>& model, const std::vector<Score>& second, double weight) {
+    if (second.size() != model.size()) return model;
+    const std::vector<Score> merged = average_scores({model.begin(), model.end()}, second, weight);
+    std::vector<double> out(model);
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (merged[i]) out[i] = *merged[i];
+    }
+    return out;
+}
+
 }  // namespace
 
 LayaRerank& LayaRerank::instance() {
@@ -463,7 +469,6 @@ void LayaRerank::configure(const Config& config) {
         s.ngram.reset();
         s.next.reset();
         s.composer.reset();
-        s.cache.clear();
         s.cache_scores.clear();
         s.continuation.clear();
         s.encoded.clear();
@@ -1798,18 +1803,15 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     }
     auto model = get_model(config);
     if (!model) return false;
-    std::vector<size_t> order;
-    std::vector<double> order_scores;  // by position in `texts`
+    std::vector<double> raw;  // by position in `texts`: the model with the prior and the n-gram, before the penalties
     {
         std::lock_guard<std::mutex> lk(s.mu);
         ++s.stats.calls;
-        auto it = s.cache.find(key);
-        if (it != s.cache.end()) order = it->second;
         auto scored = s.cache_scores.find(key);
-        if (scored != s.cache_scores.end()) order_scores = scored->second;
+        if (scored != s.cache_scores.end()) raw = scored->second;
     }
     double model_ms = -1.0;  // the model ran (not the cache): its time, for the Profile page (issue #78)
-    if (order.empty()) {
+    if (raw.empty()) {
         try {
             auto t0 = std::chrono::steady_clock::now();
             // The typed pinyin as slots (a unified model): the leading candidate's reading,
@@ -1844,35 +1846,37 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
                 ngram ? ngram_scores(*ngram, hant, ctx, texts) : std::vector<double>(texts.size(), 0.0);
             std::vector<double> mixed(p.size());
             for (size_t i = 0; i < p.size(); ++i) {
-                const double score = std::log((std::max)(p[i], 1e-9f)) +
-                                     lc.rank_prior_weight * rank_prior(kRankPriorZh, i) +
-                                     (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
-                                     (ngram ? ngram_weight * ng[i] : 0.0);
-                mixed[i] = after_reading_penalty(score, fuzzy[i], corrected[i]) -
-                           (result.entries[idx[i]].candidate.off_space_tone ? tone_penalty : 0.0) -
-                           (unfinished[i] ? lc.unfinished_penalty : 0.0);
+                mixed[i] = std::log((std::max)(p[i], 1e-9f)) +
+                           lc.rank_prior_weight * rank_prior(kRankPriorZh, i) +
+                           (sentences ? lc.sentence_score_weight * composed[i] : 0.0) +
+                           (ngram ? ngram_weight * ng[i] : 0.0);
             }
-            order.resize(p.size());
-            std::iota(order.begin(), order.end(), size_t{0});
-            std::stable_sort(order.begin(), order.end(),
-                             [&](size_t a, size_t b) { return mixed[a] > mixed[b]; });
             double ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
             model_ms = ms;
             std::lock_guard<std::mutex> lk(s.mu);
             s.stats.last_ms = ms;
-            if (s.cache.size() > 4096) {
-                s.cache.clear();
-                s.cache_scores.clear();
-            }
-            s.cache[key] = order;
+            if (s.cache_scores.size() > 4096) s.cache_scores.clear();
             s.cache_scores[key] = mixed;
-            order_scores = std::move(mixed);
+            raw = std::move(mixed);
         } catch (const std::exception& e) {
             laya_log(L"inference failed: " + laya::utf8_to_wide(e.what()));
             return false;
         }
     }
+    // 高级选词, before the penalties: those are rules, not a model's opinion.
+    if (options.second_scores && lead.origin != CandidateOrigin::kComposed && !sentences) {
+        raw = averaged(raw, options.second_scores(texts), config.uni.choice.weight);
+    }
+    std::vector<double> order_scores(raw.size());  // by position in `texts`
+    for (size_t i = 0; i < raw.size(); ++i) {
+        order_scores[i] = after_reading_penalty(raw[i], fuzzy[i], corrected[i]) -
+                          (result.entries[idx[i]].candidate.off_space_tone ? tone_penalty : 0.0) -
+                          (unfinished[i] ? lc.unfinished_penalty : 0.0);
+    }
+    std::vector<size_t> order(order_scores.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return order_scores[a] > order_scores[b]; });
     if (options.scores && order_scores.size() == texts.size()) {
         options.scores->clear();
         for (size_t k = 0; k < texts.size(); ++k) options.scores->emplace_back(texts[k], order_scores[k]);
@@ -2065,7 +2069,8 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
 }
 
 bool LayaRerank::apply_english(const Config& config, const std::string& context,
-                               const std::string& typed, std::vector<EnglishWord>& words, bool profile) {
+                               const std::string& typed, std::vector<EnglishWord>& words, bool profile,
+                               const SecondScores& second_scores) {
     const auto& lc = config.laya;
     if (!lc.english || words.size() < 2 || typed.empty() || !has_context(context) ||
         !laya_needs(config).words) {
@@ -2094,15 +2099,15 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
     }
     auto model = get_model(config);
     if (!model) return false;
-    std::vector<size_t> order;
+    std::vector<double> scores;
     {
         std::lock_guard<std::mutex> lk(s.mu);
         ++s.stats.calls;
-        auto it = s.cache.find(key);
-        if (it != s.cache.end()) order = it->second;
+        auto scored = s.cache_scores.find(key);
+        if (scored != s.cache_scores.end()) scores = scored->second;
     }
     double model_ms = -1.0;  // as in apply
-    if (order.empty()) {
+    if (scores.empty()) {
         try {
             auto t0 = std::chrono::steady_clock::now();
             std::vector<float> p = model->score(ctx, typed, texts, laya::Task::kEnglish);  // typed letters as slots
@@ -2118,20 +2123,14 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
                            lc.english_rank_prior_weight * rank_prior(kRankPriorEn, i) +
                            lc.english_freq_weight * (words[i].score / 100.0) * std::log(10.0) -
                            lc.english_correction_weight * words[i].cost * std::log(10.0);
-            order.resize(p.size());
-            std::iota(order.begin(), order.end(), size_t{0});
-            std::stable_sort(order.begin(), order.end(),
-                             [&](size_t a, size_t b) { return mixed[a] > mixed[b]; });
             double ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - t0).count();
             model_ms = ms;
             std::lock_guard<std::mutex> lk(s.mu);
             s.stats.last_ms = ms;
-            if (s.cache.size() > 4096) {
-                s.cache.clear();
-                s.cache_scores.clear();
-            }
-            s.cache[key] = order;
+            if (s.cache_scores.size() > 4096) s.cache_scores.clear();
+            s.cache_scores[key] = mixed;
+            scores = std::move(mixed);
         } catch (const std::exception& e) {
             laya_log(L"inference failed: " + laya::utf8_to_wide(e.what()));
             return false;
@@ -2139,8 +2138,10 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
     }
     if (profile && model_ms >= 0.0) count_model_time(ProfileStats::Scene::kWord, model_ms);
 
+    if (second_scores) scores = averaged(scores, second_scores(texts), config.uni.choice.weight);
+
     // The model's pick goes first; the others keep the dictionary (frequency) order.
-    const size_t top = order.front();
+    const size_t top = static_cast<size_t>(std::max_element(scores.begin(), scores.end()) - scores.begin());
     if (top != 0) {
         std::rotate(words.begin(), words.begin() + static_cast<std::ptrdiff_t>(top),
                     words.begin() + static_cast<std::ptrdiff_t>(top) + 1);
@@ -2157,7 +2158,9 @@ bool LayaRerank::has_next_words() const {
 }
 
 std::vector<std::string> LayaRerank::next_words(const Config& config, const std::string& context,
-                                                const std::string& lang, size_t k, bool chinese_punctuation) {
+                                                const std::string& lang, size_t k, bool chinese_punctuation,
+                                                std::vector<ProposedWord>* pool, int propose) {
+    if (pool) pool->clear();
     if (!laya_needs(config).next) return {};  // a next plugin serves it, or the settings switch it off
     std::shared_ptr<laya::Reranker> model = get_model(config);
     std::shared_ptr<const laya::NextWords> next;
@@ -2181,23 +2184,35 @@ std::vector<std::string> LayaRerank::next_words(const Config& config, const std:
     const bool hant = traditional(config) && lang == "zh";
     const std::shared_ptr<const ScriptConverter> converter = hant ? ScriptConverter::shared() : nullptr;
     const std::string read = hant ? converter->convert(context, ConvertDirection::kToSimplified) : context;
+    const size_t wanted = pool ? static_cast<size_t>((std::max)(0, propose)) : 0;
     std::vector<laya::NextWord> words;
+    std::vector<laya::NextWord> gathered;
     try {
-        words = next->predict_mixed(read, lang, k, static_cast<size_t>((std::max)(1, lc.next_beam)), ngram.get(),
-                                    lc.next_ngram_weight, k, static_cast<size_t>((std::max)(0, lc.next_ngram_pool)),
+        words = next->predict_mixed(read, lang, k, (std::max)(static_cast<size_t>((std::max)(1, lc.next_beam)), wanted),
+                                    ngram.get(), lc.next_ngram_weight, (std::max)(k, wanted),
+                                    static_cast<size_t>((std::max)(0, lc.next_ngram_pool)),
                                     lc.next_min_probability, (std::max)(1, lc.next_min_chars),
-                                    (std::max)(1, lc.next_max_chars), lc.next_relative_probability, marks);
+                                    (std::max)(1, lc.next_max_chars), lc.next_relative_probability, marks,
+                                    pool ? &gathered : nullptr);
     } catch (const std::exception& e) {
         laya_log(L"next words failed: " + laya::utf8_to_wide(e.what()));
         return {};
     }
     std::vector<std::string> out;
     const Variant variant = parse_variant(hant_variant_for(config.input_methods, config.method)).value_or(Variant::kGeneric);
+    const auto as_typed = [&](std::string text) {
+        return hant ? converter->apply_variants(converter->convert(text, ConvertDirection::kToTraditional), variant) : text;
+    };
     for (auto& w : words) {
-        std::string text = std::move(w.text);
-        if (hant) text = converter->apply_variants(converter->convert(text, ConvertDirection::kToTraditional), variant);
+        std::string text = as_typed(std::move(w.text));
         // Two Simplified words may be one Traditional word: once, where the better came.
         if (std::find(out.begin(), out.end(), text) == out.end()) out.push_back(std::move(text));
+    }
+    for (auto& w : gathered) {
+        ProposedWord word{as_typed(std::move(w.text)), std::isnan(w.ln_p) ? Score() : Score(w.ln_p), w.mark};
+        const auto same = std::find_if(pool->begin(), pool->end(), [&](const ProposedWord& p) { return p.text == word.text; });
+        if (same == pool->end()) pool->push_back(std::move(word));
+        else if (word.ln_p && (!same->ln_p || *same->ln_p < *word.ln_p)) same->ln_p = word.ln_p;
     }
     return out;
 }

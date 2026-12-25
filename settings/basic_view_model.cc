@@ -198,9 +198,9 @@ namespace {
 
 constexpr const char* kSlotPaths[kSlotCount] = {"shortcuts.ascii_toggle", "shortcuts.english_style",
                                                  "shortcuts.punct_toggle", "shortcuts.shape_toggle",
-                                                 "shortcuts.voice_input"};
+                                                 "shortcuts.voice_input", "shortcuts.correct"};
 constexpr const char* kSlotLabels[kSlotCount] = {"keys.switch", "keys.style", "keys.punct", "keys.shape",
-                                                  "keys.voice"};
+                                                  "keys.voice", "keys.correct"};
 
 const char* family_name(std::uint32_t vk) {
     switch (tap_family(vk)) {
@@ -211,12 +211,20 @@ const char* family_name(std::uint32_t vk) {
     }
 }
 
+// 改错 or 高级模型 switched off: its key, even the default one, is in nobody's way (switched on, it gives way to the others').
+bool resting(const Config& config, int slot) { return slot == kCorrectSlot && !(config.uni.enable && config.uni.correct.enable); }
+
 // The rule of Capture: another box with the same key keeps it from this one.
 Capture checked(const Config& config, int slot, const KeyChoice& choice) {
     Capture result;
+    if (slot == kCorrectSlot && choice.kind == KeyChoice::Kind::kTap) {
+        result.outcome = Outcome::kReject;
+        result.message = "keys.need_combo";
+        return result;
+    }
     if (choice.kind != KeyChoice::Kind::kNone) {
         for (int other = 0; other < kSlotCount; ++other) {
-            if (other != slot && same_choice(choice, choice_of(config, other))) {
+            if (other != slot && !resting(config, other) && same_choice(choice, choice_of(config, other))) {
                 result.outcome = Outcome::kTaken;
                 result.other = other;
                 return result;
@@ -362,7 +370,7 @@ std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots)
     for (int i = 0; i < kSwitchKeyCount; ++i) choices[i] = switch_key_choice(restored(i) ? defaults : config, i);
     std::vector<int> cleared;
     for (int other = 0; other < kSwitchKeyCount; ++other) {
-        if (restored(other) || choices[other].kind == KeyChoice::Kind::kNone) continue;
+        if (restored(other) || resting(config, other) || choices[other].kind == KeyChoice::Kind::kNone) continue;
         for (int slot = 0; slot < kSwitchKeyCount; ++slot) {
             if (restored(slot) && same_choice(choices[other], choices[slot])) {
                 choices[other] = KeyChoice::none();
@@ -375,7 +383,7 @@ std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots)
     return cleared;
 }
 
-const char* slot_page(int slot) { return slot == kVoiceSlot ? "voice" : "keys"; }
+const char* slot_page(int slot) { return slot == kVoiceSlot ? "voice" : slot == kCorrectSlot ? "playground" : "keys"; }
 
 Capture press(const Config& config, int slot, std::uint32_t vk, std::uint32_t modifiers) {
     if (is_modifier_vk(vk)) return {};
@@ -414,7 +422,7 @@ KeysProblem set_choices(Config& config, const std::map<int, KeyChoice>& asked) {
     }
     for (const auto& [slot, choice] : asked) {
         for (int other = 0; other < kSwitchKeyCount; ++other) {
-            if (other != slot && choice.kind != KeyChoice::Kind::kNone && same_choice(choice, choices[other])) {
+            if (other != slot && !resting(config, other) && choice.kind != KeyChoice::Kind::kNone && same_choice(choice, choices[other])) {
                 return {Kind::kTaken, slot, other};
             }
         }

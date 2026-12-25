@@ -20,6 +20,7 @@
 #include <cxxime/expanded_layout.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/layout.h>
+#include <cxxime/mixed_layout.h>
 #include <cxxime/render_context.h>
 #include <cxxime/window_position.h>
 
@@ -85,6 +86,9 @@ public:
     void set_expanded_action_callback(ExpandedActionCallback cb) {
         expanded_action_cb_ = std::move(cb);
     }
+    // 混输: the line of the next update (open: it is drawn over the page, the words of a group).
+    // `texts`: the words of its hint row.
+    void set_mixed(const MixedView& view, const MixedTexts& texts = {});
     void move_to_caret(const RECT& caretRect);
     void move_to_screen_position(int x, int y);
     void set_candidate_selection_callback(CandidateSelectionCallback cb);
@@ -161,6 +165,7 @@ public:
     const std::vector<PreeditTextRun>& preedit_runs_for_test() const {
         return render_ctx_.preedit_runs;
     }
+    const MixedLayout& mixed_layout_for_test() const { return mixed_layout_; }
     int highlighted_for_test() const { return render_ctx_.highlighted; }
     const std::vector<CandidateRect>& candidate_rects_for_test() const { return candidate_rects_; }
     // Issue #69: the expanded panel's button, scroll bar and grid as drawn.
@@ -176,6 +181,7 @@ private:
     bool refresh_dpi_scale();
     bool refresh_preedit_cursor_width();
     void clear_preedit_cursor_emphasis();
+    void name_window();
     void recreate_renderers_for_dpi();
     void init_gdi_renderer();
     void init_d2d_renderer();
@@ -303,6 +309,14 @@ private:
     int expanded_row0_offset_ = -1;
     int wheel_remainder_ = 0;     // WM_MOUSEWHEEL delta short of a step
     int row0_rect_count_ = 0;     // the page's candidates drawn (the rects before the cells)
+    // 混输: the line as last set, its place, the marks of changed words as last set (they go after
+    // Config::MixedConfig::changed_ms) and the width the window keeps until the line ends.
+    MixedView mixed_view_;
+    MixedTexts mixed_texts_;
+    MixedLayout mixed_layout_;
+    std::vector<MixedView::Span> mixed_changed_;
+    int mixed_width_ = 0;
+    std::wstring window_name_;
     std::optional<RECT> work_area_override_;
     bool draggable_ = false;
     std::vector<CandidateRect> candidate_rects_;

@@ -77,6 +77,11 @@ enum class ImeStatusFlag : uint32_t {
     TABLE_LOW = 1u << 13,
     TABLE_HIGH = 1u << 14,
     TABLE_TOP = 1u << 15,
+    // 混输 is the language typed (CHINESE_MODE set too, TRADITIONAL its script). Older clients ignore it and show
+    // 中 / 繁. Not InputMode::MIXED, an old Wubi + pinyin mode.
+    MIXED_TYPING = 1u << 16,
+    // 混输 is ticked and can be used (uni::mixed_ready): the menu lists it.
+    MIXED_READY = 1u << 17,
 };
 
 // The table methods ImeStatus::table() and SET_INPUT_STYLE bit 5 number (Wubi 86 in either
@@ -141,6 +146,9 @@ struct ImeStatus {
         set_flag(ImeStatusFlag::ZHUYIN, zhuyin);
         set_flag(ImeStatusFlag::JYUTPING, jyutping);
     }
+
+    bool mixed_typing() const noexcept { return has_flag(ImeStatusFlag::MIXED_TYPING); }
+    bool mixed_ready() const noexcept { return has_flag(ImeStatusFlag::MIXED_READY); }
 
     bool caps_lock() const noexcept {
         return has_flag(ImeStatusFlag::CAPS_LOCK);
@@ -290,6 +298,12 @@ enum class IPCCommand : uint32_t {
     // Issue #62: switch the language. candidate_index: a LanguageCommand. Answered like
     // SET_CHINESE_MODE (the letters being typed are committed as they are).
     SET_LANGUAGE = 38,
+    // 混输: the text after the caret, at most 510 bytes UTF-8 in search_query and search_result continuing it. Sent
+    // right after SET_CONTEXT, only while the status has MIXED_TYPING and never from a private input box. An older
+    // server answers ERR_UNKNOWN_COMMAND, which is ignored.
+    SET_TEXT_AFTER_CARET = 39,
+    // 改错 (cxxime/correction_wire.h). An older server answers ERR_UNKNOWN_COMMAND.
+    CORRECTION = 40,
 };
 
 // Issue #62: SET_LANGUAGE's candidate_index. kNext: the next ticked language (as a tapped Shift).
@@ -297,6 +311,7 @@ enum class LanguageCommand : uint32_t {
     kSimplified = 0,
     kEnglish = 1,
     kTraditional = 2,
+    kMixedTyping = 3,  // 混输
     kNext = 0xFF,
 };
 
@@ -369,6 +384,11 @@ constexpr uint64_t kClientCapabilityNextWordKeys = 1ULL << 9;
 // PR #88: the client understands PreeditPresentationFlag::CompositionOnly. An older DLL still
 // loaded in a running program gets no such flag (and shows the typed text in its window as before).
 constexpr uint64_t kClientCapabilityCompositionOnly = 1ULL << 10;
+// The client reads IPCResponse::long_text: a line of 混输 can be longer than commit_text and preedit hold. Another
+// client gets lines of at most 80 keys.
+constexpr uint64_t kClientCapabilityLongText = 1ULL << 11;
+// 改错: the client sends CORRECTION and writes the changes on UiCommandType::kApplyCorrection.
+constexpr uint64_t kClientCapabilityCorrection = 1ULL << 12;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,
@@ -530,6 +550,12 @@ inline CaretText caret_text(const IPCRequest& request) {
     return caret;
 }
 
+// IPCResponse::long_text_kind.
+constexpr uint32_t kLongTextNone = 0;
+constexpr uint32_t kLongTextCommit = 1;   // long_text is the whole of commit_text
+constexpr uint32_t kLongTextPreedit = 2;  // ... of preedit
+constexpr std::size_t kLongTextCapacity = 1024;
+
 struct IPCResponse {
     IPCStatus status = IPCStatus::OK;
     char commit_text[256] = {};
@@ -585,6 +611,11 @@ struct IPCResponse {
     // (an older server does not clear its tail padding); 0 when the payload ends before them.
     alignas(8) uint32_t corrected_preedit_start_bytes = 0;
     uint32_t corrected_preedit_end_bytes = 0;
+    // A commit or preedit of over 255 bytes, for a client with kClientCapabilityLongText: the whole text here (UTF-8,
+    // long_text_bytes of it), and commit_text or preedit holds its start, cut at a character edge and never empty.
+    alignas(8) uint32_t long_text_kind = kLongTextNone;
+    uint32_t long_text_bytes = 0;
+    char long_text[kLongTextCapacity] = {};
 };
 
 static_assert(std::is_standard_layout<IPCResponse>::value,
@@ -638,6 +669,12 @@ static_assert(offsetof(IPCResponse, corrected_preedit_start_bytes) % 8 == 0 &&
                   offsetof(IPCResponse, corrected_preedit_start_bytes) >=
                       offsetof(IPCResponse, caret_shift) + sizeof(int32_t),
               "IPCResponse corrected keys must follow caret_shift's padding");
+static_assert(offsetof(IPCResponse, long_text_kind) ==
+                  offsetof(IPCResponse, corrected_preedit_end_bytes) + sizeof(uint32_t),
+              "IPCResponse long text must follow the corrected keys");
+static_assert(offsetof(IPCResponse, long_text_bytes) == offsetof(IPCResponse, long_text_kind) + sizeof(uint32_t) &&
+                  offsetof(IPCResponse, long_text) == offsetof(IPCResponse, long_text_bytes) + sizeof(uint32_t),
+              "IPCResponse long text layout changed");
 
 // GET_SCHEME_NAME: the names into commit_text (Chinese) and preedit (English), each cut on a
 // UTF-8 character boundary to fit with its terminating zero.

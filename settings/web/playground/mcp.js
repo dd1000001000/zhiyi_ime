@@ -198,5 +198,5 @@
     };
   }
 
-  window.ZhiyiMcp = { create: create };
+  window.ZhiyiMcp = { create: create, when: when };
 })();

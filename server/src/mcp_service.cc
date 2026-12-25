@@ -1144,7 +1144,7 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
             more["taken_by"] = problem.other < 0 ? "shortcuts.activate_ime"
                                                  : keys::paths()[static_cast<std::size_t>(problem.other)];
             const CatalogItem* other = before->find(more["taken_by"].get<std::string>());
-            whose = other ? "\"" + before->title(*other) + "\" has it" : "it switches to Zhiyi";
+            whose = other ? "\"" + before->title(*other) + "\" has it" : problem.other < 0 ? "it switches to Zhiyi" : "another function of Zhiyi has it";
         }
         throw Refusal("key_taken", "This key is taken: " + whose + ". Nothing was changed.", more);
     }

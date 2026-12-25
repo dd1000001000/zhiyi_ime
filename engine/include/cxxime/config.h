@@ -181,6 +181,112 @@ struct Config {
         }
     };
     McpConfig mcp;
+    // playground.uni: 高级模型 (uni_model.h), a downloaded 0.5B model.
+    struct UniConfig {
+        bool enable = false;
+        std::string device;            // "" = none chosen yet, "cpu", or a card key (gpu_adapters.h)
+        int cpu_threads = 4;
+        int idle_seconds = 300;        // unloaded after this long without a request
+        int min_gpu_memory_mb = 1500;  // cards offered
+        struct Correct {                     // 改错 (text_correction.h, server/src/correction_service.h)
+            bool enable = false;
+            int max_chars = 1000;            // the longest selection, UTF-16 units; the message holds no more
+            int sentence_chars = 256;        // read before the caret when nothing is selected
+            int before_chars = 128;          // of the text before a piece, for 改错 (not 整理) to look at only; 0: none
+            int after_chars = 64;            // of the text behind it, for both, when the piece ends a sentence
+            int piece_chars = 128;           // given to the model at once; without Chinese twice as many
+            int tidy_shorter = 2;            // 整理 is used when it makes the piece this much shorter
+            int max_change_chars = 4;        // a longer change of 改错 is taken back
+            double max_changed_ratio = 0.3;  // more of the piece than this: all of them
+            int piece_timeout_ms = 10000;
+            int message_ms = 2000;           // how long "nothing to change" and the like stay
+            int slow_ms = 1000;              // a slower computer: Settings advises against it
+            double note_min_score = 8.0;     // 记忆: a note under it does not fit the piece
+        };
+        Correct correct;
+
+        // playground.uni.memory: 记忆 (memory_finder.h) and 自动记忆 (memory_rules.h). Only `enable` and `model_access`
+        // are in Settings.
+        struct Memory {
+            bool enable = false;
+            std::string model_access = "read";  // 自动记忆, what the model may do with the notes: "read", "add", "edit" (add,
+                                                // change and delete)
+            int notes_per_prompt = 10;   // given to the model, the global ones included
+            int found_per_prompt = 8;    // and of these the found ones
+            int prompt_chars = 2000;     // and their characters together
+            double min_score = 5.0;      // a note under it does not fit what is typed
+            double k1 = 1.2;             // BM25, as measured
+            double b = 0.75;
+            int min_count = 1000;
+            int max_notes = 1000;
+            int note_chars = 256;        // one note
+            int max_global = 5;
+            int global_chars = 1000;     // the global ones together
+            int change_count = 50;       // changes of 自动记忆 listed
+            int auto_shown = 8;          // notes the model sees with the text
+            int auto_idle_seconds = 30;  // without a key, before it is asked
+            int auto_min_chars = 10;     // of the text typed
+            int auto_max_chars = 512;
+            int auto_max_tokens = 256;
+            int auto_timeout_ms = 20000;
+            double sure_add = -1.0;      // the lowest ln probability of a token of the edit
+            double sure_change = -0.5;
+            double sure_delete = -0.5;
+
+            bool model_may_add() const { return model_access == "add" || model_may_edit(); }
+            bool model_may_edit() const { return model_access == "edit"; }
+        };
+        Memory memory;
+        struct Choice {                // 高级选词; works while laya.rank is on
+            bool enable = false;
+            double weight = 0.5;       // its share against the present model
+            int context_chars = 256;   // before the caret; what the LoRA was trained with
+            int after_chars = 16;      // after it
+            int user_words = 5;        // the user's own words among the candidates, given to it; 0: none
+            int timeout_ms = 2000;     // one question, loading included; 高级联想's too
+            int slow_ms = 400;         // the speed line slower than this: the page advises against it
+        };
+        struct Predict {               // 高级联想; works while laya.next_words is on
+            bool enable = false;
+            double weight = 0.5;
+            int context_chars = 512;
+            int after_chars = 16;      // after the caret. Measured: 64 are a little worse, 128 no better than none
+            int pool = 30;             // words the built-in model proposes; the n-gram's are laya.next_ngram_pool
+            int note_words = 40;       // at most so many words of the notes in the prompt (记忆) join them
+            int note_text_chars = 64;  // notes are looked for with so much of the text before the caret
+            double note_min_score = 5.0;  // a note under it does not fit that text
+            int wait_ms = 200;         // from the commit; later: the present model's page
+        };
+        Choice choice;
+        Predict predict;
+    };
+    UniConfig uni;
+    // playground.uni.mixed: the numbers of 混输 (mixed_input.h). Not in Settings; 混输 is switched on by
+    // "mixed" in languages.cycle, its settings are methods.mixed (input_methods.h).
+    struct MixedConfig {
+        int max_keys = 256;             // the longest line, in bytes typed
+        int before_chars = 512;         // text around the caret given to the model
+        int after_chars = 128;
+        int user_words = 10;            // the user's own words given to it (Dict::is_own_word)
+        int note_chars = 300;           // 记忆: characters of the found notes together; more make Tab slower
+        int timeout_ms = 3000;          // its time for one Tab, all requests together
+        int note_ms = 2000;             // of it with found notes, when there is a long text before the caret; then once
+                                        // more without them
+        int note_text_chars = 128;      // so long
+        int late_ms = 60000;            // how long its sentence may still replace the engine's (it was loading)
+        double unsure = 0.70;           // a word group below this probability is marked
+        double unsure_no_context = 0.60;  // the same without text before the caret
+        int max_marks = 3;              // marks a sentence, the least sure first
+        int group_syllables = 4;        // a typed chunk of at most this many syllables is one group
+        double english_bias = -1.0;     // log10 added to the English reading of a chunk
+        double unknown_english = -3.0;  // log10 P of a word not in the list: this + unknown_english_letter x letters
+        double unknown_english_letter = -1.2;
+        double tie_band = 1.0;          // 双拼: chunks this close are tried both ways by the model ...
+        int tie_max = 3;                // ... at most this many,
+        int tie_ms = 500;               // ... in this time together
+        int changed_ms = 1200;          // how long a word the model changed stays marked
+    };
+    MixedConfig mixed;
     // Learning mode (docs/learning-mode.md): the language of the translations shown after
     // Chinese and English candidates; empty: none. A language pack must be installed.
     std::string chinese_gloss_target;  // en ja ko fr de es ru
@@ -427,6 +533,8 @@ struct Config {
     // Voice input (shortcuts.voice_input, or a tapped Shift / Ctrl bound to "toggle_voice" in
     // ascii_composer.switch_key): starts recording, and stops it. None by default.
     KeyboardShortcut voice_input_shortcut;
+    // 改错 (shortcuts.correct), a combination only. Not one of switch_keys_valid's: this one gives way to them.
+    KeyboardShortcut correct_shortcut = {kKeyModifierControl | kKeyModifierAlt, 'G'};
     // Candidate paging besides PageUp/PageDown, pressed alone while candidates are shown:
     // shortcuts.page_up is "-", "," or "[", shortcuts.page_down "=", "." or "]". - and = by
     // default (issue #57, as before 1.4.3); 0 ("" in the file, and anything else found there) is
@@ -769,6 +877,9 @@ struct Config {
 // punctuation, full/half width and voice input. Valid when every combination is a valid switch key and none
 // repeats another or the IME activation shortcut.
 bool switch_keys_valid(const Config& config);
+// 改错's key becomes none when it is not valid or another key has it: a user who gave Ctrl+Alt+G to another function
+// before 改错 came keeps that one.
+void drop_taken_correct_shortcut(Config& config);
 // Defaults: tap Shift, Ctrl+Space, Ctrl+., Shift+Space, no voice key (one equal to the IME
 // activation shortcut is left unset).
 void reset_switch_keys(Config& config);

@@ -429,7 +429,8 @@ private:
             case ControlMessageType::kLexiconRequest:
             case ControlMessageType::kUserBackupRequest:
             case ControlMessageType::kWordListRequest:
-            case ControlMessageType::kMcpRequest: {
+            case ControlMessageType::kMcpRequest:
+            case ControlMessageType::kMemoryRequest: {
                 const ControlMessageType expected_response =
                     message.type == ControlMessageType::kLexiconRequest
                         ? ControlMessageType::kLexiconResult
@@ -437,7 +438,9 @@ private:
                         ? ControlMessageType::kUserBackupResult
                     : message.type == ControlMessageType::kWordListRequest
                         ? ControlMessageType::kWordListResult
-                        : ControlMessageType::kMcpResult;
+                    : message.type == ControlMessageType::kMcpRequest
+                        ? ControlMessageType::kMcpResult
+                        : ControlMessageType::kMemoryResult;
                 ControlMessageType response_type = expected_response;
                 std::string response_payload;
                 if (message.generation != ConfigGeneration{} || !request_handler_ ||

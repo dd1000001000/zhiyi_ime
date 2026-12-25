@@ -68,11 +68,13 @@ public:
 
     // A word with this text and code (pinyin: syllables or the compact code; Wubi: the code).
     bool contains(std::string_view text, std::string_view code) const;
+    bool contains_text(std::string_view text) const;  // under any code
     // A word of a disabled list that no enabled list has: what was learned of it stays hidden.
     bool is_withheld(const std::string& text) const { return withheld_.count(text) != 0; }
 
 private:
     ExtensionLexicon() = default;
+    void build_text_index();
     void build_key_index();
     bool reads_as_syllables(const std::string& key) const;
     // Whether a key reads as whole syllables: worked out once, and only when a score needs it.
@@ -92,6 +94,7 @@ private:
     bool pinyin_ = true;
     std::vector<Word> words_;  // pinyin: by syllable ids, then frequency; Wubi: by code
     std::vector<std::uint32_t> ids_;
+    std::vector<std::uint32_t> by_text_;     // indexes by text
     std::vector<std::uint32_t> by_code_;     // pinyin: indexes by code (syllables)
     std::vector<std::uint32_t> by_compact_;  // pinyin: indexes by compact code
     std::unordered_set<std::string> syllables_;  // pinyin: the system syllables

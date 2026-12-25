@@ -1,0 +1,623 @@
+// Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
+//
+// 混输: the model's sentence beside the typed keys (mixed_align.h).
+//
+// The cheapest way to give every character of the sentence its keys: a Chinese character takes the letters of one
+// syllable (whole, its beginning, or with a slip), any other character its own key. Characters that share a unit stay
+// together, and Chinese that was typed without spaces is cut into the dictionary's words.
+
+#include <cxxime/mixed_align.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <mutex>
+#include <tuple>
+
+#include <cxxime/dict.h>
+#include <cxxime/hant_forms.h>
+#include <cxxime/query_budget.h>
+#include <cxxime/word_gap.h>
+
+namespace cxxime {
+namespace {
+
+using Kind = MixedUnit::Kind;
+
+constexpr double kBeginning = 0.1;       // the keys are the beginning of the character's syllable
+constexpr double kSlip = 0.5;            // and one more for each letter that differs
+constexpr double kNoKeys = 1.5;          // a Chinese character nobody typed
+constexpr double kOtherKey = 1.2;        // a character on the key of another
+constexpr double kOneMissing = 1.0;      // a key that made nothing, any other character nobody typed
+constexpr double kUnknownWord = -9.0;    // log10 P of a character the dictionary does not have
+constexpr std::size_t kMaxSyllable = 6;  // letters
+constexpr std::size_t kMaxWordSyllables = 6;
+
+bool is_digit(char32_t c) { return c >= '0' && c <= '9'; }
+bool is_letter(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool is_syllable(const MixedUnit& unit) { return unit.kind == Kind::kSyllable || unit.kind == Kind::kInitial; }
+bool is_apostrophe(const MixedUnit& unit) { return unit.kind == Kind::kSymbol && unit.reading == "'"; }
+
+// The key a character is typed with: small letters, half width, , for ，.
+char32_t key_of(const std::string& character) {
+    const std::string key = mixed_punctuation_key(character);
+    std::size_t at = 0;
+    char32_t c = key.empty() ? 0 : utf8_code_point_at(key, &at);
+    if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+}
+
+struct Character {  // of the sentence
+    std::string text;
+    std::size_t begin = 0, end = 0;  // bytes of the sentence
+    bool han = false;
+    bool space_before = false;
+    char32_t key = 0;
+    std::size_t first = 0, last = 0;  // the keys it took, [first, last)
+    bool plain = false;               // 注音: one of the keys of a syllable, written as they are (T3)
+    std::string reading;              // han: the syllable it was typed as
+};
+
+std::vector<Character> characters_of(const std::string& text) {
+    std::vector<Character> characters;
+    bool space = false;
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t begin = at;
+        const char32_t c = utf8_code_point_at(text, &at);
+        if (c <= ' ' || c == 0x3000) {
+            space = true;
+            continue;
+        }
+        std::string character = text.substr(begin, at - begin);
+        const char32_t key = key_of(character);
+        characters.push_back({std::move(character), begin, at, is_han(c), space, key});
+        space = false;
+    }
+    return characters;
+}
+
+struct Keys {
+    std::vector<char32_t> keys;
+    std::vector<std::size_t> unit;   // of each key
+    std::vector<std::size_t> begin;  // the first key of each unit, and the end
+};
+
+Keys keys_of(const MixedReading& reading) {
+    Keys keys;
+    for (std::size_t i = 0; i < reading.units.size(); ++i) {
+        const MixedUnit& unit = reading.units[i];
+        keys.begin.push_back(keys.keys.size());
+        // The model was shown another number where the typed one spells 注音 (mixed_keys.cc).
+        const std::string& typed = unit.kind == Kind::kNumber ? unit.model : unit.reading;
+        for (std::size_t at = 0; at < typed.size();) {
+            const std::size_t from = at;
+            utf8_code_point_at(typed, &at);
+            if (typed[from] == ' ') continue;
+            keys.keys.push_back(key_of(typed.substr(from, at - from)));
+            keys.unit.push_back(i);
+        }
+    }
+    keys.begin.push_back(keys.keys.size());
+    return keys;
+}
+
+// The letters to change, add or leave out to make one of the other.
+std::size_t letters_apart(std::string_view a, std::string_view b) {
+    std::vector<std::size_t> row(b.size() + 1);
+    for (std::size_t j = 0; j <= b.size(); ++j) row[j] = j;
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        std::size_t before = row[0]++;
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            const std::size_t changed = before + (a[i - 1] != b[j - 1]);
+            before = row[j];
+            row[j] = (std::min)({row[j] + 1, row[j - 1] + 1, changed});
+        }
+    }
+    return row.back();
+}
+
+class Aligner {
+public:
+    Aligner(const MixedReading& reading, const std::string& line, const Keys& keys, MixedScheme scheme,
+            const CharReadings& readings)
+        : reading_(reading), keys_(keys), scheme_(scheme), readings_(readings) {
+        if (scheme != MixedScheme::kZhuyin) return;
+        // The digits are keys of 注音, so T3 may have been read as ㄔˇ. The model saw the keys and can tell; not where
+        // another layout typed them (it saw 大千's).
+        for (const MixedUnit& unit : reading.units) {
+            const std::string typed = line.substr(unit.begin, unit.end - unit.begin);
+            plain_.push_back(is_syllable(unit) && typed == unit.model ? characters_of(typed) : std::vector<Character>());
+        }
+    }
+
+    // Gives each character its keys; the cost.
+    double align(std::vector<Character>& characters) {
+        const std::size_t width = keys_.keys.size() + 1;
+        steps_.assign((characters.size() + 1) * width, {});
+        steps_[0].cost = 0.0;
+        for (std::size_t j = 0; j <= characters.size(); ++j) {
+            row_ = j * width;
+            next_ = row_ + width;
+            for (std::size_t i = 0; i < width; ++i) {
+                if (steps_[row_ + i].cost == kFar) continue;
+                if (i + 1 < width) {  // a key that made nothing; ' only parts syllables
+                    const bool nothing = is_apostrophe(reading_.units[keys_.unit[i]]);
+                    offer(row_ + i + 1, row_ + i, nothing ? 0.0 : kOneMissing, nullptr);
+                }
+                if (j == characters.size()) continue;
+                if (!plain_.empty()) plain(characters, j, i);
+                if (characters[j].han) han(characters[j], i);
+                else other(characters[j], i);
+            }
+        }
+        std::size_t at = steps_.size() - 1;
+        const double cost = steps_[at].cost;
+        while (at > 0) {
+            const Step& step = steps_[at];
+            for (std::size_t j = step.from / width; j < at / width; ++j) {
+                Character& character = characters[j];
+                character.first = step.from % width;
+                character.last = at % width;
+                character.plain = step.plain;
+                if (step.reading != nullptr) character.reading = *step.reading;
+            }
+            at = step.from;
+        }
+        return cost;
+    }
+
+private:
+    static constexpr double kFar = std::numeric_limits<double>::infinity();
+    struct Step {
+        double cost = kFar;
+        std::size_t from = 0;
+        const std::string* reading = nullptr;
+        bool plain = false;
+    };
+
+    // The characters from j on are the keys of the syllable that begins at key i.
+    void plain(const std::vector<Character>& characters, std::size_t j, std::size_t i) {
+        if (i >= keys_.keys.size() || i != keys_.begin[keys_.unit[i]]) return;
+        const std::vector<Character>& typed = plain_[keys_.unit[i]];
+        if (typed.empty() || typed.size() > characters.size() - j) return;
+        const bool same = std::equal(typed.begin(), typed.end(), characters.begin() + static_cast<std::ptrdiff_t>(j),
+                                     [](const Character& a, const Character& b) { return !b.han && a.key == b.key; });
+        if (!same) return;
+        const std::size_t width = keys_.keys.size() + 1;
+        const std::size_t to = (j + typed.size()) * width + keys_.begin[keys_.unit[i] + 1];
+        offer(to, row_ + i, 0.0, nullptr);
+        if (steps_[to].from == row_ + i) steps_[to].plain = true;
+    }
+
+    void offer(std::size_t to, std::size_t from, double cost, const std::string* reading) {
+        if (steps_[from].cost + cost < steps_[to].cost) steps_[to] = {steps_[from].cost + cost, from, reading};
+    }
+
+    void other(const Character& character, std::size_t i) {
+        offer(next_ + i, row_ + i, kOneMissing, nullptr);
+        if (i < keys_.keys.size()) {
+            offer(next_ + i + 1, row_ + i, keys_.keys[i] == character.key ? 0.0 : kOtherKey, nullptr);
+        }
+    }
+
+    void han(const Character& character, std::size_t i) {
+        const std::vector<std::string>* readings = readings_.find(character.text);
+        offer(next_ + i, row_ + i, kNoKeys, readings != nullptr ? &readings->front() : nullptr);
+        if (i >= keys_.keys.size()) return;
+        const std::size_t first = keys_.unit[i], rest = keys_.begin[first + 1] - i;
+        const MixedUnit& unit = reading_.units[first];
+        if (!is_syllable(unit) && unit.kind != Kind::kEnglish) return;
+        const std::string letters = letters_from(i);
+        if (readings == nullptr) {  // a character the dictionary does not have reads as anything
+            if (i == keys_.begin[first] && rest <= kMaxSyllable) offer(next_ + i + rest, row_ + i, kSlip, nullptr);
+            return;
+        }
+        for (const std::string& reading : *readings) {
+            // The syllable itself, also where the letters were cut in another way (xi an, xian).
+            if (letters.compare(0, reading.size(), reading) == 0) {
+                offer(next_ + i + reading.size(), row_ + i, 0.0, &reading);
+                continue;
+            }
+            // Several initials are often one unit (gd); a syllable is taken whole.
+            const bool whole = unit.kind == Kind::kSyllable;
+            if (whole && i != keys_.begin[first]) continue;
+            for (std::size_t length = whole ? rest : 1; length <= (std::min)(rest, kMaxSyllable); ++length) {
+                const std::string typed = letters.substr(0, length);
+                const bool begins = reading.compare(0, length, typed) == 0;
+                if (!begins && length < rest) continue;
+                offer(next_ + i + length, row_ + i,
+                      begins ? kBeginning : kSlip + static_cast<double>(letters_apart(reading, typed)), &reading);
+            }
+        }
+    }
+
+    // The letters a syllable can be made of from key i on: not over a space, but 注音's is a tone.
+    std::string letters_from(std::size_t i) const {
+        std::string letters;
+        const std::size_t chunk = reading_.units[keys_.unit[i]].chunk;
+        for (; i < keys_.keys.size() && letters.size() < kMaxSyllable; ++i) {
+            const MixedUnit& unit = reading_.units[keys_.unit[i]];
+            if (!is_letter(keys_.keys[i]) || (unit.chunk != chunk && scheme_ != MixedScheme::kZhuyin)) break;
+            letters += static_cast<char>(keys_.keys[i]);
+        }
+        return letters;
+    }
+
+    const MixedReading& reading_;
+    const Keys& keys_;
+    const MixedScheme scheme_;
+    const CharReadings& readings_;
+    std::vector<std::vector<Character>> plain_;  // of each unit: a syllable's keys as they are; empty: not to be taken so
+    std::vector<Step> steps_;                    // characters x keys
+    std::size_t row_ = 0, next_ = 0;
+};
+
+// Units that cannot be told apart, and what they made.
+struct Cell {
+    enum class Sort { kLost, kHan, kEnglish, kNumber, kRaw, kSymbol };
+    std::size_t first = 0, last = 0;  // units, [first, last)
+    std::vector<const Character*> characters;
+    Sort sort = Sort::kLost;
+    bool is(Sort wanted) const { return sort == wanted; }
+    bool word() const { return sort == Sort::kHan || sort == Sort::kEnglish; }
+};
+
+std::vector<Cell> cells_of(const MixedReading& reading, const Keys& keys, const std::vector<Character>& characters) {
+    std::vector<Cell> cells;
+    std::size_t unit = 0;  // the next one no cell has
+    const auto skip_to = [&](std::size_t end) {
+        for (; unit < end; ++unit) cells.push_back({unit, unit + 1});
+    };
+    for (const Character& character : characters) {
+        if (character.first == character.last) continue;
+        const std::size_t first = keys.unit[character.first], last = keys.unit[character.last - 1] + 1;
+        skip_to(first);
+        if (first < unit) cells.back().last = (std::max)(cells.back().last, last);
+        else cells.push_back({first, last});
+        cells.back().characters.push_back(&character);
+        unit = (std::max)(unit, last);
+    }
+    skip_to(reading.units.size());
+
+    for (Cell& cell : cells) {
+        const Kind kind = reading.units[cell.first].kind;
+        const bool han = std::any_of(cell.characters.begin(), cell.characters.end(), [](auto* c) { return c->han; });
+        cell.sort = kind == Kind::kSymbol          ? Cell::Sort::kSymbol
+                    : kind == Kind::kNumber        ? Cell::Sort::kNumber
+                    : kind == Kind::kRaw           ? Cell::Sort::kRaw
+                    : cell.characters.empty()      ? Cell::Sort::kLost
+                    : han                          ? Cell::Sort::kHan
+                                                   : Cell::Sort::kEnglish;
+    }
+
+    // What the model wrote without a key goes with the word before it, else with the one after it. A mark, or a word
+    // between two numbers, that nobody typed is left out.
+    for (std::size_t i = 0; i < characters.size(); ++i) {
+        const Character& extra = characters[i];
+        if (extra.first != extra.last || (!extra.han && !is_letter(extra.key))) continue;
+        const auto holds = [&](const Character* neighbour) {
+            return std::find_if(cells.begin(), cells.end(), [&](const Cell& cell) {
+                return std::find(cell.characters.begin(), cell.characters.end(), neighbour) != cell.characters.end();
+            });
+        };
+        if (i > 0) {
+            const auto before = holds(&characters[i - 1]);
+            if (before != cells.end() && before->word()) {
+                before->characters.insert(std::find(before->characters.begin(), before->characters.end(), &characters[i - 1]) + 1,
+                                          &extra);
+                continue;
+            }
+        }
+        std::size_t next = i + 1;
+        while (next < characters.size() && characters[next].first == characters[next].last) ++next;
+        const auto after = next < characters.size() ? holds(&characters[next]) : cells.end();
+        if (after != cells.end() && after->word()) {
+            const auto place = std::find(after->characters.begin(), after->characters.end(), &characters[next]);
+            after->characters.insert(place, &extra);
+        }
+    }
+    return cells;
+}
+
+std::string text_of(const std::vector<const Character*>& characters) {
+    std::string text;
+    for (std::size_t i = 0; i < characters.size(); ++i) {
+        // Between two Chinese characters there is never one.
+        if (i > 0 && characters[i]->space_before && !(characters[i]->han && characters[i - 1]->han)) text += ' ';
+        text += characters[i]->text;
+    }
+    return text;
+}
+
+// Where Chinese typed without spaces is cut: the likeliest words of the dictionary. The cells after which a word ends.
+std::vector<std::size_t> word_ends(const std::vector<Cell>& cells, std::size_t first, std::size_t last, const Dict& dict,
+                                   const CharReadings& readings) {
+    struct Best {
+        double score = -std::numeric_limits<double>::infinity();
+        std::size_t from = 0;
+    };
+    const std::shared_ptr<const HantForms> forms = dict.hant_forms();
+    SpanLookupLimits limits;
+    limits.max_range_queries = limits.max_entry_scans = limits.max_results = std::numeric_limits<std::uint32_t>::max();
+    limits.max_candidates_per_range = 1024;
+    std::vector<Best> best(last - first + 1);
+    best[0].score = 0.0;
+    for (std::size_t from = first; from < last; ++from) {
+        std::vector<std::uint32_t> ids;
+        std::string text;
+        bool readable = true, longer = true;
+        for (std::size_t to = from + 1; to <= last && readable && longer && (to == from + 1 || ids.size() < kMaxWordSyllables);
+             ++to) {
+            for (const Character* character : cells[to - 1].characters) {
+                ids.push_back(dict.syllable_to_id(character->reading));
+                readable = readable && character->han && ids.back() != UINT32_MAX;
+                text += character->text;
+            }
+            double score = to == from + 1 ? kUnknownWord : -std::numeric_limits<double>::infinity();
+            if (readable) {
+                std::vector<Candidate> found;
+                SpanLookupStats stats;
+                longer = dict.lookup_exact_span(ids, 0, ids.size(), limits, QueryDeadline{}, found, stats);
+                const std::string shown = forms ? forms->shown(text) : text;
+                for (const Candidate& word : found) {
+                    if (word.text != text && word.text != shown) continue;
+                    const int frequency = (std::max)(1, word.source_frequency);
+                    score = (std::max)(score, std::log10(frequency) - readings.log_total());
+                }
+            }
+            Best& end = best[to - first];
+            if (best[from - first].score + score > end.score) end = {best[from - first].score + score, from};
+        }
+    }
+    std::vector<std::size_t> ends;
+    for (std::size_t at = last; at > first; at = best[at - first].from) ends.push_back(at);
+    std::reverse(ends.begin(), ends.end());
+    return ends;
+}
+
+// A mark as it was typed, in the width of the text before it.
+std::string typed_mark(const std::string& typed, bool after_han) {
+    if (!after_han || typed.size() != 1) return typed;
+    static const std::unordered_map<char, const char*> marks = {{',', "，"}, {'.', "。"}, {'?', "？"}, {'!', "！"},
+                                                                {':', "："}, {';', "；"}, {'\\', "、"}, {'(', "（"},
+                                                                {')', "）"}, {'<', "《"}, {'>', "》"}, {'^', "…"},
+                                                                {'_', "—"}, {'`', "·"}};
+    const auto found = marks.find(typed[0]);
+    return found == marks.end() ? typed : found->second;
+}
+
+bool same_letters(const std::string& text, const std::string& typed) {
+    std::vector<char32_t> a, b;
+    for (const Character& c : characters_of(text)) a.push_back(c.key);
+    for (const Character& c : characters_of(typed)) b.push_back(c.key);
+    return a == b;
+}
+
+bool has_capital(const std::string& text) {
+    return std::any_of(text.begin(), text.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+}
+
+// The typed word with the capitals of the model's, when the user typed none.
+std::string with_capitals_of(const std::string& text, std::string typed) {
+    const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+    const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+    if (has_capital(typed)) return typed;
+    const bool all = std::count_if(text.begin(), text.end(), upper) > 1 && std::none_of(text.begin(), text.end(), lower);
+    const std::size_t count = all ? typed.size() : !text.empty() && upper(text[0]) ? 1 : 0;
+    for (std::size_t i = 0; i < count && i < typed.size(); ++i) {
+        if (lower(typed[i])) typed[i] = static_cast<char>(typed[i] - 'a' + 'A');
+    }
+    return typed;
+}
+
+// The least likely token of the text at bytes [begin, end); 1 when the tokens are not of this text.
+double least_likely(const MixedWritten& written, std::size_t begin, std::size_t end) {
+    double least = 1.0;
+    std::size_t at = 0;
+    for (const auto& [text, probability] : written.tokens) {
+        if (at < end && at + text.size() > begin) least = (std::min)(least, static_cast<double>(probability));
+        at += text.size();
+    }
+    return at == written.text.size() ? least : 1.0;
+}
+
+}  // namespace
+
+std::shared_ptr<const CharReadings> CharReadings::of(Dict& dict, const PinyinResourceSet&) {
+    const CandidateStoreView store = dict.candidate_store();
+    const std::shared_ptr<const HantForms> forms = dict.hant_forms();
+    struct Kept {
+        std::uint64_t dictionary = 0;
+        std::shared_ptr<const HantForms> forms;
+        std::shared_ptr<const CharReadings> readings;
+    };
+    static std::mutex mutex;
+    static std::vector<Kept> kept;  // the newest last; one for each script and method in use
+    const std::lock_guard<std::mutex> lock(mutex);
+    for (const Kept& entry : kept) {
+        if (entry.dictionary == store.fingerprint && entry.forms == forms) return entry.readings;
+    }
+
+    auto made = std::make_shared<CharReadings>();
+    double total = 0.0;
+    for (std::uint32_t i = 0; i < store.entry_count; ++i) {
+        const CandidateStoreEntry& entry = store.entries[i];
+        total += (std::max)(0, entry.frequency);
+        if (entry.text_len > 4 || !candidate_store_entry_valid(store, i)) continue;
+        const std::string_view text(store.strings + entry.text_offset, entry.text_len);
+        const std::string_view syllable(store.strings + entry.syllable_ids_offset, entry.syllable_ids_len);
+        const auto add = [&](std::string_view shown) {
+            std::size_t end = 0;
+            const char32_t character = utf8_code_point_at(shown, &end);
+            if (end != shown.size() || !is_han(character)) return;
+            std::vector<std::string>& syllables = made->readings_[character];
+            if (std::find(syllables.begin(), syllables.end(), syllable) == syllables.end()) syllables.emplace_back(syllable);
+        };
+        add(text);
+        if (forms) add(forms->shown(text));
+    }
+    if (total > 0.0) made->log_total_ = std::log10(total);
+    constexpr std::size_t kDictionaries = 4;
+    if (kept.size() >= kDictionaries) kept.erase(kept.begin());
+    kept.push_back({store.fingerprint, forms, made});
+    return made;
+}
+
+const std::vector<std::string>* CharReadings::find(std::string_view character) const {
+    if (character.empty()) return nullptr;
+    std::size_t end = 0;
+    const auto found = readings_.find(utf8_code_point_at(character, &end));
+    return found != readings_.end() ? &found->second : nullptr;
+}
+
+std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std::string& line, const MixedWritten& written,
+                                         MixedScheme scheme, Dict& dict, const CharReadings& readings,
+                                         const MixedMarks& marks) {
+    const std::vector<MixedUnit>& units = reading.units;
+    std::vector<Character> characters = characters_of(written.text);
+    if (characters.empty() || units.empty()) return std::nullopt;
+    const Keys keys = keys_of(reading);
+    if (Aligner(reading, line, keys, scheme, readings).align(characters) > static_cast<double>(units.size())) return std::nullopt;
+    // No number may be lost, added or changed; the digits of a syllable's keys were compared with these already.
+    std::u32string typed_digits, written_digits;
+    std::copy_if(keys.keys.begin(), keys.keys.end(), std::back_inserter(typed_digits), is_digit);
+    for (const Character& c : characters) {
+        if (is_digit(c.key) && !c.plain) written_digits += c.key;
+    }
+    if (typed_digits != written_digits) return std::nullopt;
+
+    const std::vector<Cell> cells = cells_of(reading, keys, characters);
+    using Sort = Cell::Sort;
+    MixedSentence sentence;
+    sentence.reading = reading;
+    std::vector<MixedGroup>& groups = sentence.groups;
+    std::vector<double> sure;  // of each group
+    std::size_t waiting = 0;   // units that made nothing before the next word
+    bool open = false;         // the group before takes what made nothing, and an English word that goes on (don't)
+
+    // The units [cells[first].first, cells[last - 1].last) and what they made; `text`: instead of the model's.
+    const auto add = [&](std::size_t first, std::size_t last, const std::string* text) {
+        MixedGroup group;
+        group.first = cells[first].first - waiting;
+        group.count = cells[last - 1].last - group.first;
+        waiting = 0;
+        std::vector<const Character*> made;
+        for (std::size_t i = first; i < last; ++i) {
+            made.insert(made.end(), cells[i].characters.begin(), cells[i].characters.end());
+        }
+        group.symbol = cells[first].is(Sort::kSymbol);
+        group.text = text != nullptr ? *text : text_of(made);
+        group.space_before = !made.empty() && made.front()->space_before;
+        double least = 1.0;
+        if (!made.empty() && text == nullptr) least = least_likely(written, made.front()->begin, made.back()->end);
+        groups.push_back(std::move(group));
+        sure.push_back(least);
+    };
+    const auto chunk = [&](std::size_t cell) { return units[cells[cell].first].chunk; };
+
+    for (std::size_t i = 0; i < cells.size();) {
+        const Cell& cell = cells[i];
+        const MixedUnit& unit = units[cell.first];
+        std::size_t end = i + 1;
+        if (cell.is(Sort::kLost) || (is_apostrophe(unit) && cell.characters.empty())) {
+            if (open) {
+                groups.back().count = cell.last - groups.back().first;
+            } else if (end < cells.size() && (cells[end].word() || cells[end].is(Sort::kLost))) {
+                waiting += cell.last - cell.first;
+            } else {
+                std::string typed;
+                for (std::size_t k = cell.first - waiting; k < cell.last; ++k) typed += units[k].engine;
+                add(i, end, &typed);
+            }
+        } else if (cell.is(Sort::kSymbol)) {
+            const bool han_before = !groups.empty() && !groups.back().text.empty() &&
+                                    is_han(last_edge(groups.back().text, false).ch);
+            const bool same = cell.characters.size() == 1 && cell.characters[0]->key == key_of(unit.reading);
+            const std::string typed = typed_mark(unit.reading, han_before);
+            add(i, end, same && unit.reading.size() == 1 ? nullptr : &typed);
+            open = false;
+        } else if (cell.is(Sort::kNumber) || cell.is(Sort::kRaw)) {
+            // A link has to be there letter by letter.
+            if (cell.is(Sort::kRaw) && !same_letters(text_of(cell.characters), unit.reading)) return std::nullopt;
+            add(i, end, &unit.reading);
+            open = false;
+        } else if (cell.is(Sort::kEnglish)) {
+            // Letters read one by one, and the two sides of an apostrophe, are one word when the model wrote them so.
+            const auto goes_on = [&](std::size_t next) {
+                return next < cells.size() && chunk(next) == chunk(i) && !cells[next].characters.empty() &&
+                       !cells[next].characters.front()->space_before &&
+                       (cells[next].is(Sort::kEnglish) ||
+                        (is_apostrophe(units[cells[next].first]) && next + 1 < cells.size() &&
+                         cells[next + 1].is(Sort::kEnglish) && chunk(next + 1) == chunk(i) &&
+                         !cells[next + 1].characters.front()->space_before));
+            };
+            while (goes_on(end)) ++end;
+            // An English word keeps the letters and the capitals typed, unless the model made Chinese of it.
+            std::vector<const Character*> made;
+            for (std::size_t k = i; k < end; ++k) made.insert(made.end(), cells[k].characters.begin(), cells[k].characters.end());
+            const bool letters = std::any_of(units.begin() + static_cast<std::ptrdiff_t>(cell.first),
+                                             units.begin() + static_cast<std::ptrdiff_t>(cells[end - 1].last),
+                                             [](const MixedUnit& u) { return u.kind == Kind::kEnglish; }) &&
+                                 std::none_of(made.begin(), made.end(), [](const Character* c) { return c->han; });
+            std::string typed = line.substr(unit.begin, units[cells[end - 1].last - 1].end - unit.begin);
+            const std::string wrote = text_of(made);
+            const bool changed = letters && (!same_letters(wrote, typed) || has_capital(typed));
+            if (changed) typed = with_capitals_of(wrote, std::move(typed));
+            add(i, end, changed ? &typed : nullptr);
+            open = true;
+        } else {
+            const bool zhuyin = scheme == MixedScheme::kZhuyin;
+            std::size_t syllables = 0;
+            const auto count = [&](const Cell& part) {
+                syllables += static_cast<std::size_t>(
+                    std::count_if(part.characters.begin(), part.characters.end(), [](auto* c) { return c->han; }));
+            };
+            count(cell);
+            while (end < cells.size() && (cells[end].is(Sort::kHan) || cells[end].is(Sort::kLost)) &&
+                   (zhuyin || chunk(end) == chunk(i))) {
+                count(cells[end++]);
+            }
+            if (!zhuyin && syllables <= static_cast<std::size_t>(marks.group_syllables)) {
+                add(i, end, nullptr);
+            } else {
+                std::size_t from = i;
+                for (const std::size_t to : word_ends(cells, i, end, dict, readings)) {
+                    add(from, to, nullptr);
+                    from = to;
+                }
+            }
+            open = true;
+        }
+        i = end;
+    }
+
+    std::vector<std::size_t> unsure;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        MixedGroup& group = groups[i];
+        group.begin = units[group.first].begin;
+        group.end = units[group.first + group.count - 1].end;
+        const std::string typed = line.substr(group.begin, group.end - group.begin);
+        // Letters as they were typed need no look.
+        if (!group.symbol && sure[i] < marks.unsure && !same_letters(group.text, typed)) unsure.push_back(i);
+    }
+    std::stable_sort(unsure.begin(), unsure.end(), [&](std::size_t a, std::size_t b) { return sure[a] < sure[b]; });
+    if (unsure.size() > static_cast<std::size_t>(marks.max_marks)) unsure.resize(static_cast<std::size_t>(marks.max_marks));
+    for (const std::size_t i : unsure) groups[i].unsure = true;
+    return sentence;
+}
+
+std::string join_mixed(const std::vector<MixedGroup>& groups, std::size_t first, std::size_t last, bool space) {
+    std::string text;
+    for (std::size_t i = first; i < last && i < groups.size(); ++i) {
+        const MixedGroup& group = groups[i];
+        if (i > first && group.space_before) {
+            const bool chinese = is_han(last_edge(groups[i - 1].text, false).ch) || is_han(first_edge(group.text, false).ch);
+            if (space || !chinese) text += ' ';
+        }
+        text += group.text;
+    }
+    return text;
+}
+
+}  // namespace cxxime

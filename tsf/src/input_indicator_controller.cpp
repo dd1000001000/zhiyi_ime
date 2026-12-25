@@ -37,6 +37,7 @@ cxxime::ImeMenuCommand language_command(cxxime::Language language) {
     switch (language) {
     case cxxime::Language::kEnglish: return cxxime::ImeMenuCommand::kEnglish;
     case cxxime::Language::kHant: return cxxime::ImeMenuCommand::kTraditional;
+    case cxxime::Language::kMixed: return cxxime::ImeMenuCommand::kMixedTyping;
     case cxxime::Language::kHans:
     default: return cxxime::ImeMenuCommand::kChinese;
     }
@@ -48,7 +49,8 @@ cxxime::ImeMenuChoices ime_menu_choices(const cxxime::Config& config, bool hant_
                                         const std::vector<std::string>& hant_not_installed) {
     cxxime::ImeMenuChoices choices;
     choices.languages.clear();
-    for (cxxime::Language language : cxxime::usable_cycle(config, hant_ready)) {
+    // 混输 always counts here: whether it can be used is in the status (ime_menu_items).
+    for (cxxime::Language language : cxxime::usable_cycle(config, hant_ready, true)) {
         choices.languages.push_back(language_command(language));
     }
     const cxxime::InputMethodsConfig& methods = config.input_methods;

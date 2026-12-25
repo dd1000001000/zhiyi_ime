@@ -59,6 +59,10 @@ EngineRuntimeState::create(Config config, std::shared_ptr<Dict> pinyin_dict,
                                 !shuangpin_resources->has_spellings())) {
         return nullptr;
     }
+    if (config.uni.enable) {  // 高级模型 is told the user's own words
+        pinyin_dict->index_texts();
+        if (wubi_dict) wubi_dict->index_texts();
+    }
     return std::shared_ptr<const EngineRuntimeState>(new EngineRuntimeState(
         std::move(config), std::move(pinyin_dict), std::move(wubi_dict),
         std::move(pinyin_resources), std::move(symbol_table), std::move(shuangpin_resources)));

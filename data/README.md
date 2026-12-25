@@ -15,6 +15,7 @@
 | 词典源数据 | `pinyin-hant.regions.tsv` | 是 | 繁體词库的台灣 / 香港用词权重（#62），与上面同一次生成，不要手改；随安装包分发 |
 | 简繁转换表 | `opencc/*.txt` | 是 | OpenCC ver.1.4.2 的 `STPhrases`、`STCharacters`、`TSPhrases`、`TSCharacters`、`TWVariants`、`HKVariants`（Apache-2.0），原样不改（SHA-256 与 `tools/dict_builder/opencc_tables.py` 固定的一致）；引擎的 `script_convert.h` 读它按词简繁转换、换台灣 / 香港字形，随安装包分发 |
 | 英文词表 | `english.words.tsv`、`english/` | 是 | 英文单词与词频（`tools/build_english_dictionary.py` 由 `english/` 下的 rime-ice 词表和 wordfreq 生成） |
+| 混输英文词频 | `mixed_english.tsv` | 是 | 英文词在中文句子里出现的次数，混输用它判断一段字母是英文还是拼音；每行“词、制表符、次数”，小写，次数多的在前。从 FineWeb-2（cmn_Hani）、CSL、LCCC、WildChat-1M 数出来的（见 `THIRD_PARTY_NOTICES.txt`），不要手改；随安装包分发 |
 | 界面文字 | `ui.zh-CN.json`、`ui.zh-TW.json`、`ui.en-US.json` | 是 | 设置程序的简体、繁體、英文界面文字，三份的键必须一致 |
 | 授权材料 | `licenses/rime-ice-GPL-3.0.txt` | 是 | 雾凇拼音 GPL-3.0-only 完整许可证 |
 | 可审查派生数据 | `symbols.json` | 是 | 由 `symbol_catalog.json` 生成的符号分类，见“独立符号清单维护” |

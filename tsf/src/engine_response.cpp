@@ -21,6 +21,16 @@ bool read_field(const char (&field)[Capacity], std::string* value) {
     return true;
 }
 
+// commit_text or preedit: whole from long_text when the field holds only its start (a line of 混输).
+template <std::size_t Capacity>
+bool read_line(const cxxime::IPCResponse& response, const char (&field)[Capacity],
+               std::uint32_t kind, std::string* value) {
+    if (response.long_text_kind != kind) return read_field(field, value);
+    if (response.long_text_bytes > sizeof(response.long_text)) return false;
+    value->assign(response.long_text, response.long_text_bytes);
+    return true;
+}
+
 bool utf8_prefix_to_utf16(const std::string& text, std::size_t bytes, std::size_t* utf16_units) {
     if (!utf16_units || bytes > text.size() ||
         (bytes < text.size() && (static_cast<unsigned char>(text[bytes]) & 0xc0) == 0x80)) {
@@ -67,8 +77,8 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
         return false;
     }
 
-    std::string preedit;
-    if (!read_field(response.preedit, &preedit)) {
+    std::string& preedit = presentation->preedit;
+    if (!read_line(response, response.preedit, cxxime::kLongTextPreedit, &preedit)) {
         return false;
     }
     constexpr std::uint32_t kSyllableBoundaryFlag = cxxime::preedit_presentation_flag(
@@ -234,7 +244,8 @@ bool decode_engine_commit_text(const cxxime::IPCResponse& response, std::wstring
         return false;
     }
     std::string utf8;
-    return read_field(response.commit_text, &utf8) && utf8_to_utf16(utf8, commit_text);
+    return read_line(response, response.commit_text, cxxime::kLongTextCommit, &utf8) &&
+           utf8_to_utf16(utf8, commit_text);
 }
 
 CompositionAnswer composition_answer(const cxxime::IPCResponse& response) {

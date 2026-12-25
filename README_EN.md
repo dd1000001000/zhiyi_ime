@@ -64,11 +64,13 @@ Linked pages whose name does not end in `.en.md` are in Chinese.
   Light, dark or your own [skin](docs/skins.en.md).
 - **Profile**: characters typed, a heat map and how often the models helped; numbers only, never what you typed.
 - **[Model plugins](docs/model-plugins.en.md)**: use your own model for word choice, sentences, next words, translation or voice.
+- **[Advanced model](docs/settings-guide.md#实验室)**: downloaded in the Playground page and run on your computer. Type pinyin, English and numbers in one line and turn it
+  into a sentence, correct text, and get better word choice and next words; off by default.
 - **[Let AI change settings](docs/settings-mcp.en.md)**: once turned on in the Playground page, AI apps that speak MCP can read and change settings; off by default.
 - **Backup and transfer**: settings, dictionaries and learning records in one file for another computer; the data can live on another drive.
 - The interface comes in Simplified Chinese, Traditional Chinese and English.
 
-**Privacy**: the built-in models for word choice, sentences, learning mode, translation and voice all run on your computer; what you
+**Privacy**: the built-in models for word choice, sentences, learning mode, translation and voice and the advanced model all run on your computer; what you
 type is not uploaded. Third-party model plugins and the AI apps you connect decide for themselves whether they use the network.
 The user experience program is off by default and keeps its records on your computer. See the [privacy notes](docs/privacy.en.md).
 
@@ -105,7 +107,7 @@ structure, training and results are on the model cards on [Hugging Face](https:/
 
 - **In the installer**: [zhen-feather-1222](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M) (word choice, sentences, next words) and a word n-gram each for Simplified and Traditional Chinese.
 - **Downloaded in Settings**: translation model V5 (about 360 MB, Learning page); the voice models SenseVoice-Small (about 240 MB) and
-  Qwen3-ASR-0.6B (about 680 MB, Voice input page), which are not Zhiyi's.
+  Qwen3-ASR-0.6B (about 680 MB, Voice input page), which are not Zhiyi's; the advanced model (about 710 MB, Playground page), which Zhiyi fine-tuned from Qwen2.5-0.5B.
 
 ## Credits
 
@@ -123,7 +125,8 @@ Zhiyi IME is a modified version of [CxxIME](https://github.com/deanxyuan/cxx-ime
 - [Youmo IME](https://github.com/Sraw/youmo-ime): the base of the word n-gram (its pinyin language model) and the tool that mixed it (LGPL-2.1-or-later); that base comes from [libime](https://github.com/fcitx/libime) (LGPL-2.1-or-later) and pages of [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By) and [Common Crawl](https://commoncrawl.org)
 - [CSL](https://github.com/ydli-ai/CSL) (Chinese Scientific Literature, Apache-2.0): the science text mixed into the word n-gram, and part of the training text of the zhen-feather models
 - [rime-stroke](https://github.com/rime/rime-stroke) (LGPL-3.0), the [Chinese character splits](https://github.com/kfcd/chaizi) of kaifangcidian.com (CC BY 3.0) and [pinyin-data](https://github.com/mozillazg/pinyin-data) (MIT): the strokes, splits and readings of U mode
-- [llama.cpp](https://github.com/ggml-org/llama.cpp): the offline translation runtime (MIT, downloaded with the model)
+- [llama.cpp](https://github.com/ggml-org/llama.cpp): the runtime of the offline translation model and the advanced model (MIT, downloaded with the models)
+- [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B): the base of the advanced model (Apache-2.0)
 - [LCCC](https://github.com/thu-coai/CDial-GPT) (MIT) and the Chinese part of [C4](https://huggingface.co/datasets/allenai/c4) (ODC-BY): part of the distillation text
 - [Tatoeba](https://tatoeba.org) (CC BY 2.0 FR) and the English, Japanese, Korean, French, German, Spanish, Russian and Vietnamese parts of [C4](https://huggingface.co/datasets/allenai/c4) (ODC-BY): the foreign-language source texts of offline translation model v3
 - [SkyPile-150B](https://huggingface.co/datasets/Skywork/SkyPile-150B) (Skywork, Skywork Community License): part of the training text for long-pinyin composition, the Chinese sentences of offline translation model v3, and part of 1.4V2-Long-L18's and Long-L12's word-choice data and of Long-L12's composition data

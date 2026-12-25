@@ -7,6 +7,7 @@ add_library(cxxime-ui STATIC
     src/expanded_layout.cc
     src/gdi_renderer.cc
     src/layout.cc
+    src/mixed_layout.cc
     src/skin_painter.cc
     src/theme.cc
     src/window_position.cc

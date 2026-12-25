@@ -22,6 +22,23 @@ bool response_copy_field(char* dst, size_t dst_size, const std::string& src) {
     return true;
 }
 
+// A commit or preedit into its field. One the field cannot hold goes whole into long_text, for a client that reads it
+// (a line of 混输), and its start, cut at a character edge, into the field.
+template <std::size_t N>
+bool copy_line(char (&field)[N], const std::string& text, std::uint32_t kind, bool long_text,
+               cxxime::IPCResponse* response) {
+    if (text.size() < N) return response_copy_field(field, N, text);
+    if (!long_text || response->long_text_kind != cxxime::kLongTextNone ||
+        !response_copy_field(response->long_text, sizeof(response->long_text), text)) {
+        return false;
+    }
+    response->long_text_kind = kind;
+    response->long_text_bytes = static_cast<std::uint32_t>(text.size());
+    std::size_t end = N - 1;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+    return response_copy_field(field, N, text.substr(0, end));
+}
+
 // A candidate annotation cut to `capacity - 1` bytes at a space (pinyin syllables) or at
 // least a UTF-8 boundary: an annotation never fails the response.
 std::string fit_comment(const std::string& text, size_t capacity) {
@@ -82,8 +99,8 @@ void fill_process_response_fields(const ProcessKeyResult& result,
 
     if (!result.commit_text.empty() &&
         (!is_valid_utf8_field(result.commit_text) ||
-         !response_copy_field(response->commit_text, sizeof(response->commit_text),
-                              result.commit_text))) {
+         !copy_line(response->commit_text, result.commit_text, cxxime::kLongTextCommit, result.long_text,
+                    response))) {
         response->status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
         return;
     }
@@ -127,7 +144,7 @@ void fill_process_response_fields(const ProcessKeyResult& result,
         !is_valid_utf8_offset(result.preedit, focused_end) ||
         (result.preedit_presentation_flags & ~kKnownPreeditPresentationFlags) != 0 ||
         !aux_valid ||
-        !response_copy_field(response->preedit, sizeof(response->preedit), result.preedit)) {
+        !copy_line(response->preedit, result.preedit, cxxime::kLongTextPreedit, result.long_text, response)) {
         response->status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
         return;
     }

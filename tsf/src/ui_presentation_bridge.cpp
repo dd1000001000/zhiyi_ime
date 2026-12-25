@@ -30,9 +30,14 @@ cxxime::UiOwnership ui_ownership(cxxime_tsf::CandidateOwnership ownership) {
     }
 }
 
+// What the field cannot hold is left out, from a character on.
 void copy_packet_text(char* destination, std::size_t capacity, std::uint32_t* length,
                       const std::string& source) {
-    const std::size_t copied = (std::min)(capacity, source.size());
+    std::size_t copied = (std::min)(capacity, source.size());
+    while (copied > 0 && copied < source.size() &&
+           (static_cast<unsigned char>(source[copied]) & 0xc0) == 0x80) {
+        --copied;
+    }
     if (copied > 0) {
         std::memcpy(destination, source.data(), copied);
     }
@@ -196,12 +201,16 @@ void TextService::_publish_ui_presentation() {
         if (_caret_is_guess()) snapshot.caret_flags |= cxxime::kUiCaretGuessed;
     }
 
+    // A line of 混输 can be longer than the packet's preedit: every offset stays inside what is sent.
+    const auto in_preedit = [&snapshot](std::size_t offset) {
+        return static_cast<std::uint32_t>(
+            (std::min)(offset, static_cast<std::size_t>(snapshot.preedit_length)));
+    };
     const std::string& preedit = _candidatePresentation.popup_preedit();
     if (!preedit.empty()) {
         copy_packet_text(snapshot.preedit, sizeof(snapshot.preedit), &snapshot.preedit_length,
                          preedit);
-        snapshot.preedit_cursor = static_cast<std::uint32_t>(
-            (std::min)(_candidatePresentation.popup_preedit_cursor(), preedit.size()));
+        snapshot.preedit_cursor = in_preedit(_candidatePresentation.popup_preedit_cursor());
         snapshot.flags |= cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kHasPreedit);
     }
 
@@ -253,12 +262,9 @@ void TextService::_publish_ui_presentation() {
         snapshot.flags |= cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kHasCandidates);
     }
     snapshot.candidate_revision = _candidatePresentation.candidate_revision();
-    snapshot.converted_prefix_bytes = static_cast<std::uint32_t>(
-        _candidatePresentation.converted_prefix_bytes());
-    snapshot.focused_preedit_start_bytes = static_cast<std::uint32_t>(
-        _candidatePresentation.focused_preedit_start());
-    snapshot.focused_preedit_end_bytes = static_cast<std::uint32_t>(
-        _candidatePresentation.focused_preedit_end());
+    snapshot.converted_prefix_bytes = in_preedit(_candidatePresentation.converted_prefix_bytes());
+    snapshot.focused_preedit_start_bytes = in_preedit(_candidatePresentation.focused_preedit_start());
+    snapshot.focused_preedit_end_bytes = in_preedit(_candidatePresentation.focused_preedit_end());
     snapshot.preedit_presentation_flags = _candidatePresentation.has_syllable_boundaries()
             ? cxxime::preedit_presentation_flag(
                 cxxime::PreeditPresentationFlag::SyllableBoundaries)
@@ -285,10 +291,8 @@ void TextService::_publish_ui_presentation() {
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
     }
     // Issue #64: the faded keys of the popup preedit.
-    snapshot.corrected_preedit_start_bytes =
-        static_cast<std::uint32_t>(_candidatePresentation.corrected_start());
-    snapshot.corrected_preedit_end_bytes =
-        static_cast<std::uint32_t>(_candidatePresentation.corrected_end());
+    snapshot.corrected_preedit_start_bytes = in_preedit(_candidatePresentation.corrected_start());
+    snapshot.corrected_preedit_end_bytes = in_preedit(_candidatePresentation.corrected_end());
 
     bool candidate_visible = snapshot.ownership == cxxime::UiOwnership::kExternal &&
                              _candidatePresentation.should_show_external_window(_composing || _predicting) &&
@@ -487,6 +491,9 @@ void TextService::_handle_ui_command(const cxxime::UiCommand& command) {
         break;
     case cxxime::UiCommandType::kRefreshCandidates:
         refresh_candidates_from_server();
+        break;
+    case cxxime::UiCommandType::kApplyCorrection:
+        _ask_correction(VK_RETURN);
         break;
     case cxxime::UiCommandType::kNone:
         break;

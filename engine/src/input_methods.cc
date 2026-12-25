@@ -24,6 +24,7 @@ const std::vector<std::string> kEnglishMethods = {"words", "letters"};
 const std::vector<std::string> kHantMethods = {"full", "shuangpin", "zhuyin", "jyutping", "wubi",
                                                "table:cangjie5", "table:cangjie3", "table:quick3",
                                                "table:array30"};
+const std::vector<std::string> kMixedMethods = {"zh_hans", "zh_hant"};  // 混输's scripts
 const std::vector<std::string> kLazyPairs = {"n_l", "ng_zero", "gw_g", "kw_k", "ng_n", "k_t", "ng_m"};
 // The built-in Traditional tables' ids (S11): an imported table never gets one of them.
 const std::vector<std::string> kBuiltinTableIds = {"cangjie5", "cangjie3", "quick3", "array30"};
@@ -221,7 +222,7 @@ void read_shape_tables(const nlohmann::json& j, std::vector<ShapeTable>& tables)
         std::string lang;
         read_string(item, "lang", lang);
         const auto language = parse_language_id(lang);
-        if (!language || *language == Language::kEnglish) continue;  // a Chinese language's only
+        if (language != Language::kHans && language != Language::kHant) continue;  // a Chinese language's only
         t.lang = *language;
         read_string(item, "file", t.file);
         read_string(item, "schema", t.schema);
@@ -398,13 +399,14 @@ std::string_view language_id(Language language) {
     switch (language) {
     case Language::kEnglish: return "en";
     case Language::kHant: return "zh_hant";
+    case Language::kMixed: return "mixed";
     case Language::kHans: break;
     }
     return "zh_hans";
 }
 
 std::optional<Language> parse_language_id(std::string_view id) {
-    for (Language language : {Language::kHans, Language::kEnglish, Language::kHant}) {
+    for (Language language : {Language::kHans, Language::kEnglish, Language::kHant, Language::kMixed}) {
         if (id == language_id(language)) return language;
     }
     return std::nullopt;
@@ -443,6 +445,9 @@ void load_input_methods(const nlohmann::json& layer, Config& config) {
             read_string(*hant, "variant", m.hant_variant);
             read_string(*hant, "auto_variant", m.hant_auto_variant);
         }
+        if (const nlohmann::json* mixed = object_at(*languages, "mixed")) {
+            read_string(*mixed, "input_style", m.mixed_input_style);
+        }
     }
     if (methods) {
         if (const nlohmann::json* hans = object_at(*methods, "zh_hans")) {
@@ -455,6 +460,11 @@ void load_input_methods(const nlohmann::json& layer, Config& config) {
                 read_bool(*words, "correction", m.en_words.correction);
                 read_bool(*words, "auto_space", m.en_words.auto_space);
             }
+        }
+        if (const nlohmann::json* mixed = object_at(*methods, "mixed")) {
+            read_string(*mixed, "hans", m.mixed_settings.hans);
+            read_string(*mixed, "hant", m.mixed_settings.hant);
+            read_bool(*mixed, "space", m.mixed_settings.space);
         }
         m.methods_loaded = true;
     } else if (!m.methods_loaded) {
@@ -495,6 +505,7 @@ void write_input_methods(const Config& config, nlohmann::json& j) {
         {"zh_hans", list_json(m.hans)},
         {"en", list_json(m.en)},
         {"zh_hant", hant_list},
+        {"mixed", {{"input_style", m.mixed_input_style}}},
     };
     const auto pinyin = [](const std::map<std::string, PinyinMethodSettings>& table, const char* method) {
         const auto it = table.find(method);
@@ -514,12 +525,13 @@ void write_input_methods(const Config& config, nlohmann::json& j) {
         {"zh_hans", hans},
         {"en", {{"words", {{"correction", m.en_words.correction}, {"auto_space", m.en_words.auto_space}}}}},
         {"zh_hant", hant},
+        {"mixed", {{"hans", m.mixed_settings.hans}, {"hant", m.mixed_settings.hant}, {"space", m.mixed_settings.space}}},
     };
     j["shape_tables"] = shape_tables_json(m.shape_tables);
 }
 
 void normalize_languages(InputMethodsConfig& m) {
-    const std::vector<Language> all = {Language::kHans, Language::kEnglish, Language::kHant};
+    const std::vector<Language> all = {Language::kHans, Language::kEnglish, Language::kHant, Language::kMixed};
     std::vector<Language> order;
     for (Language language : m.language_order) {
         if (std::find(order.begin(), order.end(), language) == order.end()) order.push_back(language);
@@ -527,6 +539,9 @@ void normalize_languages(InputMethodsConfig& m) {
     for (Language language : all) {
         if (std::find(order.begin(), order.end(), language) == order.end()) order.push_back(language);
     }
+    // 混输 is always the last: no list shows it to be moved.
+    order.erase(std::remove(order.begin(), order.end(), Language::kMixed), order.end());
+    order.push_back(Language::kMixed);
     std::vector<Language> cycle;
     for (Language language : order) {
         if (std::find(m.language_cycle.begin(), m.language_cycle.end(), language) != m.language_cycle.end()) {
@@ -563,6 +578,9 @@ void normalize_languages(InputMethodsConfig& m) {
     if (std::find(hant_known.begin(), hant_known.end(), m.hant_input_style) == hant_known.end()) {
         m.hant_input_style = hant_known.front();
     }
+    keep_if_one_of(m.mixed_input_style, {"zh_hans", "zh_hant"});
+    keep_if_one_of(m.mixed_settings.hans, {"full", "shuangpin"});
+    keep_if_one_of(m.mixed_settings.hant, {"zhuyin", "full", "jyutping"});
     keep_if_one_of(m.hant_variant, {"auto", "generic", "tw", "hk"});
     keep_if_one_of(m.hant_auto_variant, {"generic", "tw", "hk"});
     normalize_zhuyin(m.zhuyin);
@@ -602,13 +620,47 @@ std::string hant_variant_for(const InputMethodsConfig& m, std::string_view metho
     return m.hant_auto_variant;
 }
 
-std::vector<Language> usable_cycle(const Config& config, bool hant_ready) {
+std::vector<Language> usable_cycle(const Config& config, bool hant_ready, bool mixed_ready) {
     std::vector<Language> usable;
     for (Language language : config.input_methods.language_cycle) {
-        if (language != Language::kHant || hant_ready) usable.push_back(language);
+        if (language == Language::kHant && !hant_ready) continue;
+        if (language == Language::kMixed && !mixed_ready) continue;
+        usable.push_back(language);
     }
     if (usable.empty()) usable.push_back(Language::kHans);
     return usable;
+}
+
+std::vector<Language> mixed_scripts(const Config& config, bool hant_ready) {
+    std::vector<Language> scripts;
+    for (Language language : config.input_methods.language_cycle) {
+        if (language == Language::kHans || (language == Language::kHant && hant_ready)) scripts.push_back(language);
+    }
+    if (scripts.empty()) scripts.push_back(Language::kHans);
+    return scripts;
+}
+
+std::string mixed_method(const Config& config, Language script) {
+    const MixedSettings& mixed = config.input_methods.mixed_settings;
+    return script == Language::kHant ? mixed.hant : mixed.hans;
+}
+
+namespace {
+
+bool ticked(const Config& config, Language language) {
+    const std::vector<Language>& cycle = config.input_methods.language_cycle;
+    return std::find(cycle.begin(), cycle.end(), language) != cycle.end();
+}
+
+}  // namespace
+
+bool hant_wanted(const Config& config) { return ticked(config, Language::kHant); }
+
+bool hant_method_wanted(const Config& config, std::string_view method) {
+    const InputMethodsConfig& m = config.input_methods;
+    return hant_wanted(config) &&
+           (std::find(m.hant.methods.begin(), m.hant.methods.end(), method) != m.hant.methods.end() ||
+            (ticked(config, Language::kMixed) && m.mixed_settings.hant == method));
 }
 
 Language next_language(const std::vector<Language>& cycle, Language now) {
@@ -787,7 +839,13 @@ bool hant_method_installed(const DictionaryManifest& manifest, std::string_view 
 }
 
 const std::vector<std::string>& builtin_methods(Language language) {
-    return language == Language::kEnglish ? kEnglishMethods : language == Language::kHant ? kHantMethods : kHansMethods;
+    switch (language) {
+    case Language::kEnglish: return kEnglishMethods;
+    case Language::kHant: return kHantMethods;
+    case Language::kMixed: return kMixedMethods;
+    case Language::kHans: break;
+    }
+    return kHansMethods;
 }
 
 std::vector<std::string> hant_methods_not_installed(const DictionaryManifest& manifest) {

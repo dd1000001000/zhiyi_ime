@@ -19,6 +19,8 @@
 #include "config_store.h"
 #include "config_write_coordinator.h"
 #include "candidate_preference_save_worker.h"
+#include "correction_panel.h"
+#include "correction_service.h"
 #include "diagnostic_log_maintenance_worker.h"
 #include "input_method_hotkey.h"
 #include "mcp_service.h"
@@ -28,6 +30,9 @@
 #include "ui_presentation_controller.h"
 #include "ui_presentation_router.h"
 #include "voice_service.h"
+
+// 改错 asks the queue all functions share; the sessions' dictionaries read the notes of 记忆 for it.
+CorrectionModel correction_model(SessionManager& sessions);
 
 class ServerApp {
 public:
@@ -61,6 +66,7 @@ private:
     UiPresentationController ui_presentation_controller_;
     UiPresentationRouter ui_presentation_router_;
     VoiceService voice_;
+    CorrectionService correction_{std::make_unique<CorrectionPanel>(), correction_model(session_mgr_)};  // 改错
     HWND hwnd_ = nullptr;
     bool user_data_shutdown_prepared_ = false;
     std::string config_path_;

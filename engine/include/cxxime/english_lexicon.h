@@ -61,6 +61,8 @@ public:
     // True when `code` (case-insensitive) is a word of the list / the start of one.
     bool contains(const std::string& code) const;
     bool has_prefix(const std::string& code) const;
+    // Exactly this text is in an enabled word list of the user's.
+    bool added_by_user(const std::string& text) const;
 
     // F2 中英混输: the word a sentence may hold for `key` (lowercase a-z): a user word's text with its spaces
     // removed (case kept), else a text spelling the key without a space; the best-scored of the user's, else of

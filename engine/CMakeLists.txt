@@ -27,6 +27,9 @@ add_library(cxxime-engine STATIC
     src/table_words.cc
     src/user_data_file.cc
     src/profile_stats.cc  # issue #78
+    src/memory_finder.cc  # 记忆 of 高级模型
+    src/memory_rules.cc
+    src/memory_words.cc
     src/disabled_system_lexicon.cc
     src/user_lexicon.cc
     src/user_lexicon_state.cc
@@ -59,6 +62,12 @@ add_library(cxxime-engine STATIC
     src/table_reverse.cc
     src/config.cc
     src/input_methods.cc
+    # 混输 (mixed_input.h)
+    src/mixed_keys.cc
+    src/mixed_align.cc
+    src/mixed_input.cc
+    src/key_segments.cc
+    src/engine_mixed.cc
     src/config_skin.cc
     src/glossary.cc
     src/candidate_placement.cc
@@ -77,6 +86,8 @@ add_library(cxxime-engine STATIC
     src/shuangpin_compiler.cc
     src/shuangpin_pack.cc
     src/plugin_rank.cc
+    src/word_scores.cc
+    src/engine_choice.cc
     src/plugin_sentences.cc
     src/model_provider.cc
     src/context_budget.cc
@@ -116,6 +127,9 @@ target_link_libraries(cxxime-engine PUBLIC
 target_sources(cxxime-engine PRIVATE src/english_lexicon.cc src/english_candidates.cc src/english_learning.cc
     src/english_sentence_lane.cc
     src/experience_log.cc src/gpu_adapters.cc src/vulkan_gpus.cc)
+# 改错; in the x86 build too: the text service looks for the sentence. normaliz: NormalizeString.
+target_sources(cxxime-engine PRIVATE src/text_correction.cc)
+target_link_libraries(cxxime-engine PUBLIC normaliz)
 target_include_directories(cxxime-engine PRIVATE ${CXXIME_GENERATED_INCLUDE_DIR})
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(LAYA_ORT_DIR ${CMAKE_SOURCE_DIR}/third_party/onnxruntime CACHE PATH "ONNX Runtime (onnxruntime-win-x64) root")
@@ -130,16 +144,20 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         src/laya/model_sentences.cpp
         src/laya/ngram.cpp
         src/laya/next_words.cpp
+        src/next_words_page.cc
         src/laya/reranker.cpp
         src/laya/reranker_compose.cpp
         src/laya/decoder_composer.cpp
         src/machine_translation.cc
+        src/llama_process.cc
+        src/uni_model.cc
         src/voice_recognizer.cc
         src/qwen_asr.cc
         src/voice_files.cc
     )
-    # Offline translation (machine_translation.h): llama-server.exe over HTTP on 127.0.0.1.
-    target_link_libraries(cxxime-engine PUBLIC winhttp ws2_32 bcrypt)
+    # Offline translation (machine_translation.h) and 高级模型 (uni_model.h; normaliz: its text as NFC):
+    # llama-server.exe over HTTP on 127.0.0.1.
+    target_link_libraries(cxxime-engine PUBLIC winhttp ws2_32 bcrypt normaliz)
     target_include_directories(cxxime-engine PRIVATE ${LAYA_ORT_DIR}/include)
     target_link_libraries(cxxime-engine PUBLIC ${LAYA_ORT_DIR}/lib/onnxruntime.lib delayimp)
     target_link_options(cxxime-engine INTERFACE /DELAYLOAD:onnxruntime.dll)

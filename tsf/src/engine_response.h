@@ -15,6 +15,7 @@
 namespace cxxime_tsf {
 
 struct DecodedEnginePresentation {
+    std::string preedit;  // the display preedit in UTF-8, whole (IPCResponse::long_text)
     PreeditText logical_preedit;
     PreeditText display_preedit;
     std::size_t display_focused_preedit_start_bytes = 0;

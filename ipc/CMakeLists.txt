@@ -5,6 +5,7 @@ add_library(cxxime-ipc STATIC
     src/control_protocol.cc
     src/control_server.cc
     src/context_wire.cc
+    src/correction_wire.cc
     src/ipc_server.cc
     src/ipc_client.cc
     src/pipe_names.cc
@@ -16,6 +17,7 @@ add_library(cxxime-ipc STATIC
     src/user_backup_control.cc
     src/word_list_control.cc
     src/mcp_control.cc
+    src/memory_control.cc
 )
 
 target_include_directories(cxxime-ipc PUBLIC

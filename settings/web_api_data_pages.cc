@@ -81,6 +81,7 @@ const char* offline_kind_key(update::PackageKind kind) {
     case update::PackageKind::kVoice:
     case update::PackageKind::kQwenVoice: return "voice";
     case update::PackageKind::kGlossary: return "glossary";
+    case update::PackageKind::kUni: return "uni";
     case update::PackageKind::kNone: break;
     }
     return "";
@@ -679,10 +680,13 @@ void DataPages::import_packs_path(const std::wstring& path, const Reply& reply) 
                     return;
                 }
                 if (package->kind != update::PackageKind::kGlossary) {
-                    // 2026-12-10: the translator's card is on the Learning page, the voice models' on the Voice page.
+                    // 2026-12-10: the translator's card is on the Learning page, the voice models' on the Voice page;
+                    // 高级模型 is on the Playground page.
                     const std::string kind = offline_kind_key(package->kind);
                     const std::string place = fill(self->text("offline.place_" + kind + "_web"),
-                                                   {self->text(kind == "voice" ? "nav.voice" : "nav.learning")});
+                                                   {self->text(kind == "voice" ? "nav.voice"
+                                                               : kind == "uni" ? "nav.playground"
+                                                                               : "nav.learning")});
                     self->import_job_.clear();
                     self->api_.job_failed(job, "wrong_kind",
                                           fill(self->text("offline.wrong_kind"), {self->text("offline.kind_" + kind), place}));

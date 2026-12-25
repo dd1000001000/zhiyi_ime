@@ -3,6 +3,7 @@
 #include "plugin_ranking.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace cxxime::plugin {
@@ -104,7 +105,8 @@ bool Ranking::ask(const PluginRankQuery& query) {
 
 std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const std::string& context,
                                                               const std::string& lang, std::size_t count,
-                                                              double min_probability) {
+                                                              double min_probability,
+                                                              std::vector<ProposedWord>* pool) {
     if (!host.ready(Capability::kNext)) {
         host.start(Capability::kNext);
         return std::nullopt;
@@ -116,6 +118,13 @@ std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const
     request.min_probability = min_probability;
     NextResult result = host.next_blocking(std::move(request));
     if (result.status != Status::kOk) return std::nullopt;
+    if (pool) {
+        const bool all = std::all_of(result.p.begin(), result.p.end(),
+                                     [](const std::optional<double>& p) { return p && *p > 0.0; });
+        for (std::size_t i = 0; i < result.words.size(); ++i) {
+            pool->push_back({result.words[i], all ? std::log(*result.p[i]) : -std::log(static_cast<double>(i + 1))});
+        }
+    }
     return std::move(result.words);
 }
 

@@ -41,6 +41,7 @@
 #include <cxxime/user_lexicon.h>
 
 #include "config_write_coordinator.h"
+#include "memory_store.h"
 #include "plugin_manifest.h"
 #include "session_manager.h"
 #include "word_list_service.h"
@@ -958,6 +959,16 @@ nlohmann::json replaced_settings(const std::string& local_config) {
     return local;
 }
 
+// What the model may do with the notes (自动记忆) stays as it is on this computer: it is allowed by hand only.
+void keep_model_access(const nlohmann::json& local, nlohmann::json* patch) {
+    const nlohmann::json::json_pointer memory("/playground/uni/memory");
+    for (const char* key : {"model_access", "auto"}) {  // "auto": the switch it was at first
+        const auto path = memory / key;
+        if (local.contains(path)) (*patch)[path] = local[path];
+        else if (patch->contains(path)) (*patch)[memory].erase(key);
+    }
+}
+
 // The settings to merge in. "shape_tables" is merged by id (a merge patch would replace the
 // list): this computer's tables, then the backup's that come in (`tables`); a table this computer
 // has keeps its own settings (methods.<language>.table:<id>).
@@ -987,6 +998,7 @@ bool make_config_patch(const cxxime::UserBackupArchive& archive, std::uint32_t c
                     imported[key] = nullptr;
                 }
             }
+            keep_model_access(nlohmann::json::parse(local_config), &imported);
             if (entry->note == cxxime::kWholeSettingsNote) {
                 // No fuzzy pairs is written out: settings without the key are an earlier version's
                 // (settle_fuzzy_pairs in config_store.cc).
@@ -1230,6 +1242,7 @@ void merge_builtin_table_files(SessionManager* sessions, const std::wstring& sta
 constexpr char kInputStatePath[] = "state/input_state.json";
 constexpr char kProfileStatsPath[] = "state/profile_stats.json";
 constexpr char kAiChangesPath[] = "state/ai_changes.json";
+constexpr char kNotesPath[] = "state/notes.json";
 constexpr std::size_t kMaxStateFileSize = 16 * 1024 * 1024;
 
 std::string state_file_name(const std::string& archive_path) {
@@ -1253,6 +1266,9 @@ void add_state_entries(SessionManager* sessions, const AiChangesBackup& ai_chang
         add_problem(problems, cxxime::kBackupBroken, state_file_name(kAiChangesPath));
     }
     add(kAiChangesPath, std::move(changes));
+    std::string notes;
+    if (!MemoryStore::instance().backup(&notes)) add_problem(problems, cxxime::kBackupInUse, state_file_name(kNotesPath));
+    add(kNotesPath, std::move(notes));
 }
 
 // The statistics and the input state are saved again later when they cannot be written now.
@@ -1288,6 +1304,7 @@ void import_state_entries(const cxxime::UserBackupArchive& archive, SessionManag
     };
     take(kProfileStatsPath, &merge_profile_stats);
     if (ai_changes.merge) take(kAiChangesPath, ai_changes.merge);
+    take(kNotesPath, [](const std::string& contents, bool* changed) { return MemoryStore::instance().merge(contents, changed); });
     take(kInputStatePath, [&](const std::string& contents, bool* changed) {
         return import_input_state(sessions, contents, changed);
     });

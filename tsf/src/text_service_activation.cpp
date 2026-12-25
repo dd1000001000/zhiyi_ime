@@ -70,7 +70,8 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     switch (command) {
     case cxxime::ImeMenuCommand::kChinese:
     case cxxime::ImeMenuCommand::kEnglish:
-    case cxxime::ImeMenuCommand::kTraditional: {
+    case cxxime::ImeMenuCommand::kTraditional:
+    case cxxime::ImeMenuCommand::kMixedTyping: {
         // Closed by a program or a hotkey, shown as English: a choice opens it again.
         if (!_keyboardOpen) _open_keyboard("menu");
         if (cxxime::ime_status_language(status) == command) break;
@@ -79,6 +80,8 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
             language = cxxime::LanguageCommand::kEnglish;
         } else if (command == cxxime::ImeMenuCommand::kTraditional) {
             language = cxxime::LanguageCommand::kTraditional;
+        } else if (command == cxxime::ImeMenuCommand::kMixedTyping) {
+            language = cxxime::LanguageCommand::kMixedTyping;
         }
         // Like a switch key: an open composition is committed as typed.
         if (_ensure_ipc_session() && _client.set_language(_sessionId, language, response) &&
@@ -546,17 +549,25 @@ void TextService::_report_input_target() {
     }
 }
 
-TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* asked, std::wstring* read_text) {
+TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* asked, std::wstring* read_text,
+                                                     size_t after_units) {
     if (asked) *asked = false;
     if (read_text) read_text->clear();
     if (!_sessionId || !context) return TextBeforeCaret::kUnavailable;
     // F4: the most any running role uses (a plugin its number, the built-in model up to its cap), at most
     // 1024 UTF-16 units; 0 still asks whether the box is private (context_budget.h).
-    const size_t max_units = static_cast<size_t>(cxxime::context_read_units(_config));
+    size_t max_units = static_cast<size_t>(cxxime::context_read_units(_config));
+    // 高级模型 also gets the text after the caret; 混输 has numbers of its own.
+    after_units = (std::max)(after_units, static_cast<size_t>(cxxime::uni_after_units(_config)));
+    if (_mixed_typing()) {
+        max_units = (std::max)(max_units, static_cast<size_t>(_config.mixed.before_chars));
+        after_units = (std::max)(after_units, static_cast<size_t>(_config.mixed.after_chars));
+    }
     std::wstring text;
+    std::wstring after;
     bool box_asked = false;
     const TextBeforeCaret read =
-        read_text_before_caret(context, _clientId, max_units, &text, &box_asked);
+        read_text_before_caret(context, _clientId, max_units, &text, &box_asked, after_units, &after);
     if (asked) *asked = box_asked;
     uint32_t flags = 0;
     // The context alone does not tell input boxes apart where the IMM layer serves several
@@ -591,6 +602,10 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
         _client.set_context(_sessionId, sent, flags);
         _contextReportedPrivate = (flags & cxxime::kContextPrivate) != 0;
     }
+    // SET_CONTEXT forgot the last one; without it the last one, of an earlier place, is taken back here. Nothing after
+    // the caret of a private box is ever read.
+    if (!after.empty() || (flags == 0 && _textAfterCaretSent)) _client.set_text_after_caret(_sessionId, utf8_of(after));
+    _textAfterCaretSent = !after.empty();
     // Should this word move to another session: every box is new to that one, and this one stays private.
     _typedKeys.keep_context(sent, cxxime::kContextNewInputBox | (flags & cxxime::kContextTextRead) |
                                       (_contextReportedPrivate ? cxxime::kContextPrivate : 0));
@@ -650,6 +665,7 @@ void TextService::_register_switch_keys() {
         {&c_guidPreservedKeyPunct, _config.punct_toggle_shortcut, L"Punctuation"},
         {&c_guidPreservedKeyShape, _config.shape_toggle_shortcut, L"Full/half width"},
         {&c_guidPreservedKeyVoice, _switch_key(4), L"Voice input"},  // none with voice input off
+        {&c_guidPreservedKeyCorrect, _switch_key(kCorrectionKeySlot), L"Correct text"},  // none with 改错 off
     };
     for (size_t i = 0; i < std::size(keys); ++i) {
         if (!keys[i].key.enabled()) continue;
@@ -677,7 +693,7 @@ void TextService::_unregister_switch_keys() {
                           IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&keystroke_mgr)))) {
         const GUID* guids[] = {&c_guidPreservedKeyAsciiToggle, &c_guidPreservedKeyStyle,
                                &c_guidPreservedKeyPunct, &c_guidPreservedKeyShape,
-                               &c_guidPreservedKeyVoice};
+                               &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect};
         for (size_t i = 0; i < std::size(guids); ++i) {
             if (!_preservedSwitchKeys[i].enabled()) continue;
             TF_PRESERVEDKEY preserved = {};

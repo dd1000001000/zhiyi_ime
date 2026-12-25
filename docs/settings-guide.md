@@ -227,7 +227,7 @@
   - 自己的词、学习记录、调整过的候选顺序和删除的系统词；
   - 自定义词表、快捷短语、辅助码“我的码表”、导入的双拼和辅助码方案、导入的码表和造的词；
   - 自己装的皮肤和模型插件（插件合计超过 50 MB 时会问要不要带上）；
-  - 个人主页的统计和 AI 的改动记录。
+  - 个人主页的统计、AI 的改动记录和高级模型的记忆（“自动记忆”的选择留在这台电脑）。
 - 语言包、下载的模型、日志和体验改进记录不在备份里。
 - **导入…**：设置覆盖本机的设置，词库和学习记录与本机合并。导入后无法撤销，所以会先问要不要备份本机的数据。
   - 备份文件损坏时什么都不导入；只有某一项用不了时跳过它，完成时列出名字和原因。
@@ -348,6 +348,45 @@
 **让 AI 调设置（MCP）**：让支持 MCP 的 AI 软件查看和修改知意的设置。“复制命令”和“复制 JSON”给出要填到 AI 软件里的内容；
 “方法”逐个决定 AI 能做什么；“最近的改动”列出它改过的设置。见 [让 AI 调设置](settings-mcp.md)。
 
+**高级模型**：在本机运行的语言模型，打的字不离开这台电脑。点卡片进入它的页面：
+
+- 打开开关时，还没下载就先下载（约 710 MB）；取消或失败时开关自动关上，“模型”一行写着原因。
+- “模型”一行可以下载、检查更新和卸载。取消时已下载的部分会留着，下次接着用。也可以从离线包下载页下载后“从文件导入”，导入不会打开开关。
+- “运行在”选显卡或 CPU。下载、更新、换设备和打开开关后会测一次速度；所选的设备用不了时，开关自动关上。
+- “功能”列出用到它的功能，每个有自己的开关。
+
+**混输**：“功能”里的一项。打开后，切换语言的键多轮到一个“混输”，排在最后，任务栏右键菜单里也有。拼音、英文、数字打在同一行里，按 Tab 转成整句：
+`3dian kaihui, ba PPT fagei wo` → 3点开会，把 PPT 发给我。转换前后都能接着打。
+
+| 键 | 转换前 | 转换后 |
+|---|---|---|
+| Tab | 转成整句 | 没有作用；词列表打开时换到下一个词 |
+| Enter | 照样上屏打的字母 | 上屏句子 |
+| 空格 | 打一个空格 | 上屏句子 |
+| ← → | 移动光标 | 换到前后的词组 |
+| ↓ | 没有作用 | 列出这个词组的其他词，用数字、空格或 Enter 选 |
+| Esc | 清空，Shift + 退格 恢复 | 变回字母 |
+
+转换时，模型会参考读音对得上的你自己的词，最多 10 个。你自己的词是内置词库里没有的词：自定义词表里的、你造的，和学到的新词（例如名字）。
+
+下面有虚线的词是模型不太确定的，有实线的是你选过的。模型还没载入或来不及时，先给出不用它的句子。
+
+点 › 进入它的设置：简体用全拼或双拼，繁体用拼音、注音或粤拼，中英文之间加不加空格。双拼方案、注音键盘和字形跟着“语言与输入”。
+那里简体和繁体都勾选时，用切换输入方式的键（Ctrl + 空格）换简体和繁体。
+
+**改错**：“功能”里的一项。选中文字按快捷键（默认 Ctrl+Alt+G），没选中时改光标前的一句。窗口里标出每一处改动，按数字键取消或恢复一处；也可以用 ← → 选到一处，按空格取消或恢复它。回车替换，Esc 关闭。
+先去掉口头语再改错字。你加的词和自定义词表新增的词不会被改。模型也看这段文字前面的 128 个字和后面的 64 个字，只作参考，不改它们。
+
+**记忆**：“功能”里的一项。写下名字、工作这类内容，转换、改错、选词和联想时会参考。点 › 进入它的页面，在那里添加、编辑、删除和搜索，改动立即生效：
+
+- 全局记忆最多 5 条，每次都参考；其他记忆在读音对得上时才用。一次最多用 10 条（找出来的最多 8 条），一共最多 1000 条，每条最多 256 个字。
+- “自动记忆”决定模型从你用混输打的字里能做什么：“只读”（默认，只参考，不改）、“可新增”，或“可新增、修改和删除”。全局记忆它都不动；“最近的自动改动”列出它改过什么。
+- 见 [隐私说明](privacy.md#记忆默认关闭与本计划无关)。
+
+**高级选词**：“功能”里的一项，“按上文选词”打开时有效。候选词先照平时的顺序出来，高级模型算完后和选词模型各占一半重新排。它也看光标后的 16 个字，和候选里你自己的词（最多 5 个，见上面的“混输”）。速成、倉頡和行列只排单个字，词留在原位；导入的码表不用它。
+
+**高级联想**：“功能”里的一项，“打完一个词后显示联想”打开时有效，只用于中文。它也看光标后的 16 个字。上屏后最多等 0.2 秒，来不及就用平时的列表。打开“记忆”时，用到的记忆里的词也会出现。
+
 ## 个人主页
 
 按天统计的打字数和模型帮了多少忙。只有数字，不记打的内容，见 [隐私说明](privacy.md#个人主页统计默认开启与本计划无关)。右上角选时间范围。
@@ -378,7 +417,7 @@
 
 ## 关于
 
-版本号、许可证，官网、项目主页、CxxIME 和语言包词表的链接，以及注音、粤拼词库的数据来源。
+版本号、许可证，官网、项目主页、CxxIME 和语言包词表的链接，QQ 交流群的群号（点一下复制），以及注音、粤拼词库的数据来源。
 
 ---
 
@@ -481,6 +520,7 @@
 |------|------|------|
 | `shortcuts.ascii_toggle` / `english_style` / `punct_toggle` / `shape_toggle` | 见 [按键](#按键) | 切换语言、输入方式、标点、全角的组合键，如 `Ctrl+Space`；`disabled` = 不用 |
 | `shortcuts.voice_input` | `disabled` | 语音输入的组合键 |
+| `shortcuts.correct` | `Ctrl+Alt+G` | 改错的组合键，只在改错打开时有用 |
 | `shortcuts.page_up` / `page_down` | `-` / `=` | 翻页键，空 = 不使用 |
 | `shortcuts.hold_ms` * | 400 | 按住多少毫秒算长按，100–2000 |
 | `ascii_composer.switch_key` | | 单独轻按 Shift、Ctrl、Alt、Caps Lock 时做什么，见 [组合输入](ascii-composer.md) |
@@ -574,6 +614,52 @@
 | `playground.mcp.settings_per_reply` / `changes_per_call` * | 60 / 20 | AI 一次最多列、改几项设置 |
 | `playground.mcp.calls_per_minute` / `writes_per_minute` * | 120 / 60 | 每分钟最多调用、修改几次 |
 | `playground.mcp.name_max_chars` * | 40 | AI 软件的名字最多留几个字 |
+| `playground.uni.enable` | false | 高级模型 |
+| `playground.uni.device` | 空 | 高级模型运行在哪：显卡的标识或 `cpu` |
+| `playground.uni.cpu_threads` * | 4 | 在 CPU 上用几个线程（1–64，最多为逻辑处理器的一半） |
+| `playground.uni.idle_seconds` * | 300 | 多少秒不用就退出模型（10–86400） |
+| `playground.uni.min_gpu_memory_mb` * | 1500 | 显存不到这么多 MB 的显卡不列出 |
+| `playground.uni.mixed.before_chars` / `after_chars` / `user_words` * | 512 / 128 / 10 | 混输：交给模型的光标前、后的字数，你自己的词的个数 |
+| `playground.uni.mixed.note_chars` * | 300 | 混输：按读音找到的记忆一共最多交给模型多少字（0–2560），全局记忆另算；越多，按 Tab 后等得越久 |
+| `playground.uni.mixed.max_keys` * | 256 | 混输：一行最多打多少个键（16–256） |
+| `playground.uni.mixed.timeout_ms` / `late_ms` * | 3000 / 60000 | 混输：等模型多少毫秒；模型还在载入时，多久以内的结果还会换上 |
+| `playground.uni.mixed.note_ms` / `note_text_chars` * | 2000 / 128 | 混输：上文至少这么多字时，带着找到的记忆先等多少毫秒，没等到就不带它们再问一次；太慢时，之后上文这么长或更长都不再带 |
+| `playground.uni.mixed.unsure` / `unsure_no_context` / `max_marks` * | 0.7 / 0.6 / 3 | 混输：把握低于多少画虚线（有上文、没有上文），一句最多画几处 |
+| `playground.uni.mixed.group_syllables` * | 4 | 混输：连着打的几个音节以内算一个词组（1–8） |
+| `playground.uni.mixed.english_bias` / `unknown_english` / `unknown_english_letter` * | -1 / -3 / -1.2 | 混输：一段字母当作英文的分数；词表里没有的词，起始分和每个字母的分 |
+| `playground.uni.mixed.tie_band` / `tie_max` * | 1 / 3 | 混输：双拼和英文的分数差多少以内时两种读法都让模型试，一行最多几段（0–3） |
+| `playground.uni.mixed.tie_ms` * | 500 | 混输：这些试读一共最多用几毫秒；模型写第一句就超过这个时间时不试（0–60000） |
+| `playground.uni.mixed.changed_ms` * | 1200 | 混输：模型改过的词标出多少毫秒 |
+| `playground.uni.correct.enable` | false | 改错 |
+| `playground.uni.correct.max_chars` / `sentence_chars` * | 1000 / 256 | 选中的文字最多多少字（1–1000）；没选中时往光标前读多少字找这一句（16–1000） |
+| `playground.uni.correct.before_chars` / `after_chars` * | 128 / 64 | 看要改的文字前面、后面多少个字（0–128），0 = 不看。前面的从一句的开头算起，整理时不看；一段停在句末或行末时才看后面的 |
+| `playground.uni.correct.piece_chars` / `piece_timeout_ms` * | 128 / 10000 | 一次交给模型多少字（16–128，没有汉字时加倍）；一段最多等多少毫秒 |
+| `playground.uni.correct.tidy_shorter` / `max_change_chars` / `max_changed_ratio` * | 2 / 4 / 0.3 | 整理后至少短几个字才用整理的结果；改错一处最多几个字；改动超过这个比例就都不要（0 = 不看） |
+| `playground.uni.correct.note_min_score` * | 8 | 用一段文字的读音去找记忆时最低的分数 |
+| `playground.uni.correct.message_ms` * | 2000 | “没有要改的”等提示显示多少毫秒 |
+| `playground.uni.memory.enable` | false | 记忆 |
+| `playground.uni.memory.model_access` | read | 自动记忆：模型对记忆能做什么。`read` 只读，`add` 可新增，`edit` 可新增、修改和删除 |
+| `playground.uni.memory.notes_per_prompt` / `prompt_chars` * | 10 / 2000 | 记忆：一次交给模型几条（全局的也算）、一共多少字；放不下时先去掉最不相关的 |
+| `playground.uni.memory.found_per_prompt` * | 8 | 记忆：其中找出来的（不是全局的）最多几条（0–10） |
+| `playground.uni.memory.min_score` / `k1` / `b` / `min_count` * | 5 / 1.2 / 0.75 / 1000 | 记忆：按打的键找时最低的分数、BM25 的两个参数、记忆不到多少条时按这么多条算 |
+| `playground.uni.memory.max_notes` / `note_chars` * | 1000 / 256 | 记忆：最多几条（1–10000）、每条最多几个字 |
+| `playground.uni.memory.max_global` / `global_chars` * | 5 / 1000 | 全局记忆：最多几条、一共多少字 |
+| `playground.uni.memory.change_count` * | 50 | 自动记忆：留最近多少次改动 |
+| `playground.uni.memory.auto_shown` * | 8 | 自动记忆：给模型看几条已有的记忆（0–8） |
+| `playground.uni.memory.auto_idle_seconds` * | 30 | 自动记忆：停下多少秒后整理 |
+| `playground.uni.memory.auto_min_chars` / `auto_max_chars` * | 10 / 512 | 自动记忆：少于多少字不整理、最多留多少字 |
+| `playground.uni.memory.auto_max_tokens` / `auto_timeout_ms` * | 256 / 20000 | 自动记忆：模型最多写多少、最多等多少毫秒 |
+| `playground.uni.memory.sure_add` / `sure_change` / `sure_delete` * | -1 / -0.5 / -0.5 | 自动记忆：把握（一条改动里最低的对数概率）低于多少时不新增、不更新、不删除 |
+| `playground.uni.choice.enable` | false | 高级选词，`laya.rank` 开着时有效 |
+| `playground.uni.choice.weight` * | 0.5 | 高级模型的分数占几成（0–1），其余是选词模型或插件的 |
+| `playground.uni.choice.context_chars` / `after_chars` * | 256 / 16 | 看光标前（0–512）、光标后（0–128）多少个字 |
+| `playground.uni.choice.user_words` * | 5 | 候选里你自己的词，最多告诉模型几个（0–10） |
+| `playground.uni.choice.timeout_ms` / `slow_ms` * | 2000 / 400 | 一次最多等多少毫秒（100–10000，高级联想也用）；设备比 `slow_ms` 慢时设置页不建议打开 |
+| `playground.uni.predict.enable` | false | 高级联想，`laya.next_words` 开着时有效 |
+| `playground.uni.predict.weight` / `context_chars` / `after_chars` * | 0.5 / 512 / 16 | 占几成；看光标前（0–512）、光标后（0–128）多少个字 |
+| `playground.uni.predict.pool` / `note_words` * | 30 / 40 | 联想模型提出几个词来打分（1–32）；最多再加几个记忆里的词（0–50） |
+| `playground.uni.predict.note_text_chars` / `note_min_score` * | 64 / 5 | 用光标前多少个字的读音去找记忆（0–512）、最低的分数 |
+| `playground.uni.predict.wait_ms` * | 200 | 上屏后最多等多少毫秒（0–1000），过了就用联想模型自己的列表 |
 | `advanced.source2_ime_fix` * | true | CS2、Dota 2 等游戏里由游戏显示拼音和候选，见 [候选框](candidate-window.md#source-2-游戏issue-94) |
 | `advanced.server_reply_timeout_ms` * | 2000 | 打字时最多等后台服务多少毫秒，200–10000。等的时候程序也停着 |
 
@@ -583,12 +669,13 @@
 
 | 字段 | 说明 |
 |---|---|
-| `languages.cycle` | 勾选的语言，按轮换的顺序：`zh_hans`（简体）、`en`（英文）、`zh_hant`（繁体）。默认 `zh_hans`、`en` |
+| `languages.cycle` | 勾选的语言，按轮换的顺序：`zh_hans`（简体）、`en`（英文）、`zh_hant`（繁体）、`mixed`（混输，总在最后，高级模型打开时才能用）。默认 `zh_hans`、`en` |
 | `languages.<语言>.methods` | 这种语言勾选的方式，按轮换的顺序 |
 | `languages.<语言>.order` | 设置里列出方式的顺序，包括没勾的 |
 | `languages.zh_hant.input_style` | 繁体现在用的方式。简体和英文的在 `engine.input_style` 和 `english.word_mode` |
 | `languages.zh_hant.variant` | 字形：`auto`、`generic`、`tw`、`hk`。`auto` 时注音用台湾、粤拼用香港，其他方式用 `auto_variant` |
 | `languages.zh_hant.auto_variant` | 安装时按 Windows 的地区写的默认字形 |
+| `languages.mixed.input_style` | 混输现在打简体还是繁体：`zh_hans`、`zh_hant` |
 
 `methods.<语言>.<方式>` 是每种方式自己的设置，例如 `methods.zh_hans.full.fuzzy_groups`。方式的 id：
 
@@ -631,6 +718,9 @@
 
 粤拼 `jyutping`：`initials_only`（true）、`lazy`（懒音容错，true）、`lazy_pairs`（`n_l` `ng_zero` `gw_g` `kw_k` `ng_n` `k_t` `ng_m`，默认全有）、
 `colloquial_first`（粤语口语优先，false），以及上面的 `tab_key` 和 `shift_letter`。
+
+混输 `methods.mixed`：`hans`（简体的方式，`full` 或 `shuangpin`，默认 `full`）、`hant`（繁体的方式，`full`、`zhuyin` 或 `jyutping`，默认 `zhuyin`）、
+`space`（中英文之间加空格，true）。
 
 码表（`wubi`、`table:<id>`）。内置五笔 86 的默认值如下，其他码表没写的项用码表文件自己的选项：
 

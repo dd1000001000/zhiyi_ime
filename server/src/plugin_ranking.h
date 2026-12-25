@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <cxxime/plugin_rank.h>
+#include <cxxime/word_scores.h>
 
 #include "plugin_host.h"
 
@@ -69,9 +70,12 @@ private:
 // The next-words plugin's words after `context`; nothing when it cannot answer: not running yet (it is
 // started), or no answer from it. Waits for the answer. nullopt is "no words" for the caller: a chosen
 // plugin is never replaced by the built-in model.
+// `pool` (高级联想; null: not wanted) gets the words with their ln p; when one of them has none, the whole list by its
+// order (the protocol: best first), word n as 1 / n.
 std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const std::string& context,
                                                               const std::string& lang, std::size_t count,
-                                                              double min_probability);
+                                                              double min_probability,
+                                                              std::vector<ProposedWord>* pool = nullptr);
 
 // The rank (or compose) questions on their own thread, like ContinuationWorker: the latest of each session,
 // once it has been quiet for the delay; reports the session and composition

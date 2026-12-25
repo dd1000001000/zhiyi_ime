@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <thread>
 #include <utility>
 
 #include <json.hpp>
@@ -164,6 +165,16 @@ bool switch_keys_valid(const Config& config) {
         }
     }
     return true;
+}
+
+void drop_taken_correct_shortcut(Config& config) {
+    KeyboardShortcut& mine = config.correct_shortcut;
+    bool taken = !is_valid_input_mode_shortcut(mine);
+    for (const KeyboardShortcut* other : {&config.ascii_toggle_shortcut, &config.english_style_shortcut, &config.punct_toggle_shortcut,
+                                          &config.shape_toggle_shortcut, &config.voice_input_shortcut, &config.activate_ime_shortcut}) {
+        taken = taken || mine == *other;
+    }
+    if (taken) mine = {};
 }
 
 void reset_switch_keys(Config& config) {
@@ -884,6 +895,153 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_limit("writes_per_minute", 1000, config.mcp.writes_per_minute);
         load_limit("name_max_chars", 200, config.mcp.name_max_chars);
     }
+    if (j.contains("playground") && j["playground"].is_object() && j["playground"].contains("uni") &&
+        j["playground"]["uni"].is_object()) {
+        auto& u = j["playground"]["uni"];
+        load_bool(u, "enable", config.uni.enable);
+        if (u.contains("device") && u["device"].is_string()) config.uni.device = u["device"].template get<std::string>();
+        load_int(u, "cpu_threads", config.uni.cpu_threads);
+        // At most half of the logical processors: typing and other programs need the rest.
+        const int half = static_cast<int>(std::thread::hardware_concurrency() / 2);
+        config.uni.cpu_threads = std::clamp(config.uni.cpu_threads, 1, std::clamp(half, 1, 64));
+        load_int(u, "idle_seconds", config.uni.idle_seconds);
+        config.uni.idle_seconds = std::clamp(config.uni.idle_seconds, 10, 86400);
+        load_int(u, "min_gpu_memory_mb", config.uni.min_gpu_memory_mb);
+        config.uni.min_gpu_memory_mb = std::clamp(config.uni.min_gpu_memory_mb, 0, 1 << 20);
+        if (u.contains("mixed") && u["mixed"].is_object()) {
+            auto& m = u["mixed"];
+            const auto number = [&m](const char* key, int min, int max, int& value) {
+                load_int(m, key, value);
+                value = std::clamp(value, min, max);
+            };
+            const auto real = [&m](const char* key, double min, double max, double& value) {
+                load_double(m, key, value);
+                value = std::clamp(value, min, max);
+            };
+            Config::MixedConfig& mixed = config.mixed;
+            number("max_keys", 16, 256, mixed.max_keys);
+            number("before_chars", 0, 512, mixed.before_chars);
+            number("after_chars", 0, 128, mixed.after_chars);
+            number("user_words", 0, 10, mixed.user_words);
+            number("note_chars", 0, 2560, mixed.note_chars);
+            number("timeout_ms", 200, 60000, mixed.timeout_ms);
+            number("note_ms", 200, 60000, mixed.note_ms);
+            number("note_text_chars", 0, 512, mixed.note_text_chars);
+            number("late_ms", 0, 600000, mixed.late_ms);
+            real("unsure", 0, 1, mixed.unsure);
+            real("unsure_no_context", 0, 1, mixed.unsure_no_context);
+            number("max_marks", 0, 20, mixed.max_marks);
+            number("group_syllables", 1, 8, mixed.group_syllables);
+            real("english_bias", -10, 10, mixed.english_bias);
+            real("unknown_english", -20, 0, mixed.unknown_english);
+            real("unknown_english_letter", -20, 0, mixed.unknown_english_letter);
+            real("tie_band", 0, 10, mixed.tie_band);
+            number("tie_max", 0, 3, mixed.tie_max);
+            number("tie_ms", 0, 60000, mixed.tie_ms);
+            number("changed_ms", 0, 10000, mixed.changed_ms);
+        }
+        if (u.contains("correct") && u["correct"].is_object()) {
+            auto& c = u["correct"];
+            const auto number = [&c](const char* key, int min, int max, int& value) {
+                load_int(c, key, value);
+                value = std::clamp(value, min, max);
+            };
+            Config::UniConfig::Correct& correct = config.uni.correct;
+            load_bool(c, "enable", correct.enable);
+            number("max_chars", 1, 1000, correct.max_chars);
+            number("sentence_chars", 16, 1000, correct.sentence_chars);
+            number("before_chars", 0, 128, correct.before_chars);
+            number("after_chars", 0, 128, correct.after_chars);
+            number("piece_chars", 16, 128, correct.piece_chars);  // twice as many without Chinese: all a prompt holds (uni_model.cc)
+            number("tidy_shorter", 1, 20, correct.tidy_shorter);
+            number("max_change_chars", 1, 32, correct.max_change_chars);
+            load_double(c, "max_changed_ratio", correct.max_changed_ratio);
+            correct.max_changed_ratio = std::clamp(correct.max_changed_ratio, 0.0, 1.0);
+            number("piece_timeout_ms", 1000, 120000, correct.piece_timeout_ms);
+            number("message_ms", 500, 10000, correct.message_ms);
+            number("slow_ms", 0, 60000, correct.slow_ms);
+            load_double(c, "note_min_score", correct.note_min_score);
+            correct.note_min_score = std::clamp(correct.note_min_score, 0.0, 100.0);
+        }
+        if (u.contains("memory") && u["memory"].is_object()) {
+            auto& m = u["memory"];
+            const auto number = [&m](const char* key, int min, int max, int& value) {
+                load_int(m, key, value);
+                value = std::clamp(value, min, max);
+            };
+            const auto real = [&m](const char* key, double min, double max, double& value) {
+                load_double(m, key, value);
+                value = std::clamp(value, min, max);
+            };
+            Config::UniConfig::Memory& memory = config.uni.memory;
+            load_bool(m, "enable", memory.enable);
+            // A switch before there were three levels.
+            if (m.contains("auto") && m["auto"].is_boolean()) memory.model_access = m["auto"].get<bool>() ? "edit" : "read";
+            if (m.contains("model_access") && m["model_access"].is_string()) {
+                const std::string access = m["model_access"].get<std::string>();
+                if (access == "read" || access == "add" || access == "edit") memory.model_access = access;
+            }
+            number("notes_per_prompt", 0, 10, memory.notes_per_prompt);
+            number("found_per_prompt", 0, 10, memory.found_per_prompt);
+            number("prompt_chars", 0, 2560, memory.prompt_chars);
+            real("min_score", 0, 100, memory.min_score);
+            real("k1", 0, 10, memory.k1);
+            real("b", 0, 1, memory.b);
+            number("min_count", 1, 100000, memory.min_count);
+            number("max_notes", 1, 10000, memory.max_notes);
+            number("note_chars", 16, 256, memory.note_chars);
+            number("max_global", 0, 5, memory.max_global);
+            number("global_chars", 16, 1280, memory.global_chars);
+            number("change_count", 0, 500, memory.change_count);
+            number("auto_shown", 0, 8, memory.auto_shown);
+            number("auto_idle_seconds", 1, 3600, memory.auto_idle_seconds);
+            number("auto_min_chars", 1, 512, memory.auto_min_chars);
+            number("auto_max_chars", 16, 512, memory.auto_max_chars);
+            number("auto_max_tokens", 16, 1024, memory.auto_max_tokens);
+            number("auto_timeout_ms", 1000, 120000, memory.auto_timeout_ms);
+            real("sure_add", -20, 0, memory.sure_add);
+            real("sure_change", -20, 0, memory.sure_change);
+            real("sure_delete", -20, 0, memory.sure_delete);
+        }
+        if (u.contains("choice") && u["choice"].is_object()) {
+            auto& c = u["choice"];
+            Config::UniConfig::Choice& choice = config.uni.choice;
+            load_bool(c, "enable", choice.enable);
+            load_double(c, "weight", choice.weight);
+            choice.weight = std::clamp(choice.weight, 0.0, 1.0);
+            load_int(c, "context_chars", choice.context_chars);
+            choice.context_chars = std::clamp(choice.context_chars, 0, 512);
+            load_int(c, "after_chars", choice.after_chars);
+            choice.after_chars = std::clamp(choice.after_chars, 0, 128);
+            load_int(c, "user_words", choice.user_words);
+            choice.user_words = std::clamp(choice.user_words, 0, 10);
+            load_int(c, "timeout_ms", choice.timeout_ms);
+            choice.timeout_ms = std::clamp(choice.timeout_ms, 100, 10000);
+            load_int(c, "slow_ms", choice.slow_ms);
+            choice.slow_ms = std::clamp(choice.slow_ms, 0, 10000);
+        }
+        if (u.contains("predict") && u["predict"].is_object()) {
+            auto& p = u["predict"];
+            Config::UniConfig::Predict& predict = config.uni.predict;
+            load_bool(p, "enable", predict.enable);
+            load_double(p, "weight", predict.weight);
+            predict.weight = std::clamp(predict.weight, 0.0, 1.0);
+            load_int(p, "context_chars", predict.context_chars);
+            predict.context_chars = std::clamp(predict.context_chars, 0, 512);
+            load_int(p, "after_chars", predict.after_chars);
+            predict.after_chars = std::clamp(predict.after_chars, 0, 128);
+            load_int(p, "pool", predict.pool);
+            predict.pool = std::clamp(predict.pool, 1, 32);  // 32: the decoder's widest search
+            load_int(p, "note_text_chars", predict.note_text_chars);
+            predict.note_text_chars = std::clamp(predict.note_text_chars, 0, 512);
+            load_double(p, "note_min_score", predict.note_min_score);
+            predict.note_min_score = std::clamp(predict.note_min_score, 0.0, 100.0);
+            load_int(p, "note_words", predict.note_words);
+            predict.note_words = std::clamp(predict.note_words, 0, 50);
+            load_int(p, "wait_ms", predict.wait_ms);
+            predict.wait_ms = std::clamp(predict.wait_ms, 0, 1000);
+        }
+    }
     if (j.contains("update") && j["update"].is_object()) {
         load_bool(j["update"], "notify", config.update_notify);
     }
@@ -977,6 +1135,11 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         CXXIME_LOG(L"Config: invalid or conflicting switch keys, using the defaults");
         reset_switch_keys(config);
     }
+    if (j.contains("shortcuts") && j["shortcuts"].is_object() &&
+        !load_keyboard_shortcut(j["shortcuts"], "correct", config.correct_shortcut, is_valid_input_mode_shortcut)) {
+        config.correct_shortcut = {};
+    }
+    drop_taken_correct_shortcut(config);
 
     // Issue #76: the limits for importing a table (no control in the settings program).
     if (j.contains("tables") && j["tables"].is_object()) {
@@ -1389,6 +1552,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["shortcuts"]["punct_toggle"] = keyboard_shortcut_string(config.punct_toggle_shortcut);
     j["shortcuts"]["shape_toggle"] = keyboard_shortcut_string(config.shape_toggle_shortcut);
     j["shortcuts"]["voice_input"] = keyboard_shortcut_string(config.voice_input_shortcut);
+    j["shortcuts"]["correct"] = keyboard_shortcut_string(config.correct_shortcut);
     j["shortcuts"]["page_up"] = std::string(config.page_up_key ? 1 : 0, config.page_up_key);
     j["shortcuts"]["page_down"] = std::string(config.page_down_key ? 1 : 0, config.page_down_key);
     j["shortcuts"]["hold_ms"] = config.shortcut_hold_ms;
@@ -1409,6 +1573,89 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     mcp["calls_per_minute"] = config.mcp.calls_per_minute;
     mcp["writes_per_minute"] = config.mcp.writes_per_minute;
     mcp["name_max_chars"] = config.mcp.name_max_chars;
+    auto& uni = j["playground"]["uni"];
+    uni["enable"] = config.uni.enable;
+    uni["device"] = config.uni.device;
+    uni["cpu_threads"] = config.uni.cpu_threads;
+    uni["idle_seconds"] = config.uni.idle_seconds;
+    uni["min_gpu_memory_mb"] = config.uni.min_gpu_memory_mb;
+    auto& mixed = uni["mixed"];
+    mixed["max_keys"] = config.mixed.max_keys;
+    mixed["before_chars"] = config.mixed.before_chars;
+    mixed["after_chars"] = config.mixed.after_chars;
+    mixed["user_words"] = config.mixed.user_words;
+    mixed["note_chars"] = config.mixed.note_chars;
+    mixed["timeout_ms"] = config.mixed.timeout_ms;
+    mixed["note_ms"] = config.mixed.note_ms;
+    mixed["note_text_chars"] = config.mixed.note_text_chars;
+    mixed["late_ms"] = config.mixed.late_ms;
+    mixed["unsure"] = config.mixed.unsure;
+    mixed["unsure_no_context"] = config.mixed.unsure_no_context;
+    mixed["max_marks"] = config.mixed.max_marks;
+    mixed["group_syllables"] = config.mixed.group_syllables;
+    mixed["english_bias"] = config.mixed.english_bias;
+    mixed["unknown_english"] = config.mixed.unknown_english;
+    mixed["unknown_english_letter"] = config.mixed.unknown_english_letter;
+    mixed["tie_band"] = config.mixed.tie_band;
+    mixed["tie_max"] = config.mixed.tie_max;
+    mixed["tie_ms"] = config.mixed.tie_ms;
+    mixed["changed_ms"] = config.mixed.changed_ms;
+    auto& correct = uni["correct"];
+    correct["enable"] = config.uni.correct.enable;
+    correct["max_chars"] = config.uni.correct.max_chars;
+    correct["sentence_chars"] = config.uni.correct.sentence_chars;
+    correct["before_chars"] = config.uni.correct.before_chars;
+    correct["after_chars"] = config.uni.correct.after_chars;
+    correct["piece_chars"] = config.uni.correct.piece_chars;
+    correct["tidy_shorter"] = config.uni.correct.tidy_shorter;
+    correct["max_change_chars"] = config.uni.correct.max_change_chars;
+    correct["max_changed_ratio"] = config.uni.correct.max_changed_ratio;
+    correct["piece_timeout_ms"] = config.uni.correct.piece_timeout_ms;
+    correct["message_ms"] = config.uni.correct.message_ms;
+    correct["slow_ms"] = config.uni.correct.slow_ms;
+    correct["note_min_score"] = config.uni.correct.note_min_score;
+    auto& memory = uni["memory"];
+    memory["enable"] = config.uni.memory.enable;
+    memory["model_access"] = config.uni.memory.model_access;
+    memory["notes_per_prompt"] = config.uni.memory.notes_per_prompt;
+    memory["found_per_prompt"] = config.uni.memory.found_per_prompt;
+    memory["prompt_chars"] = config.uni.memory.prompt_chars;
+    memory["min_score"] = config.uni.memory.min_score;
+    memory["k1"] = config.uni.memory.k1;
+    memory["b"] = config.uni.memory.b;
+    memory["min_count"] = config.uni.memory.min_count;
+    memory["max_notes"] = config.uni.memory.max_notes;
+    memory["note_chars"] = config.uni.memory.note_chars;
+    memory["max_global"] = config.uni.memory.max_global;
+    memory["global_chars"] = config.uni.memory.global_chars;
+    memory["change_count"] = config.uni.memory.change_count;
+    memory["auto_shown"] = config.uni.memory.auto_shown;
+    memory["auto_idle_seconds"] = config.uni.memory.auto_idle_seconds;
+    memory["auto_min_chars"] = config.uni.memory.auto_min_chars;
+    memory["auto_max_chars"] = config.uni.memory.auto_max_chars;
+    memory["auto_max_tokens"] = config.uni.memory.auto_max_tokens;
+    memory["auto_timeout_ms"] = config.uni.memory.auto_timeout_ms;
+    memory["sure_add"] = config.uni.memory.sure_add;
+    memory["sure_change"] = config.uni.memory.sure_change;
+    memory["sure_delete"] = config.uni.memory.sure_delete;
+    auto& choice = uni["choice"];
+    choice["enable"] = config.uni.choice.enable;
+    choice["weight"] = config.uni.choice.weight;
+    choice["context_chars"] = config.uni.choice.context_chars;
+    choice["after_chars"] = config.uni.choice.after_chars;
+    choice["user_words"] = config.uni.choice.user_words;
+    choice["timeout_ms"] = config.uni.choice.timeout_ms;
+    choice["slow_ms"] = config.uni.choice.slow_ms;
+    auto& predict = uni["predict"];
+    predict["enable"] = config.uni.predict.enable;
+    predict["weight"] = config.uni.predict.weight;
+    predict["context_chars"] = config.uni.predict.context_chars;
+    predict["after_chars"] = config.uni.predict.after_chars;
+    predict["pool"] = config.uni.predict.pool;
+    predict["note_words"] = config.uni.predict.note_words;
+    predict["note_text_chars"] = config.uni.predict.note_text_chars;
+    predict["note_min_score"] = config.uni.predict.note_min_score;
+    predict["wait_ms"] = config.uni.predict.wait_ms;
     j["update"]["notify"] = config.update_notify;
     j["startup"]["autostart"] = config.autostart;
     j["learning"]["chinese_target"] = config.chinese_gloss_target;

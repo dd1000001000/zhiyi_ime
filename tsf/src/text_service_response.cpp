@@ -169,8 +169,10 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         for (const auto& item : decoded.candidates.items) {
             candidate_texts.push_back(utf8_to_wstring(item.text.c_str()));
         }
+        const std::string preedit_type =
+            cxxime_tsf::preedit_type_shown(_config.preedit_type, response.ime_status.mixed_typing());
         const auto decision = cxxime_tsf::decide_preedit(
-            _config.inline_preedit, _config.preedit_type, decoded.logical_preedit,
+            _config.inline_preedit, preedit_type, decoded.logical_preedit,
             decoded.display_preedit, candidate_texts, decoded.candidates.highlighted,
             decoded.has_syllable_boundaries, decoded.aux_error);
         const bool ui_element_only = (_activateFlags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
@@ -185,7 +187,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
                                             response.ime_status.chinese_mode()) &&
             !cxxime_tsf::composition_only_hides_window(decoded.composition_only, ui_element_only,
                                                        decision)) {
-            popup_preedit = response.preedit;
+            popup_preedit = decoded.preedit;
         }
         const std::size_t popup_converted_prefix =
             popup_preedit.empty() ? 0 : response.converted_prefix_bytes;
@@ -247,7 +249,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
             external_candidate_window = _publish_candidate_ui_element();
             candidate_ui_published = true;
             const bool use_decorated_inline =
-                _config.inline_preedit && _config.preedit_type == "composition";
+                _config.inline_preedit && preedit_type == "composition";
             const cxxime_tsf::PreeditText& inline_preedit = use_decorated_inline
                 ? decoded.display_preedit
                 : decoded.logical_preedit;
@@ -401,7 +403,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         if (trace) {
             trace->result = FAILED(composition_result) ? TsfResult::REJECTED : TsfResult::PREEDIT;
             trace->candidate_count = response.candidate_count;
-            trace->preedit_len = static_cast<std::uint32_t>(strlen(response.preedit));
+            trace->preedit_len = static_cast<std::uint32_t>(decoded.preedit.size());
             trace->preedit_cursor = response.preedit_cursor;
             trace->window_us = _last_window_update_us;
         }

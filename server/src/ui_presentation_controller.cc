@@ -7,6 +7,8 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -17,8 +19,12 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include <json.hpp>
+
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/candidate_window.h>
+#include <cxxime/data_path.h>
+#include <cxxime/ui_language.h>
 #include <cxxime/ui_presentation_trace.h>
 #include <cxxime/window_position.h>
 
@@ -107,6 +113,25 @@ bool transform_caret_to_physical(std::uint64_t source_window, RECT* caret) {
     }
     *caret = transformed;
     return true;
+}
+
+std::wstring wide(const std::string& text) {
+    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring result(static_cast<std::size_t>((std::max)(length, 0)), L'\0');
+    if (length > 0) {
+        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &result[0], length);
+    }
+    return result;
+}
+
+// The words of the UI table `code` ("zh-CN", ...), read when 混输 is first used (UI thread).
+const cxxime::MixedTexts& mixed_texts(const std::string& code) {
+    static std::unordered_map<std::string, cxxime::MixedTexts> read;
+    const auto found = read.find(code);
+    if (found != read.end()) return found->second;
+    std::ifstream file(wide(cxxime::data_path(("ui." + code + ".json").c_str())), std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    return read.emplace(code, mixed_texts_from(text)).first->second;
 }
 
 std::string packet_text(const char* text, std::uint32_t length, std::size_t capacity) {
@@ -198,6 +223,7 @@ public:
         pending_snapshot_.reset();
         rendered_presentation_.reset();
         pending_expanded_.clear();
+        pending_mixed_.clear();
         pending_candidate_placement_cycle_ = 0;
         applied_candidate_placement_cycle_ = 0;
         clear_visible_candidate_count();
@@ -311,6 +337,18 @@ public:
         if (same || !pending_snapshot_ || pending_snapshot_->snapshot.session_id != session_id) {
             return;
         }
+        ++presentation_revision_;
+        SetEvent(update_event_);
+    }
+
+    void set_mixed_view(std::uint32_t session_id, const cxxime::MixedView& view) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_) return;
+        const auto found = pending_mixed_.find(session_id);
+        if (found == pending_mixed_.end() ? !view.open : found->second == view) return;
+        if (view.open) pending_mixed_[session_id] = view;
+        else pending_mixed_.erase(session_id);  // the line or the session ended
+        if (!pending_snapshot_ || pending_snapshot_->snapshot.session_id != session_id) return;
         ++presentation_revision_;
         SetEvent(update_event_);
     }
@@ -515,6 +553,13 @@ private:
         shown_expanded_session_ = current.session_id;
         shown_expanded_ = expanded;
         candidate_window_.set_expanded(expanded);
+        // 混输: this session's open line, drawn over the page (the words of a group).
+        if (shown_mixed_session_ != current.session_id) shown_mixed_ = {};
+        shown_mixed_session_ = current.session_id;
+        shown_mixed_ = mixed_view_for_snapshot(applied_mixed_, shown_mixed_, current.candidate_revision);
+        candidate_window_.set_mixed(
+            shown_mixed_, shown_mixed_.open ? mixed_texts(cxxime::ime_ui_table(current_config_->ui_language))
+                                            : cxxime::MixedTexts{});
         candidate_window_.update(cxxime::candidate_page_from_snapshot(current));
         candidate_window_.show();
         applied.candidate_visible = candidate_window_.is_visible();
@@ -620,6 +665,8 @@ private:
                 static_cast<std::uint32_t>(applied_expanded_session_));
             applied_expanded_ = found != pending_expanded_.end() ? found->second
                                                                  : cxxime::ExpandedCandidateView{};
+            const auto mixed = pending_mixed_.find(static_cast<std::uint32_t>(applied_expanded_session_));
+            applied_mixed_ = mixed != pending_mixed_.end() ? mixed->second : cxxime::MixedView{};
         }
         const bool config_changed = config_revision != applied_config_revision_;
         // Window geometry callbacks must not reconcile against the previous target
@@ -722,6 +769,12 @@ private:
     // The one the window draws now (expanded_view_for_snapshot; UI thread).
     std::uint64_t shown_expanded_session_ = 0;
     cxxime::ExpandedCandidateView shown_expanded_;
+    // 混输: each session's open line (set_mixed_view; under mutex_).
+    std::unordered_map<std::uint32_t, cxxime::MixedView> pending_mixed_;
+    // The one of the snapshot's session and the one the window draws (mixed_view_for_snapshot; UI thread).
+    cxxime::MixedView applied_mixed_;
+    std::uint64_t shown_mixed_session_ = 0;
+    cxxime::MixedView shown_mixed_;
     bool applying_presentation_ = false;
     std::uint64_t config_revision_ = 1;
     std::uint64_t presentation_revision_ = 0;
@@ -818,9 +871,37 @@ cxxime::ExpandedCandidateView expanded_view_for_snapshot(
     return view;
 }
 
+cxxime::MixedView mixed_view_for_snapshot(const cxxime::MixedView& latest, const cxxime::MixedView& shown,
+                                          std::uint64_t snapshot_revision) {
+    if (latest.open && (latest.candidate_revision == 0 || latest.candidate_revision == snapshot_revision)) return latest;
+    if (shown.open && shown.candidate_revision == snapshot_revision) return shown;
+    return {};
+}
+
+cxxime::MixedTexts mixed_texts_from(const std::string& json_text) {
+    const nlohmann::json table = nlohmann::json::parse(json_text, nullptr, false);
+    cxxime::MixedTexts texts;
+    const auto read = [&](const char* key, std::wstring* text) {
+        if (!table.is_object()) return;
+        const auto found = table.find(key);
+        if (found != table.end() && found->is_string()) *text = wide(found->get<std::string>());
+    };
+    read("mixed.hint_convert", &texts.convert);
+    read("mixed.hint_commit", &texts.commit);
+    read("mixed.hint_change", &texts.change);
+    read("mixed.hint_letters", &texts.letters);
+    read("mixed.notice_loading", &texts.loading);
+    read("mixed.notice_not_used", &texts.not_used);
+    return texts;
+}
+
 void UiPresentationController::set_expanded_view(std::uint32_t session_id,
                                                  const cxxime::ExpandedCandidateView& view) {
     impl_->set_expanded_view(session_id, view);
+}
+
+void UiPresentationController::set_mixed_view(std::uint32_t session_id, const cxxime::MixedView& view) {
+    impl_->set_mixed_view(session_id, view);
 }
 
 std::uint32_t UiPresentationController::visible_candidate_count(

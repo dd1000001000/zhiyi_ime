@@ -68,6 +68,8 @@
     return lang === "en" ? (value ? "words" : "letters") : value;
   }
   function now(v) { return (v && v.input && v.input.now) || { language: "zh_hans", method: "full" }; }
+  // 混输 is not on this page: while it is in use (now.mixed), none of these languages is.
+  function inUse(v, lang) { return lang === now(v).language && !now(v).mixed; }
   function inCycle(v, lang) { return cycle(v).indexOf(lang) >= 0; }
 
   // ---------------------------------------------------------------- state
@@ -87,9 +89,10 @@
   // a screen reader hears it. An open sub-page stays open.
   function follow(v) {
     var n = now(v);
-    var key = n.language + "/" + n.method;
+    var key = nowKey();
     if (key === lastNow) return;
     lastNow = key;
+    if (n.mixed) return;
     announce(t("input.now_is", pairName(n.language, n.method)));
   }
 
@@ -103,10 +106,9 @@
   // ---------------------------------------------------------------- the switch card
   function keyText(v, path) { return window.ZhiyiKeyBoxes.choiceText(values(v)[path]); }
   function chips(v, order) {
-    var n = now(v);
     var list = order.filter(function (lang) { return inCycle(v, lang); });
     var html = list.map(function (lang) {
-      return '<span class="in-chip' + (lang === n.language ? " now" : "") + '" title="' + esc(langName(lang)) + '">' + esc(badge(lang)) + "</span>";
+      return '<span class="in-chip' + (inUse(v, lang) ? " now" : "") + '" title="' + esc(langName(lang)) + '">' + esc(badge(lang)) + "</span>";
     }).join('<span class="in-arrow" aria-hidden="true">→</span>');
     if (list.length > 1) html += '<span class="in-arrow" aria-hidden="true">→ …</span>';
     return '<span class="in-chips" id="in-chips">' + html + "</span>";
@@ -171,7 +173,7 @@
       '<button type="button" class="in-dot' + (cur ? " cur" : "") + '" data-in-now="' + esc(key) + '" data-in-key="now|' + esc(key) +
         '" aria-pressed="' + cur + '" aria-label="' + esc(methodName(lang, m) + " " + dotText) + '" title="' + esc(dotText) + '"></button>' +
       '<span class="in-mname">' + pick(lang, m, methodName(lang, m)) +
-        (cur && lang === now(v).language && inCycle(v, lang) ? tag(t("input.now_using"), true) : "") + "</span>" +
+        (cur && inUse(v, lang) && inCycle(v, lang) ? tag(t("input.now_using"), true) : "") + "</span>" +
       '<span class="in-mside">' + esc(sideText(v, lang, m)) + "</span>" + arrow(lang, m, methodName(lang, m)) + "</div>";
   }
   function langSummary(v, lang) {
@@ -221,7 +223,7 @@
       sep + '<span class="in-crumb" aria-current="page">' + esc(methodName(sel.lang, sel.method)) + "</span>";
   }
   function panelTitle(v) {
-    var isNow = sel.lang === now(v).language && inCycle(v, sel.lang) && (!sel.method || current(v, sel.lang) === sel.method);
+    var isNow = inUse(v, sel.lang) && inCycle(v, sel.lang) && (!sel.method || current(v, sel.lang) === sel.method);
     var title = sel.method ? t("input.panel_title", langName(sel.lang), methodName(sel.lang, sel.method)) : t("input.panel_lang_title", langName(sel.lang));
     return esc(title) + (isNow ? tag(t("input.now_using"), true) : "");
   }
@@ -297,7 +299,7 @@
     var v = view();
     drawn = {};
     sel = null;  // a page opens on its list
-    lastNow = now(v).language + "/" + now(v).method;
+    lastNow = nowKey();
     var html = '<div id="in-list">' + U.pageHead(p) +
       U.section(t("input.card_switch"), U.card('<div id="in-switch"></div>')) +
       U.section(t("input.card_langs"), U.card('<div class="in-langs" id="in-langs" data-anchor="languages"></div>' +
@@ -484,7 +486,7 @@
     if (sel && P.kind(sel.lang, sel.method) === "table" && e.target.closest && e.target.closest("#in-panel-card")) T.onChange(e, tableCtx());
   }
   // The switch keys were pressed (P10): the list's ● moves.
-  function nowKey() { var n = now(view()); return n.language + "/" + n.method; }
+  function nowKey() { var n = now(view()); return n.mixed ? "mixed" : n.language + "/" + n.method; }
   function onNow() { if (root && nowKey() !== lastNow) app().sync(); }
   // Enter on a row's handle opens the row (the name and › are buttons: Enter clicks them).
   function onKey(e) {

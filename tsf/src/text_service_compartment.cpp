@@ -221,6 +221,8 @@ cxxime::KeyboardShortcut TextService::_switch_key(int slot) const {
     case 2: return _config.punct_toggle_shortcut;
     case 3: return _config.shape_toggle_shortcut;
     case 4: return _config.voice_enable ? _config.voice_input_shortcut : cxxime::KeyboardShortcut{};
+    case kCorrectionKeySlot:
+        return _config.uni.enable && _config.uni.correct.enable ? _config.correct_shortcut : cxxime::KeyboardShortcut{};
     default: return {};
     }
 }
@@ -233,7 +235,7 @@ int TextService::_held_switch_key() const {
     auto down = [](int key) {
         return (GetKeyState(key) & 0x8000) != 0 || (GetAsyncKeyState(key) & 0x8000) != 0;
     };
-    for (int slot = 0; slot < 5; ++slot) {
+    for (int slot = 0; slot < kSwitchKeySlots; ++slot) {
         const cxxime::KeyboardShortcut key = _switch_key(slot);
         if (!key.enabled() || !down(static_cast<int>(key.virtual_key))) continue;
         if (down(VK_CONTROL) == ((key.modifiers & cxxime::kKeyModifierControl) != 0) &&
@@ -247,7 +249,7 @@ int TextService::_held_switch_key() const {
 
 bool TextService::_claim_switch_key_press(int slot) {
     constexpr ULONGLONG kSamePressMs = 300;
-    if (slot < 0 || slot >= 5) return false;
+    if (slot < 0 || slot >= kSwitchKeySlots) return false;
     const ULONGLONG now = GetTickCount64();
     if (_switchKeyTicks[slot] != 0 && now - _switchKeyTicks[slot] < kSamePressMs) return false;
     _switchKeyTicks[slot] = now;
@@ -311,7 +313,8 @@ bool TextService::_apply_switch_key(int slot) {
         // the engine, which leaves it to the program.
         const uint32_t language_flags =
             cxxime::ime_status_flag(cxxime::ImeStatusFlag::CHINESE_MODE) |
-            cxxime::ime_status_flag(cxxime::ImeStatusFlag::TRADITIONAL);
+            cxxime::ime_status_flag(cxxime::ImeStatusFlag::TRADITIONAL) |
+            cxxime::ime_status_flag(cxxime::ImeStatusFlag::MIXED_TYPING);
         {
             std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
             if (_has_synced_ime_status() && response.commit_text[0] == 0 &&

@@ -2,19 +2,13 @@
 
 #include <cxxime/machine_translation.h>
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
-#include <bcrypt.h>
-#include <winhttp.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
 #include <mutex>
-#include <regex>
 #include <thread>
 
 #include <json.hpp>
@@ -22,7 +16,7 @@
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/data_path.h>
 #include <cxxime/glossary.h>
-#include <cxxime/gpu_adapters.h>
+#include <cxxime/llama_process.h>
 #include <cxxime/translator_files.h>
 
 #include "laya/text_util.h"
@@ -32,7 +26,6 @@ namespace mt {
 namespace {
 
 constexpr int kContextSize = 512 * kParallel;  // tokens: 512 per slot
-constexpr int kStartTimeoutMs = 60000;
 constexpr int kMaxCharacters = 32;
 
 std::wstring wide(const std::string& s) { return laya::utf8_to_wide(s); }
@@ -92,139 +85,6 @@ int cpu_threads() {
     const unsigned logical = std::thread::hardware_concurrency();
     return static_cast<int>((std::max)(1u, (std::min)(4u, logical / 2)));
 }
-
-std::string random_key() {
-    unsigned char bytes[16] = {};
-    BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    std::string key;
-    char hex[3] = {};
-    for (unsigned char b : bytes) {
-        std::snprintf(hex, sizeof(hex), "%02x", b);
-        key += hex;
-    }
-    return key;
-}
-
-// A port nobody listens on now (the OS picks it).
-int free_port() {
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return 0;
-    int port = 0;
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s != INVALID_SOCKET) {
-        sockaddr_in address = {};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        int length = sizeof(address);
-        if (bind(s, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
-            getsockname(s, reinterpret_cast<sockaddr*>(&address), &length) == 0) {
-            port = ntohs(address.sin_port);
-        }
-        closesocket(s);
-    }
-    WSACleanup();
-    return port;
-}
-
-// Runs `command` without a window and returns what it printed (stdout and stderr).
-std::string run_and_capture(const std::wstring& command, const std::wstring& directory, int timeout_ms) {
-    SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
-    HANDLE read = nullptr, write = nullptr;
-    if (!CreatePipe(&read, &write, &inherit, 0)) return {};
-    SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOW startup = {sizeof(startup)};
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdOutput = write;
-    startup.hStdError = write;
-    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    PROCESS_INFORMATION process = {};
-    std::wstring line = command;
-    const BOOL started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                                        nullptr, directory.c_str(), &startup, &process);
-    CloseHandle(write);
-    std::string out;
-    if (started) {
-        char buf[4096];
-        DWORD n = 0;
-        while (ReadFile(read, buf, sizeof(buf), &n, nullptr) && n > 0) out.append(buf, n);
-        if (WaitForSingleObject(process.hProcess, static_cast<DWORD>(timeout_ms)) != WAIT_OBJECT_0) {
-            TerminateProcess(process.hProcess, 1);
-        }
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-    CloseHandle(read);
-    return out;
-}
-
-// "Vulkan1" for the card `device_key` (its name, or "<name> #2" for the second of a model),
-// matched by name against llama-server --list-devices.
-std::string vulkan_device(const InstalledModel& installed, const std::string& device_key,
-                          std::string* error) {
-    std::string name = device_key;
-    int nth = 1;
-    const std::regex numbered(R"((.*) #(\d+))");
-    std::smatch m;
-    if (std::regex_match(device_key, m, numbered)) {
-        name = m[1];
-        nth = std::stoi(m[2]);
-    }
-    const std::wstring dir = installed.dir + wide(kTranslatorRuntimeDir);
-    const std::string listing =
-        run_and_capture(L"\"" + installed.server + L"\" --list-devices", dir, 30000);
-    const std::regex device_line(R"(^\s*(Vulkan\d+):\s*(.+?)\s*\(\d+ MiB)");
-    int seen = 0;
-    size_t start = 0;
-    while (start < listing.size()) {
-        size_t end = listing.find('\n', start);
-        if (end == std::string::npos) end = listing.size();
-        const std::string line = listing.substr(start, end - start);
-        start = end + 1;
-        if (std::regex_search(line, m, device_line) && m[2] == name && ++seen == nth) return m[1];
-    }
-    if (error) *error = "graphics card not found by Vulkan: " + device_key;
-    return {};
-}
-
-struct Http {
-    HINTERNET session = nullptr;
-    int port = 0;
-    std::wstring key;
-
-    // POST (or GET when body is empty) on 127.0.0.1; the response body, or nullopt-ish empty
-    // with *status 0 on failure.
-    std::string request(const wchar_t* path, const std::string* body, int timeout_ms, DWORD* status) {
-        *status = 0;
-        std::string response;
-        HINTERNET connection = WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0);
-        if (!connection) return response;
-        HINTERNET request = WinHttpOpenRequest(connection, body ? L"POST" : L"GET", path, nullptr,
-                                               WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
-        if (request) {
-            WinHttpSetTimeouts(request, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
-            const std::wstring headers = L"Content-Type: application/json\r\nAuthorization: Bearer " + key;
-            const BOOL sent = WinHttpSendRequest(
-                request, headers.c_str(), static_cast<DWORD>(-1),
-                body ? const_cast<char*>(body->data()) : WINHTTP_NO_REQUEST_DATA,
-                body ? static_cast<DWORD>(body->size()) : 0, body ? static_cast<DWORD>(body->size()) : 0, 0);
-            if (sent && WinHttpReceiveResponse(request, nullptr)) {
-                DWORD size = sizeof(*status);
-                WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, status, &size, WINHTTP_NO_HEADER_INDEX);
-                DWORD available = 0;
-                while (WinHttpQueryDataAvailable(request, &available) && available > 0) {
-                    std::string chunk(available, '\0');
-                    DWORD read = 0;
-                    if (!WinHttpReadData(request, chunk.data(), available, &read) || read == 0) break;
-                    response.append(chunk.data(), read);
-                }
-            }
-            WinHttpCloseHandle(request);
-        }
-        WinHttpCloseHandle(connection);
-        return response;
-    }
-};
 
 }  // namespace
 
@@ -444,9 +304,7 @@ std::string student_prompt(const Item& item, const std::string& context) {
 }
 
 struct LlamaServer::Impl {
-    HANDLE job = nullptr;
-    HANDLE process = nullptr;
-    Http http;
+    LlamaProcess process;
     std::mutex page_mutex;
     std::string last_page;  // the context and languages of the last page (page_key)
 };
@@ -476,93 +334,30 @@ void read_completion(const nlohmann::json& answer, const Item& item, Translation
 
 }  // namespace
 
-LlamaServer::LlamaServer() : impl_(new Impl) {
-    impl_->http.session = WinHttpOpen(L"ZhiyiIME", WINHTTP_ACCESS_TYPE_NO_PROXY,
-                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-}
+LlamaServer::LlamaServer() : impl_(new Impl) {}
 
-LlamaServer::~LlamaServer() {
-    stop();
-    if (impl_->http.session) WinHttpCloseHandle(impl_->http.session);
-}
+LlamaServer::~LlamaServer() { stop(); }
 
-bool LlamaServer::running() const {
-    return impl_->process && WaitForSingleObject(impl_->process, 0) == WAIT_TIMEOUT;
-}
+bool LlamaServer::running() const { return impl_->process.running(); }
+
+const std::string& LlamaServer::device() const { return impl_->process.device(); }
 
 void LlamaServer::stop() {
-    if (impl_->job) {
-        TerminateJobObject(impl_->job, 0);
-        CloseHandle(impl_->job);
-        impl_->job = nullptr;
-    }
-    if (impl_->process) {
-        WaitForSingleObject(impl_->process, 5000);
-        CloseHandle(impl_->process);
-        impl_->process = nullptr;
-    }
-    {
-        std::lock_guard<std::mutex> lock(impl_->page_mutex);
-        impl_->last_page.clear();  // a new server holds no context
-    }
-    device_.clear();
+    impl_->process.stop();
+    std::lock_guard<std::mutex> lock(impl_->page_mutex);
+    impl_->last_page.clear();  // a new server holds no context
 }
 
 bool LlamaServer::start(const InstalledModel& installed, const std::string& device_key,
                         std::string* error) {
     stop();
-    const bool cpu = device_key == kCpuDevice;
-    const std::string device = cpu ? "none" : vulkan_device(installed, device_key, error);
-    if (device.empty()) return false;
-    const int port = free_port();
-    if (port == 0) {
-        if (error) *error = "no free port";
-        return false;
-    }
-    impl_->http.port = port;
-    impl_->http.key = wide(random_key());
-
-    // A job that ends the model server with this process, whatever happens to it.
-    impl_->job = CreateJobObjectW(nullptr, nullptr);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(impl_->job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-
-    const std::wstring dir = installed.dir + wide(kTranslatorRuntimeDir);
-    // --cache-ram 0: no prompt cache in memory. Its default (8 GB) grew the server to several GB
-    // over a long session; the prompts are short, so it saves nothing.
-    std::wstring command = L"\"" + installed.server + L"\" -m \"" + installed.model + L"\" --device " +
-                           wide(device) + (cpu ? L" -ngl 0 -t " + std::to_wstring(cpu_threads()) : L" -ngl 99") +
-                           L" -np " + std::to_wstring(kParallel) + L" -c " + std::to_wstring(kContextSize) +
-                           L" --cache-ram 0 --host 127.0.0.1 --port " + std::to_wstring(port) +
-                           L" --api-key " + impl_->http.key + L" --no-webui --offline --log-disable";
-    STARTUPINFOW startup = {sizeof(startup)};
-    PROCESS_INFORMATION process = {};
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS, nullptr,
-                        dir.c_str(), &startup, &process)) {
-        if (error) *error = "cannot start llama-server: " + std::to_string(GetLastError());
-        stop();
-        return false;
-    }
-    AssignProcessToJobObject(impl_->job, process.hProcess);
-    ResumeThread(process.hThread);
-    CloseHandle(process.hThread);
-    impl_->process = process.hProcess;
-
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kStartTimeoutMs);
-    for (;;) {
-        DWORD status = 0;
-        impl_->http.request(L"/health", nullptr, 1000, &status);
-        if (status == 200) break;
-        if (!running() || std::chrono::steady_clock::now() > deadline) {
-            if (error) *error = running() ? "llama-server did not get ready" : "llama-server exited";
-            stop();
-            return false;
-        }
-        Sleep(100);
-    }
-    device_ = device_key;
+    LlamaProcess::Launch launch;
+    launch.server = installed.server;
+    launch.model = installed.model;
+    launch.device = device_key;
+    launch.threads = cpu_threads();
+    launch.arguments = L" -np " + std::to_wstring(kParallel) + L" -c " + std::to_wstring(kContextSize);
+    if (!impl_->process.start(launch, error)) return false;
     prompt_ = installed.prompt;
     // The first requests of each batch size build the card's compute pipelines (seconds): do
     // that now, not on the first page. The processor needs one to page the model in.
@@ -570,7 +365,7 @@ bool LlamaServer::start(const InstalledModel& installed, const std::string& devi
     for (size_t n : {size_t{1}, size_t{3}, size_t{5}, size_t{kParallel}}) {
         warm.resize(n);
         translate(warm, {}, 30000);
-        if (cpu) break;
+        if (device() == kCpuDevice) break;
     }
     return true;
 }
@@ -598,7 +393,7 @@ std::vector<Translation> LlamaServer::translate(const std::vector<Item>& items,
     // costs one more round, 184). On a graphics card the prompt is cheap and the extra round is
     // not (60 -> 80 ms): one request each there too. A runtime without the patch answers the
     // shared request all the same.
-    if (prompt_ == kStudentPrompt && device_ == kCpuDevice && items.size() > 1) {
+    if (prompt_ == kStudentPrompt && device() == kCpuDevice && items.size() > 1) {
         const std::string key = page_key(items, context);
         bool fresh = false;
         {
@@ -612,8 +407,8 @@ std::vector<Translation> LlamaServer::translate(const std::vector<Item>& items,
             for (const Item& item : items) body["prompt"].push_back(student_prompt(item, context));
             body["shared_prefix"] = true;
             const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-            DWORD status = 0;
-            const std::string response = impl_->http.request(L"/completion", &text, timeout_ms, &status);
+            int status = 0;
+            const std::string response = impl_->process.request(L"/completion", &text, timeout_ms, &status);
             const nlohmann::json answers = nlohmann::json::parse(response, nullptr, false);
             if (status == 200 && answers.is_array() && answers.size() == items.size()) {
                 for (size_t i = 0; i < items.size(); ++i) read_completion(answers[i], items[i], &results[i]);
@@ -628,8 +423,8 @@ std::vector<Translation> LlamaServer::translate(const std::vector<Item>& items,
                 nlohmann::json body = student_body;
                 body["prompt"] = student_prompt(items[i], context);
                 const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-                DWORD status = 0;
-                const std::string response = impl_->http.request(L"/completion", &text, timeout_ms, &status);
+                int status = 0;
+                const std::string response = impl_->process.request(L"/completion", &text, timeout_ms, &status);
                 if (status != 200) return;
                 read_completion(nlohmann::json::parse(response, nullptr, false), items[i], &results[i]);
                 return;
@@ -644,8 +439,8 @@ std::vector<Translation> LlamaServer::translate(const std::vector<Item>& items,
                 {"cache_prompt", true},
             };
             const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-            DWORD status = 0;
-            const std::string response = impl_->http.request(L"/v1/chat/completions", &text, timeout_ms, &status);
+            int status = 0;
+            const std::string response = impl_->process.request(L"/v1/chat/completions", &text, timeout_ms, &status);
             if (status != 200) return;
             const nlohmann::json answer = nlohmann::json::parse(response, nullptr, false);
             if (!answer.is_object() || !answer.contains("choices") || !answer["choices"].is_array() ||

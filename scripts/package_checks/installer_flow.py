@@ -328,7 +328,8 @@ def check_installer_flow(
     )
 
     # The ticked box deletes the user data and the whole local data folder through the helper, which
-    # checks the folder's name and does not follow links; without it only caches and the translator go.
+    # checks the folder's name and does not follow links; without it only caches and the models that are
+    # downloaded again (translator, uni) go.
     require_order(
         errors,
         uninstall_text,
@@ -346,7 +347,9 @@ def check_installer_flow(
             "${Else}",
             '${If} $UninstallLocalDataDir != ""',
             'RMDir /r "$UninstallLocalDataDir\\laya-cache"',
+            'RMDir /r "$UninstallLocalDataDir\\uni"',
             'RMDir /r "$UninstallChosenDir\\zhiyi\\local\\laya-cache"',
+            'RMDir /r "$UninstallChosenDir\\zhiyi\\local\\uni"',
             'MessageBox MB_ICONINFORMATION "$(L_180)',
         ],
         "Uninstall user data",

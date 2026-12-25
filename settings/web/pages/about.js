@@ -37,6 +37,11 @@
     return row({ anchor: o.anchor, title: esc(label(l.key)), desc: l.desc ? esc(t(l.desc)) : "",
       ctl: linkButton(l.link, l.shown) + (l.license ? linkButton(l.license.link, l.license.shown) : "") });
   }
+  // The user group: its number, which a click copies.
+  function groupRow() {
+    return row({ title: esc(label("about.qq_group")), ctl: '<button type="button" class="link" data-about-copy="qq_group" title="' +
+      esc(t("about.copy_number")) + '">477643111</button>' });
+  }
   function dataCard() {
     var rows = DATA_LINKS.map(function (l, i) { return linkRow(l, i ? {} : { anchor: "about-data" }); }).join("");
     return U.section(t("about.card_data"), U.card(rows + row({ title: esc(t("about.data_notices")) })));
@@ -52,7 +57,7 @@
     var hant = !!(v && v.input && v.input.hantReady);
     var data = hant ? dataCard() : "";
     return U.pageHead(p) + U.section("", U.card(hero)) +
-      U.section(t("about.card_links"), U.card(links)) + data;
+      U.section(t("about.card_links"), U.card(links + groupRow())) + data;
   }
 
   function paintVersion() {
@@ -61,7 +66,13 @@
   }
 
   var root = null;
+  function copyNumber(name) {
+    B.call("about.copyLink", { link: name }).then(function () { U.toast(t("about.number_copied")); },
+      function (err) { U.toast((err && err.text) || t("about.copy_failed"), "error"); });
+  }
   function onClick(e) {
+    var number = e.target.closest("[data-about-copy]");
+    if (number) return copyNumber(number.dataset.aboutCopy);
     var a = e.target.closest("[data-about-link]");
     if (!a) return;
     B.call("about.openLink", { link: a.dataset.aboutLink }).catch(function (err) { U.toast((err && err.text) || t("about.open_failed"), "error"); });
@@ -94,7 +105,7 @@
   // Settings search (search.js): one entry per row, `id` = the row's anchor (U.row({anchor})).
   var search = [
     { id: "about-version", title: "about.version", options: ["about.tagline"], keywords: "版本 关于 许可 GPL license version" },
-    { id: "about-links", title: "about.card_links", options: ["about.website", "about.project", "about.based_on", "about.glossary"], keywords: "官网 website GitHub 项目主页 CxxIME 链接 homepage" },
+    { id: "about-links", title: "about.card_links", options: ["about.website", "about.project", "about.based_on", "about.glossary", "about.qq_group"], keywords: "QQ 交流群 群号 官网 website GitHub 项目主页 CxxIME 链接 homepage" },
     { id: "about-data", title: "about.card_data", options: ["about.data_zhuyin", "about.data_jyutping", "about.data_wordshk"],
       keywords: "数据来源 署名 许可 第三方 注音 粤拼 粵拼 rime-cantonese libchewing wordshk CC BY LGPL attribution license third-party" },
   ];

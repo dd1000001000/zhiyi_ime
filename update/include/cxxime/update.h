@@ -46,11 +46,12 @@ inline constexpr wchar_t kTestBaseVariable[] = L"ZHIYI_UPDATE_TEST_BASE";
 // The ModelScope mirror (the maintainer's mirror script keeps it in step with the releases):
 //   releases/latest/latest.json(.sig)                 the latest release's manifest, same bytes
 //   installers/windows/zhiyi-v<ver>-setup.exe         the installer
-//   releases/<tag>/<name>.json(.sig)                  translator/, voice/, glossary/ manifests
+//   releases/<tag>/<name>.json(.sig)                  translator/, voice/, glossary/, advanced/ manifests
 //   releases/translator/v<N>/<file>                   the translator's files of manifest version N
 //   releases/voice/v<N>/<file>                        SenseVoice's files
 //   releases/voice-qwen3-asr/v<N>/<file>              Qwen3-ASR's files
 //   releases/glossary/<id>.v<N>.gloss                 language packs (versioned names)
+//   releases/advanced/v<N>/<file>                     the files of 高级模型
 inline constexpr char kMirrorBase[] =
     "https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/resolve/master/";
 inline constexpr char kMirrorLatestPath[] = "releases/latest/";
@@ -277,8 +278,52 @@ struct VoiceCheckResult {
 // thread).
 VoiceCheckResult check_voice(bool qwen = false);
 
+// 高级模型 (uni_files.h, uni_model.h), in the release tagged "advanced" (not marked latest):
+//   advanced.json      {"version": 1, "min_app": "1.9.3", "min_app_mac" (optional),
+//                       "runtime": {"file", "size", "sha256"},
+//                       "base": {"version": "1", "file", "size", "sha256"},
+//                       "loras": [{"id": "compose", "base": "1", "file", "size", "sha256"}, ...],
+//                       "licenses": [{"file", "size", "sha256"}, ...]}
+//   advanced.json.sig  signed like latest.json
+//   the files: <runtime>.zip (our llama-server and its DLLs), the base and the LoRAs (.gguf), LICENSE-*.txt
+// Refused: an unsafe file name, a repeated file or id, a missing field, a LoRA made for another base
+// version. A LoRA id this program does not know is dropped (a later release may add one). A LoRA may have
+// "can": ["wubi", ...] (uni_files.h), written into uni.json as it is.
+inline constexpr char kUniReleasePath[] = "advanced/";  // under kDownloadPrefix
+inline constexpr char kUniManifestFile[] = "advanced.json";
+
+struct UniLora {
+    std::string id;  // uni_model.h lora_id()
+    TranslatorFile file;
+    std::vector<std::string> can;
+};
+
+struct UniManifest {
+    std::uint32_t version = 0;
+    std::string min_app;      // the oldest program version that runs it ("" = any)
+    std::string min_app_mac;  // for the macOS app only, never read here ("" = same as min_app)
+    std::string base_version;
+    TranslatorFile runtime;  // .zip
+    TranslatorFile base;     // .gguf
+    std::vector<UniLora> loras;
+    std::vector<TranslatorFile> licenses;
+};
+
+bool parse_uni_manifest(const std::string& text, const std::string& download_prefix, UniManifest* manifest,
+                        const std::string& mirror_base = {});
+
+struct UniCheckResult {
+    Status status = Status::kNetwork;
+    UniManifest manifest;
+    Source source = Source::kGitHub;
+};
+
+// Downloads and verifies advanced.json (blocking; run on a worker thread). Its files come through
+// download_translator_file.
+UniCheckResult check_uni();
+
 // Diagnosis (zhiyi-update-tool sources): one signed manifest from one source only, no fallback.
-enum class ManifestKind { kLatest, kTranslator, kVoice, kQwenVoice, kGlossary };
+enum class ManifestKind { kLatest, kTranslator, kVoice, kQwenVoice, kGlossary, kUni };
 struct SourceCheck {
     Status status = Status::kNetwork;
     std::string url;      // the manifest's address
@@ -291,13 +336,13 @@ SourceCheck check_source(Source source, ManifestKind kind);
 // Offline packages (docs/offline-packages.md, issue #52): for a computer that cannot download from
 // GitHub, each downloadable part also comes as one zip, zhiyi-offline-<part>-v<N>.zip (on ModelScope,
 // kOfflinePackagesUrl): the release's signed manifest (translator.json,
-// voice.json, voice-qwen3-asr.json or glossary.json, with its .sig) and the files it lists, stored
-// uncompressed. Settings' "Import from file" reads one: the manifest's signature as for a download,
+// voice.json, voice-qwen3-asr.json, glossary.json or advanced.json, with its .sig) and the files it
+// lists, stored uncompressed. Settings' "Import from file" reads one: the manifest's signature as for a download,
 // then each file's size and SHA-256 as it is copied out. The files of a release, downloaded one by
 // one into a folder, are read the same way from that folder (the manifest chosen).
 inline constexpr wchar_t kOfflinePackagesUrl[] = L"https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files";
 
-enum class PackageKind { kNone, kTranslator, kVoice, kQwenVoice, kGlossary };
+enum class PackageKind { kNone, kTranslator, kVoice, kQwenVoice, kGlossary, kUni };
 
 struct OfflinePackage {
     PackageKind kind = PackageKind::kNone;
@@ -306,6 +351,7 @@ struct OfflinePackage {
     TranslatorManifest translator;          // kTranslator
     VoiceManifest voice;                    // kVoice, kQwenVoice
     std::vector<GlossaryPack> glossaries;   // kGlossary: those the package holds
+    UniManifest uni;                        // kUni
 };
 
 // Opens a package (a .zip, or a manifest .json with its .sig and files beside it): finds its manifest,

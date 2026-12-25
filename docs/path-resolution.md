@@ -65,6 +65,7 @@
 | `wubi86.*`、`wubi86-hant.*` | 五笔 86 和它的繁体版 |
 | `tables\` | 内置码表：倉頡五代、倉頡三代、速成、行列 30 |
 | `english.words.tsv` | 英文词表 |
+| `mixed_english.tsv` | 混输的英文词频：中文里夹的英文词各出现多少次 |
 | `opencc\` | 简繁转换和台湾、香港字形 |
 | `schemes\shuangpin\`、`auxcode\` | 双拼方案、辅助码 |
 | `skins\` | 皮肤格式说明和模板 |
@@ -90,6 +91,7 @@
 | `phrases\`、`wordlists\` | 快捷短语、自定义词表 |
 | `schemes\`、`skins\`、`glossary\`、`plugins\` | 自己加的方案、皮肤、语言包、模型插件 |
 | `profile_stats.json` | 个人主页的统计 |
+| `notes.json` | 高级模型的记忆；读不出来的旧文件留作 `notes.broken.json`、`notes.broken.2.json` |
 | `ai_changes.json` | AI 软件改过的设置，用来撤销 |
 | `backup-state.json`、`update-state.json` | 备份和更新的状态 |
 | `updates\` | 下载的安装包 |
@@ -106,6 +108,7 @@
 | `tables\` | 导入的码表编译后的文件 |
 | `voice\`、`voice-qwen3-asr\` | 下载的语音模型 |
 | `translator\` | 下载的离线翻译模型和 llama.cpp |
+| `uni\` | 下载的高级模型和 llama.cpp |
 | `voice-gpu.json`、`translator-gpu.json` | 显卡的测试结果 |
 | `plugin-data\`、`plugin_consent.json`、`plugin_status.json` | 插件自己的数据、同意运行的记录、运行状态 |
 | `webview2\`、`settings-window.json` | 设置窗口的浏览器数据、位置和大小 |

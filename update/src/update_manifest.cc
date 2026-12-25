@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <type_traits>
 
@@ -36,6 +38,34 @@ bool is_installer_name(const std::string& file, const std::string& version) {
 bool is_release_version(const std::string& version) {
     installer::VersionOrder order;
     return installer::compare_semantic_versions(version, version, &order);
+}
+
+// A plain file name ending in `extension`: letters, digits, '.', '-', '_'.
+bool safe_name(const std::string& name, const char* extension) {
+    const std::string ext = extension;
+    if (name.size() <= ext.size() || name.size() > 128 ||
+        name.compare(name.size() - ext.size(), ext.size(), ext) != 0 || name[0] == '.') {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_';
+    });
+}
+
+// One {"file", "size", "sha256"} of a manifest. `url` and `mirror` ("" = none) are the folders it is
+// downloaded from.
+bool read_file(const nlohmann::json& item, const char* extension, const std::string& url, const std::string& mirror,
+               TranslatorFile* file) {
+    if (!item.is_object() || !item.contains("file") || !item["file"].is_string() || !item.contains("sha256") ||
+        !item["sha256"].is_string() || !item.contains("size") || !item["size"].is_number_unsigned()) {
+        return false;
+    }
+    file->file = item["file"].get<std::string>();
+    file->sha256 = item["sha256"].get<std::string>();
+    file->size = item["size"].get<std::uint64_t>();
+    file->url = url + file->file;
+    if (!mirror.empty()) file->mirror_url = mirror + file->file;
+    return safe_name(file->file, extension) && is_lower_hex(file->sha256, 64) && file->size > 0;
 }
 
 std::wstring utf8_to_wide(const std::string& text) {
@@ -180,38 +210,16 @@ bool parse_translator_manifest(const std::string& text, const std::string& downl
     if (json.contains("prompt") && json["prompt"].is_string()) {
         parsed.prompt = json["prompt"].get<std::string>();
     }
-    // A plain file name ending in `extension`: letters, digits, '.', '-', '_'.
-    auto safe_name = [](const std::string& name, const char* extension) {
-        const std::string ext = extension;
-        if (name.size() <= ext.size() || name.size() > 128 ||
-            name.compare(name.size() - ext.size(), ext.size(), ext) != 0 || name[0] == '.') {
-            return false;
-        }
-        return std::all_of(name.begin(), name.end(), [](char c) {
-            return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_';
-        });
-    };
-    auto read_file = [&](const char* key, const char* extension, TranslatorFile* file) {
+    const std::string url = download_prefix + kTranslatorReleasePath;
+    // The mirror keeps each manifest version's files in their own folder (v<N>/).
+    const std::string mirror =
+        mirror_base.empty() ? "" : mirror_base + kMirrorTranslatorFiles + "v" + std::to_string(parsed.version) + "/";
+    auto read = [&](const char* key, const char* extension, TranslatorFile* file) {
         const auto found = json.find(key);
-        if (found == json.end() || !found->is_object()) return false;
-        const nlohmann::json& item = *found;
-        if (!item.contains("file") || !item["file"].is_string() || !item.contains("sha256") ||
-            !item["sha256"].is_string() || !item.contains("size") || !item["size"].is_number_unsigned()) {
-            return false;
-        }
-        file->file = item["file"].get<std::string>();
-        file->sha256 = item["sha256"].get<std::string>();
-        file->size = item["size"].get<std::uint64_t>();
-        file->url = download_prefix + kTranslatorReleasePath + file->file;
-        // The mirror keeps each manifest version's files in their own folder (v<N>/).
-        if (!mirror_base.empty()) {
-            file->mirror_url = mirror_base + kMirrorTranslatorFiles + "v" +
-                               std::to_string(parsed.version) + "/" + file->file;
-        }
-        return safe_name(file->file, extension) && is_lower_hex(file->sha256, 64) && file->size > 0;
+        return found != json.end() && read_file(*found, extension, url, mirror, file);
     };
-    if (parsed.version == 0 || !read_file("model", ".gguf", &parsed.model) ||
-        !read_file("runtime", ".zip", &parsed.runtime) ||
+    if (parsed.version == 0 || !read("model", ".gguf", &parsed.model) ||
+        !read("runtime", ".zip", &parsed.runtime) ||
         (!parsed.min_app.empty() && !is_release_version(parsed.min_app))) {
         return false;
     }
@@ -288,6 +296,75 @@ bool parse_voice_manifest(const std::string& text, const std::string& download_p
         parsed.files.push_back(std::move(file));
     }
     if (count != static_cast<int>(required.size())) return false;
+    *manifest = std::move(parsed);
+    return true;
+}
+
+bool parse_uni_manifest(const std::string& text, const std::string& download_prefix, UniManifest* manifest,
+                        const std::string& mirror_base) {
+    const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
+    if (!manifest || !json.is_object()) return false;
+    auto get_string = [](const nlohmann::json& item, const char* key) {
+        const auto found = item.find(key);
+        return found != item.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
+    auto is_list = [&](const char* key) {
+        return json.contains(key) && json[key].is_array() && json[key].size() <= 16;
+    };
+    UniManifest parsed;
+    const auto version = json.find("version");
+    if (version == json.end() || !version->is_number_unsigned()) return false;
+    parsed.version = version->get<std::uint32_t>();
+    parsed.min_app = get_string(json, "min_app");
+    parsed.min_app_mac = get_string(json, "min_app_mac");
+    if (!is_release_version(parsed.min_app_mac)) parsed.min_app_mac.clear();  // as in the other manifests
+    if (parsed.version == 0 || (!parsed.min_app.empty() && !is_release_version(parsed.min_app)) ||
+        !json.contains("runtime") || !json.contains("base") || !is_list("loras") || !is_list("licenses")) {
+        return false;
+    }
+
+    const std::string url = download_prefix + kUniReleasePath;
+    const std::string mirror = mirror_base.empty() ? "" : mirror_base + kMirrorReleasesPath + kUniReleasePath + "v" +
+                                                              std::to_string(parsed.version) + "/";
+    std::vector<std::string> names;  // of the files read so far
+    auto read = [&](const nlohmann::json& item, const char* extension, TranslatorFile* file) {
+        if (!read_file(item, extension, url, mirror, file)) return false;
+        for (const std::string& name : names) {
+            if (_stricmp(name.c_str(), file->file.c_str()) == 0) return false;  // one file on Windows
+        }
+        names.push_back(file->file);
+        return true;
+    };
+    if (!read(json["runtime"], ".zip", &parsed.runtime) || !read(json["base"], ".gguf", &parsed.base)) return false;
+    parsed.base_version = get_string(json["base"], "version");
+    if (parsed.base_version.empty()) return false;
+
+    // The functions this program knows (uni_model.h, lora_id()); uni_install_test compares the two.
+    static const char* const kKnown[] = {"choice", "predict", "compose", "correct", "memory"};
+    std::vector<std::string> ids;
+    for (const nlohmann::json& item : json["loras"]) {
+        UniLora lora;
+        if (!read(item, ".gguf", &lora.file)) return false;
+        lora.id = get_string(item, "id");
+        if (lora.id.empty() || std::find(ids.begin(), ids.end(), lora.id) != ids.end() ||
+            get_string(item, "base") != parsed.base_version) {
+            return false;
+        }
+        if (item.contains("can") && item["can"].is_array()) {
+            for (const nlohmann::json& name : item["can"]) {
+                if (name.is_string()) lora.can.push_back(name.get<std::string>());
+            }
+        }
+        ids.push_back(lora.id);
+        if (std::find(std::begin(kKnown), std::end(kKnown), lora.id) != std::end(kKnown)) {
+            parsed.loras.push_back(std::move(lora));
+        }
+    }
+    for (const nlohmann::json& item : json["licenses"]) {
+        TranslatorFile file;
+        if (!read(item, ".txt", &file) || file.file.rfind("LICENSE-", 0) != 0) return false;
+        parsed.licenses.push_back(std::move(file));
+    }
     *manifest = std::move(parsed);
     return true;
 }

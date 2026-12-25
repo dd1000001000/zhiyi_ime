@@ -24,6 +24,7 @@
 #include <cxxime/config.h>
 #include <cxxime/laya_rerank.h>
 #include <cxxime/model_provider.h>
+#include <cxxime/word_scores.h>
 
 #include "plugin_host.h"
 #include "plugin_ranking.h"
@@ -39,6 +40,10 @@ struct NextWordsAsk {
     // Chinese punctuation is on (OutputOptions::chinese_punct): the built-in model's punctuation marks are
     // full-width, else half-width (LayaRerank::next_words). Plugins are not asked for marks.
     bool chinese_punctuation = false;
+    // 高级联想 (word_scores.h): the provider also puts here all it proposes; null: not asked. `propose`: how many
+    // words the built-in model should look for then; a plugin is asked for `count` as always.
+    std::vector<ProposedWord>* pool = nullptr;
+    int propose = 0;
 };
 
 class NextWordsProvider {
@@ -69,7 +74,7 @@ public:
     std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) override {
         if (source_) return source_(ask);
         return LayaRerank::instance().next_words(*ask.config, ask.context, ask.lang, ask.count,
-                                                 ask.chinese_punctuation);
+                                                 ask.chinese_punctuation, ask.pool, ask.propose);
     }
     void set_source(Source source) { source_ = std::move(source); }
     bool has_source() const { return static_cast<bool>(source_); }
@@ -95,7 +100,7 @@ public:
     std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) override {
         if (!host_) return std::nullopt;
         return plugin::next_words_from_plugin(*host_, ask.context, ask.lang, ask.count,
-                                              ask.config->laya.next_min_probability);
+                                              ask.config->laya.next_min_probability, ask.pool);
     }
 
 private:

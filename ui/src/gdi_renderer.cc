@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <cxxime/config.h>
+#include <cxxime/mixed_layout.h>
 #include <cxxime/skin_painter.h>
 
 #include "sparkle.h"
@@ -167,6 +168,40 @@ static void draw_preedit(HDC dc, const RenderContext& ctx, HFONT font, COLORREF 
     SelectObject(dc, old_font);
 }
 
+// 混输: the shapes and texts of MixedLayout as they are placed.
+static void draw_mixed(HDC dc, const RenderContext& ctx, HFONT font, HFONT small_font) {
+    const auto color = [&](MixedPaint paint) { return clr(over(mixed_color(ctx, paint), ctx.theme->background)); };
+    const auto draw = [&](const MixedShape& shape) {
+        const RECT& r = shape.rect;
+        const bool outline = shape.paint == MixedPaint::kKeyBox;
+        HBRUSH brush = CreateSolidBrush(color(shape.paint));
+        if (shape.radius == 0) {
+            FillRect(dc, &r, brush);
+        } else {
+            HPEN pen = CreatePen(PS_SOLID, 1, color(shape.paint));
+            HGDIOBJ old_brush = SelectObject(dc, outline ? GetStockObject(NULL_BRUSH) : brush);
+            HGDIOBJ old_pen = SelectObject(dc, pen);
+            RoundRect(dc, r.left, r.top, r.right, r.bottom, shape.radius * 2, shape.radius * 2);
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(pen);
+        }
+        DeleteObject(brush);
+    };
+    SetBkMode(dc, TRANSPARENT);
+    for (const MixedShape& shape : ctx.mixed->behind) draw(shape);
+    HGDIOBJ old_font = GetCurrentObject(dc, OBJ_FONT);
+    for (const MixedText& text : ctx.mixed->texts) {
+        SelectObject(dc, text.small_font ? small_font : font);
+        SetTextColor(dc, color(text.paint));
+        RECT rect = text.rect;
+        DrawTextW(dc, text.text.c_str(), static_cast<int>(text.text.size()), &rect,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+    }
+    SelectObject(dc, old_font);
+    for (const MixedShape& shape : ctx.mixed->over) draw(shape);
+}
+
 void GdiRenderer::initialize(HWND hwnd, const Theme& theme, UINT dpi) {
     hwnd_ = hwnd;
     bg_brush_      = CreateSolidBrush(clr(theme.background));
@@ -322,7 +357,9 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
 
     if (!ctx.rects || ctx.rects->empty()) {
         // No candidates — show preedit if available, otherwise placeholder
-        if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left && preedit_font_) {
+        if (ctx.mixed) {
+            draw_mixed(target_dc, ctx, hfont_, preedit_font_);
+        } else if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left && preedit_font_) {
             draw_preedit(target_dc, ctx, preedit_font_, preedit_color_,
                          preedit_cursor_color_);
         } else {
@@ -345,6 +382,8 @@ void GdiRenderer::render(HDC hdc, const RECT& clip, const RenderContext& ctx) {
 
     HFONT old_font = (HFONT)SelectObject(target_dc, hfont_);
     SetBkMode(target_dc, TRANSPARENT);
+
+    if (ctx.mixed) draw_mixed(target_dc, ctx, hfont_, preedit_font_);
 
     // Preedit (smaller font)
     if (!ctx.preedit.empty() && ctx.preedit_rect.right > ctx.preedit_rect.left && preedit_font_) {

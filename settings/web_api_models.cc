@@ -1805,16 +1805,9 @@ private:
         const bool is_voice = info.kind == OfflinePackageInfo::Kind::kVoice || info.kind == OfflinePackageInfo::Kind::kQwenVoice;
         const bool fits = voice ? is_voice : info.kind == OfflinePackageInfo::Kind::kTranslator;
         if (!fits) {
-            const char* kind = info.kind == OfflinePackageInfo::Kind::kTranslator ? "translator"
-                               : is_voice                                          ? "voice"
-                               : info.kind == OfflinePackageInfo::Kind::kGlossary ? "glossary"
-                                                                                  : "";
-            if (!*kind) return fail(tr("offline.invalid"));
-            // 2026-12-10: the translator's card is on the Learning page, the voice models' on the Voice page.
-            const bool card = std::string(kind) != "glossary";  // the built-in model's card, not a row any more
-            const std::string place = fill(tr(("offline.place_" + std::string(kind) + (card ? "_web" : "")).c_str()),
-                                           {tr(is_voice ? "nav.voice" : "nav.learning")});
-            return fail(fill(tr("offline.wrong_kind"), {tr(("offline.kind_" + std::string(kind)).c_str()), place}));
+            const OfflinePlace right = offline_place(info.kind);
+            if (!*right.kind) return fail(tr("offline.invalid"));
+            return fail(fill(tr("offline.wrong_kind"), {tr(right.kind), fill(tr(right.place), {tr(right.nav)})}));
         }
         if (info.needs_app) return fail(fill(tr(voice ? "voice.needs_app" : "learning.translator_needs_app"), {info.min_app}));
         const bool qwen = info.kind == OfflinePackageInfo::Kind::kQwenVoice;

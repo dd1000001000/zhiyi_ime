@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <cxxime/script_convert.h>
+#include <cxxime/told_words.h>
 
 namespace {
 
@@ -20,11 +21,10 @@ std::string in_typed_script(const std::string& word, const cxxime::Config& confi
     return converter->traditional_text(word, cxxime::parse_variant(variant).value_or(cxxime::Variant::kGeneric));
 }
 
-// A name in a note is not what the source proposes: without this it could never be on the page. The source has no opinion
-// of these words, so the 0.5B's counts alone (average_scores).
-void join_note_words(const std::vector<std::string>& words, const cxxime::Config& config,
-                     std::vector<cxxime::ProposedWord>* pool, cxxime::PluginRankQuery* query) {
-    int count = config.uni.predict.note_words;
+// Words the source does not propose, a name in a note or the rest of one of the user's own words: without this they could
+// never be on the page. The source has no opinion of them, so the 0.5B's counts alone (average_scores).
+void join_words(const std::vector<std::string>& words, int count, const cxxime::Config& config,
+                std::vector<cxxime::ProposedWord>* pool, cxxime::PluginRankQuery* query) {
     for (const std::string& written : words) {
         if (count == 0) return;
         const std::string word = in_typed_script(written, config);
@@ -58,13 +58,16 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
     for (const cxxime::ProposedWord& word : pool) {
         if (!word.mark) query.candidates.push_back({word.text, false});
     }
+    std::vector<std::string> rests;  // 智能 after 具身
+    for (const std::string& word : second->user_words) rests.push_back(cxxime::rest_of_word(word, second->context));
+    join_words(rests, static_cast<int>(rests.size()), *ask.config, &pool, &query);
     if (query.candidates.size() < 2) return now;
     if (!loaded) {
         scorer.ask_ahead(query);
         return now;
     }
     const UniScorer::Reading reading = scorer.read(*second);
-    join_note_words(scorer.note_words(*second, reading), *ask.config, &pool, &query);
+    join_words(scorer.note_words(*second, reading), ask.config->uni.predict.note_words, *ask.config, &pool, &query);
     const std::optional<cxxime::PluginRankAnswer> answer = scorer.ask(query, until, &reading);
     if (!answer || answer->scores.size() != query.candidates.size()) return now;
     return cxxime::next_words_page(*ask.config, pool, answer->scores, ask.count);

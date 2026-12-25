@@ -66,6 +66,7 @@
 | `tables\` | 内置码表：倉頡五代、倉頡三代、速成、行列 30 |
 | `english.words.tsv` | 英文词表 |
 | `mixed_english.tsv` | 混输的英文词频：中文里夹的英文词各出现多少次 |
+| `words.zh-Hans.tsv`、`words.zh-Hant.tsv` | 混输分词用的词和次数，简体、繁体各一份 |
 | `opencc\` | 简繁转换和台湾、香港字形 |
 | `schemes\shuangpin\`、`auxcode\` | 双拼方案、辅助码 |
 | `skins\` | 皮肤格式说明和模板 |

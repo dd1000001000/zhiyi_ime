@@ -4,7 +4,7 @@
 //
 // The cheapest way to give every character of the sentence its keys: a Chinese character takes the letters of one
 // syllable (whole, its beginning, or with a slip), any other character its own key. Characters that share a unit stay
-// together, and Chinese that was typed without spaces is cut into the dictionary's words.
+// together, and Chinese that was typed without spaces is cut into the likeliest words (word_counts.h).
 
 #include <cxxime/mixed_align.h>
 
@@ -26,13 +26,15 @@ namespace {
 using Kind = MixedUnit::Kind;
 
 constexpr double kBeginning = 0.1;       // the keys are the beginning of the character's syllable
+constexpr double kFuzzy = 0.01;          // 模糊音: another syllable the keys stand for; the typed one goes first
 constexpr double kSlip = 0.5;            // and one more for each letter that differs
 constexpr double kNoKeys = 1.5;          // a Chinese character nobody typed
 constexpr double kOtherKey = 1.2;        // a character on the key of another
 constexpr double kOneMissing = 1.0;      // a key that made nothing, any other character nobody typed
 constexpr double kUnknownWord = -9.0;    // log10 P of a character the dictionary does not have
 constexpr std::size_t kMaxSyllable = 6;  // letters
-constexpr std::size_t kMaxWordSyllables = 6;
+constexpr std::size_t kMaxWordCharacters = 8;       // of the list
+constexpr std::size_t kMaxOwnWordCharacters = 32;  // the user's own: a sentence of 我的词表
 
 bool is_digit(char32_t c) { return c >= '0' && c <= '9'; }
 bool is_letter(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
@@ -214,6 +216,9 @@ private:
             return;
         }
         for (const std::string& reading : *readings) {
+            if (i == keys_.begin[first] && std::find(unit.fuzzy.begin(), unit.fuzzy.end(), reading) != unit.fuzzy.end()) {
+                offer(next_ + i + rest, row_ + i, kFuzzy, &reading);
+            }
             // The syllable itself, also where the letters were cut in another way (xi an, xian).
             if (letters.compare(0, reading.size(), reading) == 0) {
                 offer(next_ + i + reading.size(), row_ + i, 0.0, &reading);
@@ -330,44 +335,65 @@ std::string text_of(const std::vector<const Character*>& characters) {
     return text;
 }
 
-// Where Chinese typed without spaces is cut: the likeliest words of the dictionary. The cells after which a word ends.
+// One of the user's own words: it is never cut.
+bool is_own(const std::string& text, const std::vector<std::string>& syllables, const Dict& dict, bool learned) {
+    const std::vector<Candidate> own = dict.own_words_read_as(syllables, learned);
+    return std::any_of(own.begin(), own.end(), [&](const Candidate& word) { return word.text == text; });
+}
+
+// log10 P of a word of the dictionary: without the list.
+std::optional<double> dictionary_log_p(const std::string& text, const std::vector<std::string>& syllables, const Dict& dict,
+                                       const CharReadings& readings) {
+    std::vector<std::uint32_t> ids;
+    for (const std::string& syllable : syllables) {
+        ids.push_back(dict.syllable_to_id(syllable));
+        if (ids.back() == UINT32_MAX) return std::nullopt;
+    }
+    SpanLookupLimits limits;
+    limits.max_range_queries = limits.max_entry_scans = limits.max_results = std::numeric_limits<std::uint32_t>::max();
+    limits.max_candidates_per_range = 1024;
+    std::vector<Candidate> found;
+    SpanLookupStats stats;
+    dict.lookup_exact_span(ids, 0, ids.size(), limits, QueryDeadline{}, found, stats);
+    const std::shared_ptr<const HantForms> forms = dict.hant_forms();
+    const std::string shown = forms ? forms->shown(text) : text;
+    std::optional<double> best;
+    for (const Candidate& word : found) {
+        if (word.text != text && word.text != shown) continue;
+        best = (std::max)(best.value_or(kUnknownWord), std::log10((std::max)(1, word.source_frequency)) - readings.log_total());
+    }
+    return best;
+}
+
+// Where Chinese typed without spaces is cut: into the likeliest words, the user's own whole. The cells after which a word
+// ends.
 std::vector<std::size_t> word_ends(const std::vector<Cell>& cells, std::size_t first, std::size_t last, const Dict& dict,
-                                   const CharReadings& readings) {
+                                   const CharReadings& readings, const MixedWords& words) {
     struct Best {
         double score = -std::numeric_limits<double>::infinity();
         std::size_t from = 0;
     };
-    const std::shared_ptr<const HantForms> forms = dict.hant_forms();
-    SpanLookupLimits limits;
-    limits.max_range_queries = limits.max_entry_scans = limits.max_results = std::numeric_limits<std::uint32_t>::max();
-    limits.max_candidates_per_range = 1024;
     std::vector<Best> best(last - first + 1);
     best[0].score = 0.0;
     for (std::size_t from = first; from < last; ++from) {
-        std::vector<std::uint32_t> ids;
-        std::string text;
-        bool readable = true, longer = true;
-        for (std::size_t to = from + 1; to <= last && readable && longer && (to == from + 1 || ids.size() < kMaxWordSyllables);
-             ++to) {
+        std::string text, listed;  // as written, and in the forms of the list
+        std::vector<std::string> syllables;
+        for (std::size_t to = from + 1; to <= last; ++to) {
             for (const Character* character : cells[to - 1].characters) {
-                ids.push_back(dict.syllable_to_id(character->reading));
-                readable = readable && character->han && ids.back() != UINT32_MAX;
                 text += character->text;
+                if (words.list) listed += words.list->in_list_forms(character->text);
+                syllables.push_back(character->reading);
             }
-            double score = to == from + 1 ? kUnknownWord : -std::numeric_limits<double>::infinity();
-            if (readable) {
-                std::vector<Candidate> found;
-                SpanLookupStats stats;
-                longer = dict.lookup_exact_span(ids, 0, ids.size(), limits, QueryDeadline{}, found, stats);
-                const std::string shown = forms ? forms->shown(text) : text;
-                for (const Candidate& word : found) {
-                    if (word.text != text && word.text != shown) continue;
-                    const int frequency = (std::max)(1, word.source_frequency);
-                    score = (std::max)(score, std::log10(frequency) - readings.log_total());
-                }
+            if (to > from + 1 && syllables.size() > kMaxOwnWordCharacters) break;
+            std::optional<double> score;
+            if (syllables.size() > 1 && is_own(text, syllables, dict, words.learned)) {
+                score = 0.0;
+            } else if (syllables.size() <= kMaxWordCharacters) {
+                score = words.list ? words.list->log_p(listed) : dictionary_log_p(text, syllables, dict, readings);
             }
+            if (!score && (to == from + 1 || syllables.size() == 1)) score = kUnknownWord;
             Best& end = best[to - first];
-            if (best[from - first].score + score > end.score) end = {best[from - first].score + score, from};
+            if (score && best[from - first].score + *score > end.score) end = {best[from - first].score + *score, from};
         }
     }
     std::vector<std::size_t> ends;
@@ -411,20 +437,26 @@ std::string with_capitals_of(const std::string& text, std::string typed) {
     return typed;
 }
 
+struct LeastLikely {
+    double probability = 1.0;
+    std::size_t token = 0;
+};
+
 // The least likely token of the text at bytes [begin, end); 1 when the tokens are not of this text.
-double least_likely(const MixedWritten& written, std::size_t begin, std::size_t end) {
-    double least = 1.0;
+LeastLikely least_likely(const MixedWritten& written, std::size_t begin, std::size_t end) {
+    LeastLikely least;
     std::size_t at = 0;
-    for (const auto& [text, probability] : written.tokens) {
-        if (at < end && at + text.size() > begin) least = (std::min)(least, static_cast<double>(probability));
+    for (std::size_t i = 0; i < written.tokens.size(); ++i) {
+        const auto& [text, probability] = written.tokens[i];
+        if (at < end && at + text.size() > begin && probability < least.probability) least = {probability, i};
         at += text.size();
     }
-    return at == written.text.size() ? least : 1.0;
+    return at == written.text.size() ? least : LeastLikely{};
 }
 
 }  // namespace
 
-std::shared_ptr<const CharReadings> CharReadings::of(Dict& dict, const PinyinResourceSet&) {
+std::shared_ptr<const CharReadings> CharReadings::of(const Dict& dict, const PinyinResourceSet&) {
     const CandidateStoreView store = dict.candidate_store();
     const std::shared_ptr<const HantForms> forms = dict.hant_forms();
     struct Kept {
@@ -473,7 +505,7 @@ const std::vector<std::string>* CharReadings::find(std::string_view character) c
 
 std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std::string& line, const MixedWritten& written,
                                          MixedScheme scheme, Dict& dict, const CharReadings& readings,
-                                         const MixedMarks& marks) {
+                                         const MixedWords& words, const MixedMarks& marks) {
     const std::vector<MixedUnit>& units = reading.units;
     std::vector<Character> characters = characters_of(written.text);
     if (characters.empty() || units.empty()) return std::nullopt;
@@ -492,9 +524,9 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
     MixedSentence sentence;
     sentence.reading = reading;
     std::vector<MixedGroup>& groups = sentence.groups;
-    std::vector<double> sure;  // of each group
-    std::size_t waiting = 0;   // units that made nothing before the next word
-    bool open = false;         // the group before takes what made nothing, and an English word that goes on (don't)
+    std::vector<LeastLikely> sure;  // of each group
+    std::size_t waiting = 0;        // units that made nothing before the next word
+    bool open = false;              // the group before takes what made nothing, and an English word that goes on (don't)
 
     // The units [cells[first].first, cells[last - 1].last) and what they made; `text`: instead of the model's.
     const auto add = [&](std::size_t first, std::size_t last, const std::string* text) {
@@ -509,7 +541,7 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
         group.symbol = cells[first].is(Sort::kSymbol);
         group.text = text != nullptr ? *text : text_of(made);
         group.space_before = !made.empty() && made.front()->space_before;
-        double least = 1.0;
+        LeastLikely least;
         if (!made.empty() && text == nullptr) least = least_likely(written, made.front()->begin, made.back()->end);
         groups.push_back(std::move(group));
         sure.push_back(least);
@@ -568,24 +600,14 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
             open = true;
         } else {
             const bool zhuyin = scheme == MixedScheme::kZhuyin;
-            std::size_t syllables = 0;
-            const auto count = [&](const Cell& part) {
-                syllables += static_cast<std::size_t>(
-                    std::count_if(part.characters.begin(), part.characters.end(), [](auto* c) { return c->han; }));
-            };
-            count(cell);
             while (end < cells.size() && (cells[end].is(Sort::kHan) || cells[end].is(Sort::kLost)) &&
                    (zhuyin || chunk(end) == chunk(i))) {
-                count(cells[end++]);
+                ++end;
             }
-            if (!zhuyin && syllables <= static_cast<std::size_t>(marks.group_syllables)) {
-                add(i, end, nullptr);
-            } else {
-                std::size_t from = i;
-                for (const std::size_t to : word_ends(cells, i, end, dict, readings)) {
-                    add(from, to, nullptr);
-                    from = to;
-                }
+            std::size_t from = i;
+            for (const std::size_t to : word_ends(cells, i, end, dict, readings, words)) {
+                add(from, to, nullptr);
+                from = to;
             }
             open = true;
         }
@@ -599,11 +621,18 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
         group.end = units[group.first + group.count - 1].end;
         const std::string typed = line.substr(group.begin, group.end - group.begin);
         // Letters as they were typed need no look.
-        if (!group.symbol && sure[i] < marks.unsure && !same_letters(group.text, typed)) unsure.push_back(i);
+        if (!group.symbol && sure[i].probability < marks.unsure && !same_letters(group.text, typed)) unsure.push_back(i);
     }
-    std::stable_sort(unsure.begin(), unsure.end(), [&](std::size_t a, std::size_t b) { return sure[a] < sure[b]; });
-    if (unsure.size() > static_cast<std::size_t>(marks.max_marks)) unsure.resize(static_cast<std::size_t>(marks.max_marks));
-    for (const std::size_t i : unsure) groups[i].unsure = true;
+    std::stable_sort(unsure.begin(), unsure.end(), [&](std::size_t a, std::size_t b) {
+        return std::tie(sure[a].probability, sure[a].token) < std::tie(sure[b].probability, sure[b].token);
+    });
+    // Words the model wrote as one token (我|的) are one doubt.
+    int doubts = 0;
+    for (std::size_t i = 0; i < unsure.size(); ++i) {
+        if (i == 0 || sure[unsure[i]].token != sure[unsure[i - 1]].token) ++doubts;
+        if (doubts > marks.max_marks) break;
+        groups[unsure[i]].unsure = true;
+    }
     return sentence;
 }
 

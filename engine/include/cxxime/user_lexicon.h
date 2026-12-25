@@ -6,9 +6,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -58,6 +60,9 @@ public:
     std::vector<Candidate> lookup_indexed(const std::string& key, int limit,
                                           const QueryBudget& budget, QueryTrace* trace,
                                           UserLookupStats* stats) const;
+
+    // Every entry's text, and its syllables or else its code (Dict::visit_user_words).
+    void visit(const std::function<void(std::string_view, std::string_view)>& visit) const;
 
     std::string reverse_lookup(const std::string& text) const;
     bool contains_candidate(const std::string& text, const std::string& code,

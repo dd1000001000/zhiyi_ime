@@ -82,6 +82,7 @@
 
 - “保存为方案”把当前的勾选存成自己的方案，最多 20 个，所有拼音方式共用。
 - 模糊匹配出的词排在原音之后，并标出正确拼音：`zongguo` → 中国(zhong guo)。
+- 混输也按勾选的组：打的读音和标准读音不同时，两种都让高级模型转一次，用它更有把握的那句。
 - 声母、韵母各最多模糊一次：同时勾了 n=l 和 l=r 时，n 和 r 不互通。
 
 ### 注音
@@ -369,7 +370,7 @@
 
 展开后移动、翻行、选词和收起的按键与鼠标操作，和 [横排展开更多候选](candidate-window.md#横排展开更多候选issue-69) 相同。其他键关掉词列表，照常输入。
 
-转换时，模型会参考读音对得上的你自己的词，最多 10 个。你自己的词是内置词库里没有的词：自定义词表里的、你造的，和学到的新词（例如名字）。
+转换时，模型会参考读音对得上的你自己的词和内置词库里 4 个字以上的词，一共最多 10 个。你自己的词是内置词库里没有的词：自定义词表里的、你造的，和学到的新词（例如名字）。
 
 下面有虚线的词是模型不太确定的，有实线的是你选过的。模型还没载入或来不及时，先给出不用它的句子。
 
@@ -377,7 +378,7 @@
 那里简体和繁体都勾选时，用切换输入方式的键（Ctrl + 空格）换简体和繁体。
 
 **改错**：“功能”里的一项。选中文字按快捷键（默认 Ctrl+Alt+G），没选中时改光标前的一句。窗口里标出每一处改动，按数字键取消或恢复一处；也可以用 ← → 选到一处，按空格取消或恢复它。回车替换，Esc 关闭。
-先去掉口头语再改错字。你加的词和自定义词表新增的词不会被改。模型也看这段文字前面的 128 个字和后面的 64 个字，只作参考，不改它们。
+先去掉口头语再改错字。你加的词和自定义词表新增的词不会被改。模型也看这段文字前面的 128 个字和后面的 64 个字，只作参考，不改它们；还有和文字里某一处同音的你自己的词，最多 5 个。
 
 **记忆**：“功能”里的一项。写下名字、工作这类内容，转换、改错、选词和联想时会参考。点 › 进入它的页面，在那里添加、编辑、删除和搜索，改动立即生效：
 
@@ -387,7 +388,7 @@
 
 **高级选词**：“功能”里的一项，“按上文选词”打开时有效。候选词先照平时的顺序出来，高级模型算完后和选词模型各占一半重新排。它也看光标后的 16 个字，和候选里你自己的词（最多 5 个，见上面的“混输”）。速成、倉頡和行列只排单个字，词留在原位；导入的码表不用它。
 
-**高级联想**：“功能”里的一项，“打完一个词后显示联想”打开时有效，只用于中文。它也看光标后的 16 个字。上屏后最多等 0.2 秒，来不及就用平时的列表。打开“记忆”时，用到的记忆里的词也会出现。
+**高级联想**：“功能”里的一项，“打完一个词后显示联想”打开时有效，只用于中文。它也看光标后的 16 个字；刚打出你自己的词的开头（至少 2 个字）时，剩下的部分也会出现。上屏后最多等 0.2 秒，来不及就用平时的列表。打开“记忆”时，用到的记忆里的词也会出现。
 
 ## 个人主页
 
@@ -622,15 +623,16 @@
 | `playground.uni.idle_seconds` * | 300 | 多少秒不用就退出模型（10–86400） |
 | `playground.uni.min_gpu_memory_mb` * | 1500 | 显存不到这么多 MB 的显卡不列出 |
 | `playground.uni.mixed.before_chars` / `after_chars` / `user_words` * | 512 / 128 / 10 | 混输：交给模型的光标前、后的字数，你自己的词的个数 |
+| `playground.uni.mixed.dictionary_words` * | 5 | 混输：读音对得上的内置词库长词（4 个字以上），最多告诉模型几个（0–10）；连你自己的词一共最多 10 个 |
 | `playground.uni.mixed.note_chars` * | 300 | 混输：按读音找到的记忆一共最多交给模型多少字（0–2560），全局记忆另算；越多，按 Tab 后等得越久 |
 | `playground.uni.mixed.max_keys` * | 256 | 混输：一行最多打多少个键（16–256） |
 | `playground.uni.mixed.timeout_ms` / `late_ms` * | 3000 / 60000 | 混输：等模型多少毫秒；模型还在载入时，多久以内的结果还会换上 |
 | `playground.uni.mixed.note_ms` / `note_text_chars` * | 2000 / 128 | 混输：上文至少这么多字时，带着找到的记忆先等多少毫秒，没等到就不带它们再问一次；太慢时，之后上文这么长或更长都不再带 |
 | `playground.uni.mixed.unsure` / `unsure_no_context` / `max_marks` * | 0.7 / 0.6 / 3 | 混输：把握低于多少画虚线（有上文、没有上文），一句最多画几处 |
-| `playground.uni.mixed.group_syllables` * | 4 | 混输：连着打的几个音节以内算一个词组（1–8） |
 | `playground.uni.mixed.english_bias` / `unknown_english` / `unknown_english_letter` * | -1 / -3 / -1.2 | 混输：一段字母当作英文的分数；词表里没有的词，起始分和每个字母的分 |
 | `playground.uni.mixed.tie_band` / `tie_max` * | 1 / 3 | 混输：双拼和英文的分数差多少以内时两种读法都让模型试，一行最多几段（0–3） |
 | `playground.uni.mixed.tie_ms` * | 500 | 混输：这些试读一共最多用几毫秒；模型写第一句就超过这个时间时不试（0–60000） |
+| `playground.uni.mixed.fuzzy_cost` * | 2 | 混输：模糊音打开时，把一个音节换成勾选的另一种读音要扣多少分（0–20）；越小越容易换 |
 | `playground.uni.mixed.changed_ms` * | 1200 | 混输：模型改过的词标出多少毫秒 |
 | `playground.uni.correct.enable` | false | 改错 |
 | `playground.uni.correct.max_chars` / `sentence_chars` * | 1000 / 256 | 选中的文字最多多少字（1–1000）；没选中时往光标前读多少字找这一句（16–1000） |
@@ -638,6 +640,7 @@
 | `playground.uni.correct.piece_chars` / `piece_timeout_ms` * | 128 / 10000 | 一次交给模型多少字（16–128，没有汉字时加倍）；一段最多等多少毫秒 |
 | `playground.uni.correct.tidy_shorter` / `max_change_chars` / `max_changed_ratio` * | 2 / 4 / 0.3 | 整理后至少短几个字才用整理的结果；改错一处最多几个字；改动超过这个比例就都不要（0 = 不看） |
 | `playground.uni.correct.note_min_score` * | 8 | 用一段文字的读音去找记忆时最低的分数 |
+| `playground.uni.correct.user_words` * | 5 | 读音和文字里某一处相同的你自己的词，最多告诉模型几个（0–10） |
 | `playground.uni.correct.message_ms` * | 2000 | “没有要改的”等提示显示多少毫秒 |
 | `playground.uni.memory.enable` | false | 记忆 |
 | `playground.uni.memory.model_access` | read | 自动记忆：模型对记忆能做什么。`read` 只读，`add` 可新增，`edit` 可新增、修改和删除 |
@@ -660,6 +663,7 @@
 | `playground.uni.predict.enable` | false | 高级联想，`laya.next_words` 开着时有效 |
 | `playground.uni.predict.weight` / `context_chars` / `after_chars` * | 0.5 / 512 / 16 | 占几成；看光标前（0–512）、光标后（0–128）多少个字 |
 | `playground.uni.predict.pool` / `note_words` * | 30 / 40 | 联想模型提出几个词来打分（1–32）；最多再加几个记忆里的词（0–50） |
+| `playground.uni.predict.user_words` * | 3 | 开头刚打出来的你自己的词，最多告诉模型几个（0–10） |
 | `playground.uni.predict.note_text_chars` / `note_min_score` * | 64 / 5 | 用光标前多少个字的读音去找记忆（0–512）、最低的分数 |
 | `playground.uni.predict.wait_ms` * | 200 | 上屏后最多等多少毫秒（0–1000），过了就用联想模型自己的列表 |
 | `advanced.source2_ime_fix` * | true | CS2、Dota 2 等游戏里由游戏显示拼音和候选，见 [候选框](candidate-window.md#source-2-游戏issue-94) |

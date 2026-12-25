@@ -38,6 +38,7 @@
 #include <cxxime/experience_log.h>
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/table_words.h>
+#include <cxxime/told_words.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/glossary.h>
@@ -47,6 +48,7 @@
 #include <cxxime/logging.h>
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/memory_finder.h>
+#include <cxxime/mixed_align.h>
 #include <cxxime/ime_menu.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_scheme.h>
@@ -1901,6 +1903,24 @@ void SessionManager::add_notes_for_text(const std::string& text, cxxime::uni::Pr
     cxxime::FoundMemories found = MemoryStore::instance().find(query);
     prompt->pinned = std::move(found.pinned);
     prompt->recalled = std::move(found.recalled);
+}
+
+void SessionManager::add_words_for_text(const std::string& text, cxxime::uni::Prompt* prompt) {
+    const bool hant = prompt->tag == cxxime::uni::kTagCorrectHant;
+    const NoteDict dict = note_dict(hant ? "hant_pinyin" : "pinyin");
+    if (!dict.get()) return;
+    // Without Traditional's dictionary the Simplified one's words, in the script of the text.
+    const bool convert = hant && !dict.own;
+    const auto converter = cxxime::ScriptConverter::shared();
+    const std::shared_ptr<const cxxime::CharReadings> readings =
+        cxxime::CharReadings::of(*dict.get(), dict.runtime->pinyin_resources());
+    const cxxime::Config& config = dict.runtime->config();
+    cxxime::tell_own_words(
+        *dict.get(),
+        cxxime::places_of_text(convert ? converter->convert(text, cxxime::ConvertDirection::kToSimplified) : text, *readings),
+        config.candidate_learning, static_cast<std::size_t>(config.uni.correct.user_words), &prompt->words);
+    if (!convert) return;
+    for (std::string& word : prompt->words) word = converter->convert(word, cxxime::ConvertDirection::kToTraditional);
 }
 
 void SessionManager::set_score_model(ScoreModel model, const std::shared_ptr<const cxxime::Config>& config) {
@@ -4388,6 +4408,10 @@ std::shared_ptr<cxxime::PluginRankQuery> SessionManager::next_words_question(
     question->context = plain_line_breaks(builtin_next_context(
         entry.engine->laya_context((std::max)(chars, code_points(committed))), committed));
     question->after = entry.engine->text_after_caret(config.uni.predict.after_chars);
+    if (const NoteDict dict = note_dict(question->scheme); dict.get()) {
+        question->user_words = cxxime::own_words_begun(*dict.get(), question->context, config.candidate_learning,
+                                                       static_cast<std::size_t>(config.uni.predict.user_words));
+    }
     return question;
 }
 

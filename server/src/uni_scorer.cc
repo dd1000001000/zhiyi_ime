@@ -92,6 +92,7 @@ Prompt next_prompt(const PluginRankQuery& query, const UniScorer::Reading& readi
     prompt.after = query.after;
     prompt.pinned = reading.notes.pinned;
     prompt.recalled = reading.notes.recalled;
+    prompt.words = query.user_words;
     return prompt;
 }
 

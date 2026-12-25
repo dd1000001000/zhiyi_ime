@@ -20,7 +20,7 @@ namespace {
 // A full syllable: the letters are one syllable of the syllable list (an initial alone is not).
 bool full_syllable(const std::string& s) {
     static const PinyinSegmentor seg;
-    return seg.is_syllable(s);
+    return seg.is_typed_syllable(s);
 }
 
 // An English word the path may hold among syllables and initials: a word of the list of `min_len` letters or more

@@ -202,6 +202,7 @@ struct Config {
             int message_ms = 2000;           // how long "nothing to change" and the like stay
             int slow_ms = 1000;              // a slower computer: Settings advises against it
             double note_min_score = 8.0;     // 记忆: a note under it does not fit the piece
+            int user_words = 5;              // the user's own words that read as a part of the piece, given to it
         };
         Correct correct;
 
@@ -255,6 +256,7 @@ struct Config {
             int note_words = 40;       // at most so many words of the notes in the prompt (记忆) join them
             int note_text_chars = 64;  // notes are looked for with so much of the text before the caret
             double note_min_score = 5.0;  // a note under it does not fit that text
+            int user_words = 3;        // the user's own words the text before the caret begins, given to it
             int wait_ms = 200;         // from the commit; later: the present model's page
         };
         Choice choice;
@@ -267,7 +269,8 @@ struct Config {
         int max_keys = 256;             // the longest line, in bytes typed
         int before_chars = 512;         // text around the caret given to the model
         int after_chars = 128;
-        int user_words = 10;            // the user's own words given to it (Dict::is_own_word)
+        int user_words = 10;            // the user's own words given to it (Dict::is_own_word); 10 words in all
+        int dictionary_words = 5;       // then long words of the built-in dictionary (told_words.h)
         int note_chars = 300;           // 记忆: characters of the found notes together; more make Tab slower
         int timeout_ms = 3000;          // its time for one Tab, all requests together
         int note_ms = 2000;             // of it with found notes, when there is a long text before the caret; then once
@@ -277,13 +280,13 @@ struct Config {
         double unsure = 0.70;           // a word group below this probability is marked
         double unsure_no_context = 0.60;  // the same without text before the caret
         int max_marks = 3;              // marks a sentence, the least sure first
-        int group_syllables = 4;        // a typed chunk of at most this many syllables is one group
         double english_bias = -1.0;     // log10 added to the English reading of a chunk
         double unknown_english = -3.0;  // log10 P of a word not in the list: this + unknown_english_letter x letters
         double unknown_english_letter = -1.2;
         double tie_band = 1.0;          // 双拼: chunks this close are tried both ways by the model ...
         int tie_max = 3;                // ... at most this many,
         int tie_ms = 500;               // ... in this time together
+        double fuzzy_cost = 2.0;        // 模糊音: ln, what each changed syllable takes off a reading (mixed_fuzzy.h)
         int changed_ms = 1200;          // how long a word the model changed stays marked
     };
     MixedConfig mixed;

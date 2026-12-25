@@ -135,7 +135,8 @@ Zhiyi IME is a modified version of [CxxIME](https://github.com/deanxyuan/cxx-ime
 - [Cantonese Wikipedia](https://zh-yue.wikipedia.org) (CC BY-SA 4.0): part of the text of ML-pumpkin-1026's Jyutping composition
 - [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian) (Apache-2.0): the Wubi 86 table
 - [OpenCC](https://github.com/BYVoid/OpenCC) (Apache-2.0), [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin) (LGPL-3.0) and [libchewing-data](https://github.com/chewing/libchewing-data) (LGPL-2.1-or-later): the conversion tables, readings, Taiwan words and Zhuyin of Traditional Chinese
-- [rime-cantonese](https://github.com/rime/rime-cantonese) (CC BY 4.0, modified) and [words.hk](https://words.hk) (public domain): Jyutping readings and words, and Hong Kong word frequencies
+- [rime-cantonese](https://github.com/rime/rime-cantonese) (CC BY 4.0, modified) and [words.hk](https://words.hk) (public domain): Jyutping readings and words, Hong Kong word frequencies, and the Cantonese words that split mixed typing
+- [jieba](https://github.com/fxsjy/jieba) and [jieba-tw](https://github.com/APCLab/jieba-tw) ([MIT](data/licenses/jieba-MIT.txt)): the Simplified and Traditional word lists that split mixed typing into words
 - [rime-cangjie](https://github.com/rime/rime-cangjie) (GPL), [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese) (freely redistributable) and [rime-array](https://github.com/rime/rime-array) (GPL-3.0; the Array input method also has its own [public license](data/licenses/Array-Input-Method-Public-License.txt)): the tables of Cangjie 5, of Cangjie 3 and Quick, and of Array 30
 - [wordfreq](https://github.com/rspeer/wordfreq): English word frequencies (CC BY-SA 4.0)
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): model inference (MIT)

@@ -763,7 +763,7 @@ private:
             if (scheme_ == MixedScheme::kShuangpin && typed.size() != 2) continue;
             // Sounds nobody types as a syllable (嗯, 哼), and the letters of U盘.
             if (scheme_ == MixedScheme::kPinyin &&
-                (!pinyin.is_syllable(typed) || typed.find_first_of("aeiouv") == std::string::npos)) {
+                (!pinyin.is_typed_syllable(typed) || typed.find_first_of("aeiouv") == std::string::npos)) {
                 continue;
             }
             if (scheme_ == MixedScheme::kJyutping && typed != match.syllable) continue;

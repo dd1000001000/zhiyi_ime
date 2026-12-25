@@ -282,8 +282,9 @@ public:
     // The best sentence for the run; what nothing reads stays its keys. After `soon` it
     // reads short parts, which is quick: the key that asks for a sentence waits for it.
     std::string mixed_sentence(const MixedRun& run, const std::string& before, const QueryDeadline& soon = {});
-    // The user's own words (Dict::is_own_word) that the reading can hold, for uni::Prompt::words; none in a private box.
-    std::vector<std::string> mixed_user_words(const MixedReading& reading, std::size_t limit);
+    // The words the model is told with the reading (told_words.h): of the user's own ones at most `own`, then at most
+    // `dictionary` of the dictionary's. None in a private box.
+    std::vector<std::string> mixed_told_words(const MixedReading& reading, std::size_t own, std::size_t dictionary);
     // A picked word goes the way of a picked candidate (nothing in a private box: may_learn).
     void learn_mixed(const std::vector<CandidateEntry>& picked);
     void set_partial_selection_enabled(bool enabled) {

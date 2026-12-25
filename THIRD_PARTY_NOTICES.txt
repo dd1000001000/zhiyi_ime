@@ -501,6 +501,36 @@ the file holds no text of them.
   ODC-By 1.0.
 
 
+Chinese words and their counts (data/words.zh-Hans.tsv, data/words.zh-Hant.tsv)
+-------------------------------------------------------------------------------
+
+The two lists that cut a sentence of mixed typing (混输) into words are generated
+by data/tools/build_word_lists.py from the sources below, pinned in the tool.
+
+Simplified words and counts: jieba (jieba/dict.txt)
+Upstream: https://github.com/fxsjy/jieba
+Tag: v0.42.1
+Copyright (c) 2013 Sun Junyi
+License: MIT License (data/licenses/jieba-MIT.txt, licenses/jieba-MIT.txt in binary
+packages)
+
+Traditional words and counts: jieba-tw (jieba/dict.txt)
+Upstream: https://github.com/APCLab/jieba-tw
+Commit: 2bd4c0913cdadc865879b21a00c78e28ef1ba2c5
+Copyright (c) 2013 Sun Junyi
+License: MIT License (the same text)
+
+Cantonese words and counts: rime-cantonese (jyut6ping3.words.dict.yaml,
+essay-cantonese.txt; commit, copyright and CC BY 4.0 as above, under "Jyutping
+dictionary"). Changes: modified. A part of the words was taken, the counts were
+scaled to jieba-tw's, and the characters were brought to one form.
+
+Two-character words that jieba's lists lack come from the Simplified and Traditional
+pinyin dictionaries (GPL-3.0-only, as above), so the two lists are distributed under
+GPL-3.0-only as a whole. The Traditional list is written in OpenCC's variant forms
+(Apache License 2.0, as below).
+
+
 Laya decision model
 -------------------
 

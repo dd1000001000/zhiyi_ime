@@ -19,6 +19,7 @@
 #include <cxxime/engine.h>
 #include <cxxime/english_lexicon.h>
 #include <cxxime/key_event.h>
+#include <cxxime/mixed_fuzzy.h>
 #include <cxxime/mixed_input.h>
 #include <cxxime/mixed_view.h>
 #include <cxxime/output_options.h>
@@ -122,6 +123,7 @@ private:
         std::size_t next_doubt = 0;
         std::vector<std::size_t> flipped, best_flipped;
         Clock::time_point asked;            // the first time
+        bool asked_again = false, asked_standard = false;
         std::optional<cxxime::MixedSentence> best;
         double best_ln_p = 0;
     };
@@ -133,7 +135,9 @@ private:
     cxxime::MemoryScheme note_scheme() const;
     void prepare_notes() const;
     void add_notes(const cxxime::MixedReading& all, cxxime::uni::Prompt* prompt);
+    bool ask_again(Work& work);
     bool ask_next_doubt(Work& work);
+    bool ask_standard(Work& work);
     bool notes_can_be_dropped(const Work& work) const;
     bool ask_without_notes(Work& work, int waited_ms);
     void finish(Work work);
@@ -159,6 +163,8 @@ private:
     const cxxime::ZhuyinLayout* layout_ = nullptr;  // 注音
     cxxime::MixedScheme scheme_ = cxxime::MixedScheme::kPinyin;
     std::unique_ptr<cxxime::MixedKeyReader> reader_;
+    std::unique_ptr<cxxime::MixedFuzzy> fuzzy_;        // 模糊音 is on, 全拼 or 双拼
+    std::shared_ptr<const cxxime::WordCounts> words_;  // of the script
     bool space_ = true;
 
     cxxime::MixedInput input_;

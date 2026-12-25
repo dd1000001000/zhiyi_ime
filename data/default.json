@@ -121,6 +121,7 @@
                 "before_chars": 512,
                 "after_chars": 128,
                 "user_words": 10,
+                "dictionary_words": 5,
                 "note_chars": 300,
                 "timeout_ms": 3000,
                 "note_ms": 2000,
@@ -129,13 +130,13 @@
                 "unsure": 0.7,
                 "unsure_no_context": 0.6,
                 "max_marks": 3,
-                "group_syllables": 4,
                 "english_bias": -1.0,
                 "unknown_english": -3.0,
                 "unknown_english_letter": -1.2,
                 "tie_band": 1.0,
                 "tie_max": 3,
                 "tie_ms": 500,
+                "fuzzy_cost": 2.0,
                 "changed_ms": 1200
             },
             "correct": {
@@ -151,7 +152,8 @@
                 "piece_timeout_ms": 10000,
                 "message_ms": 2000,
                 "slow_ms": 1000,
-                "note_min_score": 8.0
+                "note_min_score": 8.0,
+                "user_words": 5
             },
             "memory": {
                 "enable": false,
@@ -196,6 +198,7 @@
                 "note_words": 40,
                 "note_text_chars": 64,
                 "note_min_score": 5.0,
+                "user_words": 3,
                 "wait_ms": 200
             }
         }

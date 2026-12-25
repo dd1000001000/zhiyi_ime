@@ -16,6 +16,7 @@
 #include <variant>
 
 #include <cxxime/commit_learning.h>
+#include <cxxime/told_words.h>
 #include <cxxime/word_gap.h>
 
 namespace cxxime {
@@ -176,28 +177,22 @@ std::string Engine::mixed_sentence(const MixedRun& run, const std::string& befor
     return sentence;
 }
 
-std::vector<std::string> Engine::mixed_user_words(const MixedReading& reading, std::size_t limit) {
-    constexpr std::size_t kMaxSyllables = 6;
+std::vector<std::string> Engine::mixed_told_words(const MixedReading& reading, std::size_t own, std::size_t dictionary) {
     std::vector<std::string> words;
-    if (!runtime_ || limit == 0 || private_input_) return words;
-    const std::vector<MixedUnit>& units = reading.units;
-    std::unordered_set<std::string> listed;
-    for (std::size_t length = kMaxSyllables; length >= 2; --length) {
-        for (std::size_t first = 0; first + length <= units.size(); ++first) {
-            std::vector<std::string> syllables;
-            for (std::size_t i = first; i < first + length; ++i) {
-                // Inside one chunk; 注音's space is a tone.
-                if (units[i].kind != MixedUnit::Kind::kSyllable || (!zhuyin_ && units[i].chunk != units[first].chunk)) break;
-                syllables.push_back(units[i].reading);
-            }
-            if (syllables.size() != length) continue;
-            for (const Candidate& word : runtime_->pinyin_dict().own_words_read_as(syllables, runtime_->config().candidate_learning)) {
-                if (han_characters(word.text) != length) continue;
-                if (listed.insert(word.text).second) words.push_back(word.text);
-                if (words.size() == limit) return words;
-            }
-        }
+    if (!runtime_ || private_input_) return words;
+    std::vector<ReadPlace> places;
+    for (std::size_t i = 0; i < reading.units.size(); ++i) {
+        const MixedUnit& unit = reading.units[i];
+        // Inside one chunk; 注音's space is a tone.
+        if (i > 0 && !zhuyin_ && unit.chunk != reading.units[i - 1].chunk) places.emplace_back();
+        ReadPlace& place = places.emplace_back();
+        if (unit.kind != MixedUnit::Kind::kSyllable) continue;
+        place.push_back(unit.reading);
+        if (!unit.standard.empty()) place.push_back(unit.standard);
     }
+    const Dict& dict = runtime_->pinyin_dict();
+    tell_own_words(dict, places, runtime_->config().candidate_learning, own, &words);
+    tell_dictionary_words(dict, places, dictionary, &words);
     return words;
 }
 

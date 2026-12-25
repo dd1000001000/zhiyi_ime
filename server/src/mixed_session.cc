@@ -129,6 +129,15 @@ void MixedSession::prepare(const Setup& setup) {
         tones_.get(),
         cxxime::MixedOptions{config.mixed.english_bias, config.mixed.unknown_english, config.mixed.unknown_english_letter,
                              config.mixed.tie_band});
+    const cxxime::PinyinQueryPolicy policy = setup.resources.runtime->pinyin_query_policy();
+    const bool mandarin = scheme_ == cxxime::MixedScheme::kPinyin || scheme_ == cxxime::MixedScheme::kShuangpin;
+    fuzzy_.reset();  // the groups of 粵拼 are its lazy sounds
+    if (mandarin && policy.enable_fuzzy && setup.resources.runtime->pinyin_resources_ptr()) {
+        fuzzy_ = std::make_unique<cxxime::MixedFuzzy>(setup.resources.runtime->pinyin_resources(),
+                                                      setup.resources.runtime->pinyin_dict(), policy.fuzzy_groups,
+                                                      config.mixed.fuzzy_cost);
+    }
+    words_ = cxxime::WordCounts::shared(setup.script == cxxime::Language::kHant);
     space_ = config.input_methods.mixed_settings.space;
     std::size_t max_keys = static_cast<std::size_t>(config.mixed.max_keys);
     if (!setup.long_text) max_keys = (std::min)(max_keys, kShortLineKeys);
@@ -269,7 +278,9 @@ void MixedSession::clear() {
 
 void MixedSession::release_old(const std::shared_ptr<const cxxime::EngineRuntimeState>& runtime) {
     if (composing() || setup_.resources.runtime == runtime) return;
-    reader_.reset();  // it reads the dictionaries of the runtime
+    reader_.reset();  // they read the dictionaries of the runtime
+    fuzzy_.reset();
+    words_.reset();
     setup_.resources = {};
     read_ahead_due_ = false;
 }
@@ -293,6 +304,7 @@ MixedSession::Rest MixedSession::read_rest(const std::vector<MixedGroup>& kept,
     Rest rest;
     rest.reading = reader_->read(line.substr(begin), pad_rest, flipped);
     for (const cxxime::MixedDoubt& doubt : rest.reading.doubts) rest.doubts.push_back(doubt.chunk);
+    if (fuzzy_) fuzzy_->read(&rest.reading);
     if (kept.empty()) return rest;
     std::size_t chunk = 0;
     for (const MixedUnit& unit : input_.reading().units) {
@@ -432,7 +444,9 @@ void MixedSession::convert() {
         if (waiting) use_engine_sentence(MixedInput::Notice::kNotUsed);
         return;
     }
-    work.prompt.words = setup_.engine->mixed_user_words(all, static_cast<std::size_t>(config().mixed.user_words));
+    // For every question about this line the same ones: they stand before the input, which is then all that is read anew.
+    work.prompt.words = setup_.engine->mixed_told_words(all, static_cast<std::size_t>(config().mixed.user_words),
+                                                        static_cast<std::size_t>(config().mixed.dictionary_words));
     add_notes(all, &work.prompt);
     work.prompt.written = cxxime::join_mixed(work.kept, 0, work.kept.size(), true);
     work.late = !setup_.model_loaded;
@@ -490,7 +504,7 @@ bool MixedSession::answered(std::uint64_t request, const cxxime::uni::Written& w
             work.best_flipped = work.flipped;
         }
     }
-    if (usable && ask_next_doubt(work)) return false;
+    if (usable && (ask_next_doubt(work) || ask_standard(work))) return false;
     if (written.status == cxxime::uni::Status::kTimeout && !work.best && ask_without_notes(work, written.waited_ms)) return false;
     Work done = std::move(work);
     work_.reset();
@@ -498,26 +512,46 @@ bool MixedSession::answered(std::uint64_t request, const cxxime::uni::Written& w
     return true;
 }
 
-// 双拼 chunks that could be both: one more is read the other way, and stays so when the model finds that likelier. There is
-// a sentence already, so all of them together get only tie_ms, and none is tried where one answer takes longer.
-bool MixedSession::ask_next_doubt(Work& work) {
-    if (work.next_doubt >= work.doubts.size()) return false;
+// There is a sentence already and the line is to be asked another way: all such questions together get only tie_ms, and none
+// is put where one answer takes longer.
+bool MixedSession::ask_again(Work& work) {
     const Clock::time_point now = Clock::now();
-    const std::chrono::milliseconds limit(config().mixed.tie_ms);
-    if (work.next_doubt == 0) {
+    if (!work.asked_again) {
+        const std::chrono::milliseconds limit(config().mixed.tie_ms);
         if (!work.late && now - work.asked > limit) return false;  // late: the time was the loading
+        work.asked_again = true;
         work.late = false;
         work.deadline = now + limit;
     }
     if (now >= work.deadline) return false;
-    work.flipped = work.best_flipped;
-    work.flipped.push_back(work.doubts[work.next_doubt++]);
-    work.rest = read_rest(work.kept, work.flipped);
     work.prompt.input = cxxime::mixed_model_input(whole(work.kept, work.rest), scheme_);
     if (code_points(work.prompt.input) > kModelInputChars) return false;
     work.request = ++last_request_;
     work.due = true;
     return true;
+}
+
+// 双拼 chunks that could be both: one more is read the other way, and stays so when the model finds that likelier.
+bool MixedSession::ask_next_doubt(Work& work) {
+    if (work.next_doubt >= work.doubts.size()) return false;
+    work.flipped = work.best_flipped;
+    work.flipped.push_back(work.doubts[work.next_doubt++]);
+    work.rest = read_rest(work.kept, work.flipped);
+    return ask_again(work);
+}
+
+// 模糊音, at the end: the best reading so far with the syllables that make the likeliest words, when these are others.
+bool MixedSession::ask_standard(Work& work) {
+    if (!fuzzy_ || std::exchange(work.asked_standard, true)) return false;
+    work.flipped = work.best_flipped;
+    work.rest = read_rest(work.kept, work.flipped);
+    bool differs = false;
+    for (MixedUnit& unit : work.rest.reading.units) {
+        if (unit.standard.empty()) continue;
+        unit.model = unit.standard;
+        differs = true;
+    }
+    return differs && ask_again(work);
 }
 
 // A long text takes a slow computer too long to read again behind the found notes. Without them it was read ahead. A short
@@ -570,10 +604,10 @@ std::optional<MixedSentence> MixedSession::aligned(const std::vector<MixedGroup>
     cxxime::Dict& dict = setup_.resources.runtime->pinyin_dict();
     const std::shared_ptr<const cxxime::CharReadings> readings = cxxime::CharReadings::of(dict, *resources);
     const cxxime::Config::MixedConfig& numbers = config().mixed;
-    const cxxime::MixedMarks marks{before_caret().empty() ? numbers.unsure_no_context : numbers.unsure, max_marks,
-                                   numbers.group_syllables};
+    const cxxime::MixedMarks marks{before_caret().empty() ? numbers.unsure_no_context : numbers.unsure, max_marks};
     std::optional<MixedSentence> sentence =
-        cxxime::align_mixed(rest.reading, input_.line(), written, scheme_, dict, *readings, marks);
+        cxxime::align_mixed(rest.reading, input_.line(), written, scheme_, dict, *readings,
+                            {words_, setup_.resources.runtime->config().candidate_learning}, marks);
     if (!sentence) return std::nullopt;
     for (MixedGroup& group : sentence->groups) group.first += rest.first_unit;
     sentence->groups.insert(sentence->groups.begin(), kept.begin(), kept.end());

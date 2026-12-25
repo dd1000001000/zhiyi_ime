@@ -431,6 +431,8 @@ public:
     bool correction_session(uint32_t id, bool* may_use_model, bool* traditional, std::string* after);
     // 改错: the global notes of 记忆 and those found for a piece of text go into its prompt, whose tag is set.
     void add_notes_for_text(const std::string& text, cxxime::uni::Prompt* prompt);
+    // And the user's own words that sound like a part of it (told_words.h).
+    void add_words_for_text(const std::string& text, cxxime::uni::Prompt* prompt);
     // The user added this word himself (his dictionaries, 造词 of 五笔, the enabled word lists).
     bool is_user_word(const std::string& text);
     ProcessKeyResult focus_out(uint32_t id);

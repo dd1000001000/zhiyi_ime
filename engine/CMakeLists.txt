@@ -65,6 +65,9 @@ add_library(cxxime-engine STATIC
     # 混输 (mixed_input.h)
     src/mixed_keys.cc
     src/mixed_align.cc
+    src/mixed_fuzzy.cc
+    src/told_words.cc
+    src/word_counts.cc
     src/mixed_input.cc
     src/expanded_panel.cc  # issue #69
     src/key_segments.cc

@@ -181,4 +181,34 @@ bool Dict::lookup_exact_span(const std::vector<uint32_t>& ids, size_t start, siz
     return true;
 }
 
+Dict::WordRange Dict::narrowed(const WordRange& range, std::uint32_t syllable) const {
+    // Within the range the entries are sorted by the next syllable, those without one first.
+    const std::uint32_t at = range.syllables;
+    const auto begin = id_index_.begin() + static_cast<std::ptrdiff_t>(range.first);
+    const auto end = id_index_.begin() + static_cast<std::ptrdiff_t>(range.last);
+    const auto first = std::partition_point(
+        begin, end, [&](const IdEntry& entry) { return entry.count <= at || entry.ids[at] < syllable; });
+    const auto last = std::partition_point(first, end, [&](const IdEntry& entry) { return entry.ids[at] == syllable; });
+    return {static_cast<std::size_t>(first - id_index_.begin()), static_cast<std::size_t>(last - id_index_.begin()), at + 1};
+}
+
+double Dict::frequency_of(const WordRange& range) const {
+    double sum = 0.0;
+    for (std::size_t i = range.first; i < range.last && id_index_[i].count == range.syllables; ++i) {
+        sum += (std::max)(0, dict_entries_[id_index_[i].index].frequency);
+    }
+    return sum;
+}
+
+std::vector<Candidate> Dict::words_of(const WordRange& range) const {
+    std::vector<Candidate> words;
+    for (std::size_t i = range.first; i < range.last && id_index_[i].count == range.syllables; ++i) {
+        fill_system_candidate(id_index_[i].index, words.emplace_back(), 0);
+    }
+    filter_disabled_system_candidates(words);
+    std::stable_sort(words.begin(), words.end(),
+                     [](const Candidate& a, const Candidate& b) { return a.frequency > b.frequency; });
+    return words;
+}
+
 } // namespace cxxime

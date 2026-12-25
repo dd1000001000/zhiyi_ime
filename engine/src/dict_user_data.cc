@@ -189,6 +189,14 @@ std::vector<Candidate> Dict::own_words_read_as(const std::vector<std::string>& s
     return words;
 }
 
+void Dict::visit_user_words(bool learned, const VisitWord& visit) const {
+    if (const auto extension = std::atomic_load(&extension_)) {
+        for (const ExtensionLexicon::Word& word : extension->words()) visit(word.text, word.code);
+    }
+    user_lexicon_->visit(visit);
+    if (learned) candidate_preference_->visit(visit);
+}
+
 size_t Dict::user_entry_count() const { return user_lexicon_->entry_count(); }
 
 uint64_t Dict::user_dict_version() const {

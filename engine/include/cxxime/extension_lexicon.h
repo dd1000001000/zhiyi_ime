@@ -46,6 +46,7 @@ public:
 
     std::size_t size() const { return words_.size(); }
     bool empty() const { return words_.empty(); }
+    const std::vector<Word>& words() const { return words_; }
 
     // ── Pinyin, by the system dictionary's syllable ids ──
     bool has_prefix(const std::uint32_t* ids, std::size_t count) const;

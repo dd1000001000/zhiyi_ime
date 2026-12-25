@@ -20,9 +20,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -85,6 +87,8 @@ public:
     // dictionary results). Expired words are left out.
     std::vector<Candidate> preferred_candidates(const std::string& code,
                                                 CandidateSource source) const;
+    // Every learned word's text, and its syllables or else its code (Dict::visit_user_words); expired ones too.
+    void visit(const std::function<void(std::string_view, std::string_view)>& visit) const;
     std::vector<UserDictEntryInfo> query(const std::string& query, std::size_t offset,
                                          std::size_t limit,
                                          std::size_t* match_total = nullptr) const;

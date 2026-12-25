@@ -923,6 +923,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             number("before_chars", 0, 512, mixed.before_chars);
             number("after_chars", 0, 128, mixed.after_chars);
             number("user_words", 0, 10, mixed.user_words);
+            number("dictionary_words", 0, 10, mixed.dictionary_words);
             number("note_chars", 0, 2560, mixed.note_chars);
             number("timeout_ms", 200, 60000, mixed.timeout_ms);
             number("note_ms", 200, 60000, mixed.note_ms);
@@ -931,13 +932,13 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             real("unsure", 0, 1, mixed.unsure);
             real("unsure_no_context", 0, 1, mixed.unsure_no_context);
             number("max_marks", 0, 20, mixed.max_marks);
-            number("group_syllables", 1, 8, mixed.group_syllables);
             real("english_bias", -10, 10, mixed.english_bias);
             real("unknown_english", -20, 0, mixed.unknown_english);
             real("unknown_english_letter", -20, 0, mixed.unknown_english_letter);
             real("tie_band", 0, 10, mixed.tie_band);
             number("tie_max", 0, 3, mixed.tie_max);
             number("tie_ms", 0, 60000, mixed.tie_ms);
+            real("fuzzy_cost", 0, 20, mixed.fuzzy_cost);
             number("changed_ms", 0, 10000, mixed.changed_ms);
         }
         if (u.contains("correct") && u["correct"].is_object()) {
@@ -1038,6 +1039,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             predict.note_min_score = std::clamp(predict.note_min_score, 0.0, 100.0);
             load_int(p, "note_words", predict.note_words);
             predict.note_words = std::clamp(predict.note_words, 0, 50);
+            load_int(p, "user_words", predict.user_words);
+            predict.user_words = std::clamp(predict.user_words, 0, 10);
             load_int(p, "wait_ms", predict.wait_ms);
             predict.wait_ms = std::clamp(predict.wait_ms, 0, 1000);
         }
@@ -1584,6 +1587,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     mixed["before_chars"] = config.mixed.before_chars;
     mixed["after_chars"] = config.mixed.after_chars;
     mixed["user_words"] = config.mixed.user_words;
+    mixed["dictionary_words"] = config.mixed.dictionary_words;
     mixed["note_chars"] = config.mixed.note_chars;
     mixed["timeout_ms"] = config.mixed.timeout_ms;
     mixed["note_ms"] = config.mixed.note_ms;
@@ -1592,13 +1596,13 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     mixed["unsure"] = config.mixed.unsure;
     mixed["unsure_no_context"] = config.mixed.unsure_no_context;
     mixed["max_marks"] = config.mixed.max_marks;
-    mixed["group_syllables"] = config.mixed.group_syllables;
     mixed["english_bias"] = config.mixed.english_bias;
     mixed["unknown_english"] = config.mixed.unknown_english;
     mixed["unknown_english_letter"] = config.mixed.unknown_english_letter;
     mixed["tie_band"] = config.mixed.tie_band;
     mixed["tie_max"] = config.mixed.tie_max;
     mixed["tie_ms"] = config.mixed.tie_ms;
+    mixed["fuzzy_cost"] = config.mixed.fuzzy_cost;
     mixed["changed_ms"] = config.mixed.changed_ms;
     auto& correct = uni["correct"];
     correct["enable"] = config.uni.correct.enable;
@@ -1614,6 +1618,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     correct["message_ms"] = config.uni.correct.message_ms;
     correct["slow_ms"] = config.uni.correct.slow_ms;
     correct["note_min_score"] = config.uni.correct.note_min_score;
+    correct["user_words"] = config.uni.correct.user_words;
     auto& memory = uni["memory"];
     memory["enable"] = config.uni.memory.enable;
     memory["model_access"] = config.uni.memory.model_access;
@@ -1655,6 +1660,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     predict["note_words"] = config.uni.predict.note_words;
     predict["note_text_chars"] = config.uni.predict.note_text_chars;
     predict["note_min_score"] = config.uni.predict.note_min_score;
+    predict["user_words"] = config.uni.predict.user_words;
     predict["wait_ms"] = config.uni.predict.wait_ms;
     j["update"]["notify"] = config.update_notify;
     j["startup"]["autostart"] = config.autostart;

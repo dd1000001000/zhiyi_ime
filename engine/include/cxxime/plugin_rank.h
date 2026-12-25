@@ -43,7 +43,7 @@ struct PluginRankQuery {
     std::string context;  // the text before the caret, cut to the role's number (context.rank / compose)
     std::string after;    // the text after the caret, already cut: for 高级模型 only, a plugin is never told it
     std::vector<PluginRankCandidate> candidates;  // english: the completions, all words
-    std::vector<std::string> user_words;  // the user's own words on the page: for 高级选词 only, as `after`
+    std::vector<std::string> user_words;  // the user's own words the model is told, as `after`
 };
 
 constexpr std::size_t kPluginMaxSentences = 16;        // sentences compared / proposed per page

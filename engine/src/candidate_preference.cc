@@ -455,6 +455,13 @@ bool CandidatePreference::revoke(const CandidatePreferenceReceipt& receipt) {
     return true;
 }
 
+void CandidatePreference::visit(const std::function<void(std::string_view, std::string_view)>& visit) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    for (const Entry& entry : entries_) {
+        if (!entry.deleted) visit(entry.text, entry.syllables.empty() ? entry.code : entry.syllables);
+    }
+}
+
 std::vector<Candidate> CandidatePreference::preferred_candidates(const std::string& code,
                                                                  CandidateSource source) const {
     std::vector<Candidate> candidates;

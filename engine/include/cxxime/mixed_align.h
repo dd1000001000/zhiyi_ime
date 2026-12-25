@@ -15,6 +15,7 @@
 
 #include <cxxime/mixed_keys.h>
 #include <cxxime/translation_result.h>
+#include <cxxime/word_counts.h>
 
 namespace cxxime {
 
@@ -37,7 +38,7 @@ struct MixedSentence {
 // Character -> its toneless syllables in a dictionary; built once per Dict.
 class CharReadings {
 public:
-    static std::shared_ptr<const CharReadings> of(Dict& dict, const PinyinResourceSet& resources);
+    static std::shared_ptr<const CharReadings> of(const Dict& dict, const PinyinResourceSet& resources);
     const std::vector<std::string>* find(std::string_view character) const;  // nullptr: not in the dictionary
     double log_total() const { return log_total_; }  // log10 of the sum of the dictionary's frequencies
 
@@ -55,7 +56,12 @@ struct MixedWritten {
 struct MixedMarks {  // playground.uni.mixed (Config::MixedConfig)
     double unsure = 0.70;
     int max_marks = 3;
-    int group_syllables = 4;
+};
+
+// What Chinese typed without spaces is cut with.
+struct MixedWords {
+    std::shared_ptr<const WordCounts> list;  // of the script of the text; nullptr: the dictionary's words
+    bool learned = true;                   // the words the program learned are the user's own too (candidate_learning)
 };
 
 // The model's text cut into groups. nullopt: it lost or added a number, a link or too much else (then the caller
@@ -63,7 +69,7 @@ struct MixedMarks {  // playground.uni.mixed (Config::MixedConfig)
 // `line`: the typed line the units of `reading` are places of.
 std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std::string& line, const MixedWritten& written,
                                          MixedScheme scheme, Dict& dict, const CharReadings& readings,
-                                         const MixedMarks& marks);
+                                         const MixedWords& words, const MixedMarks& marks);
 
 // The text of groups [first, last), with the spaces the model wrote. `space` false (methods.mixed.space): none beside
 // Chinese.

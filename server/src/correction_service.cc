@@ -252,6 +252,7 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         prompt.input = utf8(text);
         prompt.after = utf8(follows);
         if (model.add_notes) model.add_notes(prompt.input, &prompt);
+        if (model.add_words) model.add_words(prompt.input, &prompt);
         for (const bool tidy : {true, false}) {
             prompt.tag = tag_of(tidy, hant);
             prompt.before = tidy ? std::string() : utf8(precedes);  // 整理 was trained without it

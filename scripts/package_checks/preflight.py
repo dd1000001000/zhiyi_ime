@@ -51,6 +51,7 @@ def check_required_files(
         "THIRD_PARTY_NOTICES.txt",
         os.path.join("licenses", "Apache-2.0.txt"),
         os.path.join("licenses", "rime-ice-GPL-3.0.txt"),
+        os.path.join("licenses", "jieba-MIT.txt"),
         os.path.join("data", "default.json"),
         os.path.join("data", "settings_presets.json"),
         os.path.join("data", "themes.json"),
@@ -59,6 +60,8 @@ def check_required_files(
         os.path.join("data", "settings_catalog.json"),
         os.path.join("data", "english.words.tsv"),
         os.path.join("data", "mixed_english.tsv"),
+        os.path.join("data", "words.zh-Hans.tsv"),
+        os.path.join("data", "words.zh-Hant.tsv"),
         os.path.join("data", "uv_chars.tsv"),
         *(os.path.join("data", "opencc", f"{name}.txt") for name in (
             "STPhrases", "STCharacters", "TSPhrases", "TSCharacters", "TWVariants", "HKVariants")),

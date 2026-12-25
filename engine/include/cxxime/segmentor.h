@@ -14,6 +14,8 @@ public:
     std::vector<std::vector<std::string>> segment(const std::string& pinyin);
     std::vector<std::string> segment_best(const std::string& pinyin);
     bool is_syllable(const std::string& syllable) const;
+    // As people type them: also ü as v after j q x y (xv, yvan) and lue, nue. The 0.5B model was trained with these letters.
+    bool is_typed_syllable(const std::string& letters) const;
 
 private:
     std::vector<std::string> syllables_;

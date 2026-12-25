@@ -247,6 +247,7 @@ private:
     bool keep_letter_readings(std::vector<SegmentedPath>& paths, const QueryDeadline* deadline = nullptr) const;
     // set_extension_extra_chars: drops the extension words of `pinyin` that go on too far.
     void limit_extension_words(const std::string& pinyin, std::vector<Candidate>& candidates) const;
+    void keep_separated_words(const std::string& pinyin, std::vector<Candidate>& candidates) const;
     // Adds the colloquial boost to the listed candidates' scores (`take_back`: takes it off again); the
     // table when one was boosted.
     std::shared_ptr<const YueColloquial> boost_colloquial(std::vector<Candidate>& candidates,

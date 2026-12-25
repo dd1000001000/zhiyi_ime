@@ -30,6 +30,9 @@ struct MixedUnit {  // one syllable, English word, number, link or symbol
     std::uint8_t tone = 0;           // zhuyin: 1-5, kSpaceTone from a Space (zhuyin_input.h), 0 none
     std::string model;               // what the model reads: "ni", "su3" (大千 keys whatever the user's layout), "PM", "222"
     std::string engine;              // the engine's keys for it: "ni", "nk" (双拼), zhuyin's toneless pinyin
+    // 模糊音 (mixed_fuzzy.h):
+    std::vector<std::string> fuzzy;  // the other syllables it may stand for
+    std::string standard;            // of these the one that makes likelier words; empty: it is right as typed
 };
 
 struct MixedDoubt {  // a chunk that could be Chinese or English

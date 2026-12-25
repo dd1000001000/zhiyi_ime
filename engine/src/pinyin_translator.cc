@@ -526,6 +526,22 @@ std::shared_ptr<const YueColloquial> PinyinTranslator::boost_colloquial(std::vec
     return boosted ? table : nullptr;
 }
 
+// keep_separator_matches, and with fuzzy pinyin the words a fuzzy spelling reads between the separators too (si'jie: 世界).
+void PinyinTranslator::keep_separated_words(const std::string& pinyin, std::vector<Candidate>& candidates) const {
+    if (pinyin.find('\'') == std::string::npos) return;
+    if (!pinyin_query_policy_.enable_fuzzy || !pinyin_resources_) return keep_separator_matches(pinyin, candidates);
+    TypedReadingOptions options;
+    options.enable_fuzzy = true;
+    options.fuzzy_groups = pinyin_query_policy_.fuzzy_groups;
+    const TypedReadingMatcher matcher(*pinyin_resources_, pinyin, options);
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                    [&](const Candidate& candidate) {
+                                        return !respects_separators(pinyin, candidate.syllables) &&
+                                               !matcher.matches(candidate.syllables);
+                                    }),
+                     candidates.end());
+}
+
 // What the keys typed spell of an extension word is the shortest start of its reading they spell in full, the
 // last syllable maybe cut short (頭髮花白 tou:fa:hua:bai for "toufa" or "touf": tou:fa, two characters); the
 // rest goes on past the keys. A word whose start the keys do not spell that way (initials before a syllable)
@@ -1822,7 +1838,7 @@ CandidatePage PinyinTranslator::translate_page(const std::string& pinyin, int pa
     if (keys_spell_syllables()) {
         dict_->apply_manual_candidate_order(learned_key, CandidateSource::kPinyin, sorted, need);
         // Learned words under the letters alone (around aux codes keep_coded says).
-        if (!coded) keep_separator_matches(pinyin, sorted);
+        if (!coded) keep_separated_words(pinyin, sorted);
     } else {
         std::vector<std::string> query_keys;
         for (const auto& path_key : path_keys) {

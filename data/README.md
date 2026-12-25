@@ -16,6 +16,7 @@
 | 简繁转换表 | `opencc/*.txt` | 是 | OpenCC ver.1.4.2 的 `STPhrases`、`STCharacters`、`TSPhrases`、`TSCharacters`、`TWVariants`、`HKVariants`（Apache-2.0），原样不改（SHA-256 与 `tools/dict_builder/opencc_tables.py` 固定的一致）；引擎的 `script_convert.h` 读它按词简繁转换、换台灣 / 香港字形，随安装包分发 |
 | 英文词表 | `english.words.tsv`、`english/` | 是 | 英文单词与词频（`tools/build_english_dictionary.py` 由 `english/` 下的 rime-ice 词表和 wordfreq 生成） |
 | 混输英文词频 | `mixed_english.tsv` | 是 | 英文词在中文句子里出现的次数，混输用它判断一段字母是英文还是拼音；每行“词、制表符、次数”，小写，次数多的在前。从 FineWeb-2（cmn_Hani）、CSL、LCCC、WildChat-1M 数出来的（见 `THIRD_PARTY_NOTICES.txt`），不要手改；随安装包分发 |
+| 混输分词词表 | `words.zh-Hans.tsv`、`words.zh-Hant.tsv` | 是 | 混输把转换出来的句子分成词用的词和次数，简体、繁體各一份，按 UTF-8 字节排序；由 `tools/build_word_lists.py` 从 jieba、jieba-tw（MIT）、rime-cantonese（CC BY 4.0）和自己的拼音词库生成，不要手改，要补的词和阈值都在脚本里；拼音词库改了以后重新生成；随安装包分发 |
 | 界面文字 | `ui.zh-CN.json`、`ui.zh-TW.json`、`ui.en-US.json` | 是 | 设置程序的简体、繁體、英文界面文字，三份的键必须一致 |
 | 授权材料 | `licenses/rime-ice-GPL-3.0.txt` | 是 | 雾凇拼音 GPL-3.0-only 完整许可证 |
 | 可审查派生数据 | `symbols.json` | 是 | 由 `symbol_catalog.json` 生成的符号分类，见“独立符号清单维护” |
@@ -128,6 +129,8 @@ words.hk 至少出现 3 次，繁體普通话词库里没有或权重低于 3000
 - 注音字调表派生自 libchewing-data 的 `tsi.csv`，按 LGPL-2.1-or-later 作为独立数据文件发布（`licenses/LGPL-2.1.txt`）。
 - 粵拼词库和粤语口语表派生自 [rime-cantonese](https://github.com/rime/rime-cantonese)（CC BY 4.0，已修改，
   `licenses/CC-BY-4.0.txt`）和 [words.hk](https://words.hk/faiman/analysis/) 的公有领域数据，署名见 `THIRD_PARTY_NOTICES.txt`。
+- 混输分词词表来自 [jieba](https://github.com/fxsjy/jieba)、[jieba-tw](https://github.com/APCLab/jieba-tw)（MIT，`licenses/jieba-MIT.txt`）
+  和 rime-cantonese（CC BY 4.0，已修改），补了自己拼音词库里的词，整份按 GPL-3.0-only 发布。
 - 英文词表来自 rime-ice（GPL-3.0-only），词频来自 [wordfreq](https://github.com/rspeer/wordfreq)
   （数据 CC BY-SA 4.0，只在生成时使用）。
 - 繁體拼音词库派生自上面的 rime-ice 词库（整体仍按 GPL-3.0-only），生成时用到

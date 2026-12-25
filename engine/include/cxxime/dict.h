@@ -9,6 +9,7 @@
 #include <cxxime/mapped_file.h>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -254,6 +255,22 @@ public:
     void index_texts();
     // Pinyin: all of them with this reading, the user's most used first (`learned`: those the program learned too).
     std::vector<Candidate> own_words_read_as(const std::vector<std::string>& syllables, bool learned) const;
+    // Pinyin: every word added by the user or in an enabled word list, and with `learned` what was learned: its text and
+    // its reading ("ju:shen", or "jushen" when only the letters are known). Not yet asked whether it is an own word
+    // (is_own_word). `visit` runs under the locks of the user's data: it may not call this dictionary.
+    using VisitWord = std::function<void(std::string_view text, std::string_view reading)>;
+    void visit_user_words(bool learned, const VisitWord& visit) const;
+
+    // The system's words by their syllables, one syllable after another: those that begin with the ones so far.
+    struct WordRange {
+        std::size_t first = 0, last = 0;  // of id_index_
+        std::uint32_t syllables = 0;
+        bool empty() const { return first == last; }
+    };
+    WordRange all_words() const { return {0, id_index_.size(), 0}; }
+    WordRange narrowed(const WordRange& range, std::uint32_t syllable) const;
+    double frequency_of(const WordRange& range) const;             // of the words that end there, together
+    std::vector<Candidate> words_of(const WordRange& range) const;  // these words, as shown; no disabled ones
     size_t user_entry_count() const;
 
     // Internal indexed user dictionary query methods

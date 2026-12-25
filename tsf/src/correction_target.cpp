@@ -181,16 +181,10 @@ public:
             if (edit.start > text.size() || edit.length > text.size() - edit.start) return S_OK;
             places.push_back({edit.start, text.substr(edit.start, edit.length), wide(edit.text), nullptr});
         }
-        // Chromium takes one replacement a session: one from the first change to the last.
-        if (places.size() > 1 && is_chromium_document(_target._context.Get())) {
-            Place all = places.front();
-            for (std::size_t i = 1; i < places.size(); ++i) {
-                const std::size_t end = all.start + all.before.size();
-                const std::wstring between = text.substr(end, places[i].start - end);
-                all.before += between + places[i].before;
-                all.after += between + places[i].after;
-            }
-            places.assign(1, all);
+        if (!places.empty() && is_chromium_document(_target._context.Get())) {
+            BOOL caret = FALSE;
+            if (!selection_stands(ec) || FAILED(_target._selection->IsEmpty(ec, &caret))) return S_OK;
+            places.assign(1, one_replacement(places, caret ? places.front().start : 0));
         }
         // Every place first, before anything is written.
         for (Place& place : places) {
@@ -226,6 +220,29 @@ private:
         std::wstring before, after;
         com_ptr<ITfRange> range;
     };
+    // Chromium looks at the document after the session: it deletes the selection, or everything between the beginning of
+    // what was replaced and the caret, and puts in only the text of the replacement (TSFTextStore::RequestLock,
+    // CommitTextAndEndCompositionIfAny). So there is one replacement: all that was selected, or up to the caret, where the
+    // text read ends.
+    Place one_replacement(const std::vector<Place>& places, std::size_t start) const {
+        Place all;
+        all.start = start;
+        all.before = _target._text.substr(start);
+        for (const Place& place : places) {
+            all.after += _target._text.substr(start, place.start - start) + place.after;
+            start = place.start + place.before.size();
+        }
+        all.after += _target._text.substr(start);
+        return all;
+    }
+    bool selection_stands(TfEditCookie ec) const {
+        TF_SELECTION now = {};
+        ULONG fetched = 0;
+        if (FAILED(_target._context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &now, &fetched)) || fetched == 0 || !now.range) return false;
+        com_ptr<ITfRange> range;
+        range.Attach(now.range);
+        return _target.same_selection(ec, range.Get());
+    }
     static HRESULT put(TfEditCookie ec, ITfRange* range, const std::wstring& text) {
         return range->SetText(ec, TF_ST_CORRECTION, text.data(), static_cast<LONG>(text.size()));
     }

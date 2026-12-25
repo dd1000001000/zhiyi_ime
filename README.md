@@ -118,7 +118,8 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 - [粤语维基百科](https://zh-yue.wikipedia.org)（CC BY-SA 4.0）：ML-pumpkin-1026 粤拼组句的部分文本
 - [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)（Apache-2.0）：五笔 86 码表
 - [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin)（LGPL-3.0）、[libchewing-data](https://github.com/chewing/libchewing-data)（LGPL-2.1-or-later）：繁体的转换表、读音、台湾词语和注音
-- [rime-cantonese](https://github.com/rime/rime-cantonese)（CC BY 4.0，有修改）与 [words.hk（粵典）](https://words.hk)（公有领域）：粤拼的读音、词语和香港词频
+- [rime-cantonese](https://github.com/rime/rime-cantonese)（CC BY 4.0，有修改）与 [words.hk（粵典）](https://words.hk)（公有领域）：粤拼的读音、词语和香港词频，混输分词用的粤语词
+- [jieba](https://github.com/fxsjy/jieba) 与 [jieba-tw](https://github.com/APCLab/jieba-tw)（[MIT](data/licenses/jieba-MIT.txt)）：混输分词用的简体、繁体词表
 - [rime-cangjie](https://github.com/rime/rime-cangjie)（GPL）、[ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese)（可自由再分发）、[rime-array](https://github.com/rime/rime-array)（GPL-3.0，行列输入法另有[公众授权](data/licenses/Array-Input-Method-Public-License.txt)）：倉頡五代、倉頡三代和速成、行列 30 的码表
 - [wordfreq](https://github.com/rspeer/wordfreq)：英文词频（CC BY-SA 4.0）
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime)：模型推理（MIT）

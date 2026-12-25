@@ -625,6 +625,10 @@ def copy_config(host_diagnostics: bool) -> None:
     # How often English words stand inside Chinese text: tells English from pinyin in a mixed line.
     shutil.copy2(os.path.join(DATA, "mixed_english.tsv"), data_dir)
     print("  mixed_english.tsv")
+    # The words 混输 cuts a sentence with, one list a script (engine/include/cxxime/word_counts.h).
+    for name in ("words.zh-Hans.tsv", "words.zh-Hant.tsv"):
+        shutil.copy2(os.path.join(DATA, name), data_dir)
+        print(f"  {name}")
 
     # U mode characters: strokes, readings and parts (docs/uv-mode.md).
     shutil.copy2(os.path.join(DATA, "uv_chars.tsv"), data_dir)
@@ -1017,7 +1021,9 @@ def copy_installer_scripts(config: str, host_diagnostics: bool) -> None:
                               # 行列 30 (table:array30, #76): the inventor's license.
                               "Array-Input-Method-Public-License.txt",
                               # 粵拼's dictionary (rime-cantonese, #62 J1).
-                              "CC-BY-4.0.txt"):
+                              "CC-BY-4.0.txt",
+                              # The word lists of 混输 (words.zh-*.tsv).
+                              "jieba-MIT.txt"):
         data_license_src = os.path.join(DATA, "licenses", data_license_name)
         shutil.copy2(data_license_src, os.path.join(data_license_dir, data_license_name))
         print(f"  licenses/{data_license_name}")
@@ -1180,6 +1186,7 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("    punctuation.json       Punctuation mapping")
     print("    english.words.tsv      English word list")
     print("    mixed_english.tsv      English words inside Chinese text")
+    print("    words.zh-*.tsv         Chinese words and their counts")
     print("    uv_chars.tsv           U mode characters")
     print("    opencc/                OpenCC Simplified/Traditional tables")
     print("    ui.<language>.json     Settings UI strings")

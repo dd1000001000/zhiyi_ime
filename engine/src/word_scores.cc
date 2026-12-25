@@ -62,13 +62,18 @@ std::vector<std::size_t> order_by_score(const std::vector<Score>& scores) {
 }
 
 std::string pinyin_units(const std::string& keys) {
-    thread_local PinyinSegmentor segmentor;
+    static const PinyinSegmentor segmentor;
     std::string out;
     std::string letters;
     const auto flush = [&] {
         if (letters.empty()) return;
-        std::vector<std::string> syllables = segmentor.segment_best(letters);
-        if (syllables.empty()) syllables.push_back(letters);
+        // The longest syllable at each place, as PinyinSegmentor::segment_best takes them; else one letter.
+        std::vector<std::string> syllables;
+        for (std::size_t at = 0; at < letters.size(); at += syllables.back().size()) {
+            std::size_t length = (std::min)(letters.size() - at, std::size_t{6});
+            while (length > 1 && !segmentor.is_typed_syllable(letters.substr(at, length))) --length;
+            syllables.push_back(letters.substr(at, length));
+        }
         for (std::size_t i = 0; i < syllables.size(); ++i) {
             // The segmentor gives an unfinished zh, ch or sh as two letters; the LoRA learned it as one unit.
             const bool initial = i > 0 && syllables[i] == "h" &&

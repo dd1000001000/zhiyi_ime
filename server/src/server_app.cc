@@ -142,6 +142,9 @@ CorrectionModel correction_model(SessionManager& sessions) {
     model.add_notes = [&sessions](const std::string& piece, cxxime::uni::Prompt* prompt) {
         sessions.add_notes_for_text(piece, prompt);
     };
+    model.add_words = [&sessions](const std::string& piece, cxxime::uni::Prompt* prompt) {
+        sessions.add_words_for_text(piece, prompt);
+    };
     return model;
 }
 

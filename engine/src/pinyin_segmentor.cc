@@ -58,6 +58,12 @@ bool PinyinSegmentor::is_syllable(const std::string& s) const {
     return sorted_syllables.count(s) > 0;
 }
 
+bool PinyinSegmentor::is_typed_syllable(const std::string& letters) const {
+    if (is_syllable(letters) || letters == "lue" || letters == "nue") return true;
+    static const std::set<std::string> endings = {"v", "ve", "van", "vn"};
+    return !letters.empty() && std::string("jqxy").find(letters[0]) != std::string::npos && endings.count(letters.substr(1)) > 0;
+}
+
 std::vector<std::string> PinyinSegmentor::segment_best(const std::string& pinyin) {
     if (pinyin.empty())
         return {};

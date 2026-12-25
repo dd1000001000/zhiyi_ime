@@ -32,6 +32,8 @@ struct CorrectionModel {
     // 记忆: puts the global notes and those found for this piece of text into the prompt, whose tag is 改错's. 整理
     // gets the same. Empty: no notes.
     std::function<void(const std::string& piece, cxxime::uni::Prompt* prompt)> add_notes;
+    // The same for the user's own words that read as a part of the piece (told_words.h).
+    std::function<void(const std::string& piece, cxxime::uni::Prompt* prompt)> add_words;
 
     static CorrectionModel of_server();
 };

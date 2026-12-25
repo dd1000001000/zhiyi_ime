@@ -4,6 +4,7 @@
                 (the same mark the candidate window puts on the Laya recommendation)
   icon_zh.ico   language bar / tray: 中      icon_en.ico: 英      icon_c.ico: A (Caps Lock)
   icon_hant.ico 繁 (Traditional Chinese, issue #62)      icon_mixed.ico: 混 (混输)
+  icon_mixed_en.ico, icon_mixed_hant.ico: 英 and 繁 over a line (混输 in 英文 and in 繁體)
                 one set per taskbar theme (issue #56): no suffix on a light taskbar, _dark on a dark
                 one, _accent on one showing the accent colour; the states share the colour
 
@@ -88,7 +89,7 @@ def app_icon(size):
     return img.resize((size, size), Image.LANCZOS)
 
 
-def mode_icon(size, text, font_file, scale, colour):
+def mode_icon(size, text, font_file, scale, colour, line=False):
     n = size * SS
     # Only the glyph's coverage is drawn and shrunk; every pixel then gets the exact colour, so the
     # edge never blends toward black (a grey fringe around a white glyph) and the filter's
@@ -96,7 +97,10 @@ def mode_icon(size, text, font_file, scale, colour):
     mask = Image.new("L", (n, n), 0)
     d = ImageDraw.Draw(mask)
     font = ImageFont.truetype(os.path.join(FONTS, font_file), int(n * scale))
-    centered_text(d, (0, 0, n, n), text, font, 255)
+    thick = max(1, round(size / 12)) * SS if line else 0  # whole pixels: a sharp line
+    centered_text(d, (0, 0, n, n - thick - (SS if line else 0)), text, font, 255)
+    if line:
+        d.rectangle((SS, n - thick, n - SS - 1, n - 1), fill=255)
     img = Image.new("RGBA", (size, size), colour + (0,))
     img.putalpha(mask.resize((size, size), Image.LANCZOS))
     return img
@@ -130,11 +134,13 @@ def save_ico(path, images):
                    append_images=images[1:])
 
 
-MODE_ICONS = (("icon_zh", "中", "msyhbd.ttc", 0.92),
-              ("icon_en", "英", "msyhbd.ttc", 0.92),
-              ("icon_hant", "繁", "msyhbd.ttc", 0.92),
-              ("icon_mixed", "混", "msyhbd.ttc", 0.92),
-              ("icon_c", "A", "segoeuib.ttf", 0.95))
+MODE_ICONS = (("icon_zh", "中", "msyhbd.ttc", 0.92, False),
+              ("icon_en", "英", "msyhbd.ttc", 0.92, False),
+              ("icon_hant", "繁", "msyhbd.ttc", 0.92, False),
+              ("icon_mixed", "混", "msyhbd.ttc", 0.92, False),
+              ("icon_mixed_en", "英", "msyhbd.ttc", 0.84, True),
+              ("icon_mixed_hant", "繁", "msyhbd.ttc", 0.84, True),
+              ("icon_c", "A", "segoeuib.ttf", 0.95, False))
 
 
 def main():
@@ -148,9 +154,9 @@ def main():
     if not args.mode_only:
         save_ico(os.path.join(args.out, "zhiyi.ico"), [app_icon(s) for s in APP_SIZES])
     for suffix, colour in PALETTE.items():
-        for name, text, font, scale in MODE_ICONS:
+        for name, text, font, scale, line in MODE_ICONS:
             save_ico(os.path.join(args.out, name + suffix + ".ico"),
-                     [mode_icon(s, text, font, scale, colour) for s in MODE_SIZES])
+                     [mode_icon(s, text, font, scale, colour, line) for s in MODE_SIZES])
     print("icons written to", args.out)
 
 

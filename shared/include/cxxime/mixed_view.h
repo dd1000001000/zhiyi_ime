@@ -16,7 +16,7 @@ struct MixedView {
     struct Span {  // bytes
         std::size_t begin = 0, end = 0;
     };
-    enum class Hint { kNone, kConvert, kConverted };
+    enum class Hint { kNone, kConvert, kConverted, kCorrecting };
     enum class Notice { kNone, kLoading, kNotUsed };
 
     bool open = false;
@@ -25,6 +25,7 @@ struct MixedView {
     std::uint64_t candidate_revision = 0;
     std::string keys;           // the upper grey line; "" while nothing is converted
     Span focused_keys;          // light highlight in `keys`
+    std::size_t keys_caret = std::string::npos;  // in `keys`, while they are corrected; npos: none
     std::string text;           // the main line: the letters, the sentence, or the sentence and new letters
     std::size_t caret = 0;      // in `text`; npos: none (converted)
     Span focus;                 // the pill in `text`; empty: none
@@ -40,7 +41,7 @@ inline bool operator==(const MixedView::Span& a, const MixedView::Span& b) { ret
 
 inline bool operator==(const MixedView& a, const MixedView& b) {
     return a.open == b.open && a.candidate_revision == b.candidate_revision && a.keys == b.keys &&
-           a.focused_keys == b.focused_keys && a.text == b.text && a.caret == b.caret && a.focus == b.focus &&
+           a.focused_keys == b.focused_keys && a.keys_caret == b.keys_caret && a.text == b.text && a.caret == b.caret && a.focus == b.focus &&
            a.groups == b.groups && a.unsure == b.unsure && a.fixed == b.fixed && a.changed == b.changed && a.hint == b.hint &&
            a.notice == b.notice;
 }

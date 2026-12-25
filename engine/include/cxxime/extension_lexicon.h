@@ -69,7 +69,6 @@ public:
 
     // A word with this text and code (pinyin: syllables or the compact code; Wubi: the code).
     bool contains(std::string_view text, std::string_view code) const;
-    bool contains_text(std::string_view text) const;  // under any code
     // A word of a disabled list that no enabled list has: what was learned of it stays hidden.
     bool is_withheld(const std::string& text) const { return withheld_.count(text) != 0; }
 

@@ -866,7 +866,7 @@ std::string next_method(const std::vector<std::string>& methods, const std::stri
 
 // 混输's script in the settings (languages.mixed.input_style).
 cxxime::Language saved_mixed_script(const cxxime::Config& config) {
-    return config.input_methods.mixed_input_style == "zh_hant" ? cxxime::Language::kHant : cxxime::Language::kHans;
+    return cxxime::parse_language_id(config.input_methods.mixed_input_style).value_or(cxxime::Language::kHans);
 }
 
 cxxime::InputMode next_input_mode(cxxime::InputMode mode) {
@@ -917,7 +917,7 @@ load_shuangpin_resources(const cxxime::DictionaryManifest& manifest, const std::
 }
 
 bool load_dictionary_resources(const std::string& manifest_path, const std::string& pinyin_scheme,
-                               const std::string& shuangpin_scheme, DictionaryResources& out) {
+                               const cxxime::Config& config, DictionaryResources& out) {
     const auto& scheme = cxxime::resolve_pinyin_scheme(pinyin_scheme);
     const std::vector<std::string> runtime_dictionary_roles = {
         "pinyin_dict",
@@ -1005,7 +1005,7 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
     }
     CXXIME_LOG(L"SharedResources: wubi dict loaded");
     // The user's enabled word lists (word_list_service.h).
-    apply_word_lists(loaded_dict.get(), loaded_wubi_dict.get());
+    apply_word_lists(loaded_dict.get(), loaded_wubi_dict.get(), config.uni.common_word);
     // Wubi 86's own words (造词, table_words.h).
     {
         auto words = std::make_shared<cxxime::TableWords>(
@@ -1018,7 +1018,7 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
     out.dict = std::move(loaded_dict);
     out.wubi_dict = std::move(loaded_wubi_dict);
     out.pinyin_resources = std::move(loaded_pinyin_resources);
-    out.shuangpin_resources = load_shuangpin_resources(manifest, shuangpin_scheme);
+    out.shuangpin_resources = load_shuangpin_resources(manifest, config.shuangpin_scheme);
     out.dict_path = dict_path;
     out.wubi_dict_path = std::move(wubi_dict_path);
     out.manifest_path = manifest_path;
@@ -1118,7 +1118,7 @@ bool SharedResources::load(const std::string& dict_path,
     std::string manifest_path = cxxime::dictionary_manifest_path_for_dict(dict_path);
     DictionaryResources dictionaries;
     if (!load_dictionary_resources(manifest_path, loaded_config->pinyin_scheme,
-                                   loaded_config->shuangpin_scheme, dictionaries))
+                                   *loaded_config, dictionaries))
         return false;
 
     // Load punctuation mapping (non-fatal)
@@ -1461,7 +1461,7 @@ bool SharedResources::reload_dictionaries() {
     DictionaryResources dictionaries;
     if (!load_dictionary_resources(current_manifest_path,
                                    current_runtime->config().pinyin_scheme,
-                                   current_runtime->config().shuangpin_scheme, dictionaries))
+                                   current_runtime->config(), dictionaries))
         return false;
     auto next_runtime = cxxime::EngineRuntimeState::create(
         current_runtime->config(), dictionaries.dict, dictionaries.wubi_dict,
@@ -1671,7 +1671,7 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
         entry.ime_status.set_traditional(!state.caps_lock && entry.mixed->script() == cxxime::Language::kHant);
         entry.ime_status.set_caps_lock(state.caps_lock);
         entry.ime_status.set_full_shape(state.full_shape);
-        entry.ime_status.set_chinese_punct(state.chinese_punct);
+        entry.ime_status.set_chinese_punct(state.chinese_punct && entry.mixed->script() != cxxime::Language::kEnglish);
         if (!same_visible_status(previous, entry.ime_status)) ++entry.ime_status.revision;
         return;
     }
@@ -1771,13 +1771,14 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
     entry.ime_status.set_traditional(!state.caps_lock && state.chinese() && chinese == cxxime::Language::kHant);
     entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_TYPING,
                               !state.caps_lock && state.language == cxxime::Language::kMixed);
+    entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_ENGLISH, !state.caps_lock && state.mixed_english());
     entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_READY, mixed_ready_);
     entry.ime_status.set_hant_method(chinese == cxxime::Language::kHant && method == "zhuyin",
                                      chinese == cxxime::Language::kHant && method == "jyutping");
     entry.ime_status.set_table(cxxime::is_table_method(method) ? cxxime::status_table_number(method) : 0);
     entry.ime_status.set_caps_lock(state.caps_lock);
     entry.ime_status.set_full_shape(state.full_shape);
-    entry.ime_status.set_chinese_punct(state.chinese_punct);
+    entry.ime_status.set_chinese_punct(state.chinese_punct && !state.mixed_english());  // its marks are the keys
     entry.ime_status.input_mode = entry.engine->mode();
     entry.ime_status.revision = same_visible_status(previous, entry.ime_status)
         ? previous.revision
@@ -2800,7 +2801,7 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_punct(uin
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
     GlobalVisibleState state = snapshot_global_state();
-    state.chinese_punct = !state.chinese_punct;
+    if (!state.mixed_english()) state.chinese_punct = !state.chinese_punct;
     // The next words may hold punctuation marks of the old setting (schedule_next_words), also those still being
     // computed: none stay.
     drop_next_words(*entry);
@@ -3241,10 +3242,10 @@ void SessionManager::prepare_mixed(SessionEntry& s) {
 void SessionManager::set_mixed_window(SessionEntry& s, bool expand_supported, uint32_t visible) {
     // The settings as they are now: the window follows a new layout at once, an open line keeps its runtime.
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
-    const bool allowed = expand_supported && expanded_panel_client(s) && loaded &&
-                         loaded->config().layout == "horizontal" &&
+    const bool side_by_side = loaded && loaded->config().layout == "horizontal";
+    const bool allowed = expand_supported && expanded_panel_client(s) && side_by_side &&
                          loaded->config().input_methods.mixed_settings.expand_on_down;
-    s.mixed->set_window(allowed, static_cast<int>(visible));
+    s.mixed->set_window(allowed, static_cast<int>(visible), side_by_side);
 }
 
 std::string SessionManager::commit_mixed(SessionEntry& s, const MixedSession::Outcome& outcome,
@@ -3264,7 +3265,10 @@ std::string SessionManager::commit_mixed(SessionEntry& s, const MixedSession::Ou
         count_typing(s, typed, "mixed", committed);
     }
     s.engine->note_committed_text(text);
-    s.engine->learn_mixed(outcome.picked);
+    s.engine->learn_mixed(s.mixed->learned(outcome));
+    if (count) {  // else unfinished letters
+        for (const auto& [letters, word] : s.mixed->learned_english(outcome)) s.engine->learn_mixed_english(letters, word);
+    }
     return committed;
 }
 
@@ -3296,7 +3300,8 @@ ProcessKeyResult SessionManager::mixed_answer(uint32_t id, SessionEntry& s, cons
     if (!ret.commit_text.empty()) ret.result = cxxime::ProcessResult::COMMITTED;
     if (!s.mixed->composing()) align_session_to_global(s);  // what was switched elsewhere while the line was open
     ask_mixed_model(id, s);
-    if (sentence && !s.mixed->composing() &&
+    // English mode has next words behind the space after a word; a line has none at its end.
+    if (sentence && !s.mixed->composing() && s.mixed->script() != cxxime::Language::kEnglish &&
         commit_brings_next_words(ret.commit_text, cxxime::CommitSource::kCandidate, true)) {
         schedule_next_words(id, s, "zh", ret.commit_text);
     }
@@ -3380,7 +3385,7 @@ bool SessionManager::correction_session(uint32_t id, bool* may_use_model, bool* 
 bool SessionManager::is_user_word(const std::string& text) {
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     if (loaded && loaded->pinyin_dict().added_by_user(text)) return true;
-    if (loaded && loaded->wubi_dict() && loaded->wubi_dict()->added_by_user(text)) return true;  // some lists have codes only
+    if (loaded && loaded->wubi_dict() && loaded->wubi_dict()->added_by_user(text)) return true;
     const std::shared_ptr<const cxxime::EnglishLexicon> english = cxxime::EnglishLexicon::shared();
     if (english && english->added_by_user(text)) return true;
     const std::shared_ptr<cxxime::Dict> hant = shared_.hant_pinyin_dict();  // null while Traditional is not ticked
@@ -3606,7 +3611,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     const cxxime::Language language_before = state.language;
     const cxxime::Language script_before = state.mixed_script;
     bool shared_state_changed = false;
-    bool ends_line = false;  // of 混输, by a switch of the language or the script, or by voice input
+    bool ends_line = false;  // of 混输, by a switch of the language or by voice input
+    std::optional<MixedSession::Letters> kept;  // a switch of the script: the line stays
     if (is_caps_lock_key && !event.is_key_up) {
         state.caps_lock = event.is_caps_lock();
         shared_state_changed = true;
@@ -3656,7 +3662,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
             switch_language(state, state.last_chinese, languages)) {
             engine.ascii_composer().set_ascii_mode(false);
         }
-        state.chinese_punct = !state.chinese_punct;
+        if (!state.mixed_english()) state.chinese_punct = !state.chinese_punct;
         shared_state_changed = true;
     } else if (result == cxxime::ProcessResult::SWITCH_INPUT_MODE) {
         if (!line_open && !state.chinese_is_mixed()) {
@@ -3670,7 +3676,11 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     } else if (result == cxxime::ProcessResult::CYCLE_INPUT_STYLE) {
         if (line_open) {
             state.mixed_script = cxxime::next_language(usable_mixed_scripts(resources.runtime.get()), s.mixed->script());
-            ends_line = state.mixed_script != s.mixed->script();
+            if (state.mixed_script != s.mixed->script()) {
+                // One whose commit was asked for, or that another program's switch left behind, ends as it stands.
+                ends_line = s.mixed->input().commit_waits() || state.language != cxxime::Language::kMixed;
+                if (!ends_line) kept = s.mixed->take_letters();
+            }
         } else {
             cycle_input_style(resources.runtime.get(), state);
         }
@@ -3684,6 +3694,11 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         commit_global_state(state);
     }
     align_session_to_global(s);
+    if (kept) {
+        prepare_mixed(s);
+        s.mixed->read_anew(std::move(*kept));
+        ask_mixed_model(id, s);
+    }
     if (state.language != language_before) load_mixed_model(s);
     ret.ime_status = s.ime_status;
     if (state.mixed_script != script_before) {
@@ -3795,11 +3810,11 @@ void SessionManager::count_typing(const SessionEntry& entry, const GlobalVisible
     if (!stats || text.empty() || !entry.engine) return;
     // A commit the engine just gave (no method named): a custom phrase is not counted.
     if (!method && entry.engine->last_commit_phrase()) return;
-    const cxxime::Language language = typed.chinese() ? typed.chinese_language() : cxxime::Language::kEnglish;
+    const cxxime::Language language = typed.typed_language();
     std::string name;
     if (method) {
         name = method;
-    } else if (language == cxxime::Language::kEnglish) {
+    } else if (!typed.chinese()) {
         name = "english";
     } else if (typed.chinese_is_mixed()) {
         name = "mixed";
@@ -3883,8 +3898,7 @@ void SessionManager::count_model_pick(const SessionEntry& entry, const std::opti
 bool SessionManager::typing_english() { return !snapshot_global_state().chinese(); }
 
 cxxime::Language SessionManager::typing_language() {
-    const GlobalVisibleState state = snapshot_global_state();
-    return state.chinese() ? state.chinese_language() : cxxime::Language::kEnglish;
+    return snapshot_global_state().typed_language();
 }
 
 std::shared_ptr<const cxxime::PunctMapping> SessionManager::punctuation_table(uint32_t id) {

@@ -287,9 +287,10 @@ void UniQueue::Impl::work() {
 int UniQueue::Impl::free_slot(const Job& job) const {
     if (job.writes() && job.lora == uni::Lora::kCompose) {
         // One at a time. Found notes stand before the text, so a prompt with them would push out what was read ahead: it
-        // has a slot of its own, and the same text without them is still read when they take too long.
+        // has a slot of its own, and the same text without them is still read when they take too long. So has the tag 英文,
+        // which a line can lose and get again while it is typed.
         const bool busy = std::any_of(running.begin(), running.end(), [&](const JobPtr& other) { return other->lora == job.lora; });
-        return busy ? -1 : job.prompt.recalled.empty() ? 0 : 1;
+        return busy ? -1 : job.prompt.recalled.empty() && job.prompt.tag != uni::kTagEnglish ? 0 : 1;
     }
     const int slots = job.writes() ? uni::slots_of(job.lora) : 1;  // Model::score uses the first
     for (int slot = 0; slot < slots; ++slot) {

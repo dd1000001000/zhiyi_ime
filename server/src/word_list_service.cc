@@ -6,6 +6,8 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -17,8 +19,10 @@
 
 #include <json.hpp>
 
+#include <cxxime/config.h>
 #include <cxxime/data_path.h>
 #include <cxxime/english_lexicon.h>
+#include <cxxime/listed_words.h>
 #include <cxxime/logging.h>
 #include <cxxime/word_list.h>
 #include <cxxime/word_list_control.h>
@@ -341,11 +345,13 @@ constexpr std::size_t kMaxFileNameCharacters = 64;
 // Words were added that apply_locked has not given to the dictionaries yet
 // (WordListControlRequest::more). Guarded by store_mutex().
 bool g_words_waiting = false;
+int g_common_word = cxxime::Config{}.uni.common_word;  // apply_word_lists; guarded too
 
 // Caller holds store_mutex().
 void apply_locked(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
     g_words_waiting = false;
     cxxime::ExtensionWords words;
+    std::vector<cxxime::ExtensionWord> mine;  // the Chinese words of My words
     std::vector<std::string> disabled_texts;
     std::unordered_set<std::string> enabled_texts;
     std::vector<cxxime::WordListInfo> lists;
@@ -359,10 +365,14 @@ void apply_locked(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
             continue;
         }
         if (info.enabled) {
+            const auto listed = static_cast<std::ptrdiff_t>(words.listed.size());
             cxxime::collect_extension_words(list, &words);
+            if (info.id == cxxime::kMyChineseWordListId) mine.assign(words.listed.begin() + listed, words.listed.end());
             for (const auto& e : list.entries) enabled_texts.insert(e.text);
         } else {
-            for (const auto& e : list.entries) disabled_texts.push_back(e.text);
+            for (const auto& e : list.entries) {
+                if (e.new_to_system()) disabled_texts.push_back(e.text);
+            }
         }
     }
     cxxime::deduplicate_extension_words(&words);
@@ -372,11 +382,22 @@ void apply_locked(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
     }
     std::sort(withheld.begin(), withheld.end());
     withheld.erase(std::unique(withheld.begin(), withheld.end()), withheld.end());
-    CXXIME_LOG(L"word lists: applying pinyin=%zu wubi=%zu english=%zu listed=%zu withheld=%zu",
-               words.pinyin.size(), words.wubi.size(), words.english.size(), words.listed_english.size(),
-               withheld.size());
-    if (pinyin) pinyin->set_extension(std::move(words.pinyin), withheld);
-    if (wubi) wubi->set_extension(std::move(words.wubi), withheld);
+    CXXIME_LOG(L"word lists: applying chinese=%zu pinyin=%zu wubi=%zu english=%zu listed=%zu withheld=%zu",
+               words.listed.size(), words.pinyin.size(), words.wubi.size(), words.english.size(),
+               words.listed_english.size(), withheld.size());
+    // What the user put into My words himself is his own, however common, and is told first.
+    if (pinyin) cxxime::remove_common_words(*pinyin, g_common_word, &words.listed);
+    for (cxxime::ExtensionWord& word : words.listed) word.imported = true;
+    words.listed.insert(words.listed.end(), std::make_move_iterator(mine.begin()), std::make_move_iterator(mine.end()));
+    const auto listed = std::make_shared<const cxxime::ListedWords>(std::move(words.listed));
+    if (pinyin) {
+        pinyin->set_listed_words(listed);
+        pinyin->set_extension(std::move(words.pinyin), withheld);
+    }
+    if (wubi) {
+        wubi->set_listed_words(listed);
+        wubi->set_extension(std::move(words.wubi), withheld);
+    }
     cxxime::EnglishLexicon::set_extension(std::move(words.english), std::move(words.listed_english));
 }
 
@@ -524,14 +545,14 @@ bool same_word(const cxxime::WordListEntry& entry, const cxxime::MyWordInfo& wor
                cxxime::WordListLanguage language) {
     if (entry.text != word.text) return false;
     return language == cxxime::WordListLanguage::kEnglish ||
-           (spaced(entry.syllables) == word.syllables && entry.wubi == word.wubi);
+           (spaced(entry.reading()) == word.syllables && entry.wubi == word.wubi);
 }
 
 cxxime::MyWordInfo word_info(const cxxime::WordListEntry& entry, cxxime::WordListLanguage language) {
     cxxime::MyWordInfo word;
     word.language = language == cxxime::WordListLanguage::kEnglish ? "en" : "zh";
     word.text = entry.text;
-    word.syllables = spaced(entry.syllables);
+    word.syllables = spaced(entry.reading());
     word.wubi = entry.wubi;
     word.guessed = entry.guessed_reading;
     return word;
@@ -554,7 +575,7 @@ bool word_matches(const cxxime::WordListEntry& entry, const std::string& query) 
     }
     if (letters.empty()) return false;
     std::string pinyin;
-    for (char c : entry.syllables) {
+    for (char c : entry.reading()) {
         if (c != ':') pinyin += c;
     }
     return (!pinyin.empty() && pinyin.rfind(letters, 0) == 0) ||
@@ -564,8 +585,9 @@ bool word_matches(const cxxime::WordListEntry& entry, const std::string& query) 
 
 }  // namespace
 
-void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
+void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi, int common_word) {
     std::lock_guard<std::mutex> lock(store_mutex());
+    g_common_word = common_word;
     apply_locked(pinyin, wubi);
 }
 
@@ -882,11 +904,13 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             result.error_code = ERROR_NOT_FOUND;
             break;
         }
-        // The words only this list has: what was learned of them goes with it.
+        // The words only this list has: what was learned of them goes with it. Not of the system's.
         std::unordered_set<std::string> texts;
         cxxime::ResolvedWordList removed;
         if (cxxime::load_word_list(list_path(it->id), &removed)) {
-            for (const auto& e : removed.entries) texts.insert(e.text);
+            for (const auto& e : removed.entries) {
+                if (e.new_to_system()) texts.insert(e.text);
+            }
         }
         const std::string id = it->id;
         lists.erase(it);
@@ -1059,7 +1083,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
                         });
                         if (gone) {
                             ++removed;
-                            if (!english) removed_texts.insert(e.text);
+                            if (!english && e.new_to_system()) removed_texts.insert(e.text);
                         }
                         return gone;
                     });

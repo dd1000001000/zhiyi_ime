@@ -806,6 +806,8 @@ static std::string reading_text(const std::string& syllables, bool guessed, cons
 
 static std::string line_status(const MyWordLineInfo& line, const Text& text) {
     if (line.status == "added") {
+        // Nothing new to type, but added: the user's own word (Dict::is_own_word).
+        if (line.pinyin_known && (line.wubi_known || line.wubi.empty())) return text("words.status_existing");
         if (line.pinyin_known) return text("words.status_added_wubi");
         if (line.wubi_known) return text("words.status_added_pinyin");
         return text("words.status_added");

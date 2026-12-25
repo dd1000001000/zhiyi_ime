@@ -598,7 +598,7 @@ private:
         cxxime::Language language = cxxime::Language::kHans;
         // The Chinese language English goes back to (SET_CHINESE_MODE, Chinese punctuation).
         cxxime::Language last_chinese = cxxime::Language::kHans;
-        // 混输's script (languages.mixed.input_style; one of mixed_scripts): kHans or kHant.
+        // 混输's script (languages.mixed.input_style; one of mixed_scripts): kHans, kHant or kEnglish.
         cxxime::Language mixed_script = cxxime::Language::kHans;
         // Traditional's method (languages.zh_hant.input_style); Simplified's is input_mode and
         // pinyin_style above, with hans_table its table while input_mode is WUBI ("wubi" or
@@ -613,9 +613,18 @@ private:
         bool chinese_is_mixed() const {
             return (chinese() ? language : last_chinese) == cxxime::Language::kMixed;
         }
-        // The Chinese language typed now, or in English the one to go back to; 混输's script, never kMixed.
+        // The Chinese language typed now, or in English the one to go back to; 混输's script, never kMixed. Its 英文 has
+        // the dictionary and the punctuation table of 简体, which it does not use.
         cxxime::Language chinese_language() const {
-            return chinese_is_mixed() ? mixed_script : chinese() ? language : last_chinese;
+            if (chinese_is_mixed()) {
+                return mixed_script == cxxime::Language::kHant ? cxxime::Language::kHant : cxxime::Language::kHans;
+            }
+            return chinese() ? language : last_chinese;
+        }
+        // What is typed now: in 混输 its script.
+        cxxime::Language typed_language() const { return language == cxxime::Language::kMixed ? mixed_script : language; }
+        bool mixed_english() const {
+            return language == cxxime::Language::kMixed && mixed_script == cxxime::Language::kEnglish;
         }
     };
 

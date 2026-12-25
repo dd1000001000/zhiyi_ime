@@ -12,6 +12,7 @@
 #include <set>
 #include <unordered_map>
 
+#include <cxxime/kept_signs.h>
 #include <cxxime/script_convert.h>
 
 namespace cxxime {
@@ -164,12 +165,14 @@ std::u32string without_fillers(std::u32string_view text) {
     return out;
 }
 
-// ---- tokens: link | number | word | spaces | one character ----
+// ---- tokens: link | number | word | operator of code | spaces | one character ----
 
 enum class Kind { kPlain, kLink, kNumber, kWord, kSymbol };  // all but kPlain may neither appear nor vanish
 struct Token {
     std::u32string text;
     Kind kind = Kind::kPlain;
+    // The model cannot write it (kept_signs.h).
+    bool sign() const { return kind != Kind::kLink && (text.size() == 2 ? is_code_operator(text[0], text[1]) : is_kept_sign(text[0])); }
 };
 
 template <typename Test>
@@ -225,9 +228,12 @@ std::vector<Token> tokens(std::u32string_view text) {
             token.kind = Kind::kNumber;
         } else if ((length = word_length(text, at)) != 0) {
             token.kind = Kind::kWord;
+        } else if (at + 1 < text.size() && is_code_operator(text[at], text[at + 1])) {
+            length = 2;
+            token.kind = Kind::kSymbol;
         } else {
             length = (std::max)(run(text, at, is_space), std::size_t{1});
-            if (length == 1 && is_symbol(text[at])) token.kind = Kind::kSymbol;
+            if (length == 1 && (is_symbol(text[at]) || is_kept_sign(text[at]))) token.kind = Kind::kSymbol;
         }
         token.text = text.substr(at, length);
         at += length;
@@ -369,6 +375,7 @@ private:
         if (old_ones.empty() || old_ones.size() != new_ones.size() || !rules_.known_english) return false;
         for (std::size_t i = 0; i < old_ones.size(); ++i) {
             if (old_ones[i].kind != Kind::kWord || new_ones[i].kind != Kind::kWord) return false;
+            if (std::any_of(old_ones[i].text.begin(), old_ones[i].text.end(), is_kept_sign)) return false;  // naïve, café
             const std::u32string word = lower(new_ones[i].text);
             if (!rules_.known_english(utf8(word)) || letters_apart(lower(old_ones[i].text), word) > 2) return false;
         }
@@ -396,8 +403,18 @@ private:
         return false;
     }
 
+    // Nothing but signs would go: that is no filler, and nothing the speaker took back.
+    bool only_signs(const Edit& edit) const {
+        bool sign = false;
+        for (std::size_t i = edit.a; i < edit.a_end; ++i) {
+            if (!a_[i].sign() && !is_space(a_[i].text.front())) return false;
+            sign = sign || a_[i].sign();
+        }
+        return sign;
+    }
+
     bool allows(const Edit& edit) const {
-        if (repeats_what_follows(edit)) return false;
+        if (repeats_what_follows(edit) || only_signs(edit)) return false;
         const std::u32string old_text = join(a_, edit.a, edit.a_end), new_text = join(b_, edit.b, edit.b_end);
         if (std::any_of(new_text.begin(), new_text.end(), is_line_break)) return false;  // a piece is within one line
         const std::vector<Token> old_ones = kept_tokens(a_, edit.a, edit.a_end), new_ones = kept_tokens(b_, edit.b, edit.b_end);

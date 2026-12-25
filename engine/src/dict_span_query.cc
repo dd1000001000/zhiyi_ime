@@ -200,6 +200,15 @@ double Dict::frequency_of(const WordRange& range) const {
     return sum;
 }
 
+std::unordered_set<std::string_view> Dict::texts_used(int least) const {
+    std::unordered_set<std::string_view> texts;
+    for (std::uint32_t i = 0; i < dict_entry_count_; ++i) {
+        const auto& entry = dict_entries_[i];
+        if (entry.frequency >= least) texts.emplace(dict_strings_ + entry.text_offset, entry.text_len);
+    }
+    return texts;
+}
+
 std::vector<Candidate> Dict::words_of(const WordRange& range) const {
     std::vector<Candidate> words;
     for (std::size_t i = range.first; i < range.last && id_index_[i].count == range.syllables; ++i) {

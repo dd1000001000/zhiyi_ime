@@ -361,7 +361,7 @@ private:
         return chunks_.emplace(std::move(key), std::move(chunk_)).first->second;
     }
 
-    // ---- 全拼, 双拼, 粵拼 ----
+    // ---- 全拼, 双拼, 粵拼, 英文 ----
 
     void read_letters() {
         for (std::size_t at = 0; at < text_.size();) {
@@ -412,20 +412,27 @@ private:
             i = (std::max)(j, i + 1);
         }
         if (runs.empty()) return add(MixedUnit::Kind::kNumber, begin, end);
+        if (scheme_ == MixedScheme::kEnglish) return add(MixedUnit::Kind::kEnglish, begin, end);
         if (number_with_unit(lower)) return add(MixedUnit::Kind::kEnglish, begin, end);
         const bool capital = typed != lower;
         std::vector<Path> chinese;
-        double chinese_score = capital ? kNone : 0.0, english_score = options_.english_bias;
+        double chinese_score = kNone, english_score = options_.english_bias;
         bool differs = false;  // the model reads "li ke" or "like", but "wo" both ways
-        for (const auto& [from, to] : runs) {
-            const std::string run = lower.substr(from, to - from);
-            english_score += english(run);
-            if (chinese_score == kNone) continue;
-            chinese.push_back(best_path(run, false));
-            const Path& path = chinese.back();
-            chinese_score += path.score;
-            differs = differs || path.steps.size() != 1 || path.steps[0].syllable.model != run;
-        }
+        for (const auto& [from, to] : runs) english_score += english(lower.substr(from, to - from));
+        const auto as_syllables = [&](bool fuzzy) {
+            chinese.clear();
+            chinese_score = 0.0;
+            for (const auto& [from, to] : runs) {
+                const std::string run = lower.substr(from, to - from);
+                chinese.push_back(best_path(run, false, fuzzy));
+                const Path& path = chinese.back();
+                chinese_score += path.score;
+                differs = differs || path.steps.size() != 1 || path.steps[0].syllable.model != run;
+            }
+        };
+        if (!capital) as_syllables(false);
+        // A word of the list (ten) is no syllable of 模糊音: the model tells by what is around it.
+        if (!capital && chinese_score == kNone && options_.fuzzy_groups != 0 && !listed(lower)) as_syllables(true);
         if (chinese_score != kNone) {
             if (!reads_chinese(chinese_score - english_score, differs)) return add(MixedUnit::Kind::kEnglish, begin, end);
             return add_runs(begin, runs, typed, chinese, true);
@@ -509,9 +516,12 @@ private:
                                                                : MixedUnit::Kind::kEnglish;
             const std::size_t from = begin + segment.begin - front.size();
             add(kind, from, from + segment.end - segment.begin);
-            if (kind != MixedUnit::Kind::kSyllable) continue;
-            for (const Syllable& syllable : syllables_at(chunk_.units.back().model, 0)) {
-                if (syllable.length == segment.end - segment.begin) chunk_.units.back().reading = syllable.reading;
+            if (kind == MixedUnit::Kind::kEnglish) continue;
+            MixedUnit& unit = chunk_.units.back();
+            for (const Syllable& syllable : syllables_at(unit.model, 0, false, kind == MixedUnit::Kind::kInitial)) {
+                if (syllable.length != segment.end - segment.begin) continue;
+                unit.kind = MixedUnit::Kind::kSyllable;
+                unit.reading = syllable.reading;
             }
         }
         return true;
@@ -663,8 +673,9 @@ private:
     // ---- paths ----
 
     // The best path over the dictionary's words of the syllables `keys` spell, with `mixed` over English words of the
-    // list, numbers and syllables without a tone (注音) and lone keys too. kNone: nothing reads all of them.
-    Path best_path(const std::string& keys, bool mixed) {
+    // list, numbers and syllables without a tone (注音) and lone keys too; `fuzzy`: syllables_at. kNone: nothing reads all
+    // of them.
+    Path best_path(const std::string& keys, bool mixed, bool fuzzy = false) {
         struct Edge {
             double score = kNone;
             std::size_t from = 0;
@@ -677,7 +688,7 @@ private:
             if (best[from].score + score > best[to].score) best[to] = {best[from].score + score, from, steps()};
         };
         std::vector<std::vector<Syllable>> syllables(keys.size());
-        for (std::size_t i = 0; i < keys.size(); ++i) syllables[i] = syllables_at(keys, i, mixed);
+        for (std::size_t i = 0; i < keys.size(); ++i) syllables[i] = syllables_at(keys, i, mixed, fuzzy);
         std::vector<std::uint32_t> ids;
         std::vector<Path::Step> steps;
         const auto words = [&](auto&& self, std::size_t from, std::size_t at, double no_tones) -> void {
@@ -747,8 +758,9 @@ private:
         return path;
     }
 
-    // The syllables typed from keys[at] on (a capital letter types none). `no_tones`: zhuyin_syllable.
-    std::vector<Syllable> syllables_at(const std::string& keys, std::size_t at, bool no_tones = false) {
+    // The syllables typed from keys[at] on (a capital letter types none). `no_tones`: zhuyin_syllable. `fuzzy`: those too
+    // that are syllables by 模糊音 only.
+    std::vector<Syllable> syllables_at(const std::string& keys, std::size_t at, bool no_tones = false, bool fuzzy = false) {
         std::vector<Syllable> found;
         if (dict_ == nullptr) return found;
         if (scheme_ == MixedScheme::kZhuyin) {
@@ -771,6 +783,19 @@ private:
             if (id == UINT32_MAX) continue;
             found.push_back({typed.size(), match.syllable, id, 0,
                              scheme_ == MixedScheme::kPinyin ? typed : match.syllable});
+        }
+        if (!fuzzy || options_.fuzzy_groups == 0) return found;
+        const std::size_t normal = found.size();
+        for (const SpellingMatch& match :
+             resources_->prefix_search(std::string_view(keys).substr(at), true, options_.fuzzy_groups)) {
+            const std::string typed = keys.substr(at, match.input_key_len);
+            const bool syllable = std::any_of(found.begin(), found.begin() + static_cast<std::ptrdiff_t>(normal),
+                                              [&](const Syllable& known) { return known.length == typed.size(); });
+            const std::uint32_t id = dict_->syllable_to_id(match.syllable);
+            if (match.type != kFuzzySpelling || syllable || id == UINT32_MAX) continue;
+            if (scheme_ == MixedScheme::kShuangpin && typed.size() != 2) continue;
+            const std::string& reading = scheme_ == MixedScheme::kPinyin ? typed : match.syllable;
+            found.push_back({typed.size(), reading, id, 0, reading});
         }
         return found;
     }
@@ -907,9 +932,9 @@ private:
     }
 
     // Letters, digits and marks apart, as the model's training rows have them; 注音 and 粵拼 rows have them whole, only
-    // 10:30 is cut there.
+    // 10:30 is cut there (英文 rows are as 全拼's).
     std::string model_text(const std::string& typed) const {
-        const bool apart = scheme_ == MixedScheme::kPinyin || scheme_ == MixedScheme::kShuangpin;
+        const bool apart = scheme_ != MixedScheme::kZhuyin && scheme_ != MixedScheme::kJyutping;
         const auto sort_of = [](char c) { return is_letter(c) ? 1 : is_digit(c) ? 2 : 0; };
         std::string out;
         for (std::size_t i = 0; i < typed.size(); ++i) {
@@ -964,15 +989,21 @@ std::string MixedKeyReader::shown(const std::string& line, const std::vector<boo
     return impl_->shown(line, number_pad, map);
 }
 
+bool has_chinese(const MixedReading& reading) {
+    return std::any_of(reading.units.begin(), reading.units.end(), [](const MixedUnit& unit) {
+        return unit.kind == MixedUnit::Kind::kSyllable || unit.kind == MixedUnit::Kind::kInitial;
+    });
+}
+
 std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme) {
-    const bool apart = scheme == MixedScheme::kPinyin || scheme == MixedScheme::kShuangpin;
-    const auto link = [](const MixedUnit& unit) { return unit.kind == MixedUnit::Kind::kRaw; };
+    const bool apart = scheme == MixedScheme::kPinyin || scheme == MixedScheme::kShuangpin || !has_chinese(reading);
+    const auto syllable = [](const MixedUnit& unit) { return unit.kind == MixedUnit::Kind::kSyllable; };
     std::string input;
     for (std::size_t i = 0; i < reading.units.size(); ++i) {
         const MixedUnit& unit = reading.units[i];
         if (i > 0) {
             const MixedUnit& last = reading.units[i - 1];
-            const bool wide = apart && unit.chunk != last.chunk && unit.kind != MixedUnit::Kind::kSymbol && !link(unit) && !link(last);
+            const bool wide = unit.chunk != last.chunk && (apart || (!syllable(last) && !syllable(unit)));
             input += wide ? "  " : " ";
         }
         input += unit.model;

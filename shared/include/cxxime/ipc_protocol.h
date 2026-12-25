@@ -82,6 +82,8 @@ enum class ImeStatusFlag : uint32_t {
     MIXED_TYPING = 1u << 16,
     // 混输 is ticked and can be used (uni::mixed_ready): the menu lists it.
     MIXED_READY = 1u << 17,
+    // With MIXED_TYPING: its lines are 英文, whatever is typed.
+    MIXED_ENGLISH = 1u << 18,
 };
 
 // The table methods ImeStatus::table() and SET_INPUT_STYLE bit 5 number (Wubi 86 in either
@@ -148,6 +150,7 @@ struct ImeStatus {
     }
 
     bool mixed_typing() const noexcept { return has_flag(ImeStatusFlag::MIXED_TYPING); }
+    bool mixed_english() const noexcept { return mixed_typing() && has_flag(ImeStatusFlag::MIXED_ENGLISH); }
     bool mixed_ready() const noexcept { return has_flag(ImeStatusFlag::MIXED_READY); }
 
     bool caps_lock() const noexcept {

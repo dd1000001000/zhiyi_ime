@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <sstream>
 #include <utility>
 
 #include <windows.h>
@@ -22,7 +23,7 @@ using cxxime::MixedSentence;
 using cxxime::MixedUnit;
 using Kind = MixedUnit::Kind;
 
-constexpr std::size_t kListWords = 90;       // words of a group listed at most
+constexpr std::size_t kListWords = 1500;     // words of a group listed at most
 constexpr std::size_t kModelInputChars = 256;  // what build_prompt keeps of Prompt::input (the limit of the training)
 constexpr std::size_t kFullInputChars = 248;   // the line is full: one more key can add several characters
 constexpr int kLongPartsMs = 10;             // the engine's sentence reads short parts after it: about 60 ms for one Tab
@@ -78,12 +79,51 @@ std::string punctuation_mark(char ch, const cxxime::OutputOptions& opts, const s
     return key;
 }
 
-// The candidate for keys put in as typed, or for a word with letters around it: never learned (kPhrase).
-cxxime::CandidateEntry plain_entry(const std::string& text) {
-    cxxime::Candidate candidate;
-    candidate.text = text;
-    candidate.source = cxxime::CandidateSource::kPhrase;
-    return cxxime::make_text_candidate_entry(std::move(candidate), 0);
+std::size_t place_of(const MixedInput::List& list, const std::string& text) {
+    const auto found = std::find_if(list.words.begin(), list.words.end(),
+                                    [&](const cxxime::CandidateEntry& word) { return word.candidate.text == text; });
+    return static_cast<std::size_t>(found - list.words.begin());
+}
+
+// Among the first `count` words.
+bool has_word(const MixedInput::List& list, const std::string& text, std::size_t count = static_cast<std::size_t>(-1)) {
+    return place_of(list, text) < (std::min)(count, list.words.size());
+}
+
+// The word to the place `to`; one that is not listed is put in as it stands and ends at `end`.
+void move_word(MixedInput::List* list, const std::string& text, std::size_t end, std::size_t to) {
+    const auto place = [](auto& all, std::size_t at) { return all.begin() + static_cast<std::ptrdiff_t>(at); };
+    cxxime::CandidateEntry word = cxxime::plain_entry(text);
+    if (const std::size_t at = place_of(*list, text); at < list->words.size()) {
+        if (list->ends[at] >= end) word = std::move(list->words[at]);
+        list->words.erase(place(list->words, at));
+        list->ends.erase(place(list->ends, at));
+    }
+    to = (std::min)(to, list->words.size());
+    list->words.insert(place(list->words, to), std::move(word));
+    list->ends.insert(place(list->ends, to), end);
+}
+
+// `more` behind the units; without a space between them the chunk goes on.
+void append_units(std::vector<MixedUnit>* units, std::vector<MixedUnit> more) {
+    if (!units->empty() && !more.empty()) {
+        const std::size_t old = more.front().chunk;
+        const std::size_t first = units->back().chunk + (units->back().end < more.front().begin ? 1 : 0);
+        for (MixedUnit& unit : more) unit.chunk = unit.chunk - old + first;
+    }
+    units->insert(units->end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+}
+
+bool has_han(const std::string& text) {
+    for (std::size_t at = 0; at < text.size();) {
+        if (cxxime::is_han(cxxime::utf8_code_point_at(text, &at))) return true;
+    }
+    return false;
+}
+
+std::string without_spaces(std::string text) {
+    text.erase(std::remove(text.begin(), text.end(), ' '), text.end());
+    return text;
 }
 
 cxxime::MixedView::Notice view_notice(MixedInput::Notice notice) {
@@ -115,7 +155,9 @@ void MixedSession::prepare(const Setup& setup) {
     tones_ = nullptr;
     layout_ = nullptr;
     scheme_ = cxxime::MixedScheme::kPinyin;
-    if (setup.method == "shuangpin") {
+    if (setup.script == cxxime::Language::kEnglish) {
+        scheme_ = cxxime::MixedScheme::kEnglish;
+    } else if (setup.method == "shuangpin") {
         scheme_ = cxxime::MixedScheme::kShuangpin;
     } else if (setup.method == "jyutping") {
         scheme_ = cxxime::MixedScheme::kJyutping;
@@ -124,13 +166,14 @@ void MixedSession::prepare(const Setup& setup) {
         layout_ = cxxime::shipped_zhuyin_layout(config.input_methods.zhuyin.layout);
         tones_ = cxxime::ZhuyinTones::shared();
     }
-    reader_ = std::make_unique<cxxime::MixedKeyReader>(
-        scheme_, setup.engine->active_pinyin_resources(), &setup.resources.runtime->pinyin_dict(), english_.get(), layout_,
-        tones_.get(),
-        cxxime::MixedOptions{config.mixed.english_bias, config.mixed.unknown_english, config.mixed.unknown_english_letter,
-                             config.mixed.tie_band});
     const cxxime::PinyinQueryPolicy policy = setup.resources.runtime->pinyin_query_policy();
     const bool mandarin = scheme_ == cxxime::MixedScheme::kPinyin || scheme_ == cxxime::MixedScheme::kShuangpin;
+    cxxime::MixedOptions options{config.mixed.english_bias, config.mixed.unknown_english, config.mixed.unknown_english_letter,
+                                 config.mixed.tie_band};
+    if (mandarin && policy.enable_fuzzy) options.fuzzy_groups = policy.fuzzy_groups;
+    reader_ = std::make_unique<cxxime::MixedKeyReader>(
+        scheme_, setup.engine->active_pinyin_resources(), &setup.resources.runtime->pinyin_dict(), english_.get(), layout_,
+        tones_.get(), options);
     fuzzy_.reset();  // the groups of 粵拼 are its lazy sounds
     if (mandarin && policy.enable_fuzzy && setup.resources.runtime->pinyin_resources_ptr()) {
         fuzzy_ = std::make_unique<cxxime::MixedFuzzy>(setup.resources.runtime->pinyin_resources(),
@@ -141,8 +184,27 @@ void MixedSession::prepare(const Setup& setup) {
     space_ = config.input_methods.mixed_settings.space;
     std::size_t max_keys = static_cast<std::size_t>(config.mixed.max_keys);
     if (!setup.long_text) max_keys = (std::min)(max_keys, kShortLineKeys);
-    input_ = MixedInput(max_keys, space_, (std::min)(config.page_size, 10));
+    input_ = MixedInput(max_keys, space_, (std::min)(config.page_size, 10), scheme_ != cxxime::MixedScheme::kZhuyin);
     work_.reset();  // generations are counted anew
+}
+
+MixedSession::Letters MixedSession::take_letters() {
+    const bool converted = input_.state() != MixedInput::State::kLetters || !input_.groups().empty();
+    Letters letters{input_.line(), input_.number_pad(), converted};
+    clear();
+    return letters;
+}
+
+void MixedSession::read_anew(Letters letters) {
+    input_.take_line(std::move(letters.line), std::move(letters.number_pad));
+    begin_line();
+    if (letters.converted) after_input(input_.key(MixedInput::Key::kTab));
+}
+
+void MixedSession::begin_line() {
+    read_ahead_tag_ = tag(true);  // most lines hold some
+    read_ahead_due_ = true;
+    notes_.clear();
 }
 
 // ---- Keys ----
@@ -190,20 +252,34 @@ MixedSession::Outcome MixedSession::key(const cxxime::KeyEvent& event, const cxx
     if (typed->key == Key::kEnter && input_.state() == MixedInput::State::kLetters) letters = shown().text;
     input_.clear_changed();
     Outcome outcome = input_.key(typed->key, typed->text, typed->starts);
+    if (outcome.what == MixedInput::Do::kMoreWords) {
+        add_words();
+        outcome = input_.key(typed->key, typed->text, typed->starts);
+    } else if (outcome.what == MixedInput::Do::kNoWait) {
+        use_engine_sentence(task(), MixedInput::Notice::kNotUsed);
+        outcome = input_.key(typed->key, typed->text, typed->starts);
+    }
     if (!outcome.handled) return outcome;
     if (outcome.what == MixedInput::Do::kCommit && !letters.empty()) outcome.commit = letters;
     if (!was_composing && composing()) {
         if (!typed->text.empty()) {  // a line brought back by Shift+Backspace stands where it stood
             left_ = opts.caret.before_known() ? cxxime::caret_edge(opts.caret.before) : cxxime::TextEdge{};
         }
-        read_ahead_due_ = true;
-        notes_.clear();
+        begin_line();
     }
     if (was_composing && !composing() && (event.keycode == VK_BACK || event.keycode == VK_DELETE)) {
         swallowed_key_ = event.keycode;
     }
-    after_input(outcome.what);
-    if (input_.state() == MixedInput::State::kLetters) {
+    outcome = after_input(std::move(outcome));
+    const bool word_ends = typed->key == Key::kSpace ||
+                           (!typed->text.empty() && !std::isalnum(static_cast<unsigned char>(typed->text[0])));
+    if (word_ends && input_.state() == MixedInput::State::kLetters) {
+        // The tag is the first thing in the prompt: behind another one the text before the caret has to be read anew.
+        std::string now = tag(cxxime::has_chinese(reader_->read(input_.line(), input_.number_pad())));
+        read_ahead_due_ = read_ahead_due_ || now != read_ahead_tag_;
+        read_ahead_tag_ = std::move(now);
+    }
+    if (input_.state() == MixedInput::State::kLetters || input_.state() == MixedInput::State::kCorrecting) {
         // build_prompt would cut a longer input without a word.
         input_.set_full(input_.line().size() >= kSurelyShort &&
                         code_points(cxxime::mixed_model_input(reader_->read(input_.line(), input_.number_pad()), scheme_)) >=
@@ -215,39 +291,44 @@ MixedSession::Outcome MixedSession::key(const cxxime::KeyEvent& event, const cxx
 MixedSession::Outcome MixedSession::pick(int index) {
     if (!reader_) return {};
     input_.clear_changed();
-    return picked(input_.pick(index));
+    return after_input(input_.pick(index));
 }
 
 MixedSession::Outcome MixedSession::pick_word(int index) {
     if (!reader_) return {};
     input_.clear_changed();
-    return picked(input_.pick_word(index));
-}
-
-MixedSession::Outcome MixedSession::picked(Outcome outcome) {
-    if (outcome.handled) after_input(outcome.what);
-    return outcome;
+    return after_input(input_.pick_word(index));
 }
 
 MixedSession::Outcome MixedSession::panel(cxxime::ExpandedPanelAction action) {
     input_.clear_changed();
+    Outcome outcome = input_.panel(action);
+    if (outcome.what != MixedInput::Do::kMoreWords) return outcome;
+    add_words();
     return input_.panel(action);
 }
 
-void MixedSession::after_input(MixedInput::Do what) {
-    if (what == MixedInput::Do::kConvert || what == MixedInput::Do::kRewrite) convert();
-    if (what == MixedInput::Do::kOpenList) open_list();
+MixedSession::Outcome MixedSession::after_input(Outcome outcome) {
+    if (!outcome.handled) return outcome;
+    if (outcome.cut) {
+        MixedSentence sentence{input_.groups(), input_.reading()};
+        cut(&sentence, input_.line());
+        input_.cut(std::move(sentence.groups));
+    }
+    if (outcome.what == MixedInput::Do::kConvert || outcome.what == MixedInput::Do::kRewrite) convert();
+    if (outcome.what == MixedInput::Do::kOpenList) open_list();
     // A pick took the line out from under the model that was loading, and nothing is to be written again.
     if (input_.notice() == MixedInput::Notice::kLoading && !asking()) {
         input_.converted(input_.generation(), {input_.groups(), input_.reading()}, MixedInput::Notice::kNone);
     }
+    return outcome;
 }
 
 MixedSession::Outcome MixedSession::take_due_commit(const cxxime::KeyEvent* event, const cxxime::OutputOptions& opts) {
     if (!input_.commit_waits()) return {};
     if (event && input_.state() == MixedInput::State::kConverting) {
         const std::optional<LineKey> typed = line_key(*event, opts);
-        if (typed && !typed->text.empty()) use_engine_sentence(MixedInput::Notice::kNotUsed);
+        if (typed && !typed->text.empty()) use_engine_sentence(task(), MixedInput::Notice::kNotUsed);
     }
     Outcome outcome = input_.take_due_commit();
     if (outcome.handled) work_.reset();
@@ -255,16 +336,13 @@ MixedSession::Outcome MixedSession::take_due_commit(const cxxime::KeyEvent* even
 }
 
 MixedSession::Outcome MixedSession::take_shown() {
+    // Corrected letters go in as words, by the engine at once.
+    if (input_.state() == MixedInput::State::kCorrecting) input_.key(MixedInput::Key::kTab);
+    if (input_.correcting()) use_engine_sentence(task(), MixedInput::Notice::kNone);
     if (!composing()) return {};
-    Outcome outcome;
-    outcome.handled = true;
-    outcome.what = MixedInput::Do::kCommit;
-    outcome.commit = shown().text;
-    outcome.as_typed = input_.groups().empty();
-    for (const MixedGroup& group : input_.groups()) {
-        if (group.picked) outcome.picked.push_back(*group.picked);
-    }
-    input_.take_shown();
+    const std::string text = shown().text;
+    Outcome outcome = input_.take_shown();
+    outcome.commit = text;
     work_.reset();
     return outcome;
 }
@@ -294,56 +372,173 @@ bool MixedSession::swallows(const cxxime::KeyEvent& event) {
 
 // ---- Reading the line ----
 
-MixedSession::Rest MixedSession::read_rest(const std::vector<MixedGroup>& kept,
-                                           const std::vector<std::size_t>& flipped) const {
-    // Only the keys behind the kept groups are read: these keep their units whatever was typed after them.
-    const std::size_t begin = kept.empty() ? 0 : kept.back().end;
-    const std::string& line = input_.line();
+MixedReading MixedSession::read_keys(std::size_t begin, std::size_t end, const std::vector<std::size_t>& flipped) const {
     const std::vector<bool>& pad = input_.number_pad();
-    const std::vector<bool> pad_rest(pad.begin() + static_cast<std::ptrdiff_t>((std::min)(begin, pad.size())), pad.end());
-    Rest rest;
-    rest.reading = reader_->read(line.substr(begin), pad_rest, flipped);
-    for (const cxxime::MixedDoubt& doubt : rest.reading.doubts) rest.doubts.push_back(doubt.chunk);
-    if (fuzzy_) fuzzy_->read(&rest.reading);
-    if (kept.empty()) return rest;
-    std::size_t chunk = 0;
-    for (const MixedUnit& unit : input_.reading().units) {
-        if (unit.end > begin) break;
-        ++rest.first_unit;
-        chunk = unit.chunk + 1;
-    }
-    // Without a space there the chunk goes on.
-    if (chunk > 0 && begin < line.size() && line[begin] != ' ') --chunk;
-    for (MixedUnit& unit : rest.reading.units) {
+    MixedReading reading = reader_->read(input_.line().substr(begin, end - begin),
+                                         {pad.begin() + static_cast<std::ptrdiff_t>(begin),
+                                          pad.begin() + static_cast<std::ptrdiff_t>(end)},
+                                         flipped);
+    for (MixedUnit& unit : reading.units) {
         unit.begin += begin;
         unit.end += begin;
-        unit.chunk += chunk;
     }
+    return reading;
+}
+
+// Only the keys of the part are read: the groups around it keep their units.
+MixedSession::Rest MixedSession::read_rest(const Part& part, const std::vector<std::size_t>& flipped) const {
+    Rest rest;
+    rest.reading = read_keys(part.begin, part.end, flipped);
+    for (const cxxime::MixedDoubt& doubt : rest.reading.doubts) rest.doubts.push_back(doubt.chunk);
+    if (fuzzy_) fuzzy_->read(&rest.reading);
     return rest;
 }
 
-MixedReading MixedSession::whole(const std::vector<MixedGroup>& kept, const Rest& rest) const {
-    if (kept.empty()) return rest.reading;
-    MixedReading all;
-    const std::vector<MixedUnit>& units = input_.reading().units;
-    all.units.assign(units.begin(), units.begin() + static_cast<std::ptrdiff_t>(rest.first_unit));
-    all.units.insert(all.units.end(), rest.reading.units.begin(), rest.reading.units.end());
+// Behind kept groups the model goes on writing; corrected letters it gets alone.
+MixedReading MixedSession::asked(const Part& part, const Rest& rest) const {
+    if (part.front.groups.empty() || !part.was.empty()) return rest.reading;
+    MixedReading all = part.front.reading;
+    append_units(&all.units, rest.reading.units);
     return all;
 }
 
-std::vector<MixedUnit> MixedSession::units_of(const MixedGroup& group) const {
-    std::vector<MixedUnit> units;
-    for (const MixedUnit& unit : input_.reading().units) {
-        if (unit.begin >= group.begin && unit.end <= group.end) units.push_back(unit);
+MixedSession::Task MixedSession::task() const {
+    Task task;
+    if (!input_.correcting()) {
+        task.sentence.groups = input_.kept();
+        const std::size_t begin = task.sentence.groups.empty() ? 0 : task.sentence.groups.back().end;
+        for (const MixedUnit& unit : input_.reading().units) {
+            if (unit.end <= begin) task.sentence.reading.units.push_back(unit);
+        }
+        task.parts.push_back({begin, input_.line().size()});
+        return task;
     }
-    if (!units.empty() && units.front().begin == group.begin && units.back().end == group.end) return units;
-    // The sentence shown was made from another reading of this chunk (the tie-break): its keys alone.
-    units = reader_->read(input_.line().substr(group.begin, group.end - group.begin)).units;
+    task.sentence = input_.corrected();
+    const std::vector<MixedGroup>& groups = task.sentence.groups;
+    // wo|ihuan with an x typed behind wo: read together, a syllable goes over the border. Not into a picked word.
+    const auto crossed = [&](std::size_t begin, std::size_t border, std::size_t end, const MixedGroup& beside) {
+        if (std::any_of(beside.pieces.begin(), beside.pieces.end(), [](const cxxime::MixedPiece& piece) { return piece.fixed; })) {
+            return false;
+        }
+        const std::vector<MixedUnit> units = read_keys(begin, end, {}).units;
+        return std::any_of(units.begin(), units.end(),
+                           [&](const MixedUnit& unit) { return unit.begin < border && border < unit.end; });
+    };
+    for (std::size_t first = 0, last = 0; first < groups.size(); first = last + 1) {
+        last = first;
+        if (!groups[first].changed) continue;
+        while (last + 1 < groups.size() && groups[last + 1].changed) ++last;
+        MixedInput::Letters part{groups[first].begin, groups[last].end};
+        if (last + 1 < groups.size() && crossed(part.begin, part.end, groups[last + 1].end, groups[last + 1])) {
+            part.end = groups[last + 1].end;
+        }
+        const std::size_t done = task.parts.empty() ? 0 : task.parts.back().end;
+        if (first > 0 && groups[first - 1].begin >= done &&
+            crossed(groups[first - 1].begin, part.begin, part.end, groups[first - 1])) {
+            part.begin = groups[first - 1].begin;
+        }
+        task.parts.push_back(part);
+    }
+    return task;
+}
+
+MixedSession::Part MixedSession::first_part(const Task& task) const {
+    Part part;
+    part.begin = task.parts.front().begin;
+    part.end = task.parts.front().end;
+    part.last = task.parts.size() == 1;
+    for (const MixedGroup& group : task.sentence.groups) {
+        if (group.end <= part.begin) part.front.groups.push_back(group);
+        else if (group.begin >= part.end) part.behind.groups.push_back(group);
+        else part.was.push_back(group);
+    }
+    for (const MixedUnit& unit : task.sentence.reading.units) {
+        if (unit.end <= part.begin) part.front.reading.units.push_back(unit);
+        else if (unit.begin >= part.end) part.behind.reading.units.push_back(unit);
+    }
+    if (part.was.empty()) return part;
+    // Up to the next part, whose old words are wrong.
+    std::size_t right = 0;
+    while (right < part.behind.groups.size() && (part.last || part.behind.groups[right].begin < task.parts[1].begin)) ++right;
+    part.after = cxxime::join_mixed(part.behind.groups, 0, right, true);
+    if (part.last) part.after += setup_.engine->text_after_caret(config().mixed.after_chars);
+    return part;
+}
+
+std::vector<MixedUnit> MixedSession::units_of(const MixedReading& reading, const std::string& line, std::size_t begin,
+                                              std::size_t end) const {
+    std::vector<MixedUnit> units;
+    for (const MixedUnit& unit : reading.units) {
+        if (unit.begin >= begin && unit.end <= end) units.push_back(unit);
+    }
+    if (!units.empty() && units.front().begin == begin && units.back().end == end) return units;
+    // The sentence shown was made from another reading of this chunk (the tie-break), or a word was picked that ends inside
+    // a unit: these keys alone.
+    units = reader_->read(line.substr(begin, end - begin)).units;
     for (MixedUnit& unit : units) {
-        unit.begin += group.begin;
-        unit.end += group.begin;
+        unit.begin += begin;
+        unit.end += begin;
     }
     return units;
+}
+
+MixedSession::Typed MixedSession::typed(const MixedReading& reading, const std::string& line, std::size_t begin,
+                                        std::size_t end) const {
+    Typed typed;
+    if (scheme_ == cxxime::MixedScheme::kEnglish) {
+        std::size_t at = begin;
+        const auto letter = [&](std::size_t i) { return i < end && std::isalpha(static_cast<unsigned char>(line[i])) != 0; };
+        while (at < end && !letter(at)) ++at;
+        typed.begin = at;
+        for (; letter(at) || (at > typed.begin && at < end && line[at] == '\'' && letter(at + 1)); ++at) {
+            typed.run.keys += line[at];
+            typed.ends.push_back(at + 1);
+        }
+        return typed;
+    }
+    std::vector<MixedUnit> units = units_of(reading, line, begin, end);
+    if (scheme_ == cxxime::MixedScheme::kZhuyin) {
+        if (std::none_of(units.begin(), units.end(), is_syllable)) {
+            // Taken for English: its Chinese words, when it can be read so.
+            units = reader_->read(line.substr(begin, end - begin), {}, {0}).units;
+            for (MixedUnit& unit : units) {
+                unit.begin += begin;
+                unit.end += begin;
+            }
+        }
+        const auto first = std::find_if(units.begin(), units.end(), is_syllable);
+        const auto last = std::find_if_not(first, units.end(), is_syllable);
+        if (first == last) return typed;
+        typed.run = run_of(units, static_cast<std::size_t>(first - units.begin()), static_cast<std::size_t>(last - units.begin()));
+        typed.begin = first->begin;
+        typed.more = std::any_of(last, units.end(), is_syllable);
+        for (auto unit = first; unit != last; ++unit) {
+            if (unit != first) typed.ends.push_back((unit - 1)->end);  // the ' between two syllables
+            typed.ends.insert(typed.ends.end(), unit->engine.size(), unit->end);
+        }
+        return typed;
+    }
+    const auto letter = [](char c) { return c >= 'a' && c <= 'z'; };
+    std::size_t at = begin;
+    while (at < end && !std::isalpha(static_cast<unsigned char>(line[at]))) ++at;
+    typed.begin = at;
+    for (; at < end && !std::isdigit(static_cast<unsigned char>(line[at])); ++at) {
+        const char c = line[at];
+        if (c >= 'A' && c <= 'Z') return {};  // a word with a capital is no pinyin
+        const bool key = letter(c) || c == '\'' || (c == ';' && scheme_ == cxxime::MixedScheme::kShuangpin);
+        if (!key && c != ' ') break;
+        if (!key) continue;  // keys that made nothing went with the word before the space
+        typed.run.keys += c;
+        typed.ends.push_back(at + 1);
+    }
+    while (!typed.run.keys.empty() && typed.run.keys.back() == '\'') {
+        typed.run.keys.pop_back();
+        typed.ends.pop_back();
+    }
+    typed.run.syllables = 1;
+    typed.more = std::any_of(units.begin(), units.end(),
+                             [&](const MixedUnit& unit) { return unit.begin >= at && is_syllable(unit); });
+    return typed;
 }
 
 cxxime::MixedRun MixedSession::run_of(const std::vector<MixedUnit>& units, std::size_t begin, std::size_t end) const {
@@ -373,12 +568,21 @@ std::string MixedSession::joined(std::size_t groups) const {
 
 // ---- Converting ----
 
+const char* MixedSession::tag(bool chinese) const {
+    if (!chinese || scheme_ == cxxime::MixedScheme::kEnglish) return cxxime::uni::kTagEnglish;
+    if (setup_.script == cxxime::Language::kHans) return cxxime::uni::kTagPinyin;
+    if (scheme_ == cxxime::MixedScheme::kZhuyin) return cxxime::uni::kTagZhuyin;
+    if (scheme_ == cxxime::MixedScheme::kJyutping) return cxxime::uni::kTagJyutping;
+    return cxxime::uni::kTagHantPinyin;
+}
+
+void MixedSession::set_input(const MixedReading& asked, cxxime::uni::Prompt* prompt) const {
+    prompt->tag = tag(cxxime::has_chinese(asked));
+    prompt->input = cxxime::mixed_model_input(asked, scheme_);
+}
+
 cxxime::uni::Prompt MixedSession::prompt_around() const {
     cxxime::uni::Prompt prompt;
-    if (setup_.script == cxxime::Language::kHans) prompt.tag = cxxime::uni::kTagPinyin;
-    else if (scheme_ == cxxime::MixedScheme::kZhuyin) prompt.tag = cxxime::uni::kTagZhuyin;
-    else if (scheme_ == cxxime::MixedScheme::kJyutping) prompt.tag = cxxime::uni::kTagJyutping;
-    else prompt.tag = cxxime::uni::kTagHantPinyin;
     prompt.before = before_caret();
     prompt.before.erase(prompt.before.find_last_not_of(' ') + 1);  // as in the training; line breaks stay
     prompt.after = setup_.engine->text_after_caret(config().mixed.after_chars);
@@ -422,40 +626,51 @@ void MixedSession::add_notes(const MixedReading& all, cxxime::uni::Prompt* promp
 void MixedSession::convert() {
     // Tab: the letters wait for the sentence. Else the rest behind a picked word is written again while the old one stands.
     const bool waiting = input_.state() == MixedInput::State::kConverting;
-    if (!setup_.use_model || !setup_.can_refresh) {
-        work_.reset();
-        if (waiting) use_engine_sentence(MixedInput::Notice::kNotUsed);
-        return;
+    Task task = this->task();
+    work_.reset();
+    if (!task.parts.empty() && setup_.use_model && setup_.can_refresh) work_ = work_on(task);
+    if (!waiting) return;
+    if (task.parts.empty()) {  // only spaces were corrected, or whole words deleted
+        cut(&task.sentence, input_.line());
+        input_.converted(input_.generation(), std::move(task.sentence), MixedInput::Notice::kNone);
+    } else if (!work_) {
+        use_engine_sentence(std::move(task), MixedInput::Notice::kNotUsed);
+    } else if (work_->late) {  // the engine's sentence at once, the model's when it is loaded
+        use_engine_sentence(std::move(task), MixedInput::Notice::kLoading);
     }
+}
+
+std::optional<MixedSession::Work> MixedSession::work_on(Task task) {
     Work work;
     work.request = ++last_request_;
-    const std::vector<MixedGroup>& groups = input_.groups();
-    work.kept.assign(groups.begin(), groups.begin() + static_cast<std::ptrdiff_t>((std::min)(input_.kept_groups(), groups.size())));
-    work.rest = read_rest(work.kept, {});
+    work.part = first_part(task);
+    work.task = std::move(task);
+    const Part& part = work.part;
+    work.rest = read_rest(part, {});
     work.doubts = work.rest.doubts;
     if (work.doubts.size() > static_cast<std::size_t>(config().mixed.tie_max)) {
         work.doubts.resize(static_cast<std::size_t>(config().mixed.tie_max));
     }
-    const MixedReading all = whole(work.kept, work.rest);
+    const MixedReading all = asked(part, work.rest);
+    const std::string front = cxxime::join_mixed(part.front.groups, 0, part.front.groups.size(), true);
     work.prompt = prompt_around();
-    work.prompt.input = cxxime::mixed_model_input(all, scheme_);
-    if (work.rest.reading.units.empty() || code_points(work.prompt.input) > kModelInputChars) {
-        work_.reset();
-        if (waiting) use_engine_sentence(MixedInput::Notice::kNotUsed);
-        return;
+    if (part.was.empty()) {
+        work.prompt.written = front;
+    } else {
+        if (!front.empty()) work.prompt.before = before_caret() + front;
+        work.prompt.after = part.after;
     }
+    set_input(all, &work.prompt);
+    if (work.rest.reading.units.empty() || code_points(work.prompt.input) > kModelInputChars) return std::nullopt;
     // For every question about this line the same ones: they stand before the input, which is then all that is read anew.
     work.prompt.words = setup_.engine->mixed_told_words(all, static_cast<std::size_t>(config().mixed.user_words),
                                                         static_cast<std::size_t>(config().mixed.dictionary_words));
     add_notes(all, &work.prompt);
-    work.prompt.written = cxxime::join_mixed(work.kept, 0, work.kept.size(), true);
     work.late = !setup_.model_loaded;
-    // The engine's sentence at once, the model's when it is loaded.
-    if (work.late && waiting) use_engine_sentence(MixedInput::Notice::kLoading);
     work.generation = input_.generation();
     work.asked = Clock::now();
     work.deadline = work.asked + std::chrono::milliseconds(work.late ? config().mixed.late_ms : config().mixed.timeout_ms);
-    work_ = std::move(work);
+    return work;
 }
 
 bool MixedSession::asking() const { return work_ && work_->generation == input_.generation(); }
@@ -470,7 +685,10 @@ std::optional<MixedSession::Ask> MixedSession::take_ask() {
     Ask ask;
     ask.request = work_->request;
     ask.prompt = work_->prompt;
-    ask.max_tokens = static_cast<int>(2 * (work_->rest.first_unit + work_->rest.reading.units.size()) + 16);
+    const std::vector<MixedUnit> units = asked(work_->part, work_->rest).units;
+    std::size_t most = 2 * units.size() + 16;
+    for (const MixedUnit& unit : units) most += unit.kind == Kind::kRaw ? unit.model.size() : 0;  // =XLOOKUP(E$3,$A$2) is one
+    ask.max_tokens = static_cast<int>(most);
     auto left = std::chrono::duration_cast<std::chrono::milliseconds>(work_->deadline - Clock::now()).count();
     // Leaves time for ask_without_notes.
     if (notes_can_be_dropped(*work_)) left = (std::min)(left, decltype(left){config().mixed.note_ms});
@@ -481,6 +699,7 @@ std::optional<MixedSession::Ask> MixedSession::take_ask() {
 std::optional<cxxime::uni::Prompt> MixedSession::take_read_ahead() {
     if (!std::exchange(read_ahead_due_, false) || !setup_.use_model || !setup_.can_refresh) return std::nullopt;
     cxxime::uni::Prompt prompt = prompt_around();
+    prompt.tag = read_ahead_tag_;
     prompt.pinned = MemoryStore::instance().find({}).pinned;  // the found ones are known at Tab
     prepare_notes();
     return prompt;
@@ -509,7 +728,7 @@ bool MixedSession::answered(std::uint64_t request, const cxxime::uni::Written& w
     Work done = std::move(work);
     work_.reset();
     finish(std::move(done));
-    return true;
+    return !work_;
 }
 
 // There is a sentence already and the line is to be asked another way: all such questions together get only tie_ms, and none
@@ -524,7 +743,7 @@ bool MixedSession::ask_again(Work& work) {
         work.deadline = now + limit;
     }
     if (now >= work.deadline) return false;
-    work.prompt.input = cxxime::mixed_model_input(whole(work.kept, work.rest), scheme_);
+    set_input(asked(work.part, work.rest), &work.prompt);
     if (code_points(work.prompt.input) > kModelInputChars) return false;
     work.request = ++last_request_;
     work.due = true;
@@ -536,7 +755,7 @@ bool MixedSession::ask_next_doubt(Work& work) {
     if (work.next_doubt >= work.doubts.size()) return false;
     work.flipped = work.best_flipped;
     work.flipped.push_back(work.doubts[work.next_doubt++]);
-    work.rest = read_rest(work.kept, work.flipped);
+    work.rest = read_rest(work.part, work.flipped);
     return ask_again(work);
 }
 
@@ -544,7 +763,7 @@ bool MixedSession::ask_next_doubt(Work& work) {
 bool MixedSession::ask_standard(Work& work) {
     if (!fuzzy_ || std::exchange(work.asked_standard, true)) return false;
     work.flipped = work.best_flipped;
-    work.rest = read_rest(work.kept, work.flipped);
+    work.rest = read_rest(work.part, work.flipped);
     bool differs = false;
     for (MixedUnit& unit : work.rest.reading.units) {
         if (unit.standard.empty()) continue;
@@ -574,20 +793,34 @@ bool MixedSession::ask_without_notes(Work& work, int waited_ms) {
 }
 
 void MixedSession::finish(Work work) {
+    Task& task = work.task;
     if (work.best) {
-        input_.converted(work.generation, std::move(*work.best), MixedInput::Notice::kNone);
-    } else if (input_.state() == MixedInput::State::kConverting) {
-        use_engine_sentence(MixedInput::Notice::kNotUsed);
+        task.sentence = std::move(*work.best);
+        task.parts.erase(task.parts.begin());
+        if (task.parts.empty()) {
+            input_.converted(work.generation, std::move(task.sentence), MixedInput::Notice::kNone);
+            return;
+        }
+        work_ = work_on(task);
+        if (work_) return;
+    }
+    if (input_.state() == MixedInput::State::kConverting) {
+        use_engine_sentence(std::move(task), MixedInput::Notice::kNotUsed);
     } else if (input_.notice() == MixedInput::Notice::kLoading) {  // the engine's sentence stays
         input_.converted(work.generation, {input_.groups(), input_.reading()}, MixedInput::Notice::kNotUsed);
     }
 }
 
 std::optional<MixedSentence> MixedSession::sentence_of(const Work& work, const cxxime::uni::Written& written) const {
+    // Nothing Chinese was typed: the letters stay as they are.
+    if (work.prompt.tag == cxxime::uni::kTagEnglish && has_han(written.text)) return std::nullopt;
     cxxime::MixedWritten text;
     text.text = written.text;
     for (const cxxime::uni::Token& token : written.tokens) text.tokens.emplace_back(token.text, token.probability);
-    std::optional<MixedSentence> sentence = aligned(work.kept, work.rest, text, config().mixed.max_marks);
+    const cxxime::Config::MixedConfig& numbers = config().mixed;
+    const bool no_context = work.part.was.empty() ? before_caret().empty() : work.prompt.before.empty();
+    std::optional<MixedSentence> sentence =
+        aligned(work.part, work.rest, text, {no_context ? numbers.unsure_no_context : numbers.unsure, numbers.max_marks});
     if (sentence && !setup_.long_text &&
         cxxime::join_mixed(sentence->groups, 0, sentence->groups.size(), space_).size() >
             kShortTextBytes) {
@@ -596,49 +829,66 @@ std::optional<MixedSentence> MixedSession::sentence_of(const Work& work, const c
     return sentence;
 }
 
-// `written` for the keys behind the kept groups, cut into groups that follow them.
-std::optional<MixedSentence> MixedSession::aligned(const std::vector<MixedGroup>& kept, const Rest& rest,
-                                                   const cxxime::MixedWritten& written, int max_marks) const {
+// `written` for the keys of the part, cut into groups, and what stands around it.
+std::optional<MixedSentence> MixedSession::aligned(const Part& part, const Rest& rest, const cxxime::MixedWritten& written,
+                                                   const cxxime::MixedMarks& marks) const {
     const cxxime::PinyinResourceSet* resources = setup_.engine->active_pinyin_resources();
     if (!resources) return std::nullopt;
     cxxime::Dict& dict = setup_.resources.runtime->pinyin_dict();
     const std::shared_ptr<const cxxime::CharReadings> readings = cxxime::CharReadings::of(dict, *resources);
-    const cxxime::Config::MixedConfig& numbers = config().mixed;
-    const cxxime::MixedMarks marks{before_caret().empty() ? numbers.unsure_no_context : numbers.unsure, max_marks};
     std::optional<MixedSentence> sentence =
-        cxxime::align_mixed(rest.reading, input_.line(), written, scheme_, dict, *readings,
-                            {words_, setup_.resources.runtime->config().candidate_learning}, marks);
-    if (!sentence) return std::nullopt;
-    for (MixedGroup& group : sentence->groups) group.first += rest.first_unit;
-    sentence->groups.insert(sentence->groups.begin(), kept.begin(), kept.end());
-    sentence->reading = whole(kept, rest);
+        cxxime::align_mixed(rest.reading, input_.line(), written, scheme_, dict, *readings, words(), marks);
+    if (sentence) sentence = placed(part, std::move(*sentence));
     return sentence;
 }
 
-void MixedSession::use_engine_sentence(MixedInput::Notice notice) {
-    const std::vector<MixedGroup>& groups = input_.groups();
-    const std::vector<MixedGroup> kept(
-        groups.begin(), groups.begin() + static_cast<std::ptrdiff_t>((std::min)(input_.kept_groups(), groups.size())));
-    const Rest rest = read_rest(kept, {});
-    MixedSentence sentence = engine_sentence(kept, rest);
-    // Nothing was converted (3.5, a name): that the model is missing is no news.
-    const auto without_spaces = [](std::string text) {
-        text.erase(std::remove(text.begin(), text.end(), ' '), text.end());
-        return text;
-    };
-    if (notice == MixedInput::Notice::kNotUsed &&
-        without_spaces(cxxime::join_mixed(sentence.groups, kept.size(), sentence.groups.size(), space_)) ==
-            without_spaces(input_.line().substr(kept.empty() ? 0 : kept.back().end))) {
-        notice = MixedInput::Notice::kNone;
+MixedSentence MixedSession::placed(const Part& part, MixedSentence sentence) const {
+    if (part.front.groups.empty() && part.behind.groups.empty()) return sentence;
+    MixedSentence all = part.front;
+    std::vector<MixedGroup>& groups = all.groups;
+    const std::string& line = input_.line();
+    if (!part.was.empty() && !sentence.groups.empty()) {  // the model did not see what stands beside these words
+        const std::string first = sentence.groups.front().text, last = sentence.groups.back().text;
+        const std::size_t left = groups.size(), right = left + sentence.groups.size();
+        sentence.groups.front().space_before = part.was.front().space_before;
+        groups.insert(groups.end(), sentence.groups.begin(), sentence.groups.end());
+        groups.insert(groups.end(), part.behind.groups.begin(), part.behind.groups.end());
+        cxxime::fit_space(&groups, left, part.was.front().text, first, line);
+        cxxime::fit_space(&groups, right, part.was.back().text, last, line);
+    } else {
+        groups.insert(groups.end(), sentence.groups.begin(), sentence.groups.end());
     }
-    input_.converted(input_.generation(), std::move(sentence), notice);
+    append_units(&all.reading.units, std::move(sentence.reading.units));
+    append_units(&all.reading.units, part.behind.reading.units);
+    if (part.last) cut(&all, line);  // the first and the last word may be one with those beside them
+    return all;
+}
+
+void MixedSession::cut(MixedSentence* sentence, const std::string& line) const {
+    const cxxime::PinyinResourceSet* resources = setup_.engine->active_pinyin_resources();
+    if (!resources) return;
+    const cxxime::Dict& dict = setup_.resources.runtime->pinyin_dict();
+    cxxime::cut_mixed(sentence, line, scheme_, dict, *cxxime::CharReadings::of(dict, *resources), words());
+}
+
+void MixedSession::use_engine_sentence(Task task, MixedInput::Notice notice) {
+    bool as_typed = true;
+    for (; !task.parts.empty(); task.parts.erase(task.parts.begin())) {
+        const Part part = first_part(task);
+        std::string text;
+        task.sentence = engine_sentence(part, read_rest(part, {}), &text);
+        as_typed = as_typed && without_spaces(text) == without_spaces(input_.line().substr(part.begin, part.end - part.begin));
+    }
+    // Nothing was converted (3.5, a name): that the model is missing is no news.
+    if (as_typed && notice == MixedInput::Notice::kNotUsed) notice = MixedInput::Notice::kNone;
+    input_.converted(input_.generation(), std::move(task.sentence), notice);
 }
 
 // The Chinese parts by the engine, the rest as typed; groups by the same rules as the model's sentence.
-MixedSentence MixedSession::engine_sentence(const std::vector<MixedGroup>& kept, const Rest& rest) const {
+MixedSentence MixedSession::engine_sentence(const Part& part_of_line, const Rest& rest, std::string* text) const {
     const std::vector<MixedUnit>& units = rest.reading.units;
-    const std::string before =
-        before_caret() + cxxime::join_mixed(kept, 0, kept.size(), space_);
+    const std::vector<MixedGroup>& kept = part_of_line.front.groups;
+    const std::string before = before_caret() + cxxime::join_mixed(kept, 0, kept.size(), space_);
     const cxxime::QueryDeadline soon = cxxime::QueryDeadline::from_now(kLongPartsMs);
     cxxime::MixedWritten written;
     std::vector<MixedGroup> parts;
@@ -664,7 +914,7 @@ MixedSentence MixedSession::engine_sentence(const std::vector<MixedGroup>& kept,
             const bool words = i > 0 && units[i].kind == Kind::kEnglish && units[i - 1].kind == Kind::kEnglish;
             part.space_before = words || input_.line()[units[i].begin - 1] == ' ';
         }
-        part.first = rest.first_unit + i;
+        part.first = i;
         part.count = end - i;
         part.begin = units[i].begin;
         part.end = units[end - 1].end;
@@ -673,10 +923,9 @@ MixedSentence MixedSession::engine_sentence(const std::vector<MixedGroup>& kept,
         parts.push_back(std::move(part));
         i = end;
     }
-    if (std::optional<MixedSentence> sentence = aligned(kept, rest, written, 0)) return std::move(*sentence);
-    MixedSentence sentence{kept, whole(kept, rest)};
-    sentence.groups.insert(sentence.groups.end(), parts.begin(), parts.end());
-    return sentence;
+    *text = written.text;
+    if (std::optional<MixedSentence> sentence = aligned(part_of_line, rest, written, {0.0, 0})) return std::move(*sentence);
+    return placed(part_of_line, {std::move(parts), rest.reading});
 }
 
 // ---- The words of a group ----
@@ -685,36 +934,142 @@ void MixedSession::open_list() {
     const int focus = input_.focus();
     if (focus < 0 || static_cast<std::size_t>(focus) >= input_.groups().size()) return;
     const MixedGroup& group = input_.groups()[static_cast<std::size_t>(focus)];
-    const std::string typed = input_.line().substr(group.begin, group.end - group.begin);
-    std::vector<MixedUnit> units = units_of(group);
-    if (std::none_of(units.begin(), units.end(), is_syllable)) {
-        // Taken for English: its Chinese words, when it can be read so.
-        units = reader_->read(typed, {}, {0}).units;
-        for (MixedUnit& unit : units) {
-            unit.begin += group.begin;
-            unit.end += group.begin;
+    const std::string& line = input_.line();
+    const std::size_t rest = input_.rest(), rest_in_text = input_.rest_in_text();
+    const Typed typed = this->typed(input_.reading(), line, rest, group.end);
+    const bool chinese = !typed.run.keys.empty();
+    MixedInput::List list;
+    list.begin = chinese ? typed.begin : rest;
+    list.end = !chinese || typed.more ? group.end : typed.ends.back();
+    // Letters or digits typed together with the Chinese (3dian) stay around it.
+    const std::string before = line.substr(rest, list.begin - rest), behind = line.substr(list.end, group.end - list.end);
+    const std::string letters = line.substr(list.begin, group.end - list.begin);
+    std::string shown = group.text.substr(rest_in_text);
+    if (shown.size() > before.size() + behind.size() && shown.compare(0, before.size(), before) == 0 &&
+        shown.compare(shown.size() - behind.size(), behind.size(), behind) == 0) {
+        shown = shown.substr(before.size(), shown.size() - before.size() - behind.size());
+    }
+    const std::size_t page = static_cast<std::size_t>((std::min)(config().page_size, 10));
+    if (chinese) read_words(typed, page, &list);
+    if (list.more && shown != letters && !has_word(list, shown)) read_words(typed, kListWords, &list);
+    if (!list.words.empty() || shown != letters || rest_in_text > 0) {
+        // The letters as typed are the last, of the first page when they are there or are what is shown.
+        const bool here = !list.more || shown == letters || has_word(list, letters);
+        if (here) move_word(&list, letters, group.end, list.more ? page - 1 : list.words.size());
+    }
+    // So is what is shown now, and marked while the group is whole.
+    if (shown != letters && !has_word(list, shown, page)) move_word(&list, shown, list.end, 0);
+    if (rest_in_text == 0) {
+        while (list.marked < list.words.size() && list.words[list.marked].candidate.text != shown) ++list.marked;
+    }
+    input_.list(std::move(list));
+}
+
+void MixedSession::read_words(const Typed& typed, std::size_t limit, MixedInput::List* list) const {
+    const std::size_t focus = static_cast<std::size_t>(input_.focus());
+    const MixedGroup& group = input_.groups()[focus];
+    const std::string& line = input_.line();
+    const std::string before = before_caret() + joined(focus) + group.text.substr(0, input_.rest_in_text()) +
+                               line.substr(input_.rest(), typed.begin - input_.rest());
+    const bool english = scheme_ == cxxime::MixedScheme::kEnglish;
+    std::vector<cxxime::CandidateEntry> words = english ? setup_.engine->mixed_english_words(typed.run.keys, before)
+                                                        : setup_.engine->mixed_words(typed.run, before, limit);
+    list->more = english ? words.size() > limit : words.size() >= limit;
+    if (words.size() > limit) words.resize(limit);
+    list->words.clear();
+    list->ends.clear();
+    for (cxxime::CandidateEntry& word : words) {
+        const std::size_t consumed = std::get<cxxime::TextSelectionAction>(word.selection).consumed_input_bytes;
+        if (consumed == 0 || consumed > typed.ends.size()) continue;
+        list->words.push_back(std::move(word));
+        list->ends.push_back(typed.ends[consumed - 1]);
+    }
+}
+
+// All the words of the open list, behind those of its first page; the letters as typed last.
+void MixedSession::add_words() {
+    const MixedGroup& group = input_.groups()[static_cast<std::size_t>(input_.focus())];
+    const Typed typed = this->typed(input_.reading(), input_.line(), input_.rest(), group.end);
+    MixedInput::List all;
+    read_words(typed, kListWords, &all);
+    move_word(&all, input_.line().substr(typed.begin, group.end - typed.begin), group.end, all.words.size());
+    MixedInput::List rest;
+    for (std::size_t i = 0; i < all.words.size(); ++i) {
+        if (has_word(input_.list(), all.words[i].candidate.text)) continue;
+        rest.words.push_back(std::move(all.words[i]));
+        rest.ends.push_back(all.ends[i]);
+    }
+    input_.add_words(std::move(rest.words), std::move(rest.ends));
+}
+
+std::vector<std::vector<cxxime::MixedPart>> MixedSession::learned(const Outcome& outcome) const {
+    if (scheme_ == cxxime::MixedScheme::kEnglish) return {};
+    std::vector<std::vector<cxxime::MixedPart>> runs(1);
+    const std::string& line = outcome.line;
+    std::vector<const cxxime::MixedPiece*> words;  // side by side, that nobody picked
+    const auto add_words = [&] {
+        if (words.empty()) return;
+        cxxime::MixedPart part;
+        for (const cxxime::MixedPiece* piece : words) {
+            part.text += piece->text;
+            for (const std::string& syllable : piece->syllables) part.syllables += syllable + ':';
+        }
+        part.syllables.pop_back();
+        part.run = typed(outcome.sentence.reading, line, words.front()->begin, words.back()->end).run;
+        words.clear();
+        runs.back().push_back(std::move(part));
+    };
+    const auto end_run = [&] {
+        add_words();
+        if (!runs.back().empty()) runs.emplace_back();
+    };
+    for (const MixedGroup& group : outcome.sentence.groups) {
+        if (group.pieces.empty()) end_run();
+        for (const cxxime::MixedPiece& piece : group.pieces) {
+            const bool space = scheme_ != cxxime::MixedScheme::kZhuyin && piece.begin > 0 && line[piece.begin - 1] == ' ';
+            if (space || (piece.syllables.empty() && piece.picked.empty())) end_run();
+            if (!piece.picked.empty()) {
+                add_words();
+                cxxime::MixedPart part;
+                part.picked = piece.picked;
+                runs.back().push_back(std::move(part));
+            } else if (!piece.syllables.empty()) {
+                words.push_back(&piece);
+            }
         }
     }
-    std::vector<cxxime::CandidateEntry> words;
-    const auto first = std::find_if(units.begin(), units.end(), is_syllable);
-    if (first != units.end()) {
-        // Letters typed together with the Chinese (3dian) stay around it.
-        const auto last = std::find_if_not(first, units.end(), is_syllable);
-        const std::string& line = input_.line();
-        const std::string prefix = line.substr(group.begin, first->begin - group.begin);
-        const std::string suffix = line.substr((last - 1)->end, group.end - (last - 1)->end);
-        const std::string before = before_caret() + joined(static_cast<std::size_t>(focus)) + prefix;
-        words = setup_.engine->mixed_words(
-            run_of(units, static_cast<std::size_t>(first - units.begin()), static_cast<std::size_t>(last - units.begin())),
-            before, kListWords);
-        if (!prefix.empty() || !suffix.empty()) {
-            for (cxxime::CandidateEntry& word : words) word = plain_entry(prefix + word.candidate.text + suffix);
+    end_run();
+    runs.pop_back();
+    return runs;
+}
+
+std::vector<std::pair<std::string, std::string>> MixedSession::learned_english(const Outcome& outcome) const {
+    std::vector<std::pair<std::string, std::string>> words;
+    if (scheme_ != cxxime::MixedScheme::kEnglish) return words;
+    const auto letter = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
+    const auto add = [&](const std::string& typed, const std::string& text) {
+        const std::size_t inside = typed.find_first_of(".:/@\\");
+        if (inside != std::string::npos && inside < typed.find_last_not_of(".:")) return;  // a link, a path or a file
+        if (typed != text && std::all_of(typed.begin(), typed.end(), letter)) {
+            words.emplace_back(typed, text);
+            return;
         }
+        for (std::size_t at = 0; at < text.size();) {  // each word of get_user, as English mode ends one at a mark
+            std::size_t end = at;
+            while (end < text.size() && letter(text[end])) ++end;
+            if (end > at) words.emplace_back(text.substr(at, end - at), text.substr(at, end - at));
+            at = end + 1;
+        }
+    };
+    if (outcome.as_typed) {
+        std::istringstream line(outcome.commit);
+        for (std::string typed; line >> typed;) add(typed, typed);
     }
-    words.erase(std::remove_if(words.begin(), words.end(), [&](const auto& word) { return word.candidate.text == typed; }),
-                words.end());
-    if (!words.empty() || group.text != typed) words.push_back(plain_entry(typed));
-    input_.list(std::move(words));
+    for (const MixedGroup& group : outcome.sentence.groups) {
+        const std::string typed = outcome.line.substr(group.begin, group.end - group.begin);
+        if (!group.symbol) add(typed, group.fixed ? group.text : typed);  // capitals the model gave are not the user's
+    }
+    return words;
 }
 
 // ---- What is shown ----
@@ -729,10 +1084,11 @@ MixedSession::Shown MixedSession::shown() const {
     if (!reader_ || !composing()) return shown;
     const std::vector<MixedGroup>& groups = input_.groups();
     shown.text = joined(groups.size());
-    if (input_.state() == MixedInput::State::kConverted || input_.state() == MixedInput::State::kList) {
+    if (input_.state() == MixedInput::State::kConverted || input_.state() == MixedInput::State::kList || input_.correcting()) {
         const int focus = input_.focus();
         if (focus >= 0 && static_cast<std::size_t>(focus) < groups.size()) {
             shown.focus = span_of(static_cast<std::size_t>(focus));
+            shown.focus.begin += input_.rest_in_text();  // of a group picked piece by piece, what is left
             shown.caret = shown.focus.begin;
         }
         return shown;
@@ -751,11 +1107,10 @@ cxxime::CandidatePresentationPage MixedSession::page() const {
     cxxime::TranslationResult result;
     result.page_size = (std::min)(config().page_size, 10);
     result.page_index = input_.page();
-    result.page_offset = result.page_index * result.page_size;
+    result.page_offset = static_cast<int>(input_.page_begin());
     result.highlighted = input_.highlighted();
-    result.extent.known_count = static_cast<int>(words.size());
-    result.extent.state = cxxime::CandidateExtentState::kExhausted;
-    result.extent.complete = true;
+    const int known = static_cast<int>(words.size());
+    result.extent = cxxime::make_candidate_extent(known + (input_.list().more ? 1 : 0), known, input_.list().more);
     for (std::size_t i = static_cast<std::size_t>(result.page_offset);
          i < words.size() && result.entries.size() < static_cast<std::size_t>(result.page_size); ++i) {
         result.entries.push_back(words[i]);
@@ -770,23 +1125,27 @@ cxxime::MixedView MixedSession::view(std::uint64_t candidate_revision) const {
     if (!reader_ || !composing()) return view;
     const Shown shown = this->shown();
     const MixedInput::State state = input_.state();
-    const bool converted = state == MixedInput::State::kConverted || state == MixedInput::State::kList;
+    const bool converted =
+        state == MixedInput::State::kConverted || state == MixedInput::State::kList || input_.correcting();
     view.open = true;
     view.text = shown.text;
     view.caret = converted ? std::string::npos : shown.caret;
     view.focus = shown.focus;
     view.notice = view_notice(input_.notice());
-    if (converted) view.hint = state == MixedInput::State::kList ? View::Hint::kNone : View::Hint::kConverted;
-    else view.hint = View::Hint::kConvert;
+    view.hint = input_.correcting()                    ? View::Hint::kCorrecting
+                : state == MixedInput::State::kList ? View::Hint::kNone
+                : converted                         ? View::Hint::kConverted
+                                                    : View::Hint::kConvert;
 
     const std::vector<MixedGroup>& groups = input_.groups();
     if (groups.empty()) return view;
     std::vector<std::size_t> map;
     const std::string keys = reader_->shown(input_.line(), input_.number_pad(), &map);
     if (converted) view.keys = keys;
+    if (input_.correcting()) view.keys_caret = map[input_.caret()];
     if (converted && input_.focus() >= 0 && static_cast<std::size_t>(input_.focus()) < groups.size()) {
-        const MixedGroup& group = groups[static_cast<std::size_t>(input_.focus())];
-        view.focused_keys = {map[group.begin], map[group.end]};
+        const MixedInput::Letters letters = input_.letters_of(static_cast<std::size_t>(input_.focus()));
+        view.focused_keys = {map[input_.correcting() ? letters.begin : input_.rest()], map[letters.end]};
     }
     for (std::size_t i = 0; i < groups.size(); ++i) {
         const View::Span span = span_of(i);

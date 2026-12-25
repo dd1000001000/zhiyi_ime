@@ -66,7 +66,9 @@ bool append_sentence_part(SentenceParts& sentence, const std::string& text,
     return true;
 }
 
-CommitLearningPlan make_learning_plan(const CompositionState& state,
+// `segments`, then `final_action` or nothing for `input`.
+CommitLearningPlan make_learning_plan(const std::vector<ConvertedSegment>& segments, CompositionScheme scheme,
+                                      const std::string& input,
                                       const TextSelectionAction* final_action,
                                       bool include_sentence) {
     CommitLearningPlan plan;
@@ -74,10 +76,10 @@ CommitLearningPlan make_learning_plan(const CompositionState& state,
     const CandidateCanonicalVariant* final_variant =
         final_action ? primary_variant(*final_action) : nullptr;
     bool sentence_is_valid =
-        include_sentence && state.active().scheme == CompositionScheme::kPinyin &&
-        (!state.converted_segments().empty() ||
+        include_sentence && scheme == CompositionScheme::kPinyin &&
+        (!segments.empty() ||
          (final_variant && final_variant->provenance.origin == CandidateOrigin::kComposed));
-    for (const ConvertedSegment& segment : state.converted_segments()) {
+    for (const ConvertedSegment& segment : segments) {
         const CandidateCanonicalVariant* variant = primary_variant(segment);
         append_preference(plan, segment.text, segment.raw_input, variant);
         sentence_is_valid =
@@ -86,9 +88,9 @@ CommitLearningPlan make_learning_plan(const CompositionState& state,
     }
     if (final_action) {
         const CandidateCanonicalVariant* variant = primary_variant(*final_action);
-        append_preference(plan, final_action->text, state.active().input, variant);
+        append_preference(plan, final_action->text, input, variant);
         sentence_is_valid = append_sentence_part(sentence, final_action->text,
-                                                 state.active().input, variant) &&
+                                                 input, variant) &&
                             sentence_is_valid;
     }
     if (sentence_is_valid && is_valid_user_dict_text(sentence.text) &&
@@ -107,6 +109,12 @@ CommitLearningPlan make_learning_plan(const CompositionState& state,
     return plan;
 }
 
+CommitLearningPlan make_learning_plan(const CompositionState& state, const TextSelectionAction* final_action,
+                                      bool include_sentence) {
+    return make_learning_plan(state.converted_segments(), state.active().scheme, state.active().input, final_action,
+                              include_sentence);
+}
+
 } // namespace
 
 CommitLearningPlan make_candidate_learning_plan(const CompositionState& state,
@@ -119,11 +127,14 @@ CommitLearningPlan make_raw_learning_plan(const CompositionState& state) {
 }
 
 CommitLearningPlan make_converted_learning_plan(const CompositionState& state) {
+    return make_segments_learning_plan(state.converted_segments(), state.active().scheme == CompositionScheme::kPinyin);
+}
+
+CommitLearningPlan make_segments_learning_plan(const std::vector<ConvertedSegment>& segments, bool whole) {
     // One segment is a sentence only when it was composed, as with a pick; a word is learned as itself.
-    const std::vector<ConvertedSegment>& segments = state.converted_segments();
     const CandidateCanonicalVariant* only = segments.size() == 1 ? primary_variant(segments.front()) : nullptr;
     const bool sentence = segments.size() > 1 || (only && only->provenance.origin == CandidateOrigin::kComposed);
-    return make_learning_plan(state, nullptr, sentence);
+    return make_learning_plan(segments, CompositionScheme::kPinyin, {}, nullptr, whole && sentence);
 }
 
 CommitLearningPlan make_partial_raw_learning_plan(const CompositionState& state,

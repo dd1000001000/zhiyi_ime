@@ -20,7 +20,10 @@ struct MixedTexts {
     std::wstring convert = L"Convert";
     std::wstring commit = L"Insert";
     std::wstring change = L"Change word";
+    std::wstring correct = L"Fix letters";
     std::wstring letters = L"Back to letters";
+    std::wstring done = L"Done";
+    std::wstring cancel = L"Cancel";
     std::wstring loading = L"Advanced model loading";
     std::wstring not_used = L"Advanced model not used this time";
 };

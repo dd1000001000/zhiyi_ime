@@ -18,7 +18,7 @@
   var cards = [
     window.ZhiyiMcp.create({ card: "mcp-enable", server: "mcp-server", methods: "mcp-methods", changes: "mcp-changes" }),
     window.ZhiyiAdvanced.create({ enable: "uni-enable", model: "uni-model", offline: "uni-offline", device: "uni-device",
-      mixed: "uni-mixed", hans: "uni-mixed-hans", hant: "uni-mixed-hant", space: "uni-mixed-space", expand: "uni-mixed-expand",
+      mixed: "uni-mixed", hans: "uni-mixed-hans", en: "uni-mixed-en", hant: "uni-mixed-hant", space: "uni-mixed-space", expand: "uni-mixed-expand",
       correct: "uni-correct", shortcut: "uni-correct-key", memory: "uni-memory", auto: "uni-memory-auto", list: "uni-memory-list",
       choice: "uni-choice", predict: "uni-predict" }),
   ];
@@ -160,6 +160,7 @@
     { id: "uni-device", title: "learning.translator_device", path: "playground.uni.device", keywords: "高级模型 显卡 GPU CPU 设备 速度 device speed" },
     { id: "uni-mixed", title: "playground.uni.mixed", desc: "playground.uni.mixed_desc", path: "playground.uni.mixed", keywords: "高级模型 拼音 英文 数字 整句 混合 中英混输 advanced model mixed pinyin english tab" },
     { id: "uni-mixed-hans", title: "mcp.short_zh_hans", path: "methods.mixed.hans", options: ["input.m_full", "input.m_shuangpin"], keywords: "混输 简体 mixed typing simplified" },
+    { id: "uni-mixed-en", title: "mcp.short_en", path: "methods.mixed.en", keywords: "混输 混輸 英文 代码 公式 mixed typing english code" },
     { id: "uni-mixed-hant", need: "", title: "mcp.short_zh_hant", path: "methods.mixed.hant", options: ["input.m_pinyin", "input.m_zhuyin", "input.m_jyutping"], keywords: "混输 繁體 混輸 mixed typing traditional" },
     { id: "uni-mixed-space", title: "playground.uni.mixed_space", path: "methods.mixed.space", keywords: "混输 空格 中英 mixed typing space between" },
     { id: "uni-mixed-expand", title: "playground.uni.mixed_expand", path: "methods.mixed.expand_on_down", keywords: "混输 混輸 展开 展開 下箭头 方向键 横排 mixed typing expand down arrow horizontal" },

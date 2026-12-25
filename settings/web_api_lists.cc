@@ -867,7 +867,7 @@ void register_words(const std::shared_ptr<Lists>& self) {
             lists->words(r, [reply, path](Lists& self, const Answer& answer) {
                 if (self.server_down(answer, reply)) return;
                 if (!answer.ok) return reply.fail("import_failed", lists::word_list_error_text(answer.result, self.texts()));
-                if (answer.result.list.added == 0) {
+                if (answer.result.list.added + answer.result.list.existing == 0) {
                     return reply.fail("import_failed", lists::word_list_nothing_new_text(answer.result.list, self.texts()));
                 }
                 const std::string token = self.token({path, SchemeKind::kShuangpin});

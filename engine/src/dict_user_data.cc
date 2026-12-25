@@ -14,6 +14,7 @@
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/extension_lexicon.h>
 #include <cxxime/fuzzy_pinyin.h>
+#include <cxxime/listed_words.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/query_budget.h>
@@ -120,8 +121,23 @@ bool Dict::has_user_entry(const std::string& text) const {
 }
 
 bool Dict::added_by_user(const std::string& text) const {
-    const auto extension = std::atomic_load(&extension_);
-    return has_user_entry(text) || (extension && extension->contains_text(text) && !is_system_entry_disabled(text));
+    if (has_user_entry(text)) return true;
+    if (kind_ == UserDictKind::PINYIN) return is_listed_word(text);
+    return made_by_user(text) && !is_system_entry_disabled(text);
+}
+
+void Dict::set_listed_words(std::shared_ptr<const ListedWords> words) { std::atomic_store(&listed_words_, std::move(words)); }
+
+std::shared_ptr<const ListedWords> Dict::listed_words() const { return std::atomic_load(&listed_words_); }
+
+bool Dict::is_listed_word(const std::string& text) const {
+    const auto listed = listed_words();
+    return listed && listed->contains(text) && !is_system_entry_disabled(text);
+}
+
+bool Dict::made_by_user(const std::string& text) const {
+    std::lock_guard<std::mutex> lock(extension_words_mutex_);
+    return std::any_of(own_words_.begin(), own_words_.end(), [&](const ExtensionWord& word) { return word.text == text; });
 }
 
 bool Dict::is_own_word(const Candidate& word) const {
@@ -129,13 +145,12 @@ bool Dict::is_own_word(const Candidate& word) const {
     const auto characters = static_cast<std::size_t>(std::count_if(
         word.text.begin(), word.text.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
     if (characters < 2) return false;
+    if (is_listed_word(word.text)) return true;
     if (word.origin == CandidateOrigin::kComposed) {
         if (!word.learned || characters > kLearnedWordCharacters) return false;
-    } else if (!word.learned && word.origin != CandidateOrigin::kUser && word.origin != CandidateOrigin::kLearned) {
-        const auto extension = std::atomic_load(&extension_);
-        if (!extension || !extension->contains(word.text, word.syllables.empty() ? word.code : word.syllables)) {
-            return false;
-        }
+    } else if (!word.learned && word.origin != CandidateOrigin::kUser && word.origin != CandidateOrigin::kLearned &&
+               !made_by_user(word.text)) {
+        return false;
     }
     // By the reading too: 繁體 shows words in other forms than the dictionary's texts.
     return !system_has_text(word.text) && !system_holds(word, word.source);
@@ -165,13 +180,14 @@ std::vector<Candidate> Dict::own_words_read_as(const std::vector<std::string>& s
         code += syllable;
     }
     std::vector<Candidate> words;
-    if (const auto extension = std::atomic_load(&extension_)) {
-        for (const ExtensionLexicon::Word* listed : extension->match_syllables(reading)) {
+    if (const auto listed = listed_words()) {
+        const ListedWords::Range found = listed->read_as(listed->all(), reading);
+        for (std::size_t i = found.first; i < found.last; ++i) {
             Candidate word;
-            word.text = listed->text;
+            word.text = listed->at(i).text;
             word.code = code;
             word.syllables = reading;
-            word.frequency = listed->frequency;
+            word.frequency = listed->at(i).frequency;
             words.push_back(std::move(word));
         }
         filter_disabled_system_candidates(words);
@@ -190,9 +206,6 @@ std::vector<Candidate> Dict::own_words_read_as(const std::vector<std::string>& s
 }
 
 void Dict::visit_user_words(bool learned, const VisitWord& visit) const {
-    if (const auto extension = std::atomic_load(&extension_)) {
-        for (const ExtensionLexicon::Word& word : extension->words()) visit(word.text, word.code);
-    }
     user_lexicon_->visit(visit);
     if (learned) candidate_preference_->visit(visit);
 }

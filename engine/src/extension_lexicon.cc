@@ -283,12 +283,6 @@ void ExtensionLexicon::build_text_index() {
               [&](std::uint32_t a, std::uint32_t b) { return words_[a].text < words_[b].text; });
 }
 
-bool ExtensionLexicon::contains_text(std::string_view text) const {
-    const auto it = std::partition_point(by_text_.begin(), by_text_.end(),
-                                         [&](std::uint32_t i) { return words_[i].text < text; });
-    return it != by_text_.end() && words_[*it].text == text;
-}
-
 void ExtensionLexicon::build_key_index() {
     std::unordered_map<std::string, KeyIsSyllables> short_key_syllables;
     for (std::uint32_t index = 0; index < words_.size(); ++index) {

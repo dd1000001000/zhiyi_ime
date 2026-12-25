@@ -117,6 +117,7 @@
     {"path": "context.next", "page": "models", "group": "models.context", "title": "models.next", "description": "models.context_hint", "values": {"min": 0, "max": 1024}, "ai": "change_models", "keywords": "联想 聯想 next word 上文长度 上文長度 光标前 字数 游標前 字數 context characters before the caret length"},
     {"path": "context.translate", "page": "models", "group": "models.context", "title": "models.translate", "description": "models.context_hint", "values": {"min": 0, "max": 1024}, "ai": "change_models", "keywords": "翻译 翻譯 translation 上文长度 上文長度 光标前 字数 游標前 字數 context characters before the caret length"},
 
+    {"path": "methods.mixed.en", "page": "playground", "group": "playground.uni.mixed", "title": "mcp.short_en", "values": "bool", "ai": "change_typing", "keywords": "混输 混輸 英文 代码 公式 mixed typing english code"},
     {"path": "methods.mixed.space", "page": "playground", "group": "playground.uni.mixed", "title": "playground.uni.mixed_space", "values": "bool", "ai": "change_typing", "keywords": "混输 混輸 空格 中英 mixed typing space between"},
     {"path": "methods.mixed.expand_on_down", "page": "playground", "group": "playground.uni.mixed", "title": "playground.uni.mixed_expand", "values": "bool", "needs": "style.layout = horizontal", "ai": "change_typing", "keywords": "混输 混輸 展开 展開 下箭头 方向键 mixed typing expand more words down arrow"},
     {"path": "advanced.u_mode", "page": "advanced", "title": "advanced.u_mode", "description": "advanced.u_mode_hint", "values": "bool", "ai": "change_typing", "keywords": "U模式 笔画 拆字 生僻字 不认识的字 stroke 筆畫"},

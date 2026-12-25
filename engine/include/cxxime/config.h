@@ -188,6 +188,9 @@ struct Config {
         int cpu_threads = 4;
         int idle_seconds = 300;        // unloaded after this long without a request
         int min_gpu_memory_mb = 1500;  // cards offered
+        // A word of an imported list that the dictionary uses this often (我的) is any word, not one of the user's own
+        // (listed_words.h).
+        int common_word = 5000;
         struct Correct {                     // 改错 (text_correction.h, server/src/correction_service.h)
             bool enable = false;
             int max_chars = 1000;            // the longest selection, UTF-16 units; the message holds no more

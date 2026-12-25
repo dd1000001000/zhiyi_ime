@@ -16,6 +16,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <cxxime/candidate.h>
@@ -34,6 +35,7 @@ class CandidatePreference;
 struct CandidatePreferenceReceipt;
 class DisabledSystemLexicon;
 class ExtensionLexicon;
+class ListedWords;
 class FuzzyPicks;
 class TypoSuppressions;
 struct ExtensionWord;
@@ -228,6 +230,9 @@ public:
     // Safe while other threads query.
     void set_extension(std::vector<ExtensionWord> words, std::vector<std::string> withheld = {});
     std::shared_ptr<const ExtensionLexicon> extension() const;
+    // The Chinese words of the enabled lists that are the user's own (listed_words.h). One for all dictionaries.
+    void set_listed_words(std::shared_ptr<const ListedWords> words);
+    std::shared_ptr<const ListedWords> listed_words() const;  // null: none
     // 造词 (table_words.h): a table's own words, queried with the word lists above (Wubi codes).
     void set_own_words(std::vector<ExtensionWord> words);
     // The words file of a table dictionary (zhiyi-server sets it when it opens the table); null
@@ -244,20 +249,23 @@ public:
     // User dictionary version for cache invalidation (the extension's changes included)
     uint64_t user_dict_version() const;
     bool has_user_entry(const std::string& text) const;
-    // The user added this word: to the user dictionary, an enabled word list or a table's own words.
+    // The user added this word: to the user dictionary, a word list (asked of the pinyin dictionary: a word may be deleted
+    // there only) or a table's own words.
     bool added_by_user(const std::string& text) const;
-    // What 高级模型 is told of the user's words. `word`, a candidate, is one when the user added it or the program learned it
-    // as new, and the system dictionary does not hold it, under whatever reading or code (index_texts). Two characters
-    // or more; no composed sentence, but a short learned one is a word: a name picked character by character.
+    bool is_listed_word(const std::string& text) const;  // one of listed_words, and not deleted
+    // What 高级模型 is told of the user's words. `word`, a candidate, is one when it is one of listed_words; or when the
+    // user added it or the program learned it as new, and the system dictionary does not hold it, under whatever reading
+    // or code (index_texts). Two characters or more; no composed sentence, but a short learned one is a word: a name
+    // picked character by character.
     bool is_own_word(const Candidate& word) const;
     // The system dictionary's texts, for is_own_word: once, about 80 ms and 11 MB for pinyin, so only while 高级模型 is on
     // (EngineRuntimeState::create). Without them a word held under another reading or code counts as the user's.
     void index_texts();
     // Pinyin: all of them with this reading, the user's most used first (`learned`: those the program learned too).
     std::vector<Candidate> own_words_read_as(const std::vector<std::string>& syllables, bool learned) const;
-    // Pinyin: every word added by the user or in an enabled word list, and with `learned` what was learned: its text and
-    // its reading ("ju:shen", or "jushen" when only the letters are known). Not yet asked whether it is an own word
-    // (is_own_word). `visit` runs under the locks of the user's data: it may not call this dictionary.
+    // Pinyin: every word added by the user, and with `learned` what was learned, but not the word lists (listed_words):
+    // its text and its reading ("ju:shen", or "jushen" when only the letters are known). Not yet asked whether it is an own
+    // word (is_own_word). `visit` runs under the locks of the user's data: it may not call this dictionary.
     using VisitWord = std::function<void(std::string_view text, std::string_view reading)>;
     void visit_user_words(bool learned, const VisitWord& visit) const;
 
@@ -270,6 +278,8 @@ public:
     WordRange all_words() const { return {0, id_index_.size(), 0}; }
     WordRange narrowed(const WordRange& range, std::uint32_t syllable) const;
     double frequency_of(const WordRange& range) const;             // of the words that end there, together
+    // The system dictionary's texts of this frequency or more, whatever their readings.
+    std::unordered_set<std::string_view> texts_used(int least) const;
     std::vector<Candidate> words_of(const WordRange& range) const;  // these words, as shown; no disabled ones
     size_t user_entry_count() const;
 
@@ -307,6 +317,7 @@ private:
     bool shown_text_is(std::string_view stored, std::string_view text) const;
     bool system_holds(const Candidate& candidate, CandidateSource source) const;
     bool system_has_text(std::string_view text) const;  // false without index_texts
+    bool made_by_user(const std::string& text) const;   // 造词 (set_own_words)
     bool preference_candidate_available(const Candidate& candidate,
                                         CandidateSource source) const;
     bool resolve_manual_candidate(const ManualCandidateOrderEntry& entry,
@@ -349,10 +360,11 @@ private:
 
     // Read with std::atomic_load, replaced with std::atomic_store (set_extension).
     std::shared_ptr<const ExtensionLexicon> extension_;
+    std::shared_ptr<const ListedWords> listed_words_;
     std::shared_ptr<const std::vector<std::size_t>> text_hashes_;  // sorted; index_texts
     std::atomic<uint64_t> extension_generation_{0};
     // A code table's word lists and own words, kept to build extension_ from both (WUBI only).
-    std::mutex extension_words_mutex_;
+    mutable std::mutex extension_words_mutex_;
     std::vector<ExtensionWord> list_words_;
     std::vector<std::string> list_withheld_;
     std::vector<ExtensionWord> own_words_;

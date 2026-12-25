@@ -338,6 +338,7 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         if (!syllables.empty()) {
             if (resolver.pinyin_has(word.text, syllables)) {
                 pinyin_known = true;
+                entry.known_syllables = syllables;
             } else {
                 entry.syllables = syllables;
                 entry.guessed_reading = guessed;
@@ -354,23 +355,20 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
                 entry.wubi = code;
             }
         }
-        const bool existing = pinyin_known || wubi_known;
-        const bool kept = !entry.syllables.empty() || !entry.wubi.empty();
-        if (pinyin_unused && (kept || existing) && list.unused_pinyin.count++ == 0) {
+        const bool kept = entry.new_to_system() || pinyin_known || wubi_known;
+        if (pinyin_unused && kept && list.unused_pinyin.count++ == 0) {
             list.unused_pinyin.example = word.text + " " + spaced(word.syllables);
         }
 
         if (!kept) {
-            if (existing) {
-                ++list.stats.existing;
-            } else if (word.syllables.empty() && word.wubi.empty()) {
+            if (word.syllables.empty() && word.wubi.empty()) {
                 list.skips.add(WordSkipReason::kNoPinyin, word.text);
             } else {
                 list.skips.add(WordSkipReason::kCode, word.text + " " + spaced(word.syllables) + word.wubi);
             }
             continue;
         }
-        if (!seen.insert(entry.text + '\x1f' + entry.syllables + '\x1f' + entry.wubi).second) {
+        if (!seen.insert(my_word_key(entry, WordListLanguage::kChinese)).second) {
             list.skips.add(WordSkipReason::kRepeated, word.text + " " + spaced(word.syllables) + word.wubi);
             continue;
         }
@@ -379,12 +377,16 @@ ResolvedWordList resolve_chinese(const WordListSource& source, const Dict* pinyi
         if (ranks[i] >= 0 && characters > 1) {
             entry.frequency = static_cast<int>(std::lround(base * std::pow(2.0, 1.0 - 2.0 * ranks[i])));
         }
-        list.stats.pinyin += pinyin_known || !entry.syllables.empty() ? 1 : 0;
-        list.stats.wubi += wubi_known || !entry.wubi.empty() ? 1 : 0;
-        list.stats.guessed += entry.guessed_reading ? 1 : 0;
+        if (entry.new_to_system()) {
+            ++list.stats.added;
+            list.stats.pinyin += pinyin_known || !entry.syllables.empty() ? 1 : 0;
+            list.stats.wubi += wubi_known || !entry.wubi.empty() ? 1 : 0;
+            list.stats.guessed += entry.guessed_reading ? 1 : 0;
+        } else {
+            ++list.stats.existing;
+        }
         list.entries.push_back(std::move(entry));
     }
-    list.stats.added = list.entries.size();
     list.stats.invalid = list.skips.total();
     return list;
 }
@@ -475,7 +477,7 @@ std::string english_word_code(const std::string& text) { return english_key(text
 
 std::string my_word_key(const WordListEntry& entry, WordListLanguage language) {
     if (language == WordListLanguage::kEnglish) return my_english_key(entry.text);
-    return entry.text + '\x1f' + entry.syllables + '\x1f' + entry.wubi;
+    return entry.text + '\x1f' + entry.reading() + '\x1f' + entry.wubi;
 }
 
 ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* pinyin,
@@ -568,11 +570,10 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
 
         WordListEntry entry;
         entry.text = line.text;
-        bool existing = false;
         if (!syllables.empty()) {
             if (resolver.pinyin_has(line.text, syllables)) {
-                existing = true;
                 line.pinyin_known = true;
+                entry.known_syllables = syllables;
             } else {
                 entry.syllables = syllables;
                 entry.guessed_reading = guessed;
@@ -581,18 +582,13 @@ ResolvedMyWords resolve_my_words(std::vector<MyWordLine> lines, const Dict* piny
         line.wubi = resolver.wubi_code(spoken);
         if (!line.wubi.empty()) {
             if (resolver.wubi_has_text(line.text)) {
-                existing = true;
                 line.wubi_known = true;
             } else {
                 entry.wubi = line.wubi;
             }
         }
-        if (entry.syllables.empty() && entry.wubi.empty()) {
-            if (existing) {
-                line.status = MyWordStatus::kExisting;
-            } else {
-                line.problem = MyWordProblem::kNoReading;
-            }
+        if (!entry.new_to_system() && !line.pinyin_known && !line.wubi_known) {
+            line.problem = MyWordProblem::kNoReading;
             continue;
         }
         const std::string key = my_word_key(entry, WordListLanguage::kChinese);
@@ -627,7 +623,11 @@ std::string word_list_contents(const ResolvedWordList& list) {
             out += '\t' + e.syllables + '\t' + e.wubi;
         }
         out += '\t' + std::to_string(e.frequency);
-        if (list.language == WordListLanguage::kChinese) out += e.guessed_reading ? "\tg" : "\t";
+        if (list.language == WordListLanguage::kChinese) {
+            out += e.guessed_reading ? "\tg" : "\t";
+            // Builds without it skip an entry that has nothing else.
+            if (!e.new_to_system() || !e.known_syllables.empty()) out += "\tknown " + e.known_syllables;
+        }
         out += '\n';
     }
     if (list.language == WordListLanguage::kEnglish) {
@@ -701,15 +701,19 @@ bool parse_word_list_contents(const std::string& text, ResolvedWordList* list) {
             e.guessed_reading = fields.size() > 4 && fields[4] == "g";
             if (!e.syllables.empty() && !is_valid_user_dict_syllables(e.syllables)) e.syllables.clear();
             if (!e.wubi.empty() && !is_valid_user_dict_code(e.wubi)) e.wubi.clear();
-            if (e.syllables.empty() && e.wubi.empty()) continue;
+            const bool known = fields.size() > 5 && fields[5].rfind("known ", 0) == 0;
+            if (known) e.known_syllables = fields[5].substr(6);
+            if (!e.known_syllables.empty() && !is_valid_user_dict_syllables(e.known_syllables)) e.known_syllables.clear();
+            if (!e.new_to_system() && !known) continue;
             list->stats.pinyin += e.syllables.empty() ? 0 : 1;
             list->stats.wubi += e.wubi.empty() ? 0 : 1;
             list->stats.guessed += e.guessed_reading ? 1 : 0;
         }
+        const bool existing = list->language == WordListLanguage::kChinese && !e.new_to_system();
+        ++(existing ? list->stats.existing : list->stats.added);
         list->entries.push_back(std::move(e));
     }
     if (list->language != WordListLanguage::kEnglish) list->existing_english.clear();
-    list->stats.added = list->entries.size();
     return true;
 }
 
@@ -724,6 +728,7 @@ void collect_extension_words(const ResolvedWordList& list, ExtensionWords* words
         }
         if (!e.syllables.empty()) words->pinyin.push_back({e.text, e.syllables, e.frequency});
         if (!e.wubi.empty()) words->wubi.push_back({e.text, e.wubi, e.frequency});
+        words->listed.push_back({e.text, e.reading(), e.frequency});
     }
 }
 
@@ -742,6 +747,7 @@ void deduplicate_extension_words(ExtensionWords* words) {
     };
     dedupe(words->pinyin);
     dedupe(words->wubi);
+    dedupe(words->listed);
     std::sort(words->english.begin(), words->english.end(),
               [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; });
     words->english.erase(std::unique(words->english.begin(), words->english.end(),

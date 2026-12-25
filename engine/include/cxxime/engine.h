@@ -73,6 +73,13 @@ struct MixedRun {
     std::size_t syllables = 0;
 };
 
+// A part of an unbroken run of Chinese in a committed line of 混输.
+struct MixedPart {
+    std::vector<CandidateEntry> picked;  // the words the user picked, one after another; empty:
+    MixedRun run;                        // the keys of words nobody picked, and what they read (syllables joined by ':')
+    std::string text, syllables;
+};
+
 class Engine {
 public:
     // Self-contained Pinyin init: owns resources loaded from the supplied paths.
@@ -275,18 +282,24 @@ public:
                                      bool spaced = false);
     // 混输 (mixed_input.h): its line is not a composition of the engine's; these only look words up and learn. Not while
     // the engine composes. They are in engine_mixed.cc.
-    // Words that read the whole run: dictionary, user and learned words in the order the candidate list would have after
-    // `before` (the built-in model's word choice included); no sentences over several words unless nothing else reads it,
-    // no phrases, emoji or partial words.
+    // What typing the keys lists after `before`, in its order: words, sentences and the words that read only the beginning
+    // (TextSelectionAction::consumed_input_bytes), with their comments. Without the later answers of the models. A
+    // first page (`limit` is no more) comes at once. `keys` as typed: syllables is not read.
     std::vector<CandidateEntry> mixed_words(const MixedRun& run, const std::string& before, std::size_t limit);
+    // What typing the word in English mode lists after `before`, without the word itself.
+    std::vector<CandidateEntry> mixed_english_words(const std::string& word, const std::string& before);
     // The best sentence for the run; what nothing reads stays its keys. After `soon` it
     // reads short parts, which is quick: the key that asks for a sentence waits for it.
     std::string mixed_sentence(const MixedRun& run, const std::string& before, const QueryDeadline& soon = {});
     // The words the model is told with the reading (told_words.h): of the user's own ones at most `own`, then at most
     // `dictionary` of the dictionary's. None in a private box.
     std::vector<std::string> mixed_told_words(const MixedReading& reading, std::size_t own, std::size_t dictionary);
-    // A picked word goes the way of a picked candidate (nothing in a private box: may_learn).
-    void learn_mixed(const std::vector<CandidateEntry>& picked);
+    // What committing each run by ordinary typing teaches (commit_learning.h), as one commit: Backspace right after it
+    // takes all of it back. Nothing in a private box (may_learn). A part that is no words with these readings teaches
+    // nothing.
+    void learn_mixed(const std::vector<std::vector<MixedPart>>& runs);
+    // What committing `text` for the letters `typed` teaches in English mode.
+    void learn_mixed_english(const std::string& typed, const std::string& text);
     void set_partial_selection_enabled(bool enabled) {
         translation_policy_.allow_partial_selection = enabled;
     }
@@ -412,6 +425,9 @@ private:
     TranslationResult translate_run(const CompositionState& state, const std::vector<uint8_t>& tones,
                                     const std::string& model_text, const QueryDeadline& deadline, int paging);
     TranslationResult translate_mixed(const MixedRun& run, const std::string& before, int paging);
+    // `read` with `before` as all the text the models read, and nothing of its questions left behind.
+    void read_mixed(const std::string& before, const std::function<void()>& read);
+    std::optional<ConvertedSegment> mixed_segment(const MixedPart& part);
     // The free syllables [first, last) as pieces of the sentence: each the first candidate reading from
     // where the last one ended (`head`: the first one's list when the caller has it already), a syllable
     // nothing reads shown in symbols.

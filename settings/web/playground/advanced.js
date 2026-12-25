@@ -59,6 +59,7 @@
         .filter(function (m) { return input.hantMissing.indexOf(m[0]) < 0; });
       return U.card(
         U.row({ anchor: anchors.hans, title: esc(t("mcp.short_zh_hans")), ctl: U.seg("methods.mixed.hans", [["full", "input.m_full"], ["shuangpin", "input.m_shuangpin"]]) }) +
+        U.row({ anchor: anchors.en, title: esc(t("mcp.short_en")), ctl: U.sw("methods.mixed.en") }) +
         (input.hantReady ? U.row({ anchor: anchors.hant, title: esc(t("mcp.short_zh_hant")), ctl: U.seg("methods.mixed.hant", hant) }) : "") +
         U.row({ anchor: anchors.space, title: esc(t("playground.uni.mixed_space")), ctl: U.sw("methods.mixed.space") }) +
         U.row({ anchor: anchors.expand, title: esc(t("playground.uni.mixed_expand")), ctl: U.sw("methods.mixed.expand_on_down") }));
@@ -139,7 +140,7 @@
       page: true, back: "playground.uni.back", opened: refresh,
       anchor: anchors.enable, html: html, mount: mount, unmount: unmount, update: update,
       pages: [{ id: "mixed", title: "playground.uni.mixed", back: "playground.uni.mixed_back", anchor: anchors.hans, html: mixedHtml,
-        reveal: function (anchor) { return [anchors.hans, anchors.hant, anchors.space].indexOf(anchor) >= 0; } }, memory],
+        reveal: function (anchor) { return [anchors.hans, anchors.en, anchors.hant, anchors.space, anchors.expand].indexOf(anchor) >= 0; } }, memory],
       reveal: function (anchor) { return [anchors.enable, anchors.model, anchors.offline, anchors.device, anchors.mixed, anchors.correct, anchors.shortcut, anchors.memory, anchors.choice, anchors.predict].indexOf(anchor) >= 0; },
       options: function (path, view) {
         return path !== "playground.uni.device" ? null

@@ -27,10 +27,10 @@ namespace {
 // The taskbar theme is read at most this often, except when the registry said it changed.
 constexpr auto kThemeReadInterval = std::chrono::milliseconds(1500);
 
-// Which of the four states, whatever the theme (an icon change between states).
-UINT mode_icon_id(bool chinese_mode, bool caps_lock, bool traditional, bool mixed) {
+// Which of the states, whatever the theme (an icon change between states).
+UINT mode_icon_id(bool chinese_mode, bool caps_lock, bool traditional, bool mixed, bool mixed_english) {
     return cxxime_tsf::indicator_icon_id(cxxime_tsf::IndicatorTheme::kLight, chinese_mode,
-                                         caps_lock, traditional, mixed);
+                                         caps_lock, traditional, mixed, mixed_english);
 }
 
 // Who has the foreground when the menu opens: a window of another thread or process (the taskbar,
@@ -278,7 +278,7 @@ STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
     if (!phIcon) return E_INVALIDARG;
     const cxxime_tsf::IndicatorTheme theme = _current_theme();
     _shown_theme = theme;
-    UINT iconId = cxxime_tsf::indicator_icon_id(theme, _chinese_mode, _caps_lock, _traditional, _mixed);
+    UINT iconId = cxxime_tsf::indicator_icon_id(theme, _chinese_mode, _caps_lock, _traditional, _mixed, _mixed_english);
     HICON source = _fallback_ids.count(iconId) ? nullptr : _icon(iconId);
     const UINT lightId = cxxime_tsf::light_indicator_icon_id(iconId);
     if (!source && lightId != iconId) {
@@ -340,20 +340,23 @@ void CLangBarItemButton::update_from_status(const cxxime::ImeStatus& status) {
         status.input_mode != _status.input_mode || status.flags != _status.flags;
     _status = status;
     if (_chinese_mode == status.chinese_mode() && _caps_lock == status.caps_lock() &&
-        _traditional == status.traditional() && _mixed == status.mixed_typing()) {
+        _traditional == status.traditional() && _mixed == status.mixed_typing() &&
+        _mixed_english == status.mixed_english()) {
         if (tooltip_changed && _pSink) {
             _pSink->OnUpdate(TF_LBI_TOOLTIP);  // e.g. punctuation or full width
         }
         return;
     }
     {
-        UINT old_icon = mode_icon_id(_chinese_mode, _caps_lock, _traditional, _mixed);
+        UINT old_icon = mode_icon_id(_chinese_mode, _caps_lock, _traditional, _mixed, _mixed_english);
         UINT new_icon =
-            mode_icon_id(status.chinese_mode(), status.caps_lock(), status.traditional(), status.mixed_typing());
+            mode_icon_id(status.chinese_mode(), status.caps_lock(), status.traditional(), status.mixed_typing(),
+                         status.mixed_english());
         _chinese_mode = status.chinese_mode();
         _caps_lock = status.caps_lock();
         _traditional = status.traditional();
         _mixed = status.mixed_typing();
+        _mixed_english = status.mixed_english();
         if (_pSink) {
             DWORD flags = TF_LBI_STATUS | TF_LBI_TOOLTIP;
             if (old_icon != new_icon) flags |= TF_LBI_ICON;

@@ -466,6 +466,7 @@ void load_input_methods(const nlohmann::json& layer, Config& config) {
             read_string(*mixed, "hant", m.mixed_settings.hant);
             read_bool(*mixed, "space", m.mixed_settings.space);
             read_bool(*mixed, "expand_on_down", m.mixed_settings.expand_on_down);
+            read_bool(*mixed, "en", m.mixed_settings.en);
         }
         m.methods_loaded = true;
     } else if (!m.methods_loaded) {
@@ -527,7 +528,7 @@ void write_input_methods(const Config& config, nlohmann::json& j) {
         {"en", {{"words", {{"correction", m.en_words.correction}, {"auto_space", m.en_words.auto_space}}}}},
         {"zh_hant", hant},
         {"mixed", {{"hans", m.mixed_settings.hans}, {"hant", m.mixed_settings.hant}, {"space", m.mixed_settings.space},
-                   {"expand_on_down", m.mixed_settings.expand_on_down}}},
+                   {"expand_on_down", m.mixed_settings.expand_on_down}, {"en", m.mixed_settings.en}}},
     };
     j["shape_tables"] = shape_tables_json(m.shape_tables);
 }
@@ -580,7 +581,7 @@ void normalize_languages(InputMethodsConfig& m) {
     if (std::find(hant_known.begin(), hant_known.end(), m.hant_input_style) == hant_known.end()) {
         m.hant_input_style = hant_known.front();
     }
-    keep_if_one_of(m.mixed_input_style, {"zh_hans", "zh_hant"});
+    keep_if_one_of(m.mixed_input_style, {"zh_hans", "en", "zh_hant"});
     keep_if_one_of(m.mixed_settings.hans, {"full", "shuangpin"});
     keep_if_one_of(m.mixed_settings.hant, {"zhuyin", "full", "jyutping"});
     keep_if_one_of(m.hant_variant, {"auto", "generic", "tw", "hk"});
@@ -639,10 +640,12 @@ std::vector<Language> mixed_scripts(const Config& config, bool hant_ready) {
         if (language == Language::kHans || (language == Language::kHant && hant_ready)) scripts.push_back(language);
     }
     if (scripts.empty()) scripts.push_back(Language::kHans);
+    if (config.input_methods.mixed_settings.en) scripts.insert(scripts.begin() + 1, Language::kEnglish);
     return scripts;
 }
 
 std::string mixed_method(const Config& config, Language script) {
+    if (script == Language::kEnglish) return "full";
     const MixedSettings& mixed = config.input_methods.mixed_settings;
     return script == Language::kHant ? mixed.hant : mixed.hans;
 }

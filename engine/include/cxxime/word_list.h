@@ -107,7 +107,8 @@ WordListReadError parse_word_list(const std::string& bytes, const std::string& f
 std::string spoken_characters(const std::string& text);
 
 // A resolved entry. Chinese: typed with pinyin when `syllables` is set, with Wubi when `wubi`
-// is set (at least one of them). English: `text` and `frequency` (100 * Zipf, as
+// is set. With neither the system dictionary types it already: kept because every word of a list is
+// the user's own (Dict::is_own_word). English: `text` and `frequency` (100 * Zipf, as
 // english.words.tsv) only.
 struct WordListEntry {
     std::string text;
@@ -115,12 +116,16 @@ struct WordListEntry {
     std::string wubi;
     int frequency = 0;
     bool guessed_reading = false;  // pinyin worked out from the characters (one reading each)
+    std::string known_syllables;   // instead of `syllables`: a reading the system dictionary has
+
+    const std::string& reading() const { return syllables.empty() ? known_syllables : syllables; }
+    bool new_to_system() const { return !syllables.empty() || !wubi.empty(); }  // Chinese
 };
 
 struct WordListStats {
     std::size_t read = 0;       // words in the file, the skipped lines too
-    std::size_t added = 0;      // entries kept
-    std::size_t existing = 0;   // the system dictionary has them already (left out)
+    std::size_t added = 0;      // entries that are new
+    std::size_t existing = 0;   // the system dictionary has them already
     std::size_t invalid = 0;    // ResolvedWordList::skips.total()
     // Entries typed with pinyin / Wubi. resolve_word_list counts those the system dictionary types
     // already that way too (such an entry holds only what is new); a loaded list, only what it holds.
@@ -154,7 +159,7 @@ inline constexpr int kWordListSingleCharacterFrequency = 100;
 inline constexpr int kWordListEnglishScore = 400;
 
 // `pinyin` / `wubi` / `english`: the system dictionaries (any may be null: then nothing is
-// left out as existing, and no code is worked out from that dictionary).
+// counted as existing, and no code is worked out from that dictionary).
 ResolvedWordList resolve_word_list(const WordListSource& source, const Dict* pinyin,
                                    const Dict* wubi, const EnglishLexicon* english);
 
@@ -184,7 +189,7 @@ bool is_my_word_list_id(const std::string& id);
 
 enum class MyWordStatus {
     kAdded,     // new: goes into My words
-    kExisting,  // the system dictionary has it (same word, same reading)
+    kExisting,  // English: the built-in list has it
     kInList,    // My words has it already
     kRepeated,  // an earlier line of the box has it
     kInvalid,   // see the problem
@@ -212,7 +217,7 @@ struct MyWordLine {
     std::string wubi;          // Chinese: the Wubi 86 code ("" when none)
     bool guessed_reading = false;
     // Chinese, added: the system dictionary has the word for pinyin (only its Wubi code is new),
-    // or for Wubi (only its reading is new).
+    // or for Wubi (only its reading is new), or both (nothing is new, but it is the user's word).
     bool pinyin_known = false;
     bool wubi_known = false;
     std::string code;          // English: what is typed for it (lowercase, no spaces)
@@ -248,11 +253,13 @@ struct ExtensionWord {
     std::string text;
     std::string code;  // pinyin: syllables "a:li"; Wubi: the code
     int frequency = 0;
+    bool imported = false;  // ListedWords: of an imported list, not of My words
 };
 
 struct ExtensionWords {
     std::vector<ExtensionWord> pinyin;
     std::vector<ExtensionWord> wubi;
+    std::vector<ExtensionWord> listed;  // every Chinese word, whoever types it; code: its syllables, or empty
     std::vector<std::pair<std::string, int>> english;  // text, score
     // The enabled lists' existing_english (text, score): EnglishLexicon::set_extension's `listed`.
     std::vector<std::pair<std::string, int>> listed_english;

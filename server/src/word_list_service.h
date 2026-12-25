@@ -29,8 +29,9 @@ private:
 };
 
 // Applies the enabled lists to these dictionaries (and the English list); a disabled list's
-// words are withheld (what was learned of them stays hidden).
-void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi);
+// words are withheld (what was learned of them stays hidden). `common_word`: playground.uni.common_word, kept for the
+// changes that follow.
+void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi, int common_word);
 
 // Backups (user_backup_service.cc): every kept list in one JSON document, empty when there is
 // none; a backup's document checked before anything is imported; and its lists merged in (the

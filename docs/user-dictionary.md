@@ -9,7 +9,7 @@
 | 候选偏好 | 选过的词和整句，即自学习 | `CandidatePreference`（`candidate_preference.h`） |
 | 手动候选顺序 | 某个编码固定在最前的候选 | `ManualCandidateOrder`（`manual_candidate_order.cc`） |
 | 隐藏的系统词 | 用户不想看到的系统词 | `DisabledSystemLexicon` |
-| 自定义词表 | 导入的词库和“我的词表” | `ExtensionLexicon`（`extension_lexicon.h`） |
+| 自定义词表 | 导入的词库和“我的词表” | `ExtensionLexicon`（`extension_lexicon.h`）、`ListedWords`（`listed_words.h`） |
 
 头文件在 `engine/include/cxxime/`，实现在 `engine/src/`。对外都经过 `Dict`（`dict_user_data.cc`）。
 
@@ -138,18 +138,18 @@ TSV，8 列：词、输入码、候选编码、次数、序号、音节、权重
 
 ### 对照系统词典（`word_list_resolve.cc`）
 
-- 拼音：每个音节都要在系统音节表里，音节数等于字数。系统已有的同字同音词不再导入。
+- 拼音：每个音节都要在系统音节表里，音节数等于字数。系统已有的同字同音词留在词表里，但不再进候选。
 - 只有五笔编码的词，用系统词典推出读音，并标记为“推出来的”。
 - 没给五笔编码的词，按五笔 86 的组词规则算出编码。
 - 词频：两字词 1000，三字以上 500，单字 100；文件有权重时，按名次在一半到两倍之间分配。英文默认 400，按名次 300–500。
 
 ### 存放（`server/src/word_list_service.cc`）
 
-- 词表文件的首行是 `# zhiyi-wordlist format=1`。中文每行：词、音节、五笔、词频、`g`（读音是推出来的）；英文每行：词、分数。
+- 词表文件的首行是 `# zhiyi-wordlist format=1`。中文每行：词、音节、五笔、词频、`g`（读音是推出来的）、`known 读音`（系统词典已有这个读音，可以是空的）；英文每行：词、分数。旧版本不认识最后一列，会跳过只有它的词。
 - `index.json` 记每份词表的编号、名称、原文件名、格式、语言、导入时间、是否启用、计数和原文件校验和。它损坏或不见时按词表文件重新生成。
 - 中文、英文各最多 64 份；同一个文件不导入第二次。
 - 设置程序经控制管道的 `kWordListRequest`（`ipc/include/cxxime/word_list_control.h`）预览、导入、启用、停用、删除词表，以及管理“我的词表”。
-- 启动、重载词典和每次改动后，启用的词表合并去重，交给 `Dict::set_extension` 和 `EnglishLexicon::set_extension`。
+- 启动、重载词典和每次改动后，启用的词表合并去重，交给 `Dict::set_extension` 和 `EnglishLexicon::set_extension`；中文词里算用户自己的（见下面“告诉高级模型的词”），包括系统已有的，交给 `Dict::set_listed_words`，只供查找，不进候选。
 - 删除词表时，只属于它的词的候选偏好也一起删除。只在停用词表里的词，学习记录不再把它补进候选。
 - 备份把词表都放在 `wordlists/wordlists.json` 里（最多 64 MB）；导入备份时只添加本机没有的。
 
@@ -163,9 +163,11 @@ TSV，8 列：词、输入码、候选编码、次数、序号、音节、权重
 
 ## 告诉高级模型的词
 
-`Dict::is_own_word()` 判断一个候选是不是用户自己的词：用户加的或学到的新词，而且系统词典里没有这个词（不管读音和编码）。
+`Dict::is_own_word()` 判断一个候选是不是用户自己的词：启用的自定义词表里的（`ListedWords`，系统词典已有的也算），或者用户加的、学到的新词，而且系统词典里没有这个词（不管读音和编码）。
 系统词典的词由 `Dict::index_texts()` 建索引，只在打开高级模型时建（`EngineRuntimeState::create`）。
-高级选词逐个问当前页的候选；混输用 `Dict::own_words_read_as()` 按音节取。改错用 `Dict::added_by_user()`，不管系统词典里有没有。
+高级选词逐个问当前页的候选；混输用 `Dict::own_words_read_as()` 按音节取。改错的保护用 `SessionManager::is_user_word()`，用户加的词不管系统词典里有没有。
+“我的词表”里的词都算。导入的词表可能有十万个常用词，所以系统词频（不管读音）到 `playground.uni.common_word` 的词不算（`remove_common_words`，应用词表时去掉）：告诉模型会把普通句子带偏，保护它们会让改错改不动。
+混输分词时，系统词典也有的词不强行合并，只是概率不低于一个下限（`mixed_align.cc` 的 `kListedWord`），所以加了“我的”也还是切成“我”“的”。
 
 ## 缓存失效
 

@@ -272,7 +272,7 @@ before and 128 after by default) and those of your own words that match its read
 model running on this computer. It is llama.cpp's `llama-server.exe` too, listening on 127.0.0.1 only, with a random key.
 
 - The text is only processed in this computer's memory and video memory, **never sent over the network**, and written to no file or log.
-- What you commit with it counts in the profile statistics, and the words you pick are learned, as in Chinese input.
+- What you commit with it counts in the profile statistics and is learned as in Chinese input, also when you picked no word yourself.
 - In boxes marked as password or private, the advanced model is not used and the text around the caret is not read.
 
 ## Memory (off by default; not part of this program)

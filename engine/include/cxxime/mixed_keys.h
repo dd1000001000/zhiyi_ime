@@ -19,7 +19,7 @@ class PinyinResourceSet;
 class ZhuyinTones;
 struct ZhuyinLayout;  // engine/src/zhuyin_layout.h
 
-enum class MixedScheme { kPinyin, kShuangpin, kZhuyin, kJyutping };
+enum class MixedScheme { kPinyin, kShuangpin, kZhuyin, kJyutping, kEnglish };  // kEnglish: no key is Chinese
 
 struct MixedUnit {  // one syllable, English word, number, link or symbol
     enum class Kind { kSyllable, kInitial, kEnglish, kNumber, kRaw, kSymbol };  // kRaw: URL, path, e-mail ... kept whole
@@ -50,6 +50,7 @@ struct MixedOptions {  // playground.uni.mixed (Config::MixedConfig)
     double unknown_english = -3.0;
     double unknown_english_letter = -1.2;
     double tie_band = 1.0;  // a chunk whose margin is smaller is a doubt
+    std::uint16_t fuzzy_groups = 0;  // 模糊音: len is a syllable with en=eng
 };
 
 // Reads the lines of one method; cheap to keep, no state between calls but caches (one thread at a time).
@@ -77,8 +78,11 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// Units joined by " ", chunks by "  " (全拼, 双拼) or " " (注音, 粵拼). Before a symbol and beside a link always " ", as in
-// the training.
+// Some unit is a syllable or an initial. Without one the model was trained with the tag 英文 (uni_model.h).
+bool has_chinese(const MixedReading& reading);
+
+// What the model reads, as in its training: units joined by " ", chunks by "  ". 注音 and 粵拼 with Chinese in the reading:
+// by " " where a syllable stands on either side.
 std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme);
 
 // The key that types a full-width punctuation mark (， → ,); any other character itself.

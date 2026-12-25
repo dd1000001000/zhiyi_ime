@@ -11,7 +11,7 @@
 //                  "en": {"words": {...}},
 //                  "zh_hant": {"full": {...}, "shuangpin": {...}, "zhuyin": {...}, "jyutping": {...},
 //                              "wubi": {...}, "table:<id>": {...}},
-//                  "mixed": {"hans", "hant", "space", "expand_on_down"} },
+//                  "mixed": {"hans", "hant", "space", "expand_on_down", "en"} },
 //   "shape_tables": [ {"id", "name", "lang", "file", "schema", "entries", "sha256"}, ... ]
 //
 // Issue #76: a shape-code table is a method of one Chinese language: Wubi 86 ("wubi") or an
@@ -41,8 +41,8 @@ struct DictionaryManifest;
 
 // Language ids in the files: "zh_hans", "en", "zh_hant", "mixed" (an older program drops an id it does not know).
 // kMixed is 混输: pinyin, 注音 or 粵拼 with English and numbers in one line. Only the code that switches or lists
-// languages sees it (always the last of them); everything that picks a dictionary, punctuation, 字形 or a user file is given its script, kHans
-// or kHant (mixed_scripts).
+// languages sees it (always the last of them); everything that picks a dictionary, punctuation, 字形 or a user file is given a script, kHans
+// or kHant. 混输 itself has a third kind of line, kEnglish (mixed_scripts).
 enum class Language { kHans, kEnglish, kHant, kMixed };
 std::string_view language_id(Language language);
 std::optional<Language> parse_language_id(std::string_view id);
@@ -159,6 +159,7 @@ struct MixedSettings {
     std::string hant = "zhuyin";  // full | zhuyin | jyutping
     bool space = true;            // spaces between Chinese and English
     bool expand_on_down = true;   // Down opens the words of a group over several rows (horizontal layout)
+    bool en = true;               // 英文 is one of its scripts (mixed_scripts)
 };
 
 // A language's methods: the list order (all of them) and the ticked ones, in that order.
@@ -236,9 +237,9 @@ void normalize_languages(InputMethodsConfig& methods);
 // when hant_ready, 混输 only when mixed_ready, uni_model.h); none left: Simplified.
 std::vector<Language> usable_cycle(const Config& config, bool hant_ready, bool mixed_ready = false);
 // The scripts 混输 can type now: those of the ticked languages, in their order, Traditional only when hant_ready; none
-// left: Simplified.
+// left: Simplified. Behind the first of them kEnglish (methods.mixed.en): lines that hold no Chinese.
 std::vector<Language> mixed_scripts(const Config& config, bool hant_ready);
-// The method `script` (kHans or kHant) is typed with in 混输 (methods.mixed.hans / .hant).
+// The method `script` is typed with in 混输 (methods.mixed.hans / .hant; kEnglish: full pinyin, its keys are the letters).
 std::string mixed_method(const Config& config, Language script);
 // Traditional is typed at all, or `method` of it: in its own list, or 混输's method for it.
 bool hant_wanted(const Config& config);

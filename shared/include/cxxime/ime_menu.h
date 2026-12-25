@@ -177,7 +177,8 @@ inline bool ime_menu_command_checked(ImeMenuCommand command, const ImeStatus& st
 
 // The tooltip of the indicator: every state at a glance, e.g. "中文 · 全拼 · 半角 · 中文标点"
 // or "中文 · 双拼（小鹤） · ...". In Traditional (issue #62) the Chinese words are
-// Traditional: "繁體中文 · 全拼 · 半形 · 中文標點". 混输 names its script's method: "混输 · 全拼 · ...".
+// Traditional: "繁體中文 · 全拼 · 半形 · 中文標點". 混输 names its script and the method in it:
+// "混输（简） · 全拼 · ...", "混输（英） · 半角 · 英文标点".
 inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese,
                                        std::wstring_view imported_name = {}) {
     const bool hant = chinese && status.chinese_mode() && status.traditional();
@@ -185,7 +186,13 @@ inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese,
     if (status.caps_lock()) {
         text = chinese ? L"大写锁定" : L"Caps Lock";
     } else if (status.mixed_typing()) {
-        text = chinese ? (hant ? L"混輸" : L"混输") : L"Mixed";
+        if (status.mixed_english()) {
+            text = chinese ? L"混输（英）" : L"Mixed (English)";
+        } else if (status.traditional()) {
+            text = chinese ? L"混輸（繁）" : L"Mixed (Traditional)";
+        } else {
+            text = chinese ? L"混输（简）" : L"Mixed (Simplified)";
+        }
     } else if (status.chinese_mode()) {
         if (status.traditional()) {
             text = chinese ? L"繁體中文" : L"Traditional Chinese";
@@ -197,7 +204,9 @@ inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese,
                                       : (chinese ? L"英文（逐字母）" : L"English (letters)");
     }
     text += L" · ";
-    if (status.input_mode == InputMode::WUBI) {
+    if (status.mixed_english()) {
+        // No method: its letters are English.
+    } else if (status.input_mode == InputMode::WUBI) {
         // The table's own name (issue #76 S11); an imported one: 碼表 / 码表.
         static constexpr const wchar_t* kTables[][3] = {{L"五笔", L"五筆", L"Wubi"},
                                                         {L"倉頡五代", L"倉頡五代", L"Cangjie 5"},
@@ -218,7 +227,7 @@ inline std::wstring ime_status_summary(const ImeStatus& status, bool chinese,
     } else {
         text += chinese ? L"全拼" : L"Full pinyin";
     }
-    text += L" · ";
+    if (!status.mixed_english()) text += L" · ";
     if (hant) {
         text += status.full_shape() ? L"全形" : L"半形";
         text += L" · ";

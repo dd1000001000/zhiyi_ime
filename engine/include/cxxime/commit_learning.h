@@ -12,6 +12,7 @@
 namespace cxxime {
 
 class CompositionState;
+struct ConvertedSegment;
 
 struct CandidatePreferenceLearningEvent {
     LearningTarget target = LearningTarget::kNone;
@@ -38,6 +39,8 @@ CommitLearningPlan make_raw_learning_plan(const CompositionState& state);
 // Issue #96: the converted segments alone, nothing typed after them (a sentence locked with Tab): what picking
 // them teaches.
 CommitLearningPlan make_converted_learning_plan(const CompositionState& state);
+// The same of the parts of a pinyin sentence; `whole` false: there is something between them that nothing reads.
+CommitLearningPlan make_segments_learning_plan(const std::vector<ConvertedSegment>& segments, bool whole);
 CommitLearningPlan make_partial_raw_learning_plan(const CompositionState& state,
                                                   const TextSelectionAction& partial_action);
 

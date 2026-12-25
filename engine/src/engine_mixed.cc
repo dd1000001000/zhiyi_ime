@@ -11,13 +11,17 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 
 #include <cxxime/commit_learning.h>
+#include <cxxime/english_candidates.h>
+#include <cxxime/english_learning.h>
 #include <cxxime/told_words.h>
 #include <cxxime/word_gap.h>
+
+#include "later_pages.h"
+#include "reading_match.h"
 
 namespace cxxime {
 namespace {
@@ -36,6 +40,12 @@ const TextSelectionAction* chinese(const CandidateEntry& entry) {
     const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
     const bool pinyin = action != nullptr && entry.candidate.source == CandidateSource::kPinyin;
     return pinyin && han_characters(action->text) > 0 ? action : nullptr;
+}
+
+// 注音: empty when none was typed.
+std::vector<std::uint8_t> tones_of(const MixedRun& run) {
+    const bool none = std::all_of(run.tones.begin(), run.tones.end(), [](std::uint8_t tone) { return tone == 0; });
+    return none ? std::vector<std::uint8_t>() : run.tones;
 }
 
 // The place in the run's keys where its first `count` syllables end.
@@ -85,21 +95,15 @@ std::vector<std::size_t> initial_edges(const MixedRun& run) {
 
 }  // namespace
 
-TranslationResult Engine::translate_mixed(const MixedRun& run, const std::string& before, int paging) {
-    assert(!context_.is_composing());
-    CompositionState state;
-    if (!runtime_ || run.syllables == 0 || !state.set_active_input(run.keys, run.keys.size())) return {};
-    std::vector<std::uint8_t> tones = run.tones;
-    if (std::all_of(tones.begin(), tones.end(), [](std::uint8_t tone) { return tone == 0; })) tones.clear();
+void Engine::read_mixed(const std::string& before, const std::function<void()>& read) {
     // What stands before the run is all the models read: the text before the caret is part of it.
     std::string history = std::exchange(laya_history_, before);
-    const bool read = std::exchange(laya_history_read_, true);
+    const bool history_read = std::exchange(laya_history_read_, true);
     // Where nothing reads it all, the sentence goes on behind the word that reads its beginning.
     const bool partial = std::exchange(translation_policy_.allow_partial_selection, true);
-    TranslationResult result =
-        translate_run(state, tones, run.model_text, QueryDeadline::from_now(query_deadline_ms_), paging);
+    read();
     laya_history_ = std::move(history);
-    laya_history_read_ = read;
+    laya_history_read_ = history_read;
     translation_policy_.allow_partial_selection = partial;
     // Nobody waits for the models' later answers: they are for the composition, and this is none.
     continuation_work_.reset();
@@ -108,30 +112,72 @@ TranslationResult Engine::translate_mixed(const MixedRun& run, const std::string
         plugin->forget_work();
         plugin->forget_shown();
     }
+}
+
+TranslationResult Engine::translate_mixed(const MixedRun& run, const std::string& before, int paging) {
+    assert(!context_.is_composing());
+    CompositionState state;
+    if (!runtime_ || run.syllables == 0 || !state.set_active_input(run.keys, run.keys.size())) return {};
+    const std::vector<std::uint8_t> tones = tones_of(run);
+    TranslationResult result;
+    read_mixed(before, [&] {
+        result = translate_run(state, tones, run.model_text, QueryDeadline::from_now(query_deadline_ms_), paging);
+    });
     return result;
 }
 
 std::vector<CandidateEntry> Engine::mixed_words(const MixedRun& run, const std::string& before, std::size_t limit) {
-    std::vector<CandidateEntry> words, sentences;
-    std::unordered_set<std::string> listed;
-    // The first page as the models rank it, then the rest of the words.
-    for (const int paging : {0, static_cast<int>(limit)}) {
-        for (CandidateEntry& entry : translate_mixed(run, before, paging).entries) {
-            const TextSelectionAction* action = chinese(entry);
-            if (action == nullptr || action->consumed_input_bytes != run.keys.size() ||
-                han_characters(action->text) != run.syllables || !listed.insert(action->text).second) {
-                continue;
-            }
-            // The letters it was typed with, for learn_mixed: no composition holds them.
-            for (CandidateCanonicalVariant& variant : std::get<TextSelectionAction>(entry.selection).variants) {
-                if (variant.input_code.empty()) variant.input_code = run.keys;
-            }
-            const bool composed = run.syllables > 1 && entry.candidate.origin == CandidateOrigin::kComposed;
-            (composed ? sentences : words).push_back(std::move(entry));
+    assert(!context_.is_composing());
+    std::vector<CandidateEntry> words;
+    if (!runtime_) return words;
+    const std::vector<std::uint8_t> tones = tones_of(run);
+    // A composition of the keys, for as long as its pages are read.
+    Context composed;
+    std::swap(context_, composed);
+    if (context_.start_composition(CompositionScheme::kPinyin, run.keys, run.keys.size())) {
+        read_mixed(before, [&] {
+            zhuyin_span_tones_ = &tones;
+            zhuyin_span_text_ = &run.model_text;
+            list_current_composition(QueryDeadline::from_now(query_deadline_ms_));
+            // The later pages are asked for by a key of their own: all of them, however long it takes.
+            const int deadline = std::exchange(query_deadline_ms_, 0);
+            words = read_candidates(0, static_cast<int>(limit), nullptr);
+            query_deadline_ms_ = deadline;
+            zhuyin_span_tones_ = nullptr;
+            zhuyin_span_text_ = nullptr;
+        });
+        std::vector<std::string> hints = shown_hints(words);
+        for (std::size_t i = 0; i < words.size(); ++i) words[i].hint = std::move(hints[i]);
+    }
+    std::swap(context_, composed);
+    words.erase(std::remove_if(words.begin(), words.end(),
+                               [](const CandidateEntry& word) {
+                                   return !std::holds_alternative<TextSelectionAction>(word.selection);
+                               }),
+                words.end());
+    // The letters each was typed with, for learn_mixed: no composition holds them.
+    for (CandidateEntry& word : words) {
+        TextSelectionAction& action = std::get<TextSelectionAction>(word.selection);
+        for (CandidateCanonicalVariant& variant : action.variants) {
+            if (variant.input_code.empty()) variant.input_code = run.keys.substr(0, action.consumed_input_bytes);
         }
     }
-    if (words.empty()) words = std::move(sentences);
-    if (words.size() > limit) words.resize(limit);
+    return words;
+}
+
+std::vector<CandidateEntry> Engine::mixed_english_words(const std::string& word, const std::string& before) {
+    assert(!context_.is_composing());
+    std::vector<CandidateEntry> words;
+    if (!runtime_) return words;
+    // A composition of the word, as in English mode, for as long as its words are read.
+    Context composed;
+    std::swap(context_, composed);
+    if (context_.start_composition(CompositionScheme::kInlineAscii, word, word.size())) {
+        read_mixed(before, [&] { refresh_english_candidates(); });
+        words.assign(english_entries_.begin() + 1, english_entries_.end());
+        english_entries_.clear();
+    }
+    std::swap(context_, composed);
     return words;
 }
 
@@ -196,17 +242,86 @@ std::vector<std::string> Engine::mixed_told_words(const MixedReading& reading, s
     return words;
 }
 
-void Engine::learn_mixed(const std::vector<CandidateEntry>& picked) {
-    last_learning_ = {};  // of the commit before this one: Backspace no longer takes it back
-    CommitLearningPlan plan;
-    for (const CandidateEntry& entry : picked) {
-        const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-        if (action == nullptr) continue;
-        CommitLearningPlan word = make_candidate_learning_plan(CompositionState(), *action);
-        std::move(word.candidate_preferences.begin(), word.candidate_preferences.end(),
-                  std::back_inserter(plan.candidate_preferences));
+// Words nobody picked, as the candidate that ordinary typing would have committed: a word of the dictionary or the user's as
+// itself, else a sentence put together.
+std::optional<ConvertedSegment> Engine::mixed_segment(const MixedPart& part) {
+    const PinyinResourceSet* resources = active_pinyin_resources();
+    const PinyinQueryPolicy policy = runtime_->pinyin_query_policy();
+    const TypedReadingOptions options{policy.enable_fuzzy, policy.fuzzy_groups};
+    if (!resources || !TypedReadingMatcher(*resources, part.run.keys, options).matches(part.syllables)) return std::nullopt;
+    const auto segment = [&](const TextSelectionAction& action) {
+        ConvertedSegment made;
+        made.text = part.text;
+        made.raw_input = part.run.keys;
+        made.variants = action.variants;
+        made.primary_variant = action.primary_variant;
+        return made;
+    };
+    constexpr std::ptrdiff_t kLongestWord = 8;  // syllables
+    const std::ptrdiff_t syllables = 1 + std::count(part.syllables.begin(), part.syllables.end(), ':');
+    for (const int words : {0, kPagingPoolAll}) {  // mostly one of the first page
+        if (syllables > kLongestWord) break;
+        for (const CandidateEntry& entry : translate_mixed(part.run, {}, words).entries) {
+            const TextSelectionAction* action = chinese(entry);
+            if (action != nullptr && action->text == part.text && action->consumed_input_bytes == part.run.keys.size()) {
+                return segment(*action);
+            }
+        }
     }
-    learn(plan);
+    Candidate sentence;
+    sentence.text = part.text;
+    sentence.syllables = part.syllables;
+    sentence.origin = CandidateOrigin::kComposed;
+    if (syllables == 1) return std::nullopt;
+    const CandidateEntry composed = make_text_candidate_entry(std::move(sentence), part.run.keys.size());
+    return segment(std::get<TextSelectionAction>(composed.selection));
+}
+
+void Engine::learn_mixed(const std::vector<std::vector<MixedPart>>& runs) {
+    last_learning_ = {};  // of the commit before this one: Backspace no longer takes it back
+    if (!may_learn()) return;
+    CommitLearningSession learned;
+    for (const std::vector<MixedPart>& run : runs) {
+        std::vector<ConvertedSegment> segments;
+        bool whole = true;
+        for (const MixedPart& part : run) {
+            for (const CandidateEntry& entry : part.picked) {
+                const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+                if (action == nullptr) continue;
+                ConvertedSegment segment;
+                segment.text = action->text;
+                segment.variants = action->variants;
+                segment.primary_variant = action->primary_variant;
+                segments.push_back(std::move(segment));
+            }
+            if (!part.picked.empty()) continue;
+            std::optional<ConvertedSegment> read = mixed_segment(part);
+            whole = whole && read;
+            if (read) segments.push_back(std::move(*read));
+        }
+        last_learning_ = {};
+        learn(make_segments_learning_plan(segments, whole));
+        // The last one first: a word learned twice is taken back twice.
+        learned.receipts.insert(learned.receipts.begin(), std::make_move_iterator(last_learning_.receipts.rbegin()),
+                                std::make_move_iterator(last_learning_.receipts.rend()));
+    }
+    learned.armed = !learned.receipts.empty();
+    last_learning_ = std::move(learned);
+}
+
+void Engine::learn_mixed_english(const std::string& typed, const std::string& text) {
+    if (!may_learn()) return;
+    // Another spelling is learned when English mode offers it as a correction.
+    english_corrections_shown_.clear();
+    if (const auto lexicon = EnglishLexicon::shared(); lexicon && text != typed) {
+        const Config& config = runtime_->config();
+        const EnglishPool pool = build_english_pool(*lexicon, EnglishLearning::shared().get(), typed, config.english,
+                                                    config.laya_candidate_count());
+        for (const EnglishWord& word : pool.words) {
+            if (word.corrected) english_corrections_shown_.push_back(word.text);
+        }
+    }
+    learn_english_commit(typed, text);
 }
 
 }  // namespace cxxime

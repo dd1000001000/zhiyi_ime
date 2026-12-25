@@ -23,6 +23,13 @@
 #define IDI_ICON_MIXED 114
 #define IDI_ICON_MIXED_DARK 115
 #define IDI_ICON_MIXED_ACCENT 116
+// 混输 in 英文 (英 over a line) and in 繁體 (繁 over a line).
+#define IDI_ICON_MIXED_EN 117
+#define IDI_ICON_MIXED_EN_DARK 118
+#define IDI_ICON_MIXED_EN_ACCENT 119
+#define IDI_ICON_MIXED_HANT 120
+#define IDI_ICON_MIXED_HANT_DARK 121
+#define IDI_ICON_MIXED_HANT_ACCENT 122
 
 // Input method name shown in the Windows input list (Chinese, en-US; English otherwise).
 // The profiles under Traditional Chinese languages (zh-TW, zh-HK, zh-MO) use the _HANT name.

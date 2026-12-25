@@ -21,8 +21,8 @@ using ReadPlace = std::vector<std::string>;
 // The places of a text: each character as the dictionary reads it.
 std::vector<ReadPlace> places_of_text(std::string_view text, const CharReadings& readings);
 
-// The user's own words (Dict::is_own_word) that read a stretch of `places`: the longest first, then in the order of the
-// places, then the most used. At most `most` are added to `words`. `learned`: those the program learned too
+// The user's own words (Dict::is_own_word) that read a stretch of `places`: those of imported lists behind the others
+// (a list may have a word for every place), the longest first, then in the order of the places, then the most used. At most `most` are added to `words`. `learned`: those the program learned too
 // (candidate_learning).
 void tell_own_words(const Dict& dict, const std::vector<ReadPlace>& places, bool learned, std::size_t most,
                     std::vector<std::string>* words);
@@ -30,8 +30,8 @@ void tell_own_words(const Dict& dict, const std::vector<ReadPlace>& places, bool
 void tell_dictionary_words(const Dict& dict, const std::vector<ReadPlace>& places, std::size_t most,
                            std::vector<std::string>* words);
 
-// The user's own words that begin with the end of `before` (two characters or more) and go on: those with the most of it
-// first.
+// The user's own words that begin with the end of `before` (two characters or more) and go on: those of imported
+// lists behind the others, those with the most of it first.
 std::vector<std::string> own_words_begun(const Dict& dict, std::string_view before, bool learned, std::size_t most);
 // What is left of such a word: 智能 of 具身智能 after 具身. Empty: `before` does not end with a beginning of it.
 std::string rest_of_word(std::string_view word, std::string_view before);

@@ -908,6 +908,8 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.uni.idle_seconds = std::clamp(config.uni.idle_seconds, 10, 86400);
         load_int(u, "min_gpu_memory_mb", config.uni.min_gpu_memory_mb);
         config.uni.min_gpu_memory_mb = std::clamp(config.uni.min_gpu_memory_mb, 0, 1 << 20);
+        load_int(u, "common_word", config.uni.common_word);
+        config.uni.common_word = (std::max)(config.uni.common_word, 0);
         if (u.contains("mixed") && u["mixed"].is_object()) {
             auto& m = u["mixed"];
             const auto number = [&m](const char* key, int min, int max, int& value) {
@@ -1582,6 +1584,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     uni["cpu_threads"] = config.uni.cpu_threads;
     uni["idle_seconds"] = config.uni.idle_seconds;
     uni["min_gpu_memory_mb"] = config.uni.min_gpu_memory_mb;
+    uni["common_word"] = config.uni.common_word;
     auto& mixed = uni["mixed"];
     mixed["max_keys"] = config.mixed.max_keys;
     mixed["before_chars"] = config.mixed.before_chars;

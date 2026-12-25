@@ -10,6 +10,7 @@
 #include <utility>
 
 #include <cxxime/dict.h>
+#include <cxxime/listed_words.h>
 #include <cxxime/mixed_align.h>
 #include <cxxime/word_gap.h>
 
@@ -18,7 +19,7 @@ namespace {
 
 constexpr std::size_t kShortestDictionaryWord = 4, kLongestDictionaryWord = 8;  // characters
 constexpr std::size_t kLongestSyllable = 6;                                      // letters
-constexpr std::size_t kBegunCharacters = 2;
+constexpr std::size_t kBegunCharacters = 2, kLongestBegun = 31;  // of a listed sentence too
 
 std::size_t characters(std::string_view text) {
     return static_cast<std::size_t>(
@@ -89,10 +90,38 @@ private:
     Stretch stretch_;
 };
 
+// The stretches My words have a word for (`own`) and those an imported list has. A list may hold 100,000: narrowed place
+// by place.
+void find_listed(const ListedWords& listed, const std::vector<ReadPlace>& places, std::set<Stretch>* own,
+                 std::set<Stretch>* imported) {
+    Stretch stretch;
+    const auto go_on = [&](auto&& self, const ListedWords::Range& range, const std::string& read) -> void {
+        const std::size_t next = stretch.first + stretch.syllables.size();
+        if (next == places.size()) return;
+        for (const std::string& syllable : places[next]) {
+            const std::string reading = read.empty() ? syllable : read + ':' + syllable;
+            stretch.syllables.push_back(syllable);
+            stretch.length = stretch.syllables.size();
+            const ListedWords::Range same = stretch.length >= 2 ? listed.read_as(range, reading) : ListedWords::Range();
+            bool of_own = false, of_imported = false;
+            for (std::size_t i = same.first; i < same.last; ++i) (listed.at(i).imported ? of_imported : of_own) = true;
+            if (of_own) own->insert(stretch);
+            else if (of_imported) imported->insert(stretch);  // the stretch is told once, with every word of it
+            const ListedWords::Range longer = listed.going_on(range, reading);
+            if (!longer.empty()) self(self, longer, reading);
+            stretch.syllables.pop_back();
+        }
+    };
+    for (stretch.first = 0; stretch.first < places.size(); ++stretch.first) go_on(go_on, listed.all(), {});
+}
+
 // Adds the words of these stretches, `words_of` giving those of one. At most `most`.
 template <class WordsOf>
 void tell(const std::set<Stretch>& stretches, std::size_t most, const WordsOf& words_of, std::vector<std::string>* words) {
+    std::set<std::vector<std::string>> asked;  // a text may say a name many times
     for (const Stretch& stretch : stretches) {
+        if (most == 0) return;
+        if (!asked.insert(stretch.syllables).second) continue;
         for (const Candidate& word : words_of(stretch.syllables)) {
             if (most == 0) return;
             if (characters(word.text) != stretch.length) continue;
@@ -119,14 +148,18 @@ std::vector<ReadPlace> places_of_text(std::string_view text, const CharReadings&
 void tell_own_words(const Dict& dict, const std::vector<ReadPlace>& places, bool learned, std::size_t most,
                     std::vector<std::string>* words) {
     if (most == 0) return;
-    // One pass over the user's words: there are few, and they change with every commit.
-    std::set<Stretch> found;
+    std::set<Stretch> found, imported;
+    if (const std::shared_ptr<const ListedWords> listed = dict.listed_words()) find_listed(*listed, places, &found, &imported);
+    // One pass over the user's other words: there are few, and they change with every commit.
     Finder finder(places);
     dict.visit_user_words(learned, [&](std::string_view text, std::string_view reading) {
         const std::size_t length = characters(text);
         if (length >= 2) finder.find(reading, length, &found);
     });
-    tell(found, most, [&](const auto& syllables) { return dict.own_words_read_as(syllables, learned); }, words);
+    const auto words_of = [&](const std::vector<std::string>& syllables) { return dict.own_words_read_as(syllables, learned); };
+    const std::size_t all = words->size() + most;
+    tell(found, most, words_of, words);
+    tell(imported, all - words->size(), words_of, words);
 }
 
 void tell_dictionary_words(const Dict& dict, const std::vector<ReadPlace>& places, std::size_t most,
@@ -177,19 +210,30 @@ std::vector<std::string> own_words_begun(const Dict& dict, std::string_view befo
         std::string text, reading;
         std::size_t typed = 0;  // bytes of it
         int frequency = -1;     // -1: no own word
+        bool imported = false;
     };
     std::vector<Begun> found;
     dict.visit_user_words(learned, [&](std::string_view text, std::string_view reading) {
         const std::size_t rest = rest_of_word(text, before).size();
         if (rest > 0) found.push_back({std::string(text), std::string(reading), text.size() - rest});
     });
+    if (const std::shared_ptr<const ListedWords> listed = dict.listed_words()) {
+        std::size_t count = 0;  // characters
+        for (std::size_t at = before.size(); at > 0 && count < kLongestBegun;) {
+            if ((static_cast<unsigned char>(before[--at]) & 0xC0) == 0x80 || ++count < kBegunCharacters) continue;
+            for (const ExtensionWord* word : listed->begun_with(before.substr(at))) {
+                if (dict.is_listed_word(word->text)) found.push_back({word->text, {}, before.size() - at, word->frequency, word->imported});
+            }
+        }
+    }
     for (Begun& word : found) {
+        if (word.reading.empty()) continue;  // of a list
         for (const Candidate& own : dict.own_words_read_as(syllables_of(word.reading), learned)) {
             if (own.text == word.text) word.frequency = own.frequency;
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const Begun& a, const Begun& b) {
-        return a.typed != b.typed ? a.typed > b.typed : a.frequency > b.frequency;
+        return std::tie(a.imported, b.typed, b.frequency) < std::tie(b.imported, a.typed, a.frequency);
     });
     for (const Begun& word : found) {
         if (words.size() == most) break;

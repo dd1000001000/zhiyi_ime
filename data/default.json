@@ -116,6 +116,7 @@
             "cpu_threads": 4,
             "idle_seconds": 300,
             "min_gpu_memory_mb": 1500,
+            "common_word": 5000,
             "mixed": {
                 "max_keys": 256,
                 "before_chars": 512,

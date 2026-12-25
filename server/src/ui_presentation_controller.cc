@@ -890,7 +890,10 @@ cxxime::MixedTexts mixed_texts_from(const std::string& json_text) {
     read("mixed.hint_convert", &texts.convert);
     read("mixed.hint_commit", &texts.commit);
     read("mixed.hint_change", &texts.change);
+    read("mixed.hint_correct", &texts.correct);
     read("mixed.hint_letters", &texts.letters);
+    read("mixed.hint_done", &texts.done);
+    read("mixed.hint_cancel", &texts.cancel);
     read("mixed.notice_loading", &texts.loading);
     read("mixed.notice_not_used", &texts.not_used);
     return texts;

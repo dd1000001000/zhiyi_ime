@@ -79,23 +79,26 @@ IndicatorTheme choose_indicator_theme(const TaskbarThemeFacts& facts,
 }
 
 UINT indicator_icon_id(IndicatorTheme theme, bool chinese_mode, bool caps_lock,
-                       bool traditional, bool mixed) {
+                       bool traditional, bool mixed, bool mixed_english) {
     switch (theme) {
     case IndicatorTheme::kDark:
         if (caps_lock) return IDI_ICON_C_DARK;
         if (!chinese_mode) return IDI_ICON_EN_DARK;
-        if (mixed) return IDI_ICON_MIXED_DARK;
+        if (mixed_english) return IDI_ICON_MIXED_EN_DARK;
+        if (mixed) return traditional ? IDI_ICON_MIXED_HANT_DARK : IDI_ICON_MIXED_DARK;
         return traditional ? IDI_ICON_HANT_DARK : IDI_ICON_ZH_DARK;
     case IndicatorTheme::kOnAccent:
         if (caps_lock) return IDI_ICON_C_ACCENT;
         if (!chinese_mode) return IDI_ICON_EN_ACCENT;
-        if (mixed) return IDI_ICON_MIXED_ACCENT;
+        if (mixed_english) return IDI_ICON_MIXED_EN_ACCENT;
+        if (mixed) return traditional ? IDI_ICON_MIXED_HANT_ACCENT : IDI_ICON_MIXED_ACCENT;
         return traditional ? IDI_ICON_HANT_ACCENT : IDI_ICON_ZH_ACCENT;
     case IndicatorTheme::kLight:
     default:
         if (caps_lock) return IDI_ICON_C;
         if (!chinese_mode) return IDI_ICON_EN;
-        if (mixed) return IDI_ICON_MIXED;
+        if (mixed_english) return IDI_ICON_MIXED_EN;
+        if (mixed) return traditional ? IDI_ICON_MIXED_HANT : IDI_ICON_MIXED;
         return traditional ? IDI_ICON_HANT : IDI_ICON_ZH;
     }
 }
@@ -114,6 +117,12 @@ UINT light_indicator_icon_id(UINT icon_id) {
     case IDI_ICON_MIXED_DARK:
     case IDI_ICON_MIXED_ACCENT:
         return IDI_ICON_MIXED;
+    case IDI_ICON_MIXED_EN_DARK:
+    case IDI_ICON_MIXED_EN_ACCENT:
+        return IDI_ICON_MIXED_EN;
+    case IDI_ICON_MIXED_HANT_DARK:
+    case IDI_ICON_MIXED_HANT_ACCENT:
+        return IDI_ICON_MIXED_HANT;
     case IDI_ICON_C_DARK:
     case IDI_ICON_C_ACCENT:
         return IDI_ICON_C;

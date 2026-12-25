@@ -42,6 +42,7 @@ Line keys_line(const MixedView& view) {
     Line line;
     line.text = wide(view.keys.data(), view.keys.size());
     line.focus = wide_span(view.keys, view.focused_keys);
+    if (view.keys_caret != std::string::npos) line.caret = wide_at(view.keys, view.keys_caret);
     return line;
 }
 
@@ -262,19 +263,22 @@ private:
         y_ += cfg_.spacing;
     }
 
-    // [Enter] 上屏  [←→↓] 改词组  [Esc] 变回字母; a notice takes the place of the last.
+    // [Enter] 上屏  [←→↓] 改词组  [↑] 改字母  [Esc] 变回字母. The last is there when it makes the window no wider, and not
+    // beside a notice.
     void hints(const MixedView& view) {
         SelectObject(hdc_, small_);
         const MixedTexts& texts = *request_.texts;
         const int pad = dips(5), gap = dips(4), between = dips(12);
         const int height = small_height_ + dips(2) * 2;
         int x = left_;
-        const auto add = [&](const wchar_t* key, const std::wstring& label) {
+        const int above = (std::max)(right_, request_.min_width - cfg_.margin_x);
+        const auto add = [&](const wchar_t* key, const std::wstring& label, bool if_room = false) {
             const std::wstring name = key;
             const int box = name.empty() ? 0 : width_of(name) + pad * 2;
             const int label_left = x + (box > 0 ? box + gap : 0);
             const int right = label_left + width_of(label);
             if (x > left_ && right > left_ + limit_) return;  // no room (a very narrow screen)
+            if (if_room && right > above) return;
             if (box > 0) {
                 out_.over.push_back({MixedPaint::kKeyBox, {x, y_, x + box, y_ + height}, dips(4)});
                 out_.texts.push_back({MixedPaint::kHint, {x + pad, y_, x + box - pad, y_ + height}, name, true});
@@ -287,10 +291,14 @@ private:
         if (notice) add(L"", view.notice == MixedView::Notice::kLoading ? texts.loading : texts.not_used);
         if (view.hint == MixedView::Hint::kConvert) {
             add(L"Tab", texts.convert);
+        } else if (view.hint == MixedView::Hint::kCorrecting) {
+            add(L"Tab", texts.done);
+            add(L"Esc", texts.cancel);
         } else {
             add(L"Enter", texts.commit);
             add(L"← → ↓", texts.change);
-            if (!notice) add(L"Esc", texts.letters);
+            add(L"↑", texts.correct, notice);
+            if (!notice) add(L"Esc", texts.letters, true);
         }
         y_ += height;
     }

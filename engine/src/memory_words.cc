@@ -17,6 +17,7 @@
 #include <cxxime/candidate_store.h>
 #include <cxxime/dict.h>
 #include <cxxime/hant_forms.h>
+#include <cxxime/told_words.h>
 #include <cxxime/word_gap.h>
 
 namespace cxxime {
@@ -160,12 +161,17 @@ std::vector<std::string> note_words(const std::vector<std::string>& notes, const
             return run.substr(starts[first], starts[first + count] - starts[first]);
         };
         const std::vector<Piece> pieces = with_names(cut(run, starts, *words));
-        for (const Piece& piece : pieces) add(text(piece.first, piece.count));
+        for (const Piece& piece : pieces) {
+            const std::string_view whole = text(piece.first, piece.count), word = without_little_words(whole);
+            // A name goes without them (叫林晓梅: 林晓梅); of a dictionary's piece (我女儿) the words inside follow.
+            if (word == whole || (word.size() > text(piece.first, 1).size() && !words->frequency(whole))) add(word);
+        }
         // The words inside the longer ones: 测试 of 测试组.
         for (const Piece& piece : pieces) {
             for (std::size_t count = piece.count - 1; count >= 2; --count) {
                 for (std::size_t at = piece.first; at + count <= piece.first + piece.count; ++at) {
-                    if (words->frequency(text(at, count))) add(text(at, count));
+                    const std::string_view word = text(at, count);
+                    if (words->frequency(word) && without_little_words(word) == word) add(word);
                 }
             }
         }

@@ -812,8 +812,6 @@ void MixedSession::finish(Work work) {
 }
 
 std::optional<MixedSentence> MixedSession::sentence_of(const Work& work, const cxxime::uni::Written& written) const {
-    // Nothing Chinese was typed: the letters stay as they are.
-    if (work.prompt.tag == cxxime::uni::kTagEnglish && has_han(written.text)) return std::nullopt;
     cxxime::MixedWritten text;
     text.text = written.text;
     for (const cxxime::uni::Token& token : written.tokens) text.tokens.emplace_back(token.text, token.probability);
@@ -821,6 +819,11 @@ std::optional<MixedSentence> MixedSession::sentence_of(const Work& work, const c
     const bool no_context = work.part.was.empty() ? before_caret().empty() : work.prompt.before.empty();
     std::optional<MixedSentence> sentence =
         aligned(work.part, work.rest, text, {no_context ? numbers.unsure_no_context : numbers.unsure, numbers.max_marks});
+    // Nothing Chinese was typed: the letters stay as they are.
+    if (sentence && work.prompt.tag == cxxime::uni::kTagEnglish &&
+        std::any_of(sentence->groups.begin(), sentence->groups.end(), [](const MixedGroup& group) { return has_han(group.text); })) {
+        return std::nullopt;
+    }
     if (sentence && !setup_.long_text &&
         cxxime::join_mixed(sentence->groups, 0, sentence->groups.size(), space_).size() >
             kShortTextBytes) {

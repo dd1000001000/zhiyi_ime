@@ -134,6 +134,16 @@ void tell(const std::set<Stretch>& stretches, std::size_t most, const WordsOf& w
 
 }  // namespace
 
+std::string_view without_little_words(std::string_view text) {
+    constexpr std::string_view kBefore = "我你您他她的了是在叫姓跟也很", kBehind = "我你您她的了是在叫";  // 吉他 is a word
+    constexpr std::size_t kBytes = 3;  // of each of them
+    while (text.size() >= kBytes && kBefore.find(text.substr(0, kBytes)) != std::string_view::npos) text.remove_prefix(kBytes);
+    while (text.size() >= kBytes && kBehind.find(text.substr(text.size() - kBytes)) != std::string_view::npos) {
+        text.remove_suffix(kBytes);
+    }
+    return text;
+}
+
 std::vector<ReadPlace> places_of_text(std::string_view text, const CharReadings& readings) {
     std::vector<ReadPlace> places;
     for (std::size_t at = 0; at < text.size();) {

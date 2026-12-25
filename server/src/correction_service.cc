@@ -243,6 +243,9 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
             precedes = cxxime::text_that_precedes(before + view.text.substr(0, at.start), settings->uni.correct.before_chars);
             const std::wstring rest = view.text.substr(at.start + at.length) + after;
             if (cxxime::ends_sentence(text, rest)) follows = cxxime::text_that_follows(rest, settings->uni.correct.after_chars);
+            // It begins with the piece itself (好的, then 好的，我马上来): the model would go on with it.
+            const std::size_t next = follows.find_first_not_of(L'\n');
+            if (next != std::wstring::npos && follows.compare(next, text.size(), text) == 0) follows.clear();
             answers[0].reset();
             answers[1].reset();
             tickets.clear();

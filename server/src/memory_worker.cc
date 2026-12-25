@@ -168,7 +168,8 @@ bool MemoryWorker::ask(const std::string& text, const UniQueue::Options& options
     prompt.before = trimmed(text);
     std::vector<MemoryNote> shown;
     std::vector<std::string> shown_texts;
-    for (const std::size_t i : cxxime::notes_to_show(fitting_texts, prompt.before, static_cast<std::size_t>(settings.auto_shown))) {
+    const cxxime::MemoryIndex::Options likeness{settings.k1, settings.b, settings.min_count};
+    for (const std::size_t i : cxxime::notes_to_show(fitting_texts, prompt.before, static_cast<std::size_t>(settings.auto_shown), likeness)) {
         shown.push_back(fitting[i]);
         shown_texts.push_back(fitting_texts[i]);
         prompt.recalled.push_back(std::to_string(shown.size()) + " " + fitting_texts[i]);

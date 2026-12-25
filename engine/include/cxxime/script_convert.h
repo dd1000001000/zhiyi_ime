@@ -46,7 +46,8 @@ public:
     // Traditional types it: converted, then in the forms of `variant`.
     std::string traditional_text(std::string_view text, Variant variant) const;
     // Whether `text` reads as Simplified: converting it to Traditional changes it and converting
-    // it to Simplified does not (Traditional or mixed text the user wrote is left as it is).
+    // it to Simplified does not (Traditional or mixed text the user wrote is left as it is). 吃 is no
+    // Simplified: Taiwan and Hong Kong write it, though the standard form is 喫.
     bool written_simplified(std::string_view text) const;
 
 private:

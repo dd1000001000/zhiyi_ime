@@ -109,7 +109,8 @@ std::string ScriptConverter::traditional_text(std::string_view text, Variant var
 
 bool ScriptConverter::written_simplified(std::string_view text) const {
     return convert(text, ConvertDirection::kToSimplified) == text &&
-           convert(text, ConvertDirection::kToTraditional) != text;
+           convert(text, ConvertDirection::kToTraditional) != text && traditional_text(text, Variant::kTaiwan) != text &&
+           traditional_text(text, Variant::kHongKong) != text;
 }
 
 // From the left: the longest key starting here gives its value, else one code point as it is.

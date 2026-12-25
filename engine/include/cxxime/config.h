@@ -234,8 +234,8 @@ struct Config {
             int auto_max_tokens = 256;
             int auto_timeout_ms = 20000;
             double sure_add = -1.0;      // the lowest ln probability of a token of the edit
-            double sure_change = -0.5;
-            double sure_delete = -0.5;
+            double sure_change = -0.7;
+            double sure_delete = -1.0;
 
             bool model_may_add() const { return model_access == "add" || model_may_edit(); }
             bool model_may_edit() const { return model_access == "edit"; }

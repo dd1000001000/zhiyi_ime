@@ -256,8 +256,17 @@ public:
         }
     }
 
-    MixedReading read(const std::string& line, const std::vector<bool>& number_pad,
+    MixedReading read(const std::string& typed, const std::vector<bool>& number_pad,
                       const std::vector<std::size_t>& flipped) {
+        if (const std::string letters = letters_apart(typed); !letters.empty()) {
+            MixedReading reading = read(letters, {}, flipped);
+            for (MixedUnit& unit : reading.units) {
+                unit.begin *= 2;
+                unit.end = unit.end * 2 - 1;
+            }
+            return reading;
+        }
+        const std::string line = capitals_are_pinyin(typed) ? to_lower(typed) : typed;
         MixedReading reading;
         std::size_t number = 0;
         for_chunks(line, [&](std::size_t begin, std::size_t end) {
@@ -328,6 +337,42 @@ public:
     }
 
 private:
+    // 全拼: the letters of "n i h a o", small ones with a space between any two that are whole syllables; else empty.
+    std::string letters_apart(const std::string& line) {
+        std::string letters;
+        if (scheme_ != MixedScheme::kPinyin || line.size() < 3 || line.size() % 2 == 0) return letters;
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            if (i % 2 == 1 ? line[i] != ' ' : !(is_letter(line[i]) && !is_upper(line[i]))) return {};
+            if (i % 2 == 0) letters += line[i];
+        }
+        return best_path(letters, false).score == kNone ? std::string() : letters;
+    }
+
+    // 全拼: "Jintian hen lei". Each word of the line is whole syllables, none with a capital is a word of the list, and the
+    // line is not all capitals: the shift key was meant for the first letter of a word, if at all. A capital behind a small
+    // letter (ronghuoAlibaba) begins a name, and one alone is a letter (wo xuan A).
+    bool capitals_are_pinyin(const std::string& line) {
+        if (scheme_ != MixedScheme::kPinyin || std::none_of(line.begin(), line.end(), is_upper)) return false;
+        if (std::none_of(line.begin(), line.end(), [](char c) { return is_letter(c) && !is_upper(c); })) return false;
+        for (std::size_t at = 0; at < line.size();) {
+            if (raw_length(line, at) > 0) return false;  // a path, an address
+            std::size_t end = at;
+            while (end < line.size() && is_letter(line[end])) ++end;
+            if (end == at) {
+                if (is_digit(line[at])) return false;
+                ++at;
+                continue;
+            }
+            for (std::size_t i = at + 1; i < end; ++i) {
+                if (is_upper(line[i]) && !is_upper(line[i - 1])) return false;
+            }
+            const std::string typed = line.substr(at, end - at), word = to_lower(typed);
+            if ((typed != word && (listed(word) || word.size() == 1)) || best_path(word, false).score == kNone) return false;
+            at = end;
+        }
+        return true;
+    }
+
     template <class Visit>
     static void for_chunks(const std::string& line, Visit&& visit) {
         std::size_t begin = 0;
@@ -998,9 +1043,16 @@ bool has_chinese(const MixedReading& reading) {
 std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme) {
     const bool apart = scheme == MixedScheme::kPinyin || scheme == MixedScheme::kShuangpin || !has_chinese(reading);
     const auto syllable = [](const MixedUnit& unit) { return unit.kind == MixedUnit::Kind::kSyllable; };
+    // It parts two syllables (xi'an): they are parted already, and the model takes it for an r (儿). Not in you're.
+    const auto only_parts = [&](std::size_t i) {
+        return scheme != MixedScheme::kZhuyin && reading.units[i].reading == "'" && i > 0 && i + 1 < reading.units.size() &&
+               syllable(reading.units[i - 1]) && syllable(reading.units[i + 1]) && reading.units[i + 1].reading != "re" &&
+               reading.units[i - 1].chunk == reading.units[i + 1].chunk;
+    };
     std::string input;
     for (std::size_t i = 0; i < reading.units.size(); ++i) {
         const MixedUnit& unit = reading.units[i];
+        if (only_parts(i)) continue;
         if (i > 0) {
             const MixedUnit& last = reading.units[i - 1];
             const bool wide = unit.chunk != last.chunk && (apart || (!syllable(last) && !syllable(unit)));

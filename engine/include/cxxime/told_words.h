@@ -18,6 +18,10 @@ class Dict;
 // The toneless syllables one character can be read as. Empty: no word goes over this place.
 using ReadPlace = std::vector<std::string>;
 
+// `text` without the little words at its ends (我 的 了 是 叫 …): 林晓梅 of 叫林晓梅, nothing of 我叫. Another text than
+// `text`: that is a piece of a sentence, no word.
+std::string_view without_little_words(std::string_view text);
+
 // The places of a text: each character as the dictionary reads it.
 std::vector<ReadPlace> places_of_text(std::string_view text, const CharReadings& readings);
 

@@ -16,10 +16,11 @@ namespace cxxime {
 struct CorrectionPiece {
     std::size_t start = 0, length = 0;  // without the line break
 };
-// Cut at every line break (the model stops writing at the first one; an embedded object counts as one), then into
+// Cut at every line break (the model stops writing at the first one; an embedded object counts as one), a line with a tab
+// or two wide gaps into its cells too, then into
 // pieces of at most `most` characters (twice as many without Chinese): after the last sentence end in reach, else the last comma, else outside links,
-// numbers and words; never before a quarter of `most`. The blanks at both ends of a piece are not in it, and pieces with no
-// letter or Chinese character are left out.
+// numbers and words; never before a quarter of `most`. The blanks at both ends of a piece are not in it, and pieces with fewer
+// than two letters or Chinese characters, or with one word again and again, are left out.
 std::vector<CorrectionPiece> correction_pieces(std::wstring_view text, int most);
 
 // Where the last sentence of `text`, the text before the caret, begins. The sentence's own end mark and the spaces at the
@@ -52,12 +53,14 @@ struct CorrectionChange {
 };
 // The changes of one answer that are allowed, in order. Taken back are: a new number, link, symbol or English word, the
 // loss of one (整理 may cut out a filler, a repeat or what a correction phrase takes back), an English word turned into
-// Chinese, spaces or width only, and what touches a word of the user's. An English word may become a known one at most
+// Chinese, spaces or width only, the blanks between columns, one side of a contrast that 整理 cut out (A，不是B), a rare
+// character that 改错 replaced, a 不 or 没 that 改错 added or lost (不不 is a slip), and what touches a word of the user's. An English word may become a known one at most
 // two letters away. `tidy`: the answer of the 整理 tag; 改错 may also change at most max_change_chars at a place, and
 // loses all changes when they are too much of the piece.
 std::vector<CorrectionChange> checked_changes(std::wstring_view piece, std::wstring_view answer, bool tidy,
                                               const CorrectionRules& rules);
-// The piece gets at least tidy_shorter characters shorter: 整理 is used, and 改错 need not run on.
+// The piece gets at least tidy_shorter characters shorter, and a filler, something said twice or a correction phrase is
+// among what goes: 整理 is used, and 改错 need not run on.
 bool tidy_wins(std::wstring_view piece, const std::vector<CorrectionChange>& changes, const CorrectionRules& rules);
 
 std::wstring apply_changes(std::wstring_view text, const std::vector<CorrectionChange>& changes);

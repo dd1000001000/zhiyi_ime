@@ -377,7 +377,7 @@
 
 展开后移动、翻行、选词和收起的按键与鼠标操作，和 [横排展开更多候选](candidate-window.md#横排展开更多候选issue-69) 相同。其他键关掉词列表，照常输入。
 
-转换时，模型会参考读音对得上的你自己的词和内置词库里 4 个字以上的词，一共最多 10 个。你自己的词是自定义词表里的词（导入的词表里很常用的词除外，例如“我的”），以及内置词库里没有的、你造的词和学到的新词（例如名字）。
+转换时，模型会参考读音对得上的你自己的词和内置词库里 4 个字以上的词，一共最多 10 个。你自己的词是自定义词表里的词（导入的词表里很常用的词除外，例如“我的”），以及内置词库里没有的、你造的词和学到的新词（例如名字；从句子里学到的半截，例如“来我”，不算）。
 
 下面有虚线的词是模型不太确定的，有实线的是你选过的。模型还没载入或来不及时，先给出不用它的句子。
 选完一个词，整句重新分成词组，例如“其”和选好的“实”合成“其实”。选过的词不会被拆开，模型也不会再改它。上屏后和平时打字一样学习。
@@ -650,7 +650,7 @@
 | `playground.uni.correct.max_chars` / `sentence_chars` * | 1000 / 256 | 选中的文字最多多少字（1–1000）；没选中时往光标前读多少字找这一句（16–1000） |
 | `playground.uni.correct.before_chars` / `after_chars` * | 128 / 64 | 看要改的文字前面、后面多少个字（0–128），0 = 不看。前面的从一句的开头算起，整理时不看；一段停在句末或行末时才看后面的 |
 | `playground.uni.correct.piece_chars` / `piece_timeout_ms` * | 128 / 10000 | 一次交给模型多少字（16–128，没有汉字时加倍）；一段最多等多少毫秒 |
-| `playground.uni.correct.tidy_shorter` / `max_change_chars` / `max_changed_ratio` * | 2 / 4 / 0.3 | 整理后至少短几个字才用整理的结果；改错一处最多几个字；改动超过这个比例就都不要（0 = 不看） |
+| `playground.uni.correct.tidy_shorter` / `max_change_chars` / `max_changed_ratio` * | 2 / 4 / 0.3 | 整理后至少短几个字才用整理的结果（删掉的里还要有口头语、说了两遍的或改口）；改错一处最多几个字；改动超过这个比例就都不要（0 = 不看） |
 | `playground.uni.correct.note_min_score` * | 8 | 用一段文字的读音去找记忆时最低的分数 |
 | `playground.uni.correct.user_words` * | 5 | 读音和文字里某一处相同的你自己的词，最多告诉模型几个（0–10） |
 | `playground.uni.correct.message_ms` * | 2000 | “没有要改的”等提示显示多少毫秒 |
@@ -666,7 +666,7 @@
 | `playground.uni.memory.auto_idle_seconds` * | 30 | 自动记忆：停下多少秒后整理 |
 | `playground.uni.memory.auto_min_chars` / `auto_max_chars` * | 10 / 512 | 自动记忆：少于多少字不整理、最多留多少字 |
 | `playground.uni.memory.auto_max_tokens` / `auto_timeout_ms` * | 256 / 20000 | 自动记忆：模型最多写多少、最多等多少毫秒 |
-| `playground.uni.memory.sure_add` / `sure_change` / `sure_delete` * | -1 / -0.5 / -0.5 | 自动记忆：把握（一条改动里最低的对数概率）低于多少时不新增、不更新、不删除 |
+| `playground.uni.memory.sure_add` / `sure_change` / `sure_delete` * | -1 / -0.7 / -1 | 自动记忆：把握（一条改动里最低的对数概率）低于多少时不新增、不更新、不删除 |
 | `playground.uni.choice.enable` | false | 高级选词，`laya.rank` 开着时有效 |
 | `playground.uni.choice.weight` * | 0.5 | 高级模型的分数占几成（0–1），其余是选词模型或插件的 |
 | `playground.uni.choice.context_chars` / `after_chars` * | 256 / 16 | 看光标前（0–512）、光标后（0–128）多少个字 |

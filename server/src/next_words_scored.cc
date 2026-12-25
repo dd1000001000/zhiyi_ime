@@ -10,6 +10,8 @@
 #include <cxxime/script_convert.h>
 #include <cxxime/told_words.h>
 
+#include "plugin_util.h"
+
 namespace {
 
 // The user may write the notes in the other script than the one typed now.
@@ -37,12 +39,39 @@ void join_words(const std::vector<std::string>& words, int count, const cxxime::
     }
 }
 
+// The sentence the text ends with twice (我到了，我到了。); "": it does not. Three characters or more, and not one again and
+// again (哈哈哈哈).
+std::wstring said_twice(const std::string& context) {
+    constexpr const wchar_t* kBetween = L" \t\r\n，,。.！!？?…、；;：:～~";
+    std::wstring text = cxxime::plugin::wide(context);
+    const auto trim = [&](std::wstring* one) { one->erase(one->find_last_not_of(kBetween) + 1); };
+    const auto ends = [&](const std::wstring& one, const std::wstring& end) {
+        return one.size() >= end.size() && one.compare(one.size() - end.size(), end.size(), end) == 0;
+    };
+    trim(&text);
+    for (std::size_t size = text.size() / 2; size >= 3; --size) {
+        const std::wstring sentence = text.substr(text.size() - size);
+        if (sentence.find_first_of(kBetween) == 0 || sentence.find_first_not_of(sentence[0]) == std::wstring::npos) continue;
+        std::wstring first = text.substr(0, text.size() - size);
+        trim(&first);
+        if (!ends(first, sentence)) continue;
+        first.erase(first.size() - size);
+        const bool whole = first.empty() || std::wstring_view(kBetween).find(first.back()) != std::wstring_view::npos;
+        if (whole || ends(first, sentence)) return sentence;
+    }
+    return {};
+}
+
 }  // namespace
 
 std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsProvider*>& chain, cxxime::NextWordsAsk ask,
                                            UniScorer& scorer, const cxxime::PluginRankQuery* second,
                                            UniScorer::Clock::time_point until, long long* source_ms) {
     std::vector<cxxime::ProposedWord> pool;
+    const std::string said = second ? cxxime::plugin::utf8(said_twice(ask.context)) : std::string();
+    const auto again = [&](const std::string& word) {  // it would begin that sentence a third time
+        return !said.empty() && (said.compare(0, word.size(), word) == 0 || word.compare(0, said.size(), said) == 0);
+    };
     const bool loaded = second && scorer.ready();
     if (second) {
         ask.pool = &pool;
@@ -53,6 +82,13 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
     std::vector<std::string> now = cxxime::next_words_from_chain(chain, ask).value_or(std::vector<std::string>());
     *source_ms = std::chrono::duration_cast<std::chrono::milliseconds>(UniScorer::Clock::now() - started).count();
     if (!second) return now;
+    const auto without_again = [&](std::vector<std::string> words) {
+        words.erase(std::remove_if(words.begin(), words.end(), again), words.end());
+        return words;
+    };
+    now = without_again(std::move(now));
+    pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const cxxime::ProposedWord& word) { return again(word.text); }),
+               pool.end());
 
     cxxime::PluginRankQuery query = *second;
     for (const cxxime::ProposedWord& word : pool) {
@@ -60,6 +96,7 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
     }
     std::vector<std::string> rests;  // 智能 after 具身
     for (const std::string& word : second->user_words) rests.push_back(cxxime::rest_of_word(word, second->context));
+    rests = without_again(std::move(rests));
     join_words(rests, static_cast<int>(rests.size()), *ask.config, &pool, &query);
     if (query.candidates.size() < 2) return now;
     if (!loaded) {
@@ -67,7 +104,7 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
         return now;
     }
     const UniScorer::Reading reading = scorer.read(*second);
-    join_words(scorer.note_words(*second, reading), ask.config->uni.predict.note_words, *ask.config, &pool, &query);
+    join_words(without_again(scorer.note_words(*second, reading)), ask.config->uni.predict.note_words, *ask.config, &pool, &query);
     const std::optional<cxxime::PluginRankAnswer> answer = scorer.ask(query, until, &reading);
     if (!answer || answer->scores.size() != query.candidates.size()) return now;
     return cxxime::next_words_page(*ask.config, pool, answer->scores, ask.count);

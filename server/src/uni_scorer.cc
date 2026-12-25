@@ -6,10 +6,12 @@
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
+#include <cxxime/script_convert.h>
 #include <cxxime/uni_files.h>
 #include <cxxime/word_scores.h>
 
@@ -56,6 +58,25 @@ const char* tag_of(const std::string& scheme) {
     return tag == kTags.end() ? cxxime::uni::kTagPinyin : tag->second;
 }
 
+// Traditional writes some characters in several ways (爲 / 為, 裏 / 裡, 麪 / 麵) and the model learned Taiwan's: it is shown
+// those. It scores the candidates by their places, so the screen keeps the user's own.
+std::string in_learned_forms(const std::string& text, std::string_view tag) {
+    constexpr std::string_view kTraditional = "繁體";
+    if (tag.substr(0, kTraditional.size()) != kTraditional) return text;
+    return cxxime::ScriptConverter::shared()->apply_variants(text, cxxime::Variant::kTaiwan);
+}
+
+Prompt scoring_prompt(const PluginRankQuery& query, const UniScorer::Reading& reading) {
+    Prompt prompt;
+    prompt.tag = tag_of(query.scheme);
+    prompt.pinned = reading.notes.pinned;
+    prompt.recalled = reading.notes.recalled;
+    prompt.before = in_learned_forms(reading.text, prompt.tag);
+    prompt.after = in_learned_forms(query.after, prompt.tag);
+    for (const std::string& word : query.user_words) prompt.words.push_back(in_learned_forms(word, prompt.tag));
+    return prompt;
+}
+
 }  // namespace
 
 std::string last_characters(const std::string& text, std::size_t count) {
@@ -74,27 +95,12 @@ std::string next_scheme(const Config& config) {
 }
 
 Prompt choice_prompt(const PluginRankQuery& query, const UniScorer::Reading& reading) {
-    Prompt prompt;
-    prompt.tag = tag_of(query.scheme);
-    prompt.pinned = reading.notes.pinned;
-    prompt.recalled = reading.notes.recalled;
-    prompt.before = reading.text;
-    prompt.after = query.after;
+    Prompt prompt = scoring_prompt(query, reading);
     prompt.input = query.input;
-    prompt.words = query.user_words;
     return prompt;
 }
 
-Prompt next_prompt(const PluginRankQuery& query, const UniScorer::Reading& reading) {
-    Prompt prompt;
-    prompt.tag = tag_of(query.scheme);
-    prompt.before = reading.text;
-    prompt.after = query.after;
-    prompt.pinned = reading.notes.pinned;
-    prompt.recalled = reading.notes.recalled;
-    prompt.words = query.user_words;
-    return prompt;
-}
+Prompt next_prompt(const PluginRankQuery& query, const UniScorer::Reading& reading) { return scoring_prompt(query, reading); }
 
 std::string steady_text(const std::string& text, std::size_t room, std::string* start) {
     constexpr std::size_t kStartChars = 32;  // enough to find the place again
@@ -217,7 +223,15 @@ struct UniScorer::State {
         const Reading reading = have ? *have : state->read(query);
         Prompt prompt = state->choice() ? choice_prompt(query, reading) : next_prompt(query, reading);
         std::vector<std::string> candidates;
-        for (const cxxime::PluginRankCandidate& candidate : query.candidates) candidates.push_back(candidate.text);
+        const auto offered = [&](const std::string& text) {
+            return std::any_of(query.candidates.begin(), query.candidates.end(),
+                               [&](const cxxime::PluginRankCandidate& candidate) { return candidate.text == text; });
+        };
+        for (const cxxime::PluginRankCandidate& candidate : query.candidates) {
+            std::string learned = in_learned_forms(candidate.text, prompt.tag);
+            // Both 裏 and 裡 are there: each is scored as it is, or they would stand side by side.
+            candidates.push_back(learned == candidate.text || offered(learned) ? candidate.text : std::move(learned));
+        }
         const std::size_t count = candidates.size();
         if (state->model.score(*config, state->lora, std::move(prompt), std::move(candidates),
                                config->uni.choice.timeout_ms, [state, key, generation, count](const Scores& scores) {

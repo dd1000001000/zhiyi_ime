@@ -178,8 +178,8 @@
                 "auto_max_tokens": 256,
                 "auto_timeout_ms": 20000,
                 "sure_add": -1.0,
-                "sure_change": -0.5,
-                "sure_delete": -0.5
+                "sure_change": -0.7,
+                "sure_delete": -1.0
             },
             "choice": {
                 "enable": false,

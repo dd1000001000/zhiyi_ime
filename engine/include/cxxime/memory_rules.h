@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include <cxxime/memory_finder.h>
 #include <cxxime/uni_model.h>
 
 namespace cxxime {
@@ -25,15 +26,17 @@ struct MemoryEdit {
 struct MemoryRules {  // from Config::UniConfig::Memory
     // The lowest ln probability a token of the line may have.
     double sure_add = -1.0;
-    double sure_change = -0.5;
-    double sure_delete = -0.5;
+    double sure_change = -0.7;
+    double sure_delete = -1.0;
     int note_chars = 256;
 };
 
 // Something about the user may be in it: "I", or a word that asks to remember or to forget.
 bool worth_asking(std::string_view typed);
-// The notes for the prompt: those sharing most of their words with the text, at most `most`; in the order of `notes`.
-std::vector<std::size_t> notes_to_show(const std::vector<std::string>& notes, std::string_view typed, std::size_t most);
+// The notes for the prompt, at most `most`: those most like the text first (BM25), which the model finds best there, then
+// the others in the order of `notes`.
+std::vector<std::size_t> notes_to_show(const std::vector<std::string>& notes, std::string_view typed, std::size_t most,
+                                       const MemoryIndex::Options& options = {});
 // The edits of an answer that pass every check. `shown`: the notes of the prompt; `all`: every note, for doubles.
 std::vector<MemoryEdit> accepted_edits(const uni::Written& answer, const std::vector<std::string>& shown,
                                        const std::vector<std::string>& all, std::string_view typed, const MemoryRules& rules);

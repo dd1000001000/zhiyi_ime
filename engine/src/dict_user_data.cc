@@ -18,6 +18,7 @@
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/query_budget.h>
+#include <cxxime/told_words.h>
 #include <cxxime/user_lexicon.h>
 
 #include "binary_format.h"
@@ -147,7 +148,8 @@ bool Dict::is_own_word(const Candidate& word) const {
     if (characters < 2) return false;
     if (is_listed_word(word.text)) return true;
     if (word.origin == CandidateOrigin::kComposed) {
-        if (!word.learned || characters > kLearnedWordCharacters) return false;
+        // Picked character by character: a name (倪浩), or a piece of a sentence (来我).
+        if (!word.learned || characters > kLearnedWordCharacters || without_little_words(word.text) != word.text) return false;
     } else if (!word.learned && word.origin != CandidateOrigin::kUser && word.origin != CandidateOrigin::kLearned &&
                !made_by_user(word.text)) {
         return false;

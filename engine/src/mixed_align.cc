@@ -32,6 +32,7 @@ constexpr double kSlip = 0.5;            // and one more for each letter that di
 constexpr double kNoKeys = 1.5;          // a Chinese character nobody typed
 constexpr double kOtherKey = 1.2;        // a character on the key of another
 constexpr double kOneMissing = 1.0;      // a key that made nothing, any other character nobody typed
+constexpr double kLink = 0.1;            // what the model changed in a link, an address or a path: that is put back as typed
 constexpr double kUnknownWord = -9.0;    // log10 P of a character the dictionary does not have
 constexpr double kListedWord = -6.0;     // at least that of a word of the user's lists that the dictionary has
 constexpr std::size_t kMaxSyllable = 6;  // letters
@@ -64,6 +65,7 @@ struct Character {  // of the sentence
     char32_t key = 0;
     std::size_t first = 0, last = 0;  // the keys it took, [first, last)
     bool plain = false;               // 注音: one of the keys of a syllable, written as they are (T3)
+    bool link = false;                // in the place of a link, with a key of it or without
     std::string reading;              // han: the syllable it was typed as
 };
 
@@ -151,9 +153,14 @@ public:
                 if (steps_[row_ + i].cost == kFar) continue;
                 if (i + 1 < width) {  // a key that made nothing; ' only parts syllables
                     const bool nothing = is_apostrophe(reading_.units[keys_.unit[i]]);
-                    offer(row_ + i + 1, row_ + i, nothing ? 0.0 : kOneMissing, nullptr);
+                    offer(row_ + i + 1, row_ + i, nothing ? 0.0 : in_link(i) ? kLink : kOneMissing, nullptr);
                 }
                 if (j == characters.size()) continue;
+                if (in_link(i)) {
+                    const bool same = keys_.keys[i] == characters[j].key;
+                    offer(next_ + i + 1, row_ + i, same ? 0.0 : kLink, nullptr, true);
+                }
+                if (in_link(i) || (i > 0 && in_link(i - 1))) offer(next_ + i, row_ + i, kLink, nullptr, true);
                 if (!plain_.empty()) plain(characters, j, i);
                 if (characters[j].han) han(characters[j], i);
                 else other(characters[j], i);
@@ -168,6 +175,7 @@ public:
                 character.first = step.from % width;
                 character.last = at % width;
                 character.plain = step.plain;
+                character.link = step.link;
                 if (step.reading != nullptr) character.reading = *step.reading;
             }
             at = step.from;
@@ -181,8 +189,10 @@ private:
         double cost = kFar;
         std::size_t from = 0;
         const std::string* reading = nullptr;
-        bool plain = false;
+        bool plain = false, link = false;
     };
+
+    bool in_link(std::size_t key) const { return key < keys_.keys.size() && reading_.units[keys_.unit[key]].kind == Kind::kRaw; }
 
     // The characters from j on are the keys of the syllable that begins at key i.
     void plain(const std::vector<Character>& characters, std::size_t j, std::size_t i) {
@@ -198,8 +208,8 @@ private:
         if (steps_[to].from == row_ + i) steps_[to].plain = true;
     }
 
-    void offer(std::size_t to, std::size_t from, double cost, const std::string* reading) {
-        if (steps_[from].cost + cost < steps_[to].cost) steps_[to] = {steps_[from].cost + cost, from, reading};
+    void offer(std::size_t to, std::size_t from, double cost, const std::string* reading, bool link = false) {
+        if (steps_[from].cost + cost < steps_[to].cost) steps_[to] = {steps_[from].cost + cost, from, reading, false, link};
     }
 
     void other(const Character& character, std::size_t i) {
@@ -308,7 +318,7 @@ std::vector<Cell> cells_of(const MixedReading& reading, const Keys& keys, const 
     // between two numbers, that nobody typed is left out, and what stands in the place of a sign (20㎡ -> 20亩).
     for (std::size_t i = 0; i < characters.size(); ++i) {
         const Character& extra = characters[i];
-        if (extra.first != extra.last || (!extra.han && !is_letter(extra.key))) continue;
+        if (extra.first != extra.last || extra.link || (!extra.han && !is_letter(extra.key))) continue;
         std::size_t next = i + 1;
         while (next < characters.size() && characters[next].first == characters[next].last) ++next;
         std::size_t first = i;
@@ -547,11 +557,14 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
     const bool english = scheme == MixedScheme::kEnglish;  // words, marks and spaces are the keys, whatever the model wrote
     const Keys keys = keys_of(reading);
     if (Aligner(reading, line, keys, scheme, readings).align(characters) > static_cast<double>(units.size())) return std::nullopt;
-    // No number may be lost, added or changed; the digits of a syllable's keys were compared with these already.
+    // No number may be lost, added or changed; the digits of a syllable's keys were compared with these already, and a link
+    // is put back as typed.
     std::u32string typed_digits, written_digits;
-    std::copy_if(keys.keys.begin(), keys.keys.end(), std::back_inserter(typed_digits), is_digit);
+    for (std::size_t i = 0; i < keys.keys.size(); ++i) {
+        if (is_digit(keys.keys[i]) && units[keys.unit[i]].kind != Kind::kRaw) typed_digits += keys.keys[i];
+    }
     for (const Character& c : characters) {
-        if (is_digit(c.key) && !c.plain) written_digits += c.key;
+        if (is_digit(c.key) && !c.plain && !c.link) written_digits += c.key;
     }
     if (typed_digits != written_digits) return std::nullopt;
 

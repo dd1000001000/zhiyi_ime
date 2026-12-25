@@ -23,11 +23,13 @@ struct CorrectionView {
         kUnreadable,  // the program does not give its text
         kTooLong,
         kNothing,     // no text before the caret
+        kBusy,        // typing or recording goes on
         kNoModel,     // not downloaded
         kUnavailable,
         kFailed,
         kSomeFailed,  // `count` pieces
         kLost,        // the program's text is another one now
+        kNotWritten,  // the program refused the changes
     };
     struct Change {
         std::size_t start = 0, length = 0;  // UTF-16 units of CorrectionView::text

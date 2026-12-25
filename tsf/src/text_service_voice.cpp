@@ -89,6 +89,7 @@ void TextService::_show_voice_text(const std::wstring& text, bool commit) {
         _enqueue_event_trace("voice_text", "composition_failed", true);
         if (_composition) _end_composition(context);
         insert_text(text, true);
+        _keptVoiceText = text;
     }
     context->Release();
 }

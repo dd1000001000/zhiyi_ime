@@ -161,10 +161,14 @@ MixedInput::Outcome MixedInput::converted_key(Key key, std::string_view text) {
     case Key::kDelete:
     case Key::kEscape: back_to_letters(); break;
     case Key::kLeft: go(next_group(focus_, false)); break;
-    case Key::kRight: go(next_group(focus_ + 1, true)); break;
+    case Key::kRight:
+        if (focus_ < groups_.size()) focus_ = next_group(focus_ + 1, true);
+        break;
     case Key::kHome: go(next_group(0, true)); break;
-    case Key::kEnd: go(next_group(groups_.size(), false)); break;
-    case Key::kDown: return handled(focus_ < groups_.size() ? Do::kOpenList : Do::kNothing);
+    case Key::kEnd: focus_ = groups_.size(); break;
+    case Key::kDown:
+        if (focus_ == groups_.size()) focus_ = next_group(focus_, false);  // behind the sentence: its last word
+        return handled(focus_ < groups_.size() ? Do::kOpenList : Do::kNothing);
     case Key::kUp: correct(); break;
     default: break;
     }
@@ -339,7 +343,8 @@ MixedInput::Outcome MixedInput::commit(std::string text, bool as_typed) {
 // ---- Correcting the letters ----
 
 void MixedInput::correct() {
-    if (focus_ >= groups_.size()) focus_ = groups_.size() - 1;
+    if (focus_ == groups_.size()) focus_ = next_group(focus_, false);
+    if (focus_ == groups_.size()) --focus_;  // marks alone
     correction_ = Correction{line_, number_pad_, focus_, {}};
     for (const MixedGroup& group : groups_) correction_->letters.push_back({group.begin, group.end});
     caret_ = groups_[focus_].end;
@@ -561,7 +566,12 @@ MixedInput::Outcome MixedInput::finish_group() {
         pieces.back().picked.push_back(std::move(step.word));
     }
     steps_.clear();
+    // The word that stood there, picked: the space behind it stays (选词 2.0).
+    std::string picked;
+    for (const MixedPiece& piece : pieces) picked += piece.text;
+    const bool space = at < whole_.end && whole_.text == picked + ' ' + line_.substr(at, whole_.end - at);
     as_typed(whole_.end);
+    if (space) pieces.back().text.insert(0, 1, ' ');
     for (MixedPiece& piece : pieces) piece.fixed = true;
     pieces.front().space_before = whole_.space_before;
     group = group_of(std::move(pieces));
@@ -574,7 +584,7 @@ MixedInput::Outcome MixedInput::finish_group() {
     const std::size_t next = next_group(focus_ + 1, true);
     // What stands behind the word may read otherwise now. An earlier question for it is dropped by this pick: asked again.
     const bool rewrite = last && next < groups_.size() && (!same || rewriting_ || rewritten_);
-    if (next < groups_.size()) focus_ = next;
+    focus_ = next;
     rewritten_.reset();
     state_ = State::kConverted;
     rewriting_ = rewrite;
@@ -681,6 +691,10 @@ void MixedInput::drop_words() {
 
 void MixedInput::cut(std::vector<MixedGroup> groups) {
     if (groups_.empty() || groups.empty() || !steps_.empty()) return;
+    replace_groups(std::move(groups));
+}
+
+void MixedInput::replace_groups(std::vector<MixedGroup> groups) {
     const std::optional<std::size_t> place =
         focus_ < groups_.size() ? std::optional<std::size_t>(groups_[focus_].begin) : std::nullopt;
     groups_ = std::move(groups);
@@ -770,7 +784,7 @@ bool MixedInput::converted(std::uint64_t generation, MixedSentence sentence, Not
         tail_ = kNoTail;
         state_ = State::kConverted;
         if (std::exchange(correction_, std::nullopt)) stand_at(place);
-        else focus_ = next_group(0, true);
+        else focus_ = groups_.size();  // behind the sentence, as the user may only type on
     } else if (state_ == State::kList) {
         rewritten_ = std::move(sentence);
         rewriting_ = false;
@@ -807,10 +821,8 @@ void MixedInput::take_rewritten(MixedSentence sentence) {
         return end == group.end ? text : std::string();
     };
     for (MixedGroup& group : sentence.groups) group.changed = group.text != text_before(group);
-    const std::size_t place = focus_ < groups_.size() ? groups_[focus_].begin : 0;
-    groups_ = std::move(sentence.groups);
     reading_ = std::move(sentence.reading);
-    stand_at(place);
+    replace_groups(std::move(sentence.groups));
 }
 
 void MixedInput::stand_at(std::size_t place) {
@@ -845,7 +857,8 @@ void MixedInput::set_full(bool full) { full_ = full; }
 std::size_t MixedInput::caret() const {
     if (correction_) return caret_;
     const int group = focus();
-    return group >= 0 ? groups_[static_cast<std::size_t>(group)].begin : caret_;
+    if (group >= 0) return groups_[static_cast<std::size_t>(group)].begin;
+    return state_ == State::kConverted ? line_.size() : caret_;
 }
 
 std::size_t MixedInput::tail() const { return (std::min)(tail_, line_.size()); }

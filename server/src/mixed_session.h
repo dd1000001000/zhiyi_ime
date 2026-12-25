@@ -54,7 +54,7 @@ public:
     // The line as the program gets it: the letters (注音: ㄅㄆㄇ), the sentence, or the sentence and new letters.
     struct Shown {
         std::string text;
-        std::size_t caret = 0;               // converted: where the focused group begins
+        std::size_t caret = 0;               // converted: where the focused group begins, or the end
         cxxime::MixedView::Span focus = {};  // the focused group; empty: none
     };
     using Outcome = cxxime::MixedInput::Outcome;

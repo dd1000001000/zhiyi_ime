@@ -27,7 +27,7 @@ struct MixedView {
     Span focused_keys;          // light highlight in `keys`
     std::size_t keys_caret = std::string::npos;  // in `keys`, while they are corrected; npos: none
     std::string text;           // the main line: the letters, the sentence, or the sentence and new letters
-    std::size_t caret = 0;      // in `text`; npos: none (converted)
+    std::size_t caret = 0;      // in `text`; npos: none (a converted group has the focus)
     Span focus;                 // the pill in `text`; empty: none
     std::vector<std::size_t> groups;  // where a group begins in `text`: long lines break there first
     std::vector<Span> unsure;   // dotted line

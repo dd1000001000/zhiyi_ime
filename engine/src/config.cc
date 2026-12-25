@@ -965,6 +965,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             number("slow_ms", 0, 60000, correct.slow_ms);
             load_double(c, "note_min_score", correct.note_min_score);
             correct.note_min_score = std::clamp(correct.note_min_score, 0.0, 100.0);
+            number("user_words", 0, 10, correct.user_words);
         }
         if (u.contains("memory") && u["memory"].is_object()) {
             auto& m = u["memory"];

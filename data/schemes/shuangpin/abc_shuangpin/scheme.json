@@ -23,7 +23,7 @@
       "a": "oa", "ai": "ol", "an": "oj", "ang": "oh", "ao": "ok", "e": "oe", "ei": "oq", "en": "of",
       "eng": "og", "er": "or", "o": "oo", "ou": "ob"
     },
-    "expected_collisions": {"lo": ["lo", "luo"], "lm": ["lue", "lve"], "nm": ["nue", "nve"]},
+    "expected_collisions": {"lm": ["lue", "lve"], "nm": ["nue", "nve"]},
     "example": {"text": "你好", "keys": "nihk"}
   }
 }

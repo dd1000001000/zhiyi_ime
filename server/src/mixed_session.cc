@@ -951,6 +951,8 @@ void MixedSession::open_list() {
     if (shown.size() > before.size() + behind.size() && shown.compare(0, before.size(), before) == 0 &&
         shown.compare(shown.size() - behind.size(), behind.size(), behind) == 0) {
         shown = shown.substr(before.size(), shown.size() - before.size() - behind.size());
+        shown.erase(shown.find_last_not_of(' ') + 1);  // 选词 2.0: the word is 选词
+        if (shown + behind == letters) shown = letters;  // as typed: listed once, with all its keys
     }
     const std::size_t page = static_cast<std::size_t>((std::min)(config().page_size, 10));
     if (chinese) read_words(typed, page, &list);
@@ -960,8 +962,10 @@ void MixedSession::open_list() {
         const bool here = !list.more || shown == letters || has_word(list, letters);
         if (here) move_word(&list, letters, group.end, list.more ? page - 1 : list.words.size());
     }
-    // So is what is shown now, and marked while the group is whole.
-    if (shown != letters && !has_word(list, shown, page)) move_word(&list, shown, list.end, 0);
+    // So is what is shown now, and marked while the group is whole. It stands for all of the keys (你好 for nihaob).
+    const bool listed = has_word(list, shown, page);
+    const std::size_t at = listed ? place_of(list, shown) : 0;
+    if (shown != letters && (!listed || list.ends[at] < list.end)) move_word(&list, shown, list.end, at);
     if (rest_in_text == 0) {
         while (list.marked < list.words.size() && list.words[list.marked].candidate.text != shown) ++list.marked;
     }
@@ -977,6 +981,18 @@ void MixedSession::read_words(const Typed& typed, std::size_t limit, MixedInput:
     const bool english = scheme_ == cxxime::MixedScheme::kEnglish;
     std::vector<cxxime::CandidateEntry> words = english ? setup_.engine->mixed_english_words(typed.run.keys, before)
                                                         : setup_.engine->mixed_words(typed.run, before, limit);
+    // What the group reads now (of one picked piece by piece, the rest), and whether that is the keys.
+    const std::string now = without_spaces(group.text.substr(input_.rest_in_text()));
+    const bool as_typed = now == without_spaces(line.substr(input_.rest(), group.end - input_.rest()));
+    // Whether a word that ends at `end` leaves it so, with the keys behind the word: 选词 where 选词v stands, v where v2.0
+    // does. What stands there is listed itself (open_list). Where Chinese can still be picked for those keys it is another.
+    const auto same = [&](const std::string& text, std::size_t end) {
+        if (end == group.end || (!as_typed && end == typed.ends.back())) return false;
+        const std::string left = line.substr(input_.rest(), typed.begin - input_.rest()) + text + line.substr(end, group.end - end);
+        if (without_spaces(left) != now) return false;
+        const std::vector<MixedUnit> behind = units_of(input_.reading(), line, end, group.end);
+        return std::none_of(behind.begin(), behind.end(), is_syllable);
+    };
     list->more = english ? words.size() > limit : words.size() >= limit;
     if (words.size() > limit) words.resize(limit);
     list->words.clear();
@@ -984,6 +1000,7 @@ void MixedSession::read_words(const Typed& typed, std::size_t limit, MixedInput:
     for (cxxime::CandidateEntry& word : words) {
         const std::size_t consumed = std::get<cxxime::TextSelectionAction>(word.selection).consumed_input_bytes;
         if (consumed == 0 || consumed > typed.ends.size()) continue;
+        if (same(word.candidate.text, typed.ends[consumed - 1])) continue;
         list->words.push_back(std::move(word));
         list->ends.push_back(typed.ends[consumed - 1]);
     }
@@ -1093,6 +1110,8 @@ MixedSession::Shown MixedSession::shown() const {
             shown.focus = span_of(static_cast<std::size_t>(focus));
             shown.focus.begin += input_.rest_in_text();  // of a group picked piece by piece, what is left
             shown.caret = shown.focus.begin;
+        } else {
+            shown.caret = shown.text.size();
         }
         return shown;
     }
@@ -1132,7 +1151,7 @@ cxxime::MixedView MixedSession::view(std::uint64_t candidate_revision) const {
         state == MixedInput::State::kConverted || state == MixedInput::State::kList || input_.correcting();
     view.open = true;
     view.text = shown.text;
-    view.caret = converted ? std::string::npos : shown.caret;
+    view.caret = converted && input_.focus() >= 0 ? std::string::npos : shown.caret;
     view.focus = shown.focus;
     view.notice = view_notice(input_.notice());
     view.hint = input_.correcting()                    ? View::Hint::kCorrecting

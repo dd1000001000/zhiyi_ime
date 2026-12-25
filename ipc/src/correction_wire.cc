@@ -39,7 +39,7 @@ bool decode_correction_start(std::string_view bytes, CorrectionStart* start) {
     std::uint32_t before = 0;
     if (!take(&bytes, &out.read) || !take(&bytes, &out.window) || !take(&bytes, &out.left) || !take(&bytes, &out.top) ||
         !take(&bytes, &out.right) || !take(&bytes, &out.bottom) || !take(&bytes, &before) || before > bytes.size() ||
-        out.read > CorrectionRead::kNothing) {
+        out.read > CorrectionRead::kBusy) {
         return false;
     }
     out.before.assign(bytes.substr(0, before));

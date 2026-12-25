@@ -205,7 +205,7 @@ struct Config {
             int message_ms = 2000;           // how long "nothing to change" and the like stay
             int slow_ms = 1000;              // a slower computer: Settings advises against it
             double note_min_score = 8.0;     // 记忆: a note under it does not fit the piece
-            int user_words = 5;              // the user's own words that read as a part of the piece, given to it
+            int user_words = 5;              // the user's own words that read as a part of the piece, given to it; 0: none
         };
         Correct correct;
 

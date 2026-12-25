@@ -94,8 +94,9 @@ std::string apply_rule(const FuzzyRule& rule, std::string_view s) {
     return {};
 }
 
+// lo (咯) has the keys of luo in most schemes and would share them with 落, 罗, 网络: full pinyin only.
 const std::set<std::string>& ignored_set() {
-    static const std::set<std::string> set = {"0", "1"};
+    static const std::set<std::string> set = {"0", "1", "lo"};
     return set;
 }
 
@@ -746,6 +747,7 @@ bool compile_shuangpin(const ShuangpinSpec& spec, const std::vector<std::string>
     std::map<std::string, std::vector<std::string>> alias_codes;
     for (const FuzzyGroup& group : kFuzzyGroups) {
         for (const std::string& s : syllabary) {
+            if (ignored_set().count(s)) continue;
             for (const FuzzyRule& rule : group.rules) {
                 const std::string alias = apply_rule(rule, s);
                 if (alias.empty() || alias == s) continue;

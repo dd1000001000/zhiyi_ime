@@ -74,11 +74,11 @@ public:
     std::uint64_t generation() const { return generation_; }
     const std::string& line() const { return line_; }  // every key typed
     const std::vector<bool>& number_pad() const { return number_pad_; }  // the bytes of the line from the number pad
-    std::size_t caret() const;  // byte of the line; converted: the focused group's begin; correcting: in the letters
+    std::size_t caret() const;  // byte of the line; converted: the focused group's begin, or the end; correcting: in the letters
     std::size_t tail() const;   // where the letters after a kept sentence begin; line().size() when none
     const std::vector<MixedGroup>& groups() const { return groups_; }  // the sentence (kConverted, kList, and before a tail)
     const MixedReading& reading() const { return reading_; }  // of that sentence
-    int focus() const;  // the group ← → stand on; -1 none
+    int focus() const;  // the group ← → stand on; -1: behind the sentence, as after Tab
     Notice notice() const { return notice_; }
     // From ↑ until the changed letters are converted (kCorrecting, then kConverting) the sentence stands as it was, and
     // groups() and reading() are places of the line before ↑.
@@ -155,6 +155,7 @@ private:
     void highlight_as_panel();
     void take_rewritten(MixedSentence sentence);
     std::size_t next_group(std::size_t from, bool forward) const;  // the next that is no symbol; none: groups_.size()
+    void replace_groups(std::vector<MixedGroup> groups);  // the focus stays at its place
     void stand_at(std::size_t place);  // the focus on the group there, or behind it when nothing is left to pick there
     std::size_t kept_end() const;      // behind the last group with a picked word
     std::size_t first_letter() const { return tail_ == kNoTail ? 0 : tail_; }
@@ -177,7 +178,7 @@ private:
     std::vector<MixedGroup> groups_;
     MixedReading reading_;
     std::size_t tail_ = kNoTail;
-    std::size_t focus_ = 0;  // groups_.size(): none
+    std::size_t focus_ = 0;  // groups_.size(): behind them
     Notice notice_ = Notice::kNone;
     bool commit_waits_ = false;
     bool rewriting_ = false;  // the groups behind the last picked one are asked for again

@@ -127,6 +127,10 @@ std::vector<std::size_t> order_plugin_sentences(const std::vector<std::optional<
                                                 const std::vector<double>& proposal_scores,
                                                 const std::vector<bool>& exact);
 
+// Whose pick the word `pick` is, for the profile page: the plugin's when it scored that word itself, else 高级选词's
+// (kRule: the page counts no such model). `plugin_scores`: the plugin's own, before the averaging; empty: none.
+RecommendedBy picked_by(const std::vector<std::optional<double>>& plugin_scores, std::size_t pick);
+
 // Which of `compared` come first when the entries whose text is in `texts` go first, in that
 // order, and the others follow in their order: a permutation as put_plugin_order takes it. The
 // identity when no entry's text is named.
@@ -144,7 +148,7 @@ void put_plugin_order(TranslationResult& result, const std::vector<std::size_t>&
 
 // Moves entry `from` (one of `compared`) to the first compared slot, or to the one after it with
 // laya.promote_position 2 (place_word_pick, laya_rerank.h: the same rule as the built-in model's), makes it
-// the only recommended one and marks the recommendation as the plugin's (`by`; promoted when `from` was not
+// the only recommended one and marks whose recommendation it is (`by`, picked_by; promoted when `from` was not
 // the first slot); the others keep their order.
 void put_plugin_pick_first(const Config& config, TranslationResult& result, const std::vector<std::size_t>& compared,
                            std::size_t from, RecommendedBy by,

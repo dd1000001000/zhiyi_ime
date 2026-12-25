@@ -10,7 +10,7 @@
 #include "correction_ui.h"
 
 struct CorrectionPanelText {
-    std::wstring notices[static_cast<int>(CorrectionView::Notice::kLost) + 1];  // Notice's order; kNone: empty
+    std::wstring notices[static_cast<int>(CorrectionView::Notice::kNotWritten) + 1];  // Notice's order; kNone: empty
     std::wstring apply, cancel, copy;
     std::wstring skip_one, skip_this, restore_this;  // one of several changes; the only or present one; it is off
     std::wstring select, space;                      // the arrow keys' word; the name of the space key

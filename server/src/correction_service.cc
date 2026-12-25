@@ -46,6 +46,7 @@ Notice notice_of(CorrectionRead read) {
     case CorrectionRead::kUnreadable: return Notice::kUnreadable;
     case CorrectionRead::kTooLong: return Notice::kTooLong;
     case CorrectionRead::kNothing: return Notice::kNothing;
+    case CorrectionRead::kBusy: return Notice::kBusy;
     default: return Notice::kNone;
     }
 }
@@ -317,6 +318,13 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         view.reveal = false;
     }
 
+    // With the lock. A digit: its change, if there is one.
+    void switch_change(std::uint32_t digit) {
+        if (digit == '0' || digit - '1' >= view.changes.size()) return;
+        view.changes[digit - '1'].on = !view.changes[digit - '1'].on;
+        show();
+    }
+
     void toggled(std::size_t change) {
         std::lock_guard<std::mutex> lock(mutex);
         if (state != State::kReady || change >= view.changes.size()) return;
@@ -492,23 +500,16 @@ CorrectionAnswer CorrectionService::key(std::uint32_t session, std::uint32_t key
         const State state = impl_->state;
         if (key == VK_RETURN && state == State::kRunning) return CorrectionAnswer::kEaten;
         if (key == VK_RETURN && state == State::kReady && impl_->changes_on() > 0) return CorrectionAnswer::kTake;
-        if (key >= '1' && key <= '9') {
-            const std::size_t change = key - '1';
-            if (change < impl_->view.changes.size() && state == State::kRunning) return CorrectionAnswer::kEaten;
-            if (change < impl_->view.changes.size() && state == State::kReady) {
-                impl_->view.changes[change].on = !impl_->view.changes[change].on;
-                impl_->show();
+        const bool digit = key >= '0' && key <= '9';
+        const bool moves = key == VK_LEFT || key == VK_RIGHT || key == VK_SPACE;
+        if (digit || moves) {
+            // Never the program's while the text is shown, used or not: they would replace the selected text.
+            if (state != State::kMessage) {
+                if (state == State::kReady && moves) impl_->move_or_switch(key);
+                if (state == State::kReady && digit) impl_->switch_change(key);
                 return CorrectionAnswer::kEaten;
             }
-            answer = CorrectionAnswer::kNone;  // typed into the program
-        }
-        if (key == VK_LEFT || key == VK_RIGHT || key == VK_SPACE) {
-            if (!impl_->view.changes.empty() && state == State::kRunning) return CorrectionAnswer::kEaten;
-            if (state == State::kReady) {
-                impl_->move_or_switch(key);
-                return CorrectionAnswer::kEaten;
-            }
-            answer = CorrectionAnswer::kNone;  // the program's
+            answer = CorrectionAnswer::kNone;  // a message only: the program's
         }
         old = impl_->end(State::kClosed);
     }
@@ -536,7 +537,7 @@ void CorrectionService::written(std::uint32_t session, CorrectionWrite result) {
         return;
     }
     impl_->state = Impl::State::kLost;
-    impl_->view.notice = Notice::kLost;
+    impl_->view.notice = result == CorrectionWrite::kChanged ? Notice::kLost : Notice::kNotWritten;
     impl_->view.current = -1;
     impl_->show();
 }

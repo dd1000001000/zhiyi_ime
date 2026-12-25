@@ -3278,6 +3278,7 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
         rank_plugin_.work_key = key;
     }
     const bool plugin_scored = answer && answer->scores.size() == compared.size();
+    const std::vector<Score> plugin_scores = plugin_scored ? answer->scores : std::vector<Score>();
     // Alone while the plugin has no answer, or no opinion on the page: then a word the 0.5B was not asked about (the
     // longer words of a table) keeps the first place, as in rank_with_choice.
     if (second.size() == compared.size() && (plugin_scored || second.front() || config.laya.promote_position == 2)) {
@@ -3290,7 +3291,7 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
             if (!previous.empty() && result.entries[i].candidate.text == previous) {
                 rank_plugin_.shown_key = key;
                 rank_plugin_.shown = {previous};
-                put_plugin_pick_first(config, result, compared, i, RecommendedBy::kPluginRank, spells_exactly);
+                put_plugin_pick_first(config, result, compared, i, rank_plugin_.shown_by, spells_exactly);
                 break;
             }
         }
@@ -3305,7 +3306,8 @@ void Engine::rank_with_plugin(const CompositionState& state, TranslationResult& 
     if (!pick) return;
     rank_plugin_.shown_key = key;
     rank_plugin_.shown = {result.entries[compared[*pick]].candidate.text};
-    put_plugin_pick_first(config, result, compared, compared[*pick], RecommendedBy::kPluginRank, spells_exactly);
+    rank_plugin_.shown_by = picked_by(plugin_scores, *pick);
+    put_plugin_pick_first(config, result, compared, compared[*pick], rank_plugin_.shown_by, spells_exactly);
 }
 
 std::shared_ptr<PluginRankQuery> Engine::make_plugin_query(const CompositionState& state,
@@ -3644,14 +3646,14 @@ char english_letter(const KeyEvent& event) {
 
 }  // namespace
 
-bool Engine::rank_english_with_plugin(const CompositionState& state, const std::string& typed,
-                                      std::vector<EnglishWord>& words) {
+RecommendedBy Engine::rank_english_with_plugin(const CompositionState& state, const std::string& typed,
+                                               std::vector<EnglishWord>& words) {
     // The words the built-in model would compare (LayaRerank::apply_english): at least two, and typed
     // letters. The privacy and host gates are the rank stage's (chosen, a ranker the session may use,
     // not a private box, the host usable).
     if (words.size() < 2 || typed.empty() ||
         !stage_active(ModelScenario::kRank, /*plugin=*/true, state.active().scheme)) {
-        return false;
+        return RecommendedBy::kNone;
     }
     const Config& config = runtime_->config();
     auto query = std::make_shared<PluginRankQuery>();
@@ -3667,6 +3669,8 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
         rank_plugin_.work = std::move(query);
         rank_plugin_.work_key = continuation_key(state);
     }
+    const std::vector<Score> plugin_scores =
+        answer && answer->scores.size() == words.size() ? answer->scores : std::vector<Score>();
     if (const SecondScores second_scores = choice_for_english(state, typed)) {  // 高级选词, as in rank_with_plugin
         std::vector<std::string> texts;
         for (const EnglishWord& word : words) texts.push_back(word.text);
@@ -3677,14 +3681,14 @@ bool Engine::rank_english_with_plugin(const CompositionState& state, const std::
             answer->scores = average_scores(answer->scores, second, config.uni.choice.weight);
         }
     }
-    if (!answer) return false;  // the dictionary order stays
+    if (!answer) return RecommendedBy::kNone;  // the dictionary order stays
     const std::vector<std::size_t> order = order_plugin_english(*answer, words.size());
-    if (order.empty()) return false;  // no opinion
+    if (order.empty()) return RecommendedBy::kNone;  // no opinion
     std::vector<EnglishWord> ordered;
     ordered.reserve(words.size());
     for (const std::size_t i : order) ordered.push_back(std::move(words[i]));
     words = std::move(ordered);
-    return true;
+    return picked_by(plugin_scores, order.front());
 }
 
 void Engine::refresh_english_candidates() {
@@ -3738,19 +3742,17 @@ void Engine::refresh_english_candidates() {
         // model is not asked), else the built-in model.
         const bool plugin_serves = plugin_chosen(runtime_->config(), ModelScenario::kRank);
         const std::string first_before = words.empty() ? std::string() : words.front().text;
-        bool plugin_ranked = false;
-        bool recommended = false;
-        if (plugin_serves) {
-            recommended = plugin_ranked = rank_english_with_plugin(context_.composition(), typed, words);
-        } else {
-            recommended = LayaRerank::instance().apply_english(
-                runtime_->config(), laya_context(context_.composition()), typed, words, may_record(),
-                choice_for_english(context_.composition(), typed));
-        }
         // Issue #78: whose recommendation it is, and whether the model moved it first.
-        RecommendedBy by = !recommended ? RecommendedBy::kNone
-                           : plugin_ranked ? RecommendedBy::kPluginRank
-                                           : RecommendedBy::kLayaWord;
+        RecommendedBy by = RecommendedBy::kNone;
+        if (plugin_serves) {
+            by = rank_english_with_plugin(context_.composition(), typed, words);
+        } else if (LayaRerank::instance().apply_english(
+                       runtime_->config(), laya_context(context_.composition()), typed, words, may_record(),
+                       choice_for_english(context_.composition(), typed))) {
+            by = RecommendedBy::kLayaWord;
+        }
+        bool recommended = by != RecommendedBy::kNone;
+        bool plugin_ranked = by == RecommendedBy::kPluginRank;
         bool promoted = recommended && !words.empty() && words.front().text != first_before;
         if (!recommended && !words.empty() && words.front().corrected) {
             recommended = true;  // only corrections: the best one is the recommendation

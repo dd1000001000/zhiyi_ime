@@ -80,7 +80,8 @@ enum class ImeStatusFlag : uint32_t {
     // 混输 is the language typed (CHINESE_MODE set too, TRADITIONAL its script). Older clients ignore it and show
     // 中 / 繁. Not InputMode::MIXED, an old Wubi + pinyin mode.
     MIXED_TYPING = 1u << 16,
-    // 混输 is ticked and can be used (uni::mixed_ready): the menu lists it.
+    // 混输 can be used, ticked or not (uni::mixed_ready: 高级模型 is on and its file for 混输 is installed): the menu
+    // lists it when it is ticked too.
     MIXED_READY = 1u << 17,
     // With MIXED_TYPING: its lines are 英文, whatever is typed.
     MIXED_ENGLISH = 1u << 18,
@@ -301,9 +302,10 @@ enum class IPCCommand : uint32_t {
     // Issue #62: switch the language. candidate_index: a LanguageCommand. Answered like
     // SET_CHINESE_MODE (the letters being typed are committed as they are).
     SET_LANGUAGE = 38,
-    // 混输: the text after the caret, at most 510 bytes UTF-8 in search_query and search_result continuing it. Sent
-    // right after SET_CONTEXT, only while the status has MIXED_TYPING and never from a private input box. An older
-    // server answers ERR_UNKNOWN_COMMAND, which is ignored.
+    // 高级模型: the text after the caret, at most 510 bytes UTF-8 in search_query and search_result continuing it. Sent
+    // where SET_CONTEXT is, behind it, when 高级选词, 高级联想, 混输 or 改错 reads it and there is some; empty: takes back
+    // the last one, when SET_CONTEXT was not sent (it forgets the last one itself). Never the text of a private input
+    // box. An older server answers ERR_UNKNOWN_COMMAND, which is ignored.
     SET_TEXT_AFTER_CARET = 39,
     // 改错 (cxxime/correction_wire.h). An older server answers ERR_UNKNOWN_COMMAND.
     CORRECTION = 40,

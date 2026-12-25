@@ -653,6 +653,7 @@ private:
         // (validated, in no order). A refresh waiting for its answer keeps them.
         std::string shown_key;
         std::vector<std::string> shown;
+        RecommendedBy shown_by = RecommendedBy::kPluginRank;  // of a rank plugin's page: whose pick `shown` is
         std::vector<CandidateEntry> generated;
 
         void forget_work() {
@@ -783,11 +784,11 @@ private:
     void refresh_english_candidates();
     // A rank plugin's say over the completions of an English word being typed (the words the built-in
     // model would reorder, LayaRerank::apply_english): reorders `words` by the cached answer (scored
-    // ones first by score, the others after them in their order) and returns true; without an answer
-    // it notes the question for the refresh path (take_plugin_rank_work) and returns false. Asks
-    // nothing in a private box or when the stage is not usable. Only called when the plugin is chosen.
-    bool rank_english_with_plugin(const CompositionState& state, const std::string& typed,
-                                  std::vector<EnglishWord>& words);
+    // ones first by score, the others after them in their order) and returns whose pick is first (picked_by);
+    // without an answer it notes the question for the refresh path (take_plugin_rank_work) and returns kNone.
+    // Asks nothing in a private box or when the stage is not usable. Only called when the plugin is chosen.
+    RecommendedBy rank_english_with_plugin(const CompositionState& state, const std::string& typed,
+                                           std::vector<EnglishWord>& words);
     // The page of english_entries_ starting at `offset`.
     TranslationResult english_page(int offset, int page_index) const;
     // Turns the page a candidate move or a page key asked for.

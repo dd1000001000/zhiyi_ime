@@ -16,7 +16,7 @@ namespace cxxime {
 
 enum class CorrectionAction : std::uint32_t {
     kStart = 0,   // the bytes after the request (as SET_CONTEXT's head): encode_correction_start
-    kKey = 1,     // key_code: '1'-'9', VK_RETURN, VK_ESCAPE, VK_LEFT, VK_RIGHT or VK_SPACE. A server that does not know
+    kKey = 1,     // key_code: '0'-'9', VK_RETURN, VK_ESCAPE, VK_LEFT, VK_RIGHT or VK_SPACE. A server that does not know
                   // the last three closes the window and answers kClosed: they are the program's then, as for kNone
     kTake = 2,    // key_code: the byte of encode_text_edits to go on from (set_correction_part)
     kResult = 3,  // key_code: a CorrectionWrite
@@ -28,8 +28,8 @@ enum class CorrectionAnswer : std::uint32_t {
     kTake = 2,    // Enter: fetch the edits, write them, send kResult
     kClosed = 3,  // Esc, or Enter with nothing to put in: closed, the key is used up
 };
-enum class CorrectionRead : std::uint32_t { kText = 0, kPrivate, kUnreadable, kTooLong, kNothing };
-enum class CorrectionWrite : std::uint32_t { kDone = 0, kChanged, kFailed };
+enum class CorrectionRead : std::uint32_t { kText = 0, kPrivate, kUnreadable, kTooLong, kNothing, kBusy };  // kBusy: typing or recording goes on
+enum class CorrectionWrite : std::uint32_t { kDone = 0, kChanged, kFailed };  // kFailed: the program refused, nothing changed
 
 struct CorrectionStart {
     CorrectionRead read = CorrectionRead::kNothing;

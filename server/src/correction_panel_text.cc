@@ -26,13 +26,15 @@ constexpr Word kNotices[] = {
     {"correct.unreadable", L"Can't read the text in this program"},
     {"correct.too_long", L"The selected text is too long"},
     {"correct.nothing", L"No text before the caret"},
+    {"correct.busy", L"Not available while typing or recording"},
     {"correct.no_model", L"Download the correction model in Settings first"},
     {"correct.unavailable", L"The advanced model can't run"},
     {"correct.failed", L"Didn't work, try again"},
     {"correct.some_failed", L"{0} parts failed"},
     {"correct.lost", L"The text has changed, nothing was replaced"},
+    {"correct.not_written", L"Couldn't write to this program, nothing was replaced"},
 };
-static_assert(std::size(kNotices) == static_cast<std::size_t>(CorrectionView::Notice::kLost));
+static_assert(std::size(kNotices) == static_cast<std::size_t>(CorrectionView::Notice::kNotWritten));
 
 std::wstring wide(const std::string& text) {
     const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);

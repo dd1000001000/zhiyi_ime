@@ -40,8 +40,8 @@ std::size_t utf16_units(const std::string& text) {
     return units;
 }
 
-// The entry at `slot` becomes the only recommended one, marked as the plugin's (`by`); `promoted`: it
-// was not in that slot before.
+// The entry at `slot` becomes the only recommended one, marked as `by`'s; `promoted`: it was not in that
+// slot before.
 void mark_plugin_pick(TranslationResult& result, std::size_t slot, RecommendedBy by, bool promoted) {
     for (CandidateEntry& entry : result.entries) {
         entry.candidate.recommended = false;
@@ -51,7 +51,7 @@ void mark_plugin_pick(TranslationResult& result, std::size_t slot, RecommendedBy
     }
     Candidate& pick = result.entries[slot].candidate;
     pick.recommended = true;
-    pick.plugin_ranked = true;
+    pick.plugin_ranked = by != RecommendedBy::kRule;
     pick.recommended_by = by;
     pick.promoted = promoted;
 }
@@ -95,6 +95,11 @@ std::optional<std::size_t> pick_plugin_candidate(const PluginRankAnswer& answer,
     const std::vector<std::size_t> order = order_plugin_scores(answer.scores, exact);
     if (order.empty() || !has_opinion(answer.scores[order.front()])) return std::nullopt;
     return order.front();
+}
+
+RecommendedBy picked_by(const std::vector<std::optional<double>>& plugin_scores, std::size_t pick) {
+    const bool plugin = pick < plugin_scores.size() && has_opinion(plugin_scores[pick]);
+    return plugin ? RecommendedBy::kPluginRank : RecommendedBy::kRule;
 }
 
 std::vector<std::size_t> order_plugin_english(const PluginRankAnswer& answer, std::size_t candidates) {

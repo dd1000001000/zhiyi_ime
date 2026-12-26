@@ -84,6 +84,9 @@ bool has_chinese(const MixedReading& reading);
 // What the model reads, as in its training: units joined by " ", chunks by "  ". 注音 and 粵拼 with Chinese in the reading:
 // by " " where a syllable stands on either side.
 std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme);
+// What the user's own model reads (a plugin, "convert" of docs/model-plugins.md): the same, but a syllable is its pinyin or
+// jyutping in every method, with the tone typed behind it in 注音 (ni3 hao, 1-5): no 大千 keys.
+std::string mixed_plugin_input(const MixedReading& reading, MixedScheme scheme);
 
 // The key that types a full-width punctuation mark (， → ,); any other character itself.
 std::string mixed_punctuation_key(const std::string& character);

@@ -27,6 +27,7 @@ struct PluginInfo {
     std::string name;
     std::string version;
     bool next = false, rank = false, compose = false, translate = false, voice = false;
+    bool convert = false, correct = false, remember = false;
     bool voice_runs = true;     // voice: a mode this host runs (plugin::voice_mode_supported)
     bool voice_stream = false;  // voice_options.mode "stream"
     bool voice_itn = false;

@@ -42,6 +42,7 @@ public:
     // F3 "stream": recognizing, the plugin's last text while speaking still shown (greyed).
     void show_recognizing_keeping_text(const std::wstring& plugin, int seconds) override;
     void show_message(Message message) override;
+    void show_trouble(Message message, const std::wstring& trouble) override;
     void hide() override;
 
 private:

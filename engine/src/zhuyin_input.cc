@@ -90,6 +90,15 @@ std::vector<uint8_t> zhuyin_active_tones(const ZhuyinComposition& zhuyin, const 
     return tones;
 }
 
+std::string zhuyin_keys(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count) {
+    std::string keys;
+    for (std::size_t i = first; i < first + count && i < zhuyin.syllables.size(); ++i) {
+        if (!keys.empty()) keys += '\'';
+        keys += zhuyin.syllables[i].pinyin;
+    }
+    return keys;
+}
+
 std::string zhuyin_model_text(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count) {
     std::string out;
     for (std::size_t i = first; i < first + count && i < zhuyin.syllables.size(); ++i) {
@@ -163,7 +172,35 @@ bool zhuyin_pick(ZhuyinComposition& zhuyin, std::size_t index) {
                  breaks.end());
     locks.push_back(pick);
     std::sort(locks.begin(), locks.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    zhuyin_close_window(zhuyin);
+    if (zhuyin.by_word) {
+        auto& ends = zhuyin.word_ends;
+        ends.erase(std::remove_if(ends.begin(), ends.end(),
+                                  [&](std::size_t word_end) { return pick.first < word_end && word_end <= end; }),
+                   ends.end());
+        if (end < zhuyin.caret) ends.push_back(zhuyin.caret);
+        zhuyin_mark_after(zhuyin, end);
+    }
     return true;
+}
+
+void zhuyin_close_window(ZhuyinComposition& zhuyin) {
+    zhuyin.window_open = false;
+    zhuyin.picks.clear();
+    zhuyin.pick_first = 0;
+}
+
+const ZhuyinComposition::Piece* zhuyin_marked_word(const ZhuyinComposition& zhuyin) {
+    if (!zhuyin.by_word) return nullptr;
+    const auto found = std::find_if(zhuyin.words.begin(), zhuyin.words.end(), [&](const auto& word) {
+        return word.first + word.count == zhuyin.caret;
+    });
+    return found == zhuyin.words.end() ? nullptr : &*found;
+}
+
+void zhuyin_mark_after(ZhuyinComposition& zhuyin, std::size_t end) {
+    zhuyin.by_word = end < zhuyin.syllables.size();
+    zhuyin.caret = zhuyin.by_word ? end + 1 : end;  // Engine::cut_zhuyin_words puts it behind the word
 }
 
 bool zhuyin_toggle_break(ZhuyinComposition& zhuyin) {
@@ -242,6 +279,7 @@ std::string zhuyin_shown_text(const Context& context, std::size_t* caret_bytes, 
         const std::size_t index = zhuyin.pick_first + static_cast<std::size_t>(std::max(context.highlighted(), 0));
         if (index < zhuyin.picks.size()) pick = &zhuyin.picks[index];
     }
+    const ZhuyinComposition::Piece* word = pick == nullptr ? zhuyin_marked_word(zhuyin) : nullptr;
     std::string shown;
     std::size_t caret_at = 0;
     std::size_t start = 0;
@@ -252,6 +290,7 @@ std::string zhuyin_shown_text(const Context& context, std::size_t* caret_bytes, 
             caret_at = shown.size();
         }
         if (i == cells.size()) break;
+        if (word != nullptr && i == word->first) start = shown.size();
         if (pick != nullptr && i == pick->first && pick->first + pick->count <= cells.size()) {
             start = shown.size();
             shown += pick->text;
@@ -261,22 +300,21 @@ std::string zhuyin_shown_text(const Context& context, std::size_t* caret_bytes, 
         }
         shown += cells[i];
     }
-    if (pick == nullptr) start = end = caret_at;
+    if (pick == nullptr) end = caret_at;
+    if (pick == nullptr && word == nullptr) start = end;
     if (caret_bytes != nullptr) *caret_bytes = caret_at;
     if (focus_start != nullptr) *focus_start = start;
     if (focus_end != nullptr) *focus_end = end;
     return shown;
 }
 
-std::string zhuyin_sentence_text(const Context& context) {
+int zhuyin_shown_candidate(const Context& context) {
     const ZhuyinComposition& zhuyin = context.zhuyin;
-    const std::vector<std::string> cells = zhuyin_cells(zhuyin);
-    std::string text;
-    for (std::size_t i = 0; i <= cells.size(); ++i) {
-        if (i == std::min(zhuyin.caret, cells.size())) text += zhuyin.typing;
-        if (i < cells.size()) text += cells[i];
-    }
-    return text;
+    if (!zhuyin.typing.empty() || !zhuyin.locks.empty() || !zhuyin.breaks.empty()) return -1;
+    const int index = zhuyin.by_char ? std::max(context.highlighted(), 0) : 0;
+    const TextSelectionAction* action = text_action(context.candidate_entry(index));
+    if (action == nullptr || action->consumed_input_bytes != context.active_input().size()) return -1;
+    return zhuyin.by_char || action->text == zhuyin_shown_text(context) ? index : -1;
 }
 
 void show_zhuyin(CompositionPresentation& presentation, const Context& context) {

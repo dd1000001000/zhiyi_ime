@@ -9,6 +9,8 @@ add_library(cxxime-plugin-host STATIC
     src/plugin_ranking.cc
     src/plugin_text.cc
     src/plugin_translation.cc
+    src/plugin_trouble.cc
+    src/own_model.cc
     src/uni_scorer.cc
     src/steady_notes.cc
     src/next_words_scored.cc

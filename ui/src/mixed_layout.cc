@@ -287,8 +287,12 @@ private:
             right_ = (std::max)(right_, right);
             x = right + between;
         };
-        const bool notice = view.notice != MixedView::Notice::kNone;
-        if (notice) add(L"", view.notice == MixedView::Notice::kLoading ? texts.loading : texts.not_used);
+        const bool notice = view.notice != MixedView::Notice::kNone || !view.trouble.empty();
+        if (view.notice == MixedView::Notice::kLoading) {
+            add(L"", texts.loading);
+        } else if (notice) {
+            add(L"", view.trouble.empty() ? texts.not_used : wide(view.trouble.data(), view.trouble.size()));
+        }
         if (view.hint == MixedView::Hint::kConvert) {
             add(L"Tab", texts.convert);
         } else if (view.hint == MixedView::Hint::kCorrecting) {

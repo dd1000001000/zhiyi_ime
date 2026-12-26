@@ -37,9 +37,11 @@
 #include <cxxime/user_dict.h>
 
 #include "memory_worker.h"
+#include "plugin_trouble.h"
 #include "uni_scorer.h"
 
 class MixedSession;  // mixed_session.h
+class OwnModel;      // own_model.h
 
 struct SharedResourceSnapshot {
     std::shared_ptr<const cxxime::EngineRuntimeState> runtime;
@@ -232,6 +234,10 @@ struct SessionEntry {
     std::string next_lang;
     std::string next_provider;  // issue #78: who the next words are asked of (model_provider_key)
     uint64_t next_generation = 0;
+    // The page made again after it was shown (a late answer of 高级联想's plugin): in its place at the client's next
+    // REFRESH_CANDIDATES, so that a digit typed before that picks from the page the client shows.
+    std::vector<std::string> next_words_again;
+    uint64_t next_again_generation = 0;
     // The word the arrow keys moved the highlight to (Space types it); -1: no arrow key since the
     // page came in (no highlight).
     int next_highlight = -1;
@@ -253,15 +259,24 @@ struct SessionEntry {
     MemoryWorker* memory() const { return may_use_model() ? &MemoryWorker::instance() : nullptr; }  // 自动记忆
     // 混输's line, beside the engine's own composition (at most one of the two composes), and its requests in the queue.
     std::unique_ptr<MixedSession> mixed;
-    UniQueue::Ticket mixed_ticket = 0;
+    UniQueue::Ticket mixed_ticket = 0;  // or OwnModel's
     UniQueue::Ticket mixed_read_ahead = 0;
     // The session composes: the engine, or a line of 混输 is open.
     bool composing() const;
+    // What `mixed` holds: a line of 混输, or the sentence of ordinary pinyin whose words are edited (issue #103). The
+    // composition of that one is set aside in the engine (Engine::begin_word_editing).
+    bool mixed_line() const;
+    bool word_editing() const;
+    // Up is held down: its repeats begin no word editing and do not open the letters of a word.
+    bool up_held = false;
     int plugin_refreshes = 0;    // plugin questions asked again after a refresh, since the key
     // F8 §4.4: a scheme that failed to load is named once in the candidate window: the failure
     // shown in the current composition, and the one whose composition has ended (not again).
     mutable std::string scheme_notice_shown;
     mutable std::string scheme_notice_done;
+    // And so is a plugin that does not work (plugin_trouble.h).
+    cxxime::plugin::Notices* plugin_notices = nullptr;
+    mutable cxxime::plugin::Notices::Told plugin_told;
     // Issue #69, learning mode: the expanded panel's revision whose highlighted row was last
     // given to the translator (asked once a highlight, not again with every request).
     std::uint64_t expanded_gloss_revision = 0;
@@ -312,6 +327,7 @@ class PluginNextWords;
 }  // namespace cxxime
 namespace cxxime::plugin {
 class Host;
+struct NextRequest;
 class Ranking;
 class RankWorker;
 }  // namespace cxxime::plugin
@@ -474,6 +490,9 @@ public:
     void set_next_words_ask_source(std::function<std::vector<std::string>(const cxxime::NextWordsAsk& ask)> source);
     // Tests: another model for 混输. Set before create_session.
     void set_mixed_model(MixedModel model);
+    // The user's own model for 混输 (plugins.convert); none by default. Asked in place of the one above when the settings
+    // choose it. Set before create_session; `own` must outlive this object, or be stopped before it goes.
+    void set_own_model(OwnModel* own) { own_model_ = own; }
     // The user's model plugins (plugin_host.h); none by default. A rank (word choice) or compose
     // (sentence composition) plugin's answer arrives like the continuation model's sentences
     // (start_background_continuation); a next-words plugin takes the place of the source above
@@ -481,7 +500,8 @@ public:
     // back to it). None gets anything from a private input box. Set before create_session and start_background_continuation; `host`
     // must outlive this object and be stopped before stop_background_continuation.
     void set_plugin_host(cxxime::plugin::Host* host);
-    // 高级选词 and 高级联想 (uni_scorer.h): where the 0.5B's scores come from; none by default. A page is shown in the
+    // 高级选词 and 高级联想 (uni_scorer.h): where the 0.5B's scores come from; none by default. It is not asked for the one
+    // that has a plugin (plugins.advanced_rank / advanced_next, of set_plugin_host's host). A page is shown in the
     // present order first and again when the scores are in (as a rank plugin's answer); next words wait for them a
     // moment (playground.uni.predict.wait_ms). The hooks of 记忆 that `model` leaves empty ask MemoryStore. Set before
     // start_background_continuation.
@@ -691,7 +711,7 @@ private:
     // 混输 (mixed_session.h); all of them under the session's lock.
     // The key-down goes to 混输: its line is open, or it is the language typed and the engine composes nothing.
     bool mixed_takes_key(const SessionEntry& s, const cxxime::KeyEvent& event);
-    void prepare_mixed(SessionEntry& s);
+    void prepare_mixed(SessionEntry& s, bool ordinary = false);  // `ordinary`: MixedSession::Setup::ordinary
     // Whether the words of a group may open over several rows, and how many of them the window shows (0: not known).
     void set_mixed_window(SessionEntry& s, bool expand_supported, uint32_t visible);
     // The text the program gets for a commit of the line: counted, learned, and the context of what follows.
@@ -703,23 +723,38 @@ private:
     // After a key or a pick: the commit (behind `committed_before`), the model's questions, the next words.
     ProcessKeyResult mixed_answer(uint32_t id, SessionEntry& s, const cxxime::MixedInput::Outcome& outcome,
                                   std::string committed_before, const cxxime::OutputOptions& opts);
+    // Word editing in ordinary pinyin (issue #103), under the session's lock too. It has only the keys of
+    // MixedSession::word_key; for any other the engine gets the composition back first, and the key then is typed as
+    // ever. So every commit is the engine's.
+    // Up on the first candidate; false: not offered here, nothing changed.
+    bool begin_word_editing(SessionEntry& s, const cxxime::KeyEvent& event, uint32_t visible);
+    // The engine has the composition again: as the sentence, its caret at the end or where it was, or as letters.
+    enum class WordsBack { kSentence, kCaretBack, kLetters };
+    static void leave_word_editing(SessionEntry& s, WordsBack how);
+    // Before a key-down is looked at: whether it was one that word editing does not have.
+    static bool leave_word_editing_for(SessionEntry& s, const cxxime::KeyEvent& event);
+    // The sentence (word editing's, 注音's) ends as it stands: another language or method, voice input. Counted as
+    // ordinary typing.
+    std::string commit_words(SessionEntry& s, const cxxime::OutputOptions& opts);
+    // After a key, a click or an action of the panel (`key` 0): the line stays, or the engine has it again.
+    ProcessKeyResult word_editing_answer(uint32_t id, SessionEntry& s, uint32_t key);
     void ask_mixed_model(uint32_t id, SessionEntry& s);
     void mixed_done(uint32_t id, std::uint64_t request, const cxxime::uni::Written& written);
     // A request without an answer: the model is loaded, and has read `prompt` when the question comes.
     void read_ahead(SessionEntry& s, const UniQueue::Options& options, cxxime::uni::Prompt prompt, int timeout_ms);
     // 混输 came on, or a session in it got the focus.
     void load_mixed_model(SessionEntry& s);
-    void cancel_request(UniQueue::Ticket& ticket);
+    void cancel_request(UniQueue::Ticket& ticket);  // of either model
 
     // After a key or a pick: the composition's continuation work to the worker, if any.
     void schedule_continuation(uint32_t id, SessionEntry& entry);
     void continuation_done(uint32_t id, const std::string& key);
     // After a translation: the rank plugin's and the compose plugin's questions, each to its own
     // worker, if any (true when either was submitted); one waiting for an earlier composition is
-    // dropped.
-    bool schedule_plugin_rank(uint32_t id, SessionEntry& entry);
+    // dropped. `refresh`: no key was pressed, so a question that has failed is not asked again.
+    bool schedule_plugin_rank(uint32_t id, SessionEntry& entry, bool refresh = false);
     // The same for 高级选词's question; schedule_plugin_rank calls it.
-    bool schedule_choice(uint32_t id, SessionEntry& entry);
+    bool schedule_choice(uint32_t id, SessionEntry& entry, bool refresh);
     // 记忆 for 高级选词 and 高级联想 (ScoreModel's hooks). Not on a key's thread: the first call reads a dictionary.
     void add_notes(cxxime::uni::Lora lora, const cxxime::PluginRankQuery& asked, cxxime::FoundMemories* notes);
     std::vector<std::string> words_of_notes(const cxxime::PluginRankQuery& asked, const std::vector<std::string>& notes);
@@ -745,9 +780,14 @@ private:
     // the box is kept, and no plugin is asked.
     void schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang,
                              const std::string& committed);
+    // Who does 高级选词 under these settings: the 0.5B (choice_scorer_, which knows its own switches) or the user's own model
+    // (choice_ranking_); null: nobody, also when that plugin ranks the page already as the one of 选词.
+    cxxime::PluginRanker* choice_ranker(const cxxime::Config& config);
     // 高级联想's question after `committed`, without its words; null when it is not asked here (switches, private box).
     std::shared_ptr<cxxime::PluginRankQuery> next_words_question(SessionEntry& entry, const cxxime::Config& config,
                                                                  const std::string& committed);
+    // The same to the user's own model.
+    std::shared_ptr<const cxxime::plugin::NextRequest> own_next_question(SessionEntry& entry, const cxxime::Config& config);
     // At the start of a composition: 高级联想 reads the text before it, so that the page after the commit is in time.
     void read_ahead_for_next_words(uint32_t id, SessionEntry& entry);
     void next_words_done(uint32_t id, uint64_t generation, std::vector<std::string> words);
@@ -756,9 +796,11 @@ private:
                                       const cxxime::OutputOptions& opts);
 
     cxxime::plugin::Host* plugin_host_ = nullptr;
+    std::unique_ptr<cxxime::plugin::Notices> plugin_notices_;
     // Before sessions_: engines use them.
     std::unique_ptr<cxxime::plugin::Ranking> plugin_ranking_;
     std::unique_ptr<cxxime::plugin::Ranking> plugin_composing_;
+    std::unique_ptr<cxxime::plugin::Ranking> choice_ranking_;  // 高级选词 by the user's own model
     UniScorer choice_scorer_{cxxime::uni::Lora::kChoice};
     UniScorer predict_scorer_{cxxime::uni::Lora::kPredict};
     SharedResources shared_;
@@ -785,6 +827,7 @@ private:
     std::unique_ptr<cxxime::BuiltinNextWords> next_words_builtin_;  // under continuation_mutex_
     std::unique_ptr<cxxime::PluginNextWords> next_words_plugin_;
     MixedModel mixed_model_;
+    OwnModel* own_model_ = nullptr;
     std::atomic<bool> mixed_ready_{false};
 };
 

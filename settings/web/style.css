@@ -586,19 +586,6 @@ html.dark .btn.danger { color: #ff9a8f; }
 .menu-item.active small, .menu-item.active .check { color: var(--on-accent); opacity: 0.85; }
 .menu-sep { height: 1px; margin: 4px 8px; background: var(--divider); }
 
-/* Number box with unit */
-.num {
-  display: inline-flex; align-items: center; height: 32px;
-  border-radius: var(--radius-ctl);
-  border: 1px solid var(--control-border); border-bottom-color: var(--control-border-bottom);
-  background: var(--control-bg); box-shadow: var(--control-shadow);
-  transition: border-color var(--t-fast), box-shadow var(--t-fast);
-}
-.num:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.num .num-label { font-size: 12px; color: var(--text-2); padding: 0 0 0 10px; }
-.num input { width: 52px; border: 0; outline: 0; background: transparent; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; padding: 0 4px 0 8px; }
-.num .num-unit { font-size: 12px; color: var(--text-2); padding-right: 10px; }
-
 .keycaps { display: inline-flex; gap: 4px; align-items: center; color: var(--text-3); font-size: 12px; }
 kbd {
   font: 600 11.5px/1 var(--font); color: var(--text);
@@ -750,7 +737,7 @@ html.opaque .window { backdrop-filter: none; -webkit-backdrop-filter: none; }
 /* ---------- High contrast (DESIGN §8): the system colors, no glass ---------- */
 @media (forced-colors: active) {
   .window, .card, .menu, .sheet, .sidebar, .footer, .topbar, .chip, .toast { backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .card, .sheet, .menu, .btn, .select, .seg, .num, .search { border: 1px solid CanvasText; }
+  .card, .sheet, .menu, .btn, .select, .seg, .search { border: 1px solid CanvasText; }
   .switch { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; }
   .switch::after { background: CanvasText; }
   .switch[aria-checked="true"] { background: Highlight; }

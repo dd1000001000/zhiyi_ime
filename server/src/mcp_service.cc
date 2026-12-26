@@ -55,6 +55,8 @@ constexpr std::size_t kMaxAnswerCharacters = 48000;
 constexpr std::size_t kMaxAnswerBytes = 60000;
 constexpr std::size_t kMaxEchoCharacters = 100;  // of a name the app sent, in an error
 constexpr char kNone[] = "none";
+constexpr char kAdvancedRank[] = "plugins.advanced_rank";  // 高级选词's and 高级联想's plugin
+constexpr char kAdvancedNext[] = "plugins.advanced_next";
 
 struct Definition {
     const char* name;
@@ -223,19 +225,19 @@ TriedCards tried_cards(const models_page::ModelFacts& models, const std::string&
     return {models_page::kTranslatorCards, models.translator_tests, models.translator_model_id};
 }
 
-// The row of the plugin that `setting` lets work, "" for another setting.
-std::string row_switched_by(const std::string& setting) {
-    static const std::map<std::string, std::string> rows = {
-        {"laya.rank", "plugins.rank"},
-        {"laya.compose", "plugins.compose"},
-        {"laya.next_words", "plugins.next"},
-        {"learning.translator", "models.translate"},
-        {"learning.chinese_target", "models.translate"},
-        {"learning.english_target", "models.translate"},
-        {"voice.enable", "models.voice"},
+// The rows of the plugins that `setting` lets work.
+std::vector<std::string> rows_switched_by(const std::string& setting) {
+    static const std::map<std::string, std::vector<std::string>> rows = {
+        {"laya.rank", {"plugins.rank", kAdvancedRank}},
+        {"laya.compose", {"plugins.compose"}},
+        {"laya.next_words", {"plugins.next", kAdvancedNext}},
+        {"learning.translator", {"models.translate"}},
+        {"learning.chinese_target", {"models.translate"}},
+        {"learning.english_target", {"models.translate"}},
+        {"voice.enable", {"models.voice"}},
     };
     const auto found = rows.find(setting);
-    return found != rows.end() ? found->second : "";
+    return found != rows.end() ? found->second : std::vector<std::string>();
 }
 
 // Lists whose order has a setting of its own.
@@ -287,7 +289,14 @@ std::vector<McpTextReceiver> mcp_text_receivers(const Config& config) {
     using cxxime::ModelScenario;
     std::vector<McpTextReceiver> out;
     const auto add = [&](const char* setting, const std::string& plugin, const char* source = "") {
-        out.push_back({setting, row_switched_by(setting), plugin, source});
+        out.push_back({setting, rows_switched_by(setting).front(), plugin, source});
+    };
+    // 高级选词, 高级联想: only the user chooses their plugin, but these settings let it work.
+    const auto add_advanced = [&](const char* setting, const char* row) {
+        const int index = models_page::row_of(row);
+        const std::string plugin = models_page::row_plugin(config, index);
+        if (plugin.empty() || !models_page::advanced_row_on(config, index) || models_page::same_as_models_page(config, index)) return;
+        out.push_back({setting, row, plugin, ""});
     };
     if (config.laya.rank && cxxime::plugin_chosen(config, ModelScenario::kRank)) add("laya.rank", config.plugins.rank);
     if (config.laya.compose && cxxime::plugin_chosen(config, ModelScenario::kCompose)) {
@@ -301,6 +310,8 @@ std::vector<McpTextReceiver> mcp_text_receivers(const Config& config) {
         if (!config.english_gloss_target.empty()) add("learning.translator", config.plugins.translate, "en");
     }
     if (config.voice_enable && cxxime::voice_plugin_chosen(config)) add("voice.enable", config.plugins.voice);
+    add_advanced("laya.rank", kAdvancedRank);
+    add_advanced("laya.next_words", kAdvancedNext);
     return out;
 }
 
@@ -460,11 +471,13 @@ struct McpService::Look {
         const McpMethod* found = cxxime::settings::find_mcp_method(method);
         return "the user must open \"" + text(found->title_key) + "\" in Zhiyi Settings > " + page("playground");
     }
-    Refusal not_confirmed(const std::string& name) const {
+    // `row`: where the plugin is chosen.
+    Refusal not_confirmed(const std::string& name, const std::string& row) const {
+        const char* const where = row == kAdvancedRank || row == kAdvancedNext ? "playground" : "models";
         return {"user_only",
                 "The user has not confirmed this plugin as it is now. Only the user can, by choosing it in Zhiyi Settings > " +
-                    page("models") + ". Nothing was changed.",
-                {{"name", name}, {"page", "models"}}};
+                    page(where) + ". Nothing was changed.",
+                {{"name", name}, {"page", where}}};
     }
     // For a setting with users_own().
     std::string cannot_put_back(const CatalogItem& item) const {
@@ -1023,6 +1036,9 @@ McpService::Checked McpService::check_first(const std::string& method, const Jso
                     other_tried_cards(*look, item->path);
             }
         }
+        // Until now it was the same plugin, which is asked once.
+        if (item->path == "plugins.rank") check_plugin(kAdvancedRank, look->config.plugins.advanced_rank);
+        if (item->path == "plugins.next") check_plugin(kAdvancedNext, look->config.plugins.advanced_next);
         if (off(value)) continue;
         const bool built_in_translates =
             item->path == "learning.translator"
@@ -1031,8 +1047,8 @@ McpService::Checked McpService::check_first(const std::string& method, const Jso
                 : item->path == "models.translate" && value == cxxime::settings::models::kRowTranslator;
         if (built_in_translates && translator_card_gone(look->config)) checked.gone_card = look->config.mt_device;
         if (item->entry->values == CatalogValues::kPlugins) check_plugin(item->path, value);
-        const std::string row = row_switched_by(item->path);
-        if (!row.empty() && off(now) && look->config.mcp.method_on("change_models")) {
+        if (!off(now) || !look->config.mcp.method_on("change_models")) continue;
+        for (const std::string& row : rows_switched_by(item->path)) {
             check_plugin(row, models_page::row_plugin(look->config, models_page::row_of(row)));
         }
     }
@@ -1054,7 +1070,7 @@ void McpService::check_choice(const Look& look, const CatalogItem& item, const s
                       {{"name", item.path}, {"needs", needs}});
     }
     if (!models_page::plugin_offers(look.models, row, value) || checked.plugins.count({item.path, value})) return;
-    throw look.not_confirmed(item.path);
+    throw look.not_confirmed(item.path, item.path);
 }
 
 std::string McpService::edit_settings(const std::string& method, const Json& changes, const std::string& user,
@@ -1235,7 +1251,7 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
     const std::vector<McpTextReceiver> receivers = mcp_text_receivers(before->config);
     for (const McpTextReceiver& receiver : mcp_text_receivers(after->config)) {
         const bool already = std::any_of(receivers.begin(), receivers.end(), [&](const McpTextReceiver& r) {
-            return r.setting == receiver.setting && r.plugin == receiver.plugin && r.source == receiver.source;
+            return r.setting == receiver.setting && r.row == receiver.row && r.plugin == receiver.plugin && r.source == receiver.source;
         });
         if (already) continue;
         // With translation on already, it is the target language that lets the plugin get more.
@@ -1244,7 +1260,9 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
                                                                             : "learning.english_target";
         if (before->config.mcp.method_on("change_models")) {
             // The server would not run it, and the built-in model would not work in its place.
-            if (!checked.plugins.count({receiver.row, receiver.plugin})) throw before->not_confirmed(setting);
+            if (!checked.plugins.count({receiver.row, receiver.plugin})) {
+                throw before->not_confirmed(setting, receiver.row);
+            }
             continue;
         }
         const CatalogItem* item = after->find(setting);

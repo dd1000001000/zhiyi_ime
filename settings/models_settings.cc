@@ -8,6 +8,9 @@
 #include <windows.h>
 
 #include <cxxime/machine_translation.h>
+#include <cxxime/model_provider.h>
+
+#include "input_view_model.h"
 
 namespace cxxime {
 namespace settings {
@@ -17,7 +20,7 @@ using general::SetError;
 
 // The word rows' config paths (plugins.rank ...: not text keys, so not written as one quoted string).
 #define kPluginsPrefix "plugins."
-const RowDef kRows[models::kScenarioRows] = {
+const RowDef kRows[models::kAllRows] = {
     {"rank", kPluginsPrefix "rank", "models.rank", "models.rank_hint", "models.fallback_rank", &Config::PluginsConfig::rank,
      &PluginInfo::rank},
     {"compose", kPluginsPrefix "compose", "models.compose", "models.compose_hint", "models.fallback_compose",
@@ -28,14 +31,27 @@ const RowDef kRows[models::kScenarioRows] = {
      &Config::PluginsConfig::translate, &PluginInfo::translate},
     {"voice", "models.voice", "models.voice", "models.voice_choice_hint", "models.fallback_voice",
      &Config::PluginsConfig::voice, &PluginInfo::voice},
+    {"convert", kPluginsPrefix "convert", "playground.uni.mixed", nullptr, nullptr, &Config::PluginsConfig::convert,
+     &PluginInfo::convert},
+    {"correct", kPluginsPrefix "correct", "playground.uni.correct", nullptr, nullptr, &Config::PluginsConfig::correct,
+     &PluginInfo::correct},
+    {"remember", kPluginsPrefix "remember", "playground.uni.memory_auto", nullptr, nullptr,
+     &Config::PluginsConfig::remember, &PluginInfo::remember},
+    {"advanced_rank", kPluginsPrefix "advanced_rank", "playground.uni.choice", nullptr, nullptr,
+     &Config::PluginsConfig::advanced_rank, &PluginInfo::rank},
+    {"advanced_next", kPluginsPrefix "advanced_next", "playground.uni.predict", nullptr, nullptr,
+     &Config::PluginsConfig::advanced_next, &PluginInfo::next},
 };
 #undef kPluginsPrefix
 
-const ContextDef kContexts[4] = {
-    {"context.rank", &Config::ContextConfig::rank, ContextRole::kRank},
-    {"context.compose", &Config::ContextConfig::compose, ContextRole::kCompose},
-    {"context.next", &Config::ContextConfig::next, ContextRole::kNext},
-    {"context.translate", &Config::ContextConfig::translate, ContextRole::kTranslate},
+const ContextDef kContexts[7] = {
+    {"context.rank", [](Config& c) -> int& { return c.context.rank; }, 0},
+    {"context.compose", [](Config& c) -> int& { return c.context.compose; }, 1},
+    {"context.next", [](Config& c) -> int& { return c.context.next; }, 2},
+    {"context.translate", [](Config& c) -> int& { return c.context.translate; }, models::kTranslateRow},
+    {"playground.uni.own_model.convert_chars", [](Config& c) -> int& { return c.uni.own_model.convert_chars; }, models::kConvertRow},
+    {"playground.uni.own_model.rank_chars", [](Config& c) -> int& { return c.uni.own_model.rank_chars; }, models::kAdvancedRankRow},
+    {"playground.uni.own_model.next_chars", [](Config& c) -> int& { return c.uni.own_model.next_chars; }, models::kAdvancedNextRow},
 };
 
 namespace {
@@ -46,18 +62,10 @@ bool listed(const std::vector<std::string>& devices, const std::string& device) 
     return std::find(devices.begin(), devices.end(), device) != devices.end();
 }
 
-std::wstring widen(const std::string& text) {
-    if (text.empty()) return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring out(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
-    return out;
-}
-
 }  // namespace
 
 int row_of(const std::string& path) {
-    for (int row = 0; row < models::kScenarioRows; ++row) {
+    for (int row = 0; row < models::kAllRows; ++row) {
         if (path == kRows[row].path) return row;
     }
     return -1;
@@ -71,6 +79,23 @@ std::string row_value(const Config& config, int row) {
 std::string row_plugin(const Config& config, int row) {
     const std::string value = row_value(config, row);
     return two_part(row) ? models::row_plugin(value) : value;
+}
+
+bool advanced_row_on(const Config& config, int row) {
+    if (!config.uni.enable) return false;
+    switch (row) {
+        case models::kConvertRow: return input::mixed_ticked(config);
+        case models::kCorrectRow: return config.uni.correct.enable;
+        case models::kRememberRow: return config.uni.memory.enable && config.uni.memory.model_may_add();
+        case models::kAdvancedRankRow: return config.laya.rank && config.uni.choice.enable;
+        case models::kAdvancedNextRow: return config.laya.next_words && config.uni.predict.enable;
+    }
+    return false;
+}
+
+bool same_as_models_page(const Config& config, int row) {
+    return (row == models::kAdvancedRankRow && asked_already(config.plugins, AdvancedFunction::kRank)) ||
+           (row == models::kAdvancedNextRow && asked_already(config.plugins, AdvancedFunction::kNext));
 }
 
 const PluginInfo* find_plugin(const ModelFacts& facts, const std::string& id) {
@@ -108,8 +133,7 @@ bool write_row(const ModelFacts& facts, Config& config, int row, const std::stri
         if (test) ensure_translator_device(facts, config);
         return test;
     }
-    const Config::PluginsConfig shown = models::shown_plugins(config.plugins);
-    for (const RowDef& def : kRows) config.plugins.*(def.member) = shown.*(def.member);
+    config.plugins = models::shown_plugins(config.plugins);
     config.plugins.*(kRows[row].member) = value;
     config.plugins.enable = models::derived_enable(config.plugins);
     return false;
@@ -257,27 +281,22 @@ const ContextDef* find_context(const std::string& path) {
     return nullptr;
 }
 
+int context_value(const Config& config, const ContextDef& context) { return context.number(const_cast<Config&>(config)); }
+
+bool context_enabled(const Config& config, const std::string& path) {
+    const ContextDef* context = find_context(path);
+    // An advanced row that asks the Models page's plugin gets what that one gets.
+    return context && !row_plugin(config, context->row).empty() && !same_as_models_page(config, context->row);
+}
+
 SetError set_context(Config& config, const std::string& path, const nlohmann::json& value) {
-    const ContextDef* found = find_context(path);
-    if (!found) return SetError::kUnknownPath;
-    int& number = config.context.*(found->member);
-    int next = number;
-    if (value.is_number_integer()) {
-        const long long n = value.get<long long>();
-        if (n < 0 || n > models::kMaxContext) return SetError::kBadValue;
-        next = static_cast<int>(n);
-    } else if (value.is_string()) {
-        const std::wstring text = widen(value.get<std::string>());
-        if (!models::context_text_blank(text)) {
-            const int parsed = models::parse_context_edit(text, -1);
-            if (parsed < 0) return SetError::kBadValue;
-            next = parsed;
-        }
-    } else {
-        return SetError::kWrongType;
-    }
-    number = next;
-    normalize_context(config);  // the built-in models' derived members follow
+    const ContextDef* context = find_context(path);
+    if (!context) return SetError::kUnknownPath;
+    if (!context_enabled(config, path)) return SetError::kDisabled;
+    if (!value.is_number_integer()) return SetError::kWrongType;
+    const auto number = value.get<std::int64_t>();
+    if (std::find(std::begin(kContextSteps), std::end(kContextSteps), number) == std::end(kContextSteps)) return SetError::kBadValue;
+    context->number(config) = static_cast<int>(number);
     return SetError::kNone;
 }
 

@@ -33,6 +33,7 @@
 #include <cxxime/reading_penalty.h>
 #include <cxxime/script_convert.h>
 #include <cxxime/segmentor.h>
+#include <cxxime/steady_text.h>
 #include <cxxime/translation_result.h>
 
 #include "laya/continuation_cache.h"
@@ -117,6 +118,8 @@ struct State {
     laya::GenerationCache<ComposedRows> composed{kContinuationCacheBytes};
     laya::GenerationCache<ForcedScore> forced{kForcedScoreCacheBytes};
     bool continuation_in_background = false;
+    // Where the text before the caret began last, by use (steady_text.h).
+    std::string words_start, english_start, sentences_start, next_start;
     LayaRerankStats stats;
     LayaRerank::CaptureFn capture;
 };
@@ -125,6 +128,13 @@ struct State {
 State& state() {
     static State* s = new State;
     return *s;
+}
+
+// At most `chars` characters of the text before the caret, for the use whose start is `start`.
+std::string text_for_model(const std::string& context, int chars, std::string State::*start) {
+    State& s = state();
+    std::lock_guard<std::mutex> lk(s.mu);
+    return steady_text(context, static_cast<size_t>((std::max)(0, chars)), &(s.*start));
 }
 
 std::string resolve_model_dir(const std::string& dir) {
@@ -1502,9 +1512,7 @@ std::unique_ptr<SpanScorer> LayaRerank::span_scorer(const Config& config, const 
     if (!lc.continuation || !laya_needs(config).sentences) return nullptr;
     std::shared_ptr<laya::Reranker> model = get_model(config);
     if (!model || !model->has_slots() || !model->has_continuation()) return nullptr;
-    // F4: the composition's own number (context.compose, at most 640 characters: normalize_context).
-    const std::string ctx =
-        laya::utf8_tail(context, static_cast<size_t>((std::max)(0, lc.compose_context_chars)));
+    const std::string ctx = text_for_model(context, lc.compose_context_chars, &State::sentences_start);
     bool background = false;
     std::shared_ptr<const laya::DecoderComposer> composer;
     {
@@ -1755,7 +1763,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
     const bool reads_pinyin = options.slots && options.one_reading;
     const std::string pinyin = reads_pinyin ? pinyin_for_model(model_pinyin.empty() ? input : model_pinyin)
                                             : std::string();
-    const std::string ctx = laya::utf8_tail(context, static_cast<size_t>((std::max)(0, lc.context_chars)));
+    const std::string ctx = text_for_model(context, lc.context_chars, &State::words_start);
     std::vector<std::string> texts;
     // Issue #62 zhuyin: a candidate off the first tone Space typed (filter_zhuyin_tones).
     const double tone_penalty = config.zhuyin_space_tone_penalty;
@@ -2076,8 +2084,7 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
         !laya_needs(config).words) {
         return false;
     }
-    const std::string ctx =
-        laya::utf8_tail(context, static_cast<size_t>((std::max)(0, lc.english_context_chars)));
+    const std::string ctx = text_for_model(context, lc.english_context_chars, &State::english_start);
     std::vector<std::string> texts;
     std::string key = std::string("en") + '\x1f' + ctx + '\x1f' + typed + '\x1f' +
                       std::to_string(lc.english_rank_prior_weight);
@@ -2183,7 +2190,12 @@ std::vector<std::string> LayaRerank::next_words(const Config& config, const std:
     // Simplified n-gram with it) and its words are put in Traditional, in the user's forms (languages.zh_hant.variant).
     const bool hant = traditional(config) && lang == "zh";
     const std::shared_ptr<const ScriptConverter> converter = hant ? ScriptConverter::shared() : nullptr;
-    const std::string read = hant ? converter->convert(context, ConvertDirection::kToSimplified) : context;
+    // Longer than the number: the word just committed, which is read whole.
+    const int chars = Config::ContextConfig().next;
+    const std::string before = count_characters(context) > static_cast<size_t>(chars)
+                                   ? context
+                                   : text_for_model(context, chars, &State::next_start);
+    const std::string read = hant ? converter->convert(before, ConvertDirection::kToSimplified) : before;
     const size_t wanted = pool ? static_cast<size_t>((std::max)(0, propose)) : 0;
     std::vector<laya::NextWord> words;
     std::vector<laya::NextWord> gathered;

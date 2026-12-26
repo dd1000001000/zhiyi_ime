@@ -130,9 +130,13 @@ models::ConsentDeclares declares_of(const plugin::Manifest& manifest) {
     declares.compose = manifest.declares(plugin::Capability::kCompose);
     declares.translate = manifest.declares(plugin::Capability::kTranslate);
     declares.voice = manifest.declares(plugin::Capability::kVoice);
+    declares.convert = manifest.declares(plugin::Capability::kConvert);
+    declares.correct = manifest.declares(plugin::Capability::kCorrect);
+    declares.remember = manifest.declares(plugin::Capability::kRemember);
     declares.voice_stream = manifest.voice_options.mode == plugin::VoiceMode::kStream;
     declares.voice_cloud = manifest.voice_options.cloud;
     declares.translate_cloud = manifest.translate_options.cloud;
+    declares.cloud = manifest.cloud;
     return declares;
 }
 
@@ -155,16 +159,17 @@ public:
 
     nlohmann::json plugin_status() override { return read_status(plugin::HostOptions::for_user().status_path); }
 
-    bool consent_covers(const std::string& id) override {
+    ConsentOnRecord consent_on_record(const std::string& id) override {
         const plugin::HostOptions paths = plugin::HostOptions::for_user();
         plugin::Manifest manifest;
         std::string error;
-        if (!plugin::load_manifest(paths.plugins_dir, id, &manifest, &error)) return false;
+        if (!plugin::load_manifest(paths.plugins_dir, id, &manifest, &error)) return {};
         std::string program;
-        return plugin::consent_granted(paths.consent_path, manifest, &program);
+        const bool covers = plugin::consent_granted(paths.consent_path, manifest, &program);
+        return {covers, covers && plugin::read_consents(paths.consent_path)[id].after};
     }
 
-    ConsentCheck check_consent(const std::string& id) override {
+    ConsentCheck check_consent(const std::string& id, bool after) override {
         const plugin::HostOptions paths = plugin::HostOptions::for_user();
         ConsentCheck check;
         const std::string folder = plugin::plugin_folder(paths.plugins_dir, id);  // empty for a bad id
@@ -179,7 +184,9 @@ public:
             return check;
         }
         std::string program;
-        if (plugin::consent_granted(paths.consent_path, manifest, digest.hex, &program)) {
+        const bool covers = plugin::consent_granted(paths.consent_path, manifest, digest.hex, &program);
+        check.on_record = {covers, covers && plugin::read_consents(paths.consent_path)[id].after};
+        if (covers && (!after || check.on_record.after)) {
             check.step = ConsentCheck::Step::kOnRecord;
             check.record = plugin::consent_hash(digest.hex, program);
             return check;
@@ -656,14 +663,20 @@ public:
         if (test_mode() && device != mt::kCpuDevice) return tested;
         // zhiyi-server may run the model too: two copies need 3 GB, and a small card would seem not to work.
         model_install::end_model_servers(model_install::uni_root() / L"");
+        const bool timed = installed.has(cxxime::uni::Lora::kCompose);
         const auto time_on = [&](const std::string& where) {
             cxxime::uni::Model model;
             cxxime::uni::Model::Options options;
             options.device = where;
             options.threads = cpu_threads;
             std::string error;
-            return model.start(installed, options, &error) ? model.time_conversion() : 0;
+            if (!model.start(installed, options, &error)) return 0;
+            return timed ? model.time_conversion() : 1;
         };
+        if (!timed) {
+            tested.works = time_on(device) > 0;
+            return tested;
+        }
         if (device != mt::kCpuDevice) {
             tested.device_ms = time_on(device);
             tested.works = tested.device_ms > 0;

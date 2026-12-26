@@ -39,9 +39,9 @@
     return U.sel("models.row-" + name, wide ? "wide" : "").replace('data-path="models.row-' + name + '"', 'data-mrow="' + name + '"') +
       '<span class="mrow-text" id="text-' + name + '" hidden></span>';
   }
+  // How much text before the caret its plugin gets; the built-in models have their own number.
   function num(name) {
-    return '<label class="num"><span class="num-label">' + esc(t("models.context")) + '</span><input type="text" inputmode="numeric" maxlength="6" data-ctx="' +
-      CTX[name] + '" aria-label="' + esc(t("models." + name) + " " + t("models.context")) + '"><span class="num-unit">' + esc(t("models.context_unit")) + "</span></label>";
+    return U.sel(CTX[name], "ctx").replace(' aria-haspopup', ' aria-label="' + esc(t("models." + name) + " " + t("models.context")) + '" aria-haspopup');
   }
   function link(text, act) {
     return '<button type="button" class="link" data-act="' + act + '">' + esc(text) + U.svg(ICON.ext, "0 0 12 12") + "</button>";
@@ -95,7 +95,7 @@
       section("sec-installed", t("models.card_installed"), t("models.installed_hint"), installed);
   }
 
-  // The device lists come from the host (view.options).
+  // The lists come from the host (view.options).
   function options(path, view) {
     var list = (view.options && view.options[path]) || [];
     return list.map(function (o) { return { v: o.v, text: o.text }; });
@@ -116,12 +116,7 @@
     if (!m || !pageEl) return;
     last = m;
     ROWS.forEach(function (name) { paintRow(m, name); });
-    // The numbers, unless being typed in.
-    $$("[data-ctx]").forEach(function (input) {
-      if (document.activeElement === input) return;
-      var v = view.values[input.dataset.ctx];
-      input.value = v === undefined || v === null ? "" : String(v);
-    });
+    Object.keys(CTX).forEach(function (name) { $('[data-path="' + CTX[name] + '"]').hidden = view.enabled[CTX[name]] === false; });
     var restart = $("#ctx-restart");
     if (restart) restart.hidden = !m.restart;
     setText("#fallback", m.fallback || "");
@@ -159,8 +154,6 @@
     sel.title = it && it.sub ? it.text + " · " + it.sub : "";
     if (m.choosing) sel.setAttribute("aria-disabled", "true"); else sel.removeAttribute("aria-disabled");
     if (name !== "voice") setText("#desc-" + name, r.desc);
-    var ctx = $('[data-ctx="' + CTX[name] + '"]');
-    if (ctx) ctx.disabled = none;
     var noteEl = $("#note-" + name);
     var place = PLACE[name];
     if (!noteEl || !place) return;
@@ -317,15 +310,7 @@
     }
   }
 
-  // The context boxes: checked in C++ (digits, full-width too; blank keeps the number).
-  function onChange(e) {
-    var input = e.target.closest && e.target.closest("[data-ctx]");
-    if (!input) return;
-    app().setValue(input.dataset.ctx, input.value);
-  }
   function onKey(e) {
-    var input = e.target.closest && e.target.closest("[data-ctx]");
-    if (input && e.key === "Enter") { input.blur(); e.preventDefault(); return; }
     var tr = e.target.closest && e.target.closest("#plugin-rows tr[data-id]");
     if (!tr) return;
     if (e.key === "Enter" || e.key === " ") { selectPlugin(tr.dataset.id); e.preventDefault(); }
@@ -365,7 +350,6 @@
     if (bar) bar.insertAdjacentHTML("beforeend", '<span class="tb-chips">' + chips() + "</span>");
     document.getElementById("topbar").addEventListener("click", onTopbar);
     el.addEventListener("click", onClick);
-    el.addEventListener("change", onChange);
     el.addEventListener("keydown", onKey);
     if (content) content.addEventListener("scroll", spy, { passive: true });
     listen("app.active", onActive);
@@ -379,7 +363,6 @@
   function unmount() {
     if (pageEl) {
       pageEl.removeEventListener("click", onClick);
-      pageEl.removeEventListener("change", onChange);
       pageEl.removeEventListener("keydown", onKey);
     }
     document.getElementById("topbar").removeEventListener("click", onTopbar);

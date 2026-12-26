@@ -394,6 +394,8 @@ constexpr uint64_t kClientCapabilityCompositionOnly = 1ULL << 10;
 constexpr uint64_t kClientCapabilityLongText = 1ULL << 11;
 // 改错: the client sends CORRECTION and writes the changes on UiCommandType::kApplyCorrection.
 constexpr uint64_t kClientCapabilityCorrection = 1ULL << 12;
+// Issue #103: the client understands PreeditPresentationFlag::Sentence. Only its sessions get word editing.
+constexpr uint64_t kClientCapabilityWordEditing = 1ULL << 13;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,
@@ -411,6 +413,9 @@ enum class PreeditPresentationFlag : uint32_t {
     // no candidate window while the document shows the composition (sent only to a client with
     // kClientCapabilityCompositionOnly; IPCResponse only).
     CompositionOnly = 1u << 5,
+    // Issue #103: the text is a sentence whose words are being edited, shown as it stands and never replaced by a
+    // candidate (sent only to a client with kClientCapabilityWordEditing; IPCResponse only).
+    Sentence = 1u << 6,
 };
 
 constexpr uint32_t preedit_presentation_flag(PreeditPresentationFlag flag) noexcept {

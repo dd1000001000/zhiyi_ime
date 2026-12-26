@@ -163,7 +163,8 @@ SettingsTable learning_table(const SettingsFacts& facts) {
 
 SettingsTable model_rows_table(const SettingsFacts& facts) {
     SettingsTable table;
-    for (const models_page::RowDef& row : models_page::kRows) table.paths.push_back(row.path);
+    // Not 高级模型's rows: an AI app cannot choose those (web_api_models.cc has them for the window).
+    for (int row = 0; row < models::kScenarioRows; ++row) table.paths.push_back(models_page::kRows[row].path);
     table.value = [](const Config& config, const std::string& path) -> nlohmann::json {
         const int row = models_page::row_of(path);
         return row < 0 ? nlohmann::json() : nlohmann::json(models_page::row_value(config, row));
@@ -185,8 +186,9 @@ SettingsTable context_table() {
     for (const models_page::ContextDef& context : models_page::kContexts) table.paths.push_back(context.path);
     table.value = [](const Config& config, const std::string& path) -> nlohmann::json {
         const models_page::ContextDef* context = models_page::find_context(path);
-        return context ? nlohmann::json(config.context.*(context->member)) : nlohmann::json();
+        return context ? nlohmann::json(models_page::context_value(config, *context)) : nlohmann::json();
     };
+    table.enabled = &models_page::context_enabled;
     table.set = &models_page::set_context;
     return table;
 }

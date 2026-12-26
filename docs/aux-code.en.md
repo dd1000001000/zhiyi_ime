@@ -73,6 +73,7 @@ ta`nbumianzaixiang     lead key, then n: 她不免在想
 - While you correct, only this character changes; the others stay as in the sentence that was highlighted when you pressed the lead key. Correct each wrong character in turn.
 - When you type on, the corrected characters stay and the rest is composed anew with the new letters, as usual. Backspace into a character's code lets it go.
 - While the last syllable is unfinished, the last character is not fixed. When no sentence can hold both the corrected character and the others, the others change too.
+- You can also correct without a code: in full pinyin and shuangpin, press `↑` while the first candidate is highlighted to [change one word of the sentence](settings-guide.md#只改句子里的一个词) (in Chinese). Its word list takes no shape codes; once you have changed a word, the codes typed before are dropped and the characters already shown stay.
 - A part locked with Tab ("Tab key" set to "Lock the characters so far") has to be let go first, with Tab again or Backspace.
 
 ## Shuangpin direct aux codes

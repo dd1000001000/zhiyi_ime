@@ -92,10 +92,19 @@ std::size_t keyed_syllables(std::string_view keys) {
 
 bool is_digit(char key) { return key >= '0' && key <= '9'; }
 
-void close_window(ZhuyinComposition& zhuyin) {
-    zhuyin.window_open = false;
-    zhuyin.picks.clear();
-    zhuyin.pick_first = 0;
+// ← → Home End while a word is marked.
+void move_by_word(uint32_t vk, ZhuyinComposition& zhuyin) {
+    zhuyin.by_word = true;
+    const ZhuyinComposition::Piece* word = zhuyin_marked_word(zhuyin);
+    if (vk == VK_HOME) {
+        zhuyin_mark_after(zhuyin, 0);
+    } else if (vk == VK_END || word == nullptr) {
+        zhuyin_mark_after(zhuyin, zhuyin.syllables.size());
+    } else if (vk == VK_RIGHT) {
+        zhuyin_mark_after(zhuyin, zhuyin.caret);
+    } else if (word->first > 0) {
+        zhuyin.caret = word->first;
+    }
 }
 
 // The first tone Space ended a syllable with is only preferred while tones are optional (owner 2026-12-18):
@@ -258,7 +267,7 @@ ProcessResult ZhuyinProcessor::type_key(char key, Context& context) {
     }
     now_ = next;
     zhuyin.typing = typing_text(now_);
-    close_window(zhuyin);
+    zhuyin_close_window(zhuyin);
     if (!write_keys(context)) {  // too long
         context.zhuyin = std::move(before);
         now_ = now_before;
@@ -290,28 +299,19 @@ ProcessResult ZhuyinProcessor::erase(Context& context) {
     } else if (zhuyin.caret == 0 || !zhuyin_erase(zhuyin, zhuyin.caret - 1)) {
         return ProcessResult::ACCEPTED;  // nothing before the caret
     }
-    close_window(zhuyin);
+    zhuyin_close_window(zhuyin);
     write_keys(context);
     return ProcessResult::ACCEPTED;
 }
 
 ProcessResult ZhuyinProcessor::commit_sentence(Context& context, const std::string& suffix) const {
-    const ZhuyinComposition& zhuyin = context.zhuyin;
-    // The candidate itself when it is the sentence (so it is learned): 逐字式's highlighted character, or
-    // the whole input's first candidate when nothing was picked or cut.
-    const int index = by_char_ && context.highlighted() >= 0 ? context.highlighted() : 0;
-    const CandidateEntry* entry = context.candidate_entry(index);
-    const auto* action = entry ? std::get_if<TextSelectionAction>(&entry->selection) : nullptr;
-    if (suffix.empty() && zhuyin.typing.empty() && !zhuyin.keys_are_typing && zhuyin.locks.empty() &&
-        zhuyin.breaks.empty() && action && action->consumed_input_bytes == context.active_input().size() &&
-        (by_char_ || action->text == zhuyin_sentence_text(context))) {
+    const int index = suffix.empty() ? zhuyin_shown_candidate(context) : -1;
+    if (index >= 0) {
         context.request_candidate_selection(index);
         return ProcessResult::CANDIDATE_SELECTED;
     }
-    std::string text = context.composition().converted_text(WordSpacing{context.word_spacing().on, {}}) +
-                       zhuyin_sentence_text(context) + suffix;
-    context.reset();
-    context.committed_text = std::move(text);
+    context.commit_zhuyin();
+    context.committed_text += suffix;
     context.set_commit_source(CommitSource::kRawCodePretransformed);
     return ProcessResult::COMMITTED;
 }
@@ -319,7 +319,7 @@ ProcessResult ZhuyinProcessor::commit_sentence(Context& context, const std::stri
 void ZhuyinProcessor::open_window(Context& context) {
     end_typing(context.zhuyin);
     write_keys(context);
-    close_window(context.zhuyin);  // the engine lists the words at the caret afresh
+    zhuyin_close_window(context.zhuyin);  // the engine lists the words at the caret afresh
     context.zhuyin.window_open = context.is_composing() && !context.zhuyin.keys_are_typing;
 }
 
@@ -328,9 +328,7 @@ std::optional<ProcessResult> ZhuyinProcessor::pick_key(const KeyEvent& event, Co
     const int count = context.candidate_count();
     const std::size_t page = static_cast<std::size_t>(std::max(context.translation().page_size, 1));
     const auto pick = [&](int index) {
-        if (index >= 0 && index < count && zhuyin_pick(zhuyin, zhuyin.pick_first + static_cast<std::size_t>(index))) {
-            close_window(zhuyin);
-        }
+        if (index >= 0 && index < count) zhuyin_pick(zhuyin, zhuyin.pick_first + static_cast<std::size_t>(index));
         return ProcessResult::ACCEPTED;
     };
     const bool more = zhuyin.pick_first + static_cast<std::size_t>(count) < zhuyin.picks.size();
@@ -394,10 +392,13 @@ ProcessResult ZhuyinProcessor::edit_key(uint32_t vk, Context& context) {
     case VK_TAB:
         zhuyin_toggle_break(zhuyin);
         break;
+    case VK_UP:
+        zhuyin.by_word = true;
+        break;
     default:
         break;
     }
-    close_window(zhuyin);
+    zhuyin_close_window(zhuyin);
     write_keys(context);
     return ProcessResult::ACCEPTED;
 }
@@ -410,6 +411,7 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
     if (zhuyin.typing.empty()) now_ = {};
     zhuyin.by_char = by_char_;
     zhuyin.caret = std::min(zhuyin.caret, zhuyin.syllables.size());
+    const bool by_word = std::exchange(zhuyin.by_word, false);  // its own keys put it back
     const bool composing = context.is_composing();
     const uint32_t vk = event.keycode;
     const char key = plain_key_char(event);
@@ -417,7 +419,10 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
     if (vk == VK_ESCAPE) {
         if (!composing) return ProcessResult::REJECTED;
         if (zhuyin.window_open) {
-            close_window(zhuyin);  // the first Esc closes the window
+            zhuyin_close_window(zhuyin);  // the first Esc closes the window
+            zhuyin.by_word = by_word;
+        } else if (by_word) {
+            // Back to ordinary typing: nothing is lost.
         } else if (!esc_closes_only_) {
             context.reset();
         } else if (!now_.empty()) {
@@ -428,9 +433,16 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
         return ProcessResult::ACCEPTED;
     }
 
+    // Shift+letter while typing: the sentence, then the capital letter (as Microsoft's).
+    if (composing && event.is_shift() && vk >= 'A' && vk <= 'Z') {
+        return commit_sentence(context, std::string(1, static_cast<char>(vk)));
+    }
+
     if (zhuyin.window_open && !zhuyin.picks.empty()) {
+        zhuyin.by_word = by_word;
         if (const auto picked = pick_key(event, context)) return *picked;
-        close_window(zhuyin);  // any other key: typing goes on
+        zhuyin.by_word = false;
+        zhuyin_close_window(zhuyin);  // any other key: typing goes on
     }
     if (zhuyin.window_open) {
         const int selectable = context.selectable_candidate_count();
@@ -471,7 +483,7 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
             }
             break;
         }
-        close_window(zhuyin);  // any other key: typing goes on
+        zhuyin_close_window(zhuyin);  // any other key: typing goes on
     }
 
     if (key != 0) {
@@ -484,6 +496,7 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
     case VK_SPACE:
         if (!now_.empty()) return type_key(' ', context);  // the first tone: never commits or picks
         if (space_commits_) return commit_sentence(context, {});
+        zhuyin.by_word = by_word;
         open_window(context);
         return ProcessResult::ACCEPTED;
     case VK_RETURN:
@@ -492,15 +505,21 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
         return erase(context);
     case VK_DOWN:
     case VK_NEXT:
+        zhuyin.by_word = by_word;
         open_window(context);
         return ProcessResult::ACCEPTED;
-    case VK_UP:
     case VK_PRIOR:
         return ProcessResult::ACCEPTED;
     case VK_LEFT:
     case VK_RIGHT:
     case VK_HOME:
     case VK_END:
+        if (by_word) {
+            move_by_word(vk, zhuyin);
+            return ProcessResult::ACCEPTED;
+        }
+        return edit_key(vk, context);
+    case VK_UP:
     case VK_DELETE:
         return edit_key(vk, context);
     case VK_TAB:
@@ -512,10 +531,6 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
     if (is_cycle_key(event)) {
         if (context.candidate_count() > 0) context.cycle_highlight(event.is_shift());
         return ProcessResult::ACCEPTED;
-    }
-    // Shift+letter while typing: the sentence, then the capital letter (as Microsoft's).
-    if (event.is_shift() && vk >= 'A' && vk <= 'Z') {
-        return commit_sentence(context, std::string(1, static_cast<char>(vk)));
     }
     return ProcessResult::REJECTED;
 }

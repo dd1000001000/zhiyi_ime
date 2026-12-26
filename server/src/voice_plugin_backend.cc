@@ -20,6 +20,7 @@ VoiceOutcome PluginFinalBackend::outcome_of(const plugin::VoiceResult& result) {
     switch (result.outcome.status) {
     case plugin::Status::kOk:
         out.text = result.text;
+        out.shortened = result.shortened;
         break;
     case plugin::Status::kAbstain:  // null: nothing recognized
         out.text = std::string();

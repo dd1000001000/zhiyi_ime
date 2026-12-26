@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // User model plugins (off by default): programs under <user data>\plugins\<id> that the server runs
-// to suggest next words, to choose among candidates or to compose sentences. This part reads a plugin's manifest
+// to suggest next words, to choose among candidates, to compose sentences and so on (Capability). This part reads a plugin's manifest
 // (plugin.json) and the consent given on this machine (<local data>\plugin_consent.json). The
 // consent covers the plugin's whole folder (cxxime/plugin_package_digest.h): any file added, removed
 // or changed needs it again. The server runs a plugin only when its consent matches; Settings lists
@@ -21,10 +21,17 @@ namespace cxxime::plugin {
 
 // next: 联想 (next words); rank: 选词 (word candidates); compose: 组句 (whole-sentence candidates);
 // F3: translate: 翻译 (the glosses of learning mode); voice: 语音 (speech recognition).
-enum class Capability { kNext = 0, kRank = 1, kCompose = 2, kTranslate = 3, kVoice = 4 };
-constexpr std::size_t kCapabilityCount = 5;
-// "next", "rank", "compose", "translate", "voice" (the manifest's and initialize's names; voice's
-// methods are named by its mode: voice.recognize or voice.begin / audio / end).
+// 高级模型's functions with the user's own model: convert: 混输; correct: 改错; remember: 自动记忆; advanced_rank and
+// advanced_next: 高级选词 and 高级联想, the same capabilities of a plugin as rank and next, with a slot of their own, so
+// that both can be chosen side by side.
+enum class Capability {
+    kNext = 0, kRank = 1, kCompose = 2, kTranslate = 3, kVoice = 4,
+    kConvert = 5, kCorrect = 6, kRemember = 7, kAdvancedRank = 8, kAdvancedNext = 9,
+};
+constexpr std::size_t kCapabilityCount = 10;
+// "next", "rank", "compose", "translate", "voice", "convert", "correct", "remember" (the manifest's and initialize's
+// names; voice's methods are named by its mode: voice.recognize or voice.begin / audio / end). kAdvancedRank is
+// "rank" and kAdvancedNext "next".
 const char* capability_name(Capability capability);
 
 constexpr int kProtocolVersion = 0;
@@ -41,7 +48,7 @@ bool valid_plugin_id(const std::string& id);
 // F3 (dev/skin_model_plugin_design/v4/F3_translate_voice_plugins_design.md): two more capabilities a
 // manifest may declare, "translate" (the glosses next to candidates in learning mode) and "voice"
 // (speech recognition). What a manifest declares (Manifest::declares) is one thing, what this host
-// runs another (translate_supported, voice_mode_supported): a plugin that declares a mode this host
+// runs another (translate_supported, voice_mode_supported): a plugin that declares a voice mode this host
 // does not run is valid, keeps its other capabilities and is never granted that one.
 //
 // D12: a voice plugin names its mode in plugin.json ("voice": {"mode": ...}), and the host follows it
@@ -79,7 +86,7 @@ struct TranslateOptions {
 };
 
 // Whether this host can run a voice plugin of `mode` (both, "final" and "stream"), and translate plugins
-// (yes). A manifest that declares more is still valid (N2 is about unknown names only).
+// (yes). A manifest that declares more is still valid.
 bool voice_mode_supported(VoiceMode mode);
 bool translate_supported();
 
@@ -99,11 +106,15 @@ struct Manifest {
     bool compose = false;
     bool translate = false;            // declared (F3); see translate_supported
     bool voice = false;                // declared (F3); voice_options.mode says how it is spoken to
+    bool convert = false;
+    bool correct = false;
+    bool remember = false;
     VoiceOptions voice_options;        // read only when `voice`
     TranslateOptions translate_options;  // read only when `translate`
     // "combine": "add" is accepted and validated but means "replace" since v2: the built-in model does
     // not run for a scenario a plugin serves, so there are no built-in scores to add to. Nothing reads it.
     bool combine_add = false;
+    bool cloud = false;  // "cloud": the plugin says it uses the network, whatever it does
     // "generate": true (compose only): the plugin's answers may carry its own sentences, so it is asked
     // even when the composer made a single sentence (docs/model-plugins.md).
     bool generate = false;
@@ -121,6 +132,11 @@ struct Manifest {
             case Capability::kCompose: return compose;
             case Capability::kTranslate: return translate;
             case Capability::kVoice: return voice;
+            case Capability::kConvert: return convert;
+            case Capability::kCorrect: return correct;
+            case Capability::kRemember: return remember;
+            case Capability::kAdvancedRank: return rank;
+            case Capability::kAdvancedNext: return next;
         }
         return false;
     }
@@ -161,6 +177,8 @@ struct Consent {
     // (voice): the `hash` it was given for. Any change of the package changes `hash`, so the voice
     // confirmation lapses with the main one; empty = never given.
     std::string voice_ack;
+    // The dialog said that 高级选词 and 高级联想 send the text after the caret too (from 1.9.4 on).
+    bool after = false;
 };
 
 // SHA-256 (hex) of the plugin folder's package digest (cxxime::plugin_package_digest's hex), a NUL,

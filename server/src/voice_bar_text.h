@@ -10,8 +10,8 @@
 
 #include "voice_ui.h"
 
-// The number of VoiceUi::Message values (kNoSpeech .. kPluginLanguage).
-constexpr int kVoiceMessageCount = static_cast<int>(VoiceUi::Message::kPluginLanguage) + 1;
+// The number of VoiceUi::Message values (kNoSpeech .. kShortened).
+constexpr int kVoiceMessageCount = static_cast<int>(VoiceUi::Message::kShortened) + 1;
 
 struct VoiceBarText {
     std::wstring recognizing;                  // "正在识别"

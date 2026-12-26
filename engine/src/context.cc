@@ -243,7 +243,39 @@ bool Context::commit_selection(const TextSelectionAction& action) {
     return true;
 }
 
+bool Context::commit_zhuyin() {
+    if (!composing_zhuyin()) return false;
+    const std::string shown = zhuyin_shown_text(*this);
+    if (zhuyin.window_open) {
+        zhuyin_pick(zhuyin, zhuyin.pick_first + static_cast<std::size_t>((std::max)(highlighted(), 0)));
+    }
+    const CandidateEntry* entry = candidate_entry(zhuyin_shown_candidate(*this));
+    if (entry && commit_entry(*entry)) {
+        zhuyin = {};
+        return true;
+    }
+    std::vector<ConvertedSegment> segments = composition_.converted_segments();
+    for (const auto& lock : zhuyin.locks) {
+        ConvertedSegment segment;
+        segment.text = lock.text;
+        segment.raw_input = zhuyin_keys(zhuyin, lock.first, lock.count);
+        segment.variants = lock.selection.variants;
+        segment.primary_variant = lock.selection.primary_variant;
+        segments.push_back(std::move(segment));
+    }
+    std::string text = composition_.converted_text(WordSpacing{word_spacing_.on, {}}) + shown;
+    reset();
+    committed_text = std::move(text);
+    commit_source_ = CommitSource::kRawCodePretransformed;
+    commit_learning_plan_ = make_segments_learning_plan(segments, false);
+    return true;
+}
+
 bool Context::finalize_raw(CommitSource source) {
+    if (commit_zhuyin()) {
+        commit_source_ = source;  // no candidate picked: no next words follow
+        return true;
+    }
     const bool converted = only_converted();
     CommitLearningPlan learning_plan = converted ? make_converted_learning_plan(composition_) : raw_learning_plan();
     if (!composition_.finalize_raw(committed_text, word_spacing_)) {
@@ -287,6 +319,7 @@ std::string Context::commit() {
 
 std::pair<std::string, CommitSource> Context::commit_with_source(const CandidateEntry* chosen) {
     std::string text;
+    if (committed_text.empty()) commit_zhuyin();
     CommitSource source = commit_source_;
     bool finalized = false;
     bool generated_learning_plan = false;

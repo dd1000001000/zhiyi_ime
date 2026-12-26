@@ -820,6 +820,11 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_string(p, "compose", config.plugins.compose);
         load_string(p, "translate", config.plugins.translate);  // F3
         load_string(p, "voice", config.plugins.voice);
+        load_string(p, "convert", config.plugins.convert);
+        load_string(p, "correct", config.plugins.correct);
+        load_string(p, "remember", config.plugins.remember);
+        load_string(p, "advanced_rank", config.plugins.advanced_rank);
+        load_string(p, "advanced_next", config.plugins.advanced_next);
         load_string(p, "translate_paused", config.plugins.translate_paused);  // Settings only (2026-12-10)
         load_string(p, "voice_paused", config.plugins.voice_paused);
         // F4: a migration input only (legacy_context); the numbers per role are the "context" section.
@@ -910,6 +915,16 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.uni.min_gpu_memory_mb = std::clamp(config.uni.min_gpu_memory_mb, 0, 1 << 20);
         load_int(u, "common_word", config.uni.common_word);
         config.uni.common_word = (std::max)(config.uni.common_word, 0);
+        if (u.contains("own_model") && u["own_model"].is_object()) {
+            load_int(u["own_model"], "timeout_ms", config.uni.own_model.timeout_ms);
+            config.uni.own_model.timeout_ms = std::clamp(config.uni.own_model.timeout_ms, 1000, 45000);
+            for (const auto& [key, chars] : {std::pair{"rank_chars", &config.uni.own_model.rank_chars},
+                                             std::pair{"next_chars", &config.uni.own_model.next_chars},
+                                             std::pair{"convert_chars", &config.uni.own_model.convert_chars}}) {
+                load_int(u["own_model"], key, *chars);
+                *chars = context_step(*chars);
+            }
+        }
         if (u.contains("mixed") && u["mixed"].is_object()) {
             auto& m = u["mixed"];
             const auto number = [&m](const char* key, int min, int max, int& value) {
@@ -1113,7 +1128,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.plugins.voice.clear();
         const Config::PluginsConfig& p = config.plugins;
         config.plugins.enable = config.plugins.enable && (!p.next.empty() || !p.rank.empty() || !p.compose.empty() ||
-                                                          !p.translate.empty());
+                                                          !p.translate.empty() || !p.convert.empty() ||
+                                                          !p.correct.empty() || !p.remember.empty() ||
+                                                          !p.advanced_rank.empty() || !p.advanced_next.empty());
     }
 
     bool switch_keys_loaded = true;
@@ -1516,6 +1533,11 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["plugins"]["compose"] = config.plugins.compose;
     j["plugins"]["translate"] = config.plugins.translate;  // F3
     j["plugins"]["voice"] = config.plugins.voice;
+    j["plugins"]["convert"] = config.plugins.convert;
+    j["plugins"]["correct"] = config.plugins.correct;
+    j["plugins"]["remember"] = config.plugins.remember;
+    j["plugins"]["advanced_rank"] = config.plugins.advanced_rank;
+    j["plugins"]["advanced_next"] = config.plugins.advanced_next;
     j["plugins"]["translate_paused"] = config.plugins.translate_paused;
     j["plugins"]["voice_paused"] = config.plugins.voice_paused;
     // F4: the numbers per role, and the old keys as a mirror for a downgrade: an older version reads
@@ -1586,6 +1608,10 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     uni["idle_seconds"] = config.uni.idle_seconds;
     uni["min_gpu_memory_mb"] = config.uni.min_gpu_memory_mb;
     uni["common_word"] = config.uni.common_word;
+    uni["own_model"]["timeout_ms"] = config.uni.own_model.timeout_ms;
+    uni["own_model"]["rank_chars"] = config.uni.own_model.rank_chars;
+    uni["own_model"]["next_chars"] = config.uni.own_model.next_chars;
+    uni["own_model"]["convert_chars"] = config.uni.own_model.convert_chars;
     auto& mixed = uni["mixed"];
     mixed["max_keys"] = config.mixed.max_keys;
     mixed["before_chars"] = config.mixed.before_chars;

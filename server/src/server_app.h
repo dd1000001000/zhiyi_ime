@@ -24,6 +24,7 @@
 #include "diagnostic_log_maintenance_worker.h"
 #include "input_method_hotkey.h"
 #include "mcp_service.h"
+#include "own_model.h"
 #include "plugin_host.h"
 #include "session_manager.h"
 #include "system_lifecycle_monitor.h"
@@ -31,8 +32,10 @@
 #include "ui_presentation_router.h"
 #include "voice_service.h"
 
-// 改错 asks the queue all functions share; the sessions' dictionaries read the notes of 记忆 for it.
-CorrectionModel correction_model(SessionManager& sessions);
+// 改错 asks the queue all functions share, or the user's own model (`own` is filled before the first text comes); the
+// sessions' dictionaries read the notes of 记忆 for it.
+CorrectionModel correction_model(SessionManager& sessions, const std::unique_ptr<OwnModel>& own,
+                                 const std::unique_ptr<cxxime::plugin::Host>& host);
 
 class ServerApp {
 public:
@@ -50,6 +53,7 @@ private:
 
     // User model plugins; before session_mgr_, whose workers may be waiting on it.
     std::unique_ptr<cxxime::plugin::Host> plugin_host_;
+    std::unique_ptr<OwnModel> own_model_;  // 混输, 改错, 自动记忆 with one of them
     SessionManager session_mgr_;
     ConfigStore config_store_;
     ConfigWriteCoordinator config_writer_;
@@ -66,7 +70,7 @@ private:
     UiPresentationController ui_presentation_controller_;
     UiPresentationRouter ui_presentation_router_;
     VoiceService voice_;
-    CorrectionService correction_{std::make_unique<CorrectionPanel>(), correction_model(session_mgr_)};  // 改错
+    CorrectionService correction_{std::make_unique<CorrectionPanel>(), correction_model(session_mgr_, own_model_, plugin_host_)};  // 改错
     HWND hwnd_ = nullptr;
     bool user_data_shutdown_prepared_ = false;
     std::string config_path_;

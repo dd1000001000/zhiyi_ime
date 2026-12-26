@@ -11,16 +11,24 @@ A plugin is a program you install yourself. It can replace Zhiyi's built-in mode
 | Next words | `next` | suggests the words likely to follow |
 | Translation | `translate` | translates candidates in learning mode that the language pack lacks |
 | Voice | `voice` | recognizes the recordings of voice input |
+| Mixed typing | `convert` | writes a whole line of pinyin and English as text |
+| Correct text | `correct` | sets a piece of text right |
+| Automatic notes | `remember` | finds what is worth noting in what was typed |
+| Advanced word choice, advanced next words | `rank`, `next` | the same as word choice and next words |
 
-> **Read this first.** A plugin receives the codes you type, the candidates, the text before the caret or your recordings (see
+The last four rows belong to Settings > Playground > Advanced model and need Zhiyi 1.9.4 or newer.
+
+> **Read this first.** A plugin receives what you type, the candidates, the text around the caret, your notes or your recordings (see
 > [Privacy](privacy.en.md)). It runs with your account's rights and may use the network and read and write files. Zhiyi does not
 > review third-party plugins and cannot promise anything for them. Only run plugins you trust.
 
-SDK, examples and a checking tool: <https://github.com/dd1000001000/zhiyi_ime_SDKs>.
+SDK, examples and a checking tool: <https://github.com/dd1000001000/zhiyi_ime_SDKs>. For a chat service such as DeepSeek or Ollama, start from
+`plugins/examples/openai-compatible` there.
 
 ## Using a plugin
 
-All of this is in Settings > Models.
+Plugins are imported and chosen in Settings > Models. Those for the advanced model are chosen in Settings > Playground > Advanced model, in the
+model row of each function.
 
 1. **Import**: click "Import…" and choose the plugin's .zip file. Importing only checks and copies files; nothing is run.
 2. **Choose**: under "Which model to use", pick the plugin in one or more rows and click "Apply". The first time, a dialog shows the
@@ -35,9 +43,16 @@ The rows are independent: each uses either the built-in model or one plugin. Wor
 - **What a plugin serves no longer uses the built-in model.** When the plugin gives no answer, word choice and English completions
   follow the dictionary and word frequency, sentences keep the default composer's order, and next words, translation and voice give
   nothing. Exception: Jyutping does not use word-choice and sentence plugins and keeps the built-in model.
+- **Advanced word choice and next words come on top.** They count half, the model of that row on the Models page the other half. So there is no need to
+  choose one plugin in both places; if you do, it is asked only once.
+- **An advanced function with a plugin does not need the built-in advanced model downloaded**, nor a certain graphics card. When the plugin gives no
+  answer, mixed typing keeps the sentence Zhiyi composed itself, and nothing is corrected or noted.
 - **The switch of each feature still counts.** Those for word choice, sentences and next words are on the General page, for
   translation on the Learning page, for voice on the Voice input page. While it is off, the plugin is not called.
-- **"Context"** is how many characters before the caret go to that row's model at most (0–1024, 0 sends none).
+- **"Context"** is how many characters before the caret go to the plugin at most; you can also send none. The built-in models always use the default
+  numbers, which cannot be changed. Correction has a fixed number and automatic notes no context, see [Privacy](privacy.en.md#model-plugins-off-by-default-not-part-of-this-program).
+- **You see when a plugin has a problem**: typing goes on, and the candidate window shows a line "⚠ plugin name: reason", such as a wrong key, no
+  connection or out of credit. It goes with the next proper answer. For automatic notes it is in Settings only.
 - When the chosen plugin is gone or cannot be used, its row is marked "(missing)"; "Fix" goes back to a built-in model.
 
 ### Confirmation
@@ -67,7 +82,7 @@ The list shows each plugin's state, last error, number of requests and times. Af
 A plugin is a separate program that `zhiyi-server.exe` starts. It exchanges JSON-RPC 2.0 messages over standard input and output, so any
 language will do. The protocol is version 0 and may change incompatibly.
 
-Below are the manifest, how a plugin is run, and the protocol of `next`, `rank` and `compose`. For `translate` and `voice` see
+Below are the manifest, how a plugin is run, and the protocol. For `translate` and `voice` see
 `protocol.en.md` in the SDK.
 
 `plugin.json` must be directly at the top level of the .zip. The plugin's id comes from the name of the .zip file: lower-case letters,
@@ -95,7 +110,8 @@ links).
 | `name`, `version` | required strings (256 and 64 bytes at most) |
 | `description` | optional (2048 bytes at most) |
 | `command` | required array of strings (64 at most); the first is a `.exe` or an interpreter's name |
-| `capabilities` | required: one or more of the five capabilities above. A name it does not know makes the manifest invalid |
+| `capabilities` | required: one or more of the capabilities above. A name it does not know is skipped; 1.9.3 and older refuse the whole plugin for it, so one with `convert`, `correct` or `remember` needs 1.9.4 |
+| `cloud` | optional, default `false`. `true`: the plugin sends what is typed over the network, and the confirmation dialog says so (from 1.9.4) |
 | `generate` | optional, default `false`. `true`: the plugin writes sentences itself, so ask it even when the default composer made only one |
 | `voice` | required with the `voice` capability; at least `"mode"`: `"final"` (the whole recording at the end) or `"stream"` (while speaking). For the rest see the SDK |
 | `translate` | used with the `translate` capability: the languages it supports and so on, see the SDK |
@@ -127,6 +143,7 @@ plugin cannot be used.
 | First needed | the plugin is started; it must answer `initialize` within 120 seconds |
 | 10 minutes without a request | it is stopped |
 | A `next`, `rank` or `compose` request waits and nothing is answered for 60 seconds | it counts as hung and is ended |
+| `convert`, `correct` or `remember` is not answered within 30 seconds | the request is cancelled; three in a row restart the plugin |
 | Stopping | `shutdown` is sent and standard input closed; still running about 2 seconds later, it is ended |
 | A crash, a hang or an over-long line | it is restarted after a few seconds; three failures within 10 minutes turn it off until the user clicks "Reload" |
 
@@ -137,6 +154,8 @@ A slow answer is not an error, it only shows later; if the user has typed on mea
 - Each message is one UTF-8 JSON object on one line, ended by `\n` (`\r\n` accepted). A line is 1 MB at most, nesting 64 levels at most.
 - At most one request per capability is with the plugin at a time. Answers with a stale `id` and notifications from the plugin are ignored.
 - `NaN`, `Infinity` and numbers outside the double range count as `null`.
+- When `context` is full, its first quarter goes at once, and then its start stays until it is full again (not with a number below 64). So write a prompt
+  as fixed instructions, then `context`, then the rest: only then is a service's prefix cache of use. See 4.7 of the SDK's `protocol.en.md`.
 - An answer that is not valid UTF-8 is void, and the same request is sent again at most twice. An `initialize` answer is not asked for
   again: the start has failed.
 
@@ -159,13 +178,15 @@ Called after a word is committed.
 {"jsonrpc":"2.0","id":2,"result":{"words":[{"text":"your","p":0.31},{"text":"the"}]}}
 ```
 
-- `lang` is `"zh"` or `"en"`; Traditional Chinese is `"zh"` too. `context` is the text before the caret, with `\n` for line breaks, no
-  longer than `context.next` (256 by default). `count` is how many words at most (1–10, the candidates per page).
+- `lang` is `"zh"` or `"en"`; Traditional Chinese is `"zh"` too. `context` is the text before the caret, with `\n` for line breaks. It may
+  have several lines: continue only the end of the last one. It is no longer than the number the user picked (256 by default). `count` is how many words at most (1–10, the candidates per page).
 - `words` are best first. `p` is the probability (0 to 1), left out when unknown; words under `laya.next_min_probability` are dropped.
 - Also dropped: words over 32 UTF-16 units, with control characters or bidirectional controls, with nothing but blanks or invisible
   characters, and repeated ones.
 - Next words are shown only once the plugin answers, so answer quickly. An empty list, `null`, an error or a timeout means no next words
   this time.
+- For advanced next words there is also `after`: the text behind the caret, 16 characters by default, `""` when there is none. Give a `p` with every
+  word. The list waits 0.2 seconds; a later answer is filled in if that page has not been touched.
 
 ### rank (word choice)
 
@@ -186,7 +207,7 @@ The request:
 - `scheme` is `"pinyin"` (full pinyin, shuangpin, Zhuyin), `"wubi"` (Wubi and other code tables) or `"english"`.
 - `input` is the typed code. `pinyin` is the full pinyin of the first candidate covering the whole code, syllables separated by `'`; it is
   empty for `wubi` and absent for `english`.
-- `context` has at most `context.rank` characters (128 by default); its line breaks may be `\r\n` or `\r`.
+- `context` has at most the number of characters the user picked (128 by default); its line breaks may be `\r\n` or `\r`.
 - `candidates` are those covering the whole code, without words the user pinned, in the order of the dictionary and word frequency.
   `kind` is `"word"`; tolerate other values.
 
@@ -194,12 +215,16 @@ The answer:
 
 - `scores` has one entry per candidate, higher is better (logits or ln p); `null` means no opinion on that candidate. A `null` `result`, or
   a wrong length or type, means no opinion at all, and the order stays.
+- Score at least two words. For advanced word choice the scores are averaged with another model's, and a single one says nothing. To pick just one,
+  answer `[-5, 0, -5]`.
+- For advanced word choice the request also has `after`: the text behind the caret, 16 characters by default, `""` when there is none.
 - The candidate with the highest score moves to first place; the others keep their order, and so do ties. When the user has set "Put the
   pick" to Second, it goes second.
 - When the user has turned on "Only lift exact pinyin matches to the top" and some candidates spell the input in full, only those can win.
 - The default order is shown at once and refreshed by the answer. If the user has typed on, paged or moved the highlight, the answer is not
   used. Space always commits the first candidate shown at that moment.
-- The same input, context and candidates are answered from a cache.
+- The same input, context and candidates are answered from a cache. `null` is kept too, so a passing problem, such as a service that cannot be reached,
+  must be an error.
 
 #### English word completion (`scheme` `"english"`)
 
@@ -227,7 +252,7 @@ default composer. The plugin may score these sentences, write sentences itself, 
 ```
 
 - `candidates` are the default composer's sentences, based on word frequency, 16 at most. There must be at least 2, or 1 when the manifest
-  says `"generate": true`. `context` has at most `context.compose` characters (128 by default); the other fields are as for `rank`.
+  says `"generate": true`. `context` has at most the number of characters the user picked (128 by default); the other fields are as for `rank`.
 - `scores` (optional) scores these sentences by the rules of `rank`; with a wrong length it is ignored.
 - `sentences` (optional) are sentences the plugin wrote: 16 read at most, 1 to 64 characters each. **Zhiyi checks that each reads as the
   typed pinyin**: every character must have that syllable as a reading in the dictionary; an unfinished last syllable may be completed;
@@ -238,6 +263,49 @@ default composer. The plugin may score these sentences, write sentences itself, 
   the highest score.
 - Words and candidates at fixed places (custom phrases, dates, English, emoji) do not move. Refreshing and the cache are as for `rank`.
 
+### convert, correct, remember (the advanced model, Zhiyi 1.9.4)
+
+**convert (mixed typing)** writes a whole line of pinyin and English as text:
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"convert","params":{"scheme":"pinyin","script":"hans","input":"wo jin tian  yao qu  Starbucks  kai hui","context":"下午好，","after":""}}
+{"jsonrpc":"2.0","id":5,"result":{"text":"我今天要去 Starbucks 开会"}}
+```
+
+- `scheme` is `"pinyin"`, `"jyutping"` or `"english"` (nothing Chinese in the line: copy it, do not add, drop or change words); `script` is `"hans"` (write Simplified) or `"hant"` (Traditional).
+- In `input` one space separates syllables, two are a space the user typed; a typed tone is a digit behind its syllable; `v` is `ü`; English,
+  numbers and symbols stand as typed. 1024 characters at most.
+- `context` is the text before the caret, at most the number the user picked (512 by default); `after` has at most 128 characters behind it. `words` (the user's own) and `notes` are absent when there are
+  none. All of these are for reference only: do not write them again.
+- The answer is one line of 1024 characters at most. With characters too many or too few, or a number lost, it is not used, and the sentence Zhiyi
+  composed itself stays.
+
+**correct** sets a piece of text right:
+
+```json
+{"jsonrpc":"2.0","id":6,"method":"correct","params":{"script":"hans","text":"我门明天在开会讨论一下。","context":"大家好。","after":"谢谢。"}}
+{"jsonrpc":"2.0","id":6,"result":{"text":"我们明天再开会讨论一下。"}}
+```
+
+- `text` has at most 1024 characters, `context` and `after` 128 and 64; `words` and `notes` are as above.
+- The answer is the whole piece set right, 2048 characters at most, line breaks allowed; `null` when nothing needs changing. How much to change is
+  up to the plugin: the user looks at it before the text is replaced.
+
+**remember (automatic notes)** finds what is worth noting in what was typed lately:
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"remember","params":{"text":"以后不打羽毛球了，改打网球","notes":[{"id":1,"text":"喜欢打羽毛球"},{"id":2,"text":"我叫小明","locked":true}]}}
+{"jsonrpc":"2.0","id":7,"result":{"edits":[{"op":"change","id":1,"text":"喜欢打网球"}]}}
+```
+
+- `op` is `"add"`, `"change"` or `"delete"`; 16 are read at most. A note has 4 to 256 characters and no line breaks; a `locked` one may not be touched.
+  `null` when there is nothing to note.
+- Zhiyi checks each edit and drops the unsuitable ones. Copy what was typed; use `change` only when it mentions the old note, else `add`.
+
+All three are due after 30 seconds (`playground.uni.own_model.timeout_ms`). Then, or when the answer is no longer needed, Zhiyi sends the notification
+`{"jsonrpc":"2.0","method":"cancel","params":{"id":5}}`. The request must still be answered once within 10 seconds, error `-32800` will do; otherwise the
+plugin is restarted.
+
 ### shutdown and errors
 
 `{"jsonrpc":"2.0","method":"shutdown"}` is a notification and needs no answer.
@@ -245,11 +313,19 @@ default composer. The plugin may score these sentences, write sentences itself, 
 Report errors with a JSON-RPC `error` object. `-32601` (method not found) means the capability is not offered; it is not asked for again
 until a reload. The text of an error is not recorded.
 
+A plugin behind a remote service should use these codes, and the candidate window and Settings say what is wrong: `-32020` the key is missing or wrong, `-32021` the service
+cannot be reached, `-32022` the service has no such model, `-32023` out of credit or too many requests.
+
+When an answer for mixed typing, correction or automatic notes is not used, `unused` in `plugin_status.json` has the count and the reason, never what
+was typed.
+
 ## When a plugin is not called
 
 - in boxes a program marks as password or private; nothing is sent there;
 - in programs opened before Zhiyi was updated, until they are reopened;
 - for symbol input, U / V mode and the English candidates mixed into Chinese typing;
-- for Jyutping (word choice and sentences);
+- for Jyutping (word choice, sentences and advanced word choice); advanced word choice is not used for imported code tables either, and advanced next
+  words only for Chinese;
+- while you change one word of a sentence (↑ on the first candidate);
 - for the candidates that "Direct aux codes in sentences" of shuangpin reads; the built-in model still orders these;
 - while the feature's switch is off, or the plugin needs confirmation, cannot be used or is turned off.

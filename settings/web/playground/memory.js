@@ -16,7 +16,7 @@
     return window.ZhiyiMcp.when(d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()));
   }
 
-  function create(anchors, functionRow) {
+  function create(anchors, functionRow, ownRow) {
     var root = null;
     var data = null;     // {notes, changes, limits, broken}; null: not read
     var problem = "";    // why it could not be read
@@ -27,7 +27,7 @@
 
     function html() {
       return U.card(functionRow("playground.uni.memory.model_access", anchors.auto, t("playground.uni.memory_auto"), t("playground.uni.memory_auto_desc"), "",
-        U.seg("playground.uni.memory.model_access", [["read", "playground.uni.memory_can_read"], ["add", "playground.uni.memory_can_add"], ["edit", "playground.uni.memory_can_edit"]]))) +
+        U.seg("playground.uni.memory.model_access", [["read", "playground.uni.memory_can_read"], ["add", "playground.uni.memory_can_add"], ["edit", "playground.uni.memory_can_edit"]])) + ownRow("remember")) +
         U.block({ anchor: anchors.list, cls: "uni-memory-tools" },
           '<input type="search" class="text-input" data-memory="find" spellcheck="false" autocomplete="off" placeholder="' + esc(tm("search")) + '" aria-label="' + esc(tm("search")) + '">' +
           '<button type="button" class="btn small btn-primary" data-act="memory-add" disabled>' + esc(tm("add")) + "</button>") +

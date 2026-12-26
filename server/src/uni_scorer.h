@@ -51,7 +51,8 @@ public:
     // The same with the settings it has: another LoRA may be installed. Reads a file, so when a session gets the focus.
     void follow_installed();
 
-    // The switch, 高级模型 and a device are on, and the model did not fail in the last 30 s. Asked on every key.
+    // The switch, 高级模型 and a device are on, no model of the user's own is chosen for it, and the model did not fail in
+    // the last 30 s. Asked on every key.
     bool active() const override;
     bool ready() const;
     bool reads(const std::string& scheme) const override;  // 五笔 only with a LoRA that learned it
@@ -86,9 +87,5 @@ std::string next_scheme(const cxxime::Config& config);
 // Exposed for tests.
 cxxime::uni::Prompt choice_prompt(const cxxime::PluginRankQuery& query, const UniScorer::Reading& reading);
 cxxime::uni::Prompt next_prompt(const cxxime::PluginRankQuery& query, const UniScorer::Reading& reading);
-std::string last_characters(const std::string& text, std::size_t count);  // of UTF-8
-// The text to send, at most `room` characters: the start of the last request (*start) is kept while it can be, so that
-// the model reads only what is new.
-std::string steady_text(const std::string& text, std::size_t room, std::string* start);
 
 #endif  // CXXIME_SERVER_UNI_SCORER_H_

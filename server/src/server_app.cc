@@ -28,6 +28,7 @@
 #include "machine_translator.h"
 #include "memory_store.h"
 #include "memory_worker.h"
+#include "plugin_trouble.h"
 #include "uni_queue.h"
 #include "user_backup_service.h"
 #include "word_list_service.h"
@@ -137,8 +138,19 @@ bool response_copy_field(char* dst, size_t dst_size, const std::string& src) {
 
 } // namespace
 
-CorrectionModel correction_model(SessionManager& sessions) {
+CorrectionModel correction_model(SessionManager& sessions, const std::unique_ptr<OwnModel>& own,
+                                 const std::unique_ptr<cxxime::plugin::Host>& host) {
     CorrectionModel model = CorrectionModel::of_server();
+    model.own_ready = [&own](const cxxime::Config& config) { return own->ready(config, cxxime::AdvancedFunction::kCorrect); };
+    model.write_own = [&own](const cxxime::Config& config, const cxxime::uni::Prompt& prompt,
+                             std::function<void(cxxime::uni::Written)> done) { return own->correct(config, prompt, std::move(done)); };
+    model.own_trouble = [&host](const cxxime::Config& config) {
+        return cxxime::plugin::trouble_text(host.get(), cxxime::plugin::Capability::kCorrect, config);
+    };
+    model.cancel = [&own, built_in = model.cancel](UniQueue::Ticket ticket) {
+        if (OwnModel::is_own(ticket)) own->cancel(ticket);
+        else built_in(ticket);
+    };
     model.add_notes = [&sessions](const std::string& piece, cxxime::uni::Prompt* prompt) {
         sessions.add_notes_for_text(piece, prompt);
     };
@@ -204,9 +216,12 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     }
     // User model plugins: nothing runs unless one is enabled and chosen.
     plugin_host_ = std::make_unique<cxxime::plugin::Host>(cxxime::plugin::HostOptions::for_user());
-    plugin_host_->set_context_caps(initial_config->context);  // F4: before the settings, for the first request
+    plugin_host_->set_context_caps(initial_config->context, initial_config->uni.own_model);  // F4: before the settings, for the first request
     plugin_host_->configure(initial_config->plugins);
+    own_model_ = std::make_unique<OwnModel>(*plugin_host_);
     session_mgr_.set_plugin_host(plugin_host_.get());
+    session_mgr_.set_own_model(own_model_.get());  // 混输
+    MemoryWorker::instance().set_own_model(own_model_.get());
     session_mgr_.set_score_model(queue_model(), initial_config);  // 高级选词, 高级联想
     MachineTranslator::instance().set_plugin_host(plugin_host_.get());  // F3: a translate plugin
 
@@ -247,7 +262,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 // New plugin settings: a composition kept across the change asks the newly chosen
                 // plugin now (its candidates are refreshed), not at the next key. Unchanged plugin
                 // settings (most commits) refresh nothing.
-                plugin_host_->set_context_caps(config->context);  // F4: no reconfiguration for a number
+                plugin_host_->set_context_caps(config->context, config->uni.own_model);  // F4: no reconfiguration for a number
                 if (plugin_host_->configure(config->plugins)) session_mgr_.plugins_reconfigured();
                 control_server_.publish_snapshot(config->to_runtime_json());
             },
@@ -536,10 +551,11 @@ void ServerApp::finalize() {
     // F3 (8.9): the plugins first: every request waiting for one ends at once (kUnavailable), so neither
     // the translator below nor a worker joined later waits for a plugin's answer.
     if (plugin_host_) plugin_host_->stop();
+    if (own_model_) own_model_->stop();  // the callers have heard of it then
     // The microphone and the voice model.
     voice_.stop();
     correction_.stop();
-    // 自动记忆 waits for an answer of UniQueue, which stops below.
+    // 自动记忆 waits for an answer of UniQueue, which stops below, or had one of own_model_, which has stopped.
     MemoryWorker::instance().stop();
     MemoryStore::instance().stop();
     // The model server: it holds the graphics card and the model file.

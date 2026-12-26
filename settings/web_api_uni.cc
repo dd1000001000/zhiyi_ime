@@ -5,20 +5,22 @@
 // are reached through models_services.h.
 //
 //   uni.state                       the files and the cards again -> {view}
-//   uni.imported                    a backup was imported: what has no files here goes off -> {view}
+//   uni.imported                    a backup was imported: functions without their files here go off -> {view}
 //   uni.check                       -> {view} at once; the result comes with config.changed
-//   uni.download                    -> {job, view}; also started by the switch while nothing is downloaded
+//   uni.download                    -> {job, view}
 //   uni.remove                      (the page asked first) -> {view}
 //   uni.importOffline {confirmed}   file dialog, then -> {job, view} | {confirm: text} | {error: text, view}
 //   view: view["playground"]["uni"] (view_part below), view["options"]["playground.uni.device"]
 //
-// A function (kFunctions) has a switch and most have a LoRA of their own, downloaded when it is switched on; that
-// job is shown in the model's row and in the function's.
+// A function (kFunctions) uses the downloaded model or the user's own, a plugin (view.models.own, web_api_models.cc).
+// For the downloaded one most have a LoRA, downloaded, with the model when that is missing too, when the function is
+// switched on; that job is shown in the model's row and in the function's. A plugin needs no files: nothing here
+// switches its function off.
 //
-// The switch is saved with Apply; downloads and the removal act at once. Only the switch itself turns the model
-// on: a download by the button or from a file does not. Switched on without files counts as off (a backup from
-// another computer), and so does a function without its LoRA. Removing the model switches off every function that has
-// one. playground.uni.mixed, the switch of 混输, is no key of the file: it is "mixed" in languages.cycle.
+// The main switch only lets the functions be used: it downloads and tests nothing, and only the user turns it. The
+// switches are saved with Apply; downloads and the removal act at once. A download by the button or from a file
+// switches no function on. A function on without its LoRA counts as off (a backup from another computer). Removing the
+// model switches off every function that needs it, and so does a card it cannot run on. playground.uni.mixed, the switch of 混输, is no key of the file: it is "mixed" in languages.cycle.
 
 #include "web_api.h"
 #include "web_api_pages.h"
@@ -50,19 +52,20 @@ constexpr char kEnable[] = "playground.uni.enable";
 constexpr char kDevice[] = "playground.uni.device";
 constexpr char kMixed[] = "playground.uni.mixed";
 constexpr char kModelAccess[] = "playground.uni.memory.model_access";
+constexpr char kDeviceFailed[] = "playground.uni.device_failed";
 constexpr char kDot[] = " \xC2\xB7 ";
 
-// What the switch downloads with the base: the speed line converts a real sentence with this LoRA and checks the
-// answer.
-const std::vector<std::string> kWithTheBase = {"compose"};
-// About what that is together with the runtime, counted as the progress counts it. Said before the click; the exact
-// size is in the manifest, which is only read then.
+// The speed line converts a real sentence with this LoRA and checks the answer; the button brings it with the base.
+constexpr char kSpeedLora[] = "compose";
+// About what the base, the runtime and one LoRA are, counted as the progress counts it. Said before the click; the
+// exact size is in the manifest, which is only read then.
 constexpr int kFirstDownloadMb = 710;
 constexpr int kLoraMb = 37;  // the same for one function's LoRA
 
 // The functions, each with its switch.
 struct Function {
     const char* path;                            // also its place in the file, but for 混输
+    int row;                                     // where the user's own model is chosen (models_settings.h); -1: nowhere
     const char* lora;                            // nullptr: none
     bool (*on)(const Config& config);
     void (*set)(Config& config, bool on);
@@ -72,20 +75,20 @@ struct Function {
 const char* needs_nothing(const Config&) { return nullptr; }
 int never_slow(const Config&) { return 0; }
 const Function kFunctions[] = {
-    {kMixed, "compose", input::mixed_ticked, input::tick_mixed, needs_nothing, never_slow},
-    {"playground.uni.correct.enable", "correct", [](const Config& c) { return c.uni.correct.enable; },
+    {kMixed, models::kConvertRow, kSpeedLora, input::mixed_ticked, input::tick_mixed, needs_nothing, never_slow},
+    {"playground.uni.correct.enable", models::kCorrectRow, "correct", [](const Config& c) { return c.uni.correct.enable; },
      [](Config& c, bool on) { c.uni.correct.enable = on; }, needs_nothing, [](const Config& c) { return c.uni.correct.slow_ms; }},
-    {"playground.uni.memory.enable", nullptr, [](const Config& c) { return c.uni.memory.enable; },
+    {"playground.uni.memory.enable", -1, nullptr, [](const Config& c) { return c.uni.memory.enable; },
      [](Config& c, bool on) { c.uni.memory.enable = on; }, needs_nothing, never_slow},
-    // 自动记忆: a choice of three. "read" is off; what is on is chosen in the table's `set`.
-    {kModelAccess, "memory", [](const Config& c) { return c.uni.memory.model_may_add(); },
-     [](Config& c, bool on) { if (!on) c.uni.memory.model_access = "read"; },
+    // 自动记忆: a choice of three. "read" is off; more than "add" is chosen in the table's `set`.
+    {kModelAccess, models::kRememberRow, "memory", [](const Config& c) { return c.uni.memory.model_may_add(); },
+     [](Config& c, bool on) { c.uni.memory.model_access = on ? "add" : "read"; },
      [](const Config& c) -> const char* { return c.uni.memory.enable ? nullptr : "playground.uni.memory"; }, never_slow},
-    {"playground.uni.choice.enable", "choice", [](const Config& c) { return c.uni.choice.enable; },
+    {"playground.uni.choice.enable", models::kAdvancedRankRow, "choice", [](const Config& c) { return c.uni.choice.enable; },
      [](Config& c, bool on) { c.uni.choice.enable = on; },
      [](const Config& c) -> const char* { return c.laya.rank ? nullptr : "general.laya_rank"; },
      [](const Config& c) { return c.uni.choice.slow_ms; }},
-    {"playground.uni.predict.enable", "predict", [](const Config& c) { return c.uni.predict.enable; },
+    {"playground.uni.predict.enable", models::kAdvancedNextRow, "predict", [](const Config& c) { return c.uni.predict.enable; },
      [](Config& c, bool on) { c.uni.predict.enable = on; },
      [](const Config& c) -> const char* { return c.laya.next_words ? nullptr : "general.next_words"; }, never_slow},
 };
@@ -94,6 +97,11 @@ const Function* function_of(const std::string& path) {
         if (path == one.path) return &one;
     }
     return nullptr;
+}
+
+// The function uses the user's own model.
+bool own(const Config& config, const Function& function) {
+    return function.row >= 0 && !row_value(config, function.row).empty();
 }
 
 // "{0}", "{1}" ... in order.
@@ -140,6 +148,8 @@ public:
         api_.on("uni.download", keep(&UniPage::download));
         api_.on("uni.remove", keep(&UniPage::remove));
         api_.on("uni.importOffline", keep(&UniPage::import_offline));
+        api_.own_model_chosen = [self](Config& config, int row) { self->own_model_chosen(config, row); };
+        api_.own_model_gone = [self] { self->switch_off_everywhere(self->without_lora()); };
     }
 
 private:
@@ -174,7 +184,7 @@ private:
     }
 
     // ---------------------------------------------------------------- what is there
-    // Read once for the first view (the switch counts as off without files), then on each visit and after each job.
+    // Read once for the first view (a function counts as off without files), then on each visit and after each job.
     const UniInstalled& installed() {
         if (!installed_read_) read_installed();
         return installed_;
@@ -183,17 +193,16 @@ private:
         installed_ = sv().uni();
         installed_read_ = true;
     }
-    bool switched_on(const Config& config) {
-        return config.uni.enable && (installed().present || busy_ == Busy::kDownloading);
-    }
-    // 高级模型 is on and there: without it no function can be switched.
-    bool usable(const Config& config) { return config.uni.enable && installed().present; }
-    bool lora_there(const Function& function) {
+    bool lora_there(const char* lora) {
         const std::vector<std::string>& loras = installed().loras;
-        if (!function.lora) return true;
-        return installed().present && std::find(loras.begin(), loras.end(), function.lora) != loras.end();
+        return installed().present && std::find(loras.begin(), loras.end(), lora) != loras.end();
     }
+    bool lora_there(const Function& function) { return !function.lora || lora_there(function.lora); }
     bool downloading(const Function& function) const { return busy_ == Busy::kDownloading && for_function_ == &function; }
+    // What the function works with is there, or on its way.
+    bool supplied(const Config& config, const Function& function) {
+        return own(config, function) || lora_there(function) || downloading(function);
+    }
 
     // The cards with enough memory; then the processor. Asked for once (Vulkan, about 0.15 s), not before the
     // page is opened or the switch is used.
@@ -236,9 +245,9 @@ private:
         table.paths = {kEnable, kDevice};
         for (const Function& function : kFunctions) table.paths.push_back(function.path);
         table.value = [self](const Config& config, const std::string& path) -> Json {
-            if (path == kEnable) return self->switched_on(config);
+            if (path == kEnable) return config.uni.enable;
             if (const Function* f = function_of(path)) {
-                const bool on = self->usable(config) && f->on(config) && (self->lora_there(*f) || self->downloading(*f));
+                const bool on = config.uni.enable && f->on(config) && self->supplied(config, *f);
                 if (path == kModelAccess) return on ? config.uni.memory.model_access : "read";
                 return on;
             }
@@ -246,11 +255,10 @@ private:
         };
         table.enabled = [self](const Config& config, const std::string& path) {
             if (const Function* f = function_of(path)) {
-                return self->usable(config) && !f->needs(config) &&
-                       (self->lora_there(*f) || self->downloading(*f) || self->busy_ == Busy::kNone);
+                return config.uni.enable && !f->needs(config) && (self->supplied(config, *f) || self->busy_ == Busy::kNone);
             }
             if (path == kDevice) return self->busy_ == Busy::kNone && self->installed().present;
-            return self->busy_ != Busy::kChecking && self->busy_ != Busy::kRemoving;
+            return true;
         };
         table.set = [self, enabled = table.enabled](Config& config, const std::string& path, const Json& value) {
             if (path == kDevice || path == kModelAccess ? !value.is_string() : !value.is_boolean()) return general::SetError::kWrongType;
@@ -274,6 +282,7 @@ private:
             }
             if (!self->listed(value.get<std::string>())) return general::SetError::kBadValue;
             config.uni.device = value.get<std::string>();
+            self->forget_speed();
             self->post([self] { self->start_test(); });  // it must run there
             return general::SetError::kNone;
         };
@@ -282,26 +291,35 @@ private:
 
     void turn(Config& config, bool on) {
         config.uni.enable = on;
-        if (!on) {
-            if (for_switch_) cancel_->store(true);
-            return;
-        }
-        config.uni.device = device_of(config);
-        if (installed().present) {
-            auto self = shared_from_this();
-            post([self] { self->start_test(); });
-        } else if (busy_ == Busy::kNone) {
-            for_switch_ = true;
-            start_job(std::wstring());
-        }
+        if (on) config.uni.device = device_of(config);
+        else if (for_function_) cancel_->store(true);
     }
 
     void function_turned(const Config& config, const Function& function) {
         if (!function.on(config)) {
             if (downloading(function)) cancel_->store(true);
+        } else if (own(config, function)) {
+            return;
         } else if (!lora_there(function) && busy_ == Busy::kNone) {
             for_function_ = &function;
             start_job(std::wstring());
+        } else if (function.lora && hint_.key == kDeviceFailed) {
+            auto self = shared_from_this();
+            post([self] { self->start_test(); });  // the user tries again
+        }
+    }
+
+    // The function of `row` has got another model. With the user's own it is switched on at once, unless another
+    // switch must be on first; back on the downloaded one, it stays on only with its files.
+    void own_model_chosen(Config& config, int row) {
+        for (const Function& function : kFunctions) {
+            if (function.row != row) continue;
+            if (!own(config, function)) {
+                if (!supplied(config, function)) function.set(config, false);
+            } else if (!function.needs(config) && !function.on(config)) {
+                function.set(config, true);
+                drop_taken_correct_shortcut(config);
+            }
         }
     }
 
@@ -347,12 +365,18 @@ private:
         part["hint"] = busy_ == Busy::kTesting ? tr("playground.uni.testing") : text_of(hint_);
         part["hintWarn"] = busy_ != Busy::kTesting && hint_warn_;
         part["functions"] = Json::object();
-        for (const Function& function : kFunctions) part["functions"][function.path] = function_hint(function);
+        bool any_own = false;
+        for (const Function& function : kFunctions) {
+            any_own = any_own || own(draft(), function);
+            part["functions"][function.path] = function_hint(function);
+        }
+        part["desc"] = tr(any_own ? "playground.uni.desc_own" : "playground.uni.desc");
         part["jobFunction"] = busy_ == Busy::kDownloading && for_function_ ? for_function_->path : "";
         view["playground"]["uni"] = std::move(part);
         view["options"][kDevice] = device_options();
     }
-    // What a function's row says after its description: why it cannot be switched on, or how large it is.
+    // What a function's row says after its description: why it cannot be switched on, or how large it is; and whether
+    // its model can be chosen now ("choose"). What is wrong with the user's own model: view.models.own.
     Json function_hint(const Function& function) {
         const Config& config = draft();
         std::string text;
@@ -361,13 +385,15 @@ private:
             text = fill(tr("playground.uni.needs_switch"), {tr(other)});
         } else if (downloading(function)) {
             text = progress_text();
-        } else if (installed().present && !lora_there(function)) {
-            text = fill(tr("learning.status_absent_size"), {std::to_string(kLoraMb)});
+        } else if (own(config, function)) {
+            // neither a download nor this computer's speed
+        } else if (!lora_there(function)) {
+            text = fill(tr("learning.status_absent_size"), {std::to_string(installed().present ? kLoraMb : kFirstDownloadMb)});
         } else if (function.slow_ms(config) > 0 && speed_ms_ > function.slow_ms(config)) {
             text = tr("playground.uni.slow");
             warn = true;
         }
-        return {{"hint", text}, {"warn", warn}};
+        return {{"hint", text}, {"warn", warn}, {"choose", config.uni.enable && !downloading(function)}};
     }
     std::string progress_text() {
         return fill(tr(importing_ ? "learning.importing" : "learning.downloading"),
@@ -378,7 +404,7 @@ private:
     void state(const Json&, const Reply& reply) {
         read_installed();
         read_devices();
-        if (switched_on(draft())) draft().uni.device = device_of(draft());
+        if (draft().uni.enable) draft().uni.device = device_of(draft());
         reply.ok({{"view", api_.view()}});
     }
 
@@ -386,7 +412,7 @@ private:
     // other programs only see the file: 改错's key would be taken from them.
     void imported(const Json&, const Reply& reply) {
         read_installed();
-        if (busy_ != Busy::kDownloading) switch_off_everywhere(!installed_.present, without_lora());
+        if (busy_ != Busy::kDownloading) switch_off_everywhere(without_lora());
         reply.ok({{"view", api_.view()}});
     }
 
@@ -424,7 +450,7 @@ private:
                        left_ = !gone;
                        if (left_) note_ = {"playground.uni.remove_left"};
                        read_installed();
-                       if (!installed_.present) switch_off_everywhere(true, without_lora());
+                       if (!installed_.present) switch_off_everywhere(without_lora());
                        reply.ok({{"view", api_.view()}});
                        emit_change();
                    });
@@ -432,13 +458,13 @@ private:
     std::vector<const Function*> without_lora() {
         std::vector<const Function*> functions;
         for (const Function& function : kFunctions) {
-            if (!lora_there(function)) functions.push_back(&function);
+            if (!lora_there(function) && !downloading(function)) functions.push_back(&function);
         }
         return functions;
     }
-    // For when the page switches 高级模型 (`model`) or functions off by itself: at once in the file too. Else zhiyi-server
-    // would go on with them, and a download or an import later would find them switched on.
-    void switch_off_everywhere(bool model, const std::vector<const Function*>& functions = {}) {
+    // For when the page switches functions off by itself, but for those with the user's own model: at once in the file
+    // too. Else zhiyi-server would go on with them, and a download or an import later would find them switched on.
+    void switch_off_everywhere(const std::vector<const Function*>& functions) {
         Config disk;
         const bool have_disk = api_.host().read_config(disk);
         const auto place = [](std::string path) {
@@ -446,14 +472,11 @@ private:
             return Json::json_pointer("/" + path);
         };
         Json patch;
-        if (model) {
-            draft().uni.enable = api_.draft().loaded().uni.enable = false;
-            if (have_disk && disk.uni.enable) patch[place(kEnable)] = false;
-        }
         for (const Function* function : functions) {
-            function->set(draft(), false);
-            function->set(api_.draft().loaded(), false);
-            if (!have_disk || !function->on(disk)) continue;
+            for (Config* config : {&draft(), &api_.draft().loaded()}) {
+                if (!own(*config, *function)) function->set(*config, false);
+            }
+            if (!have_disk || !function->on(disk) || own(disk, *function)) continue;
             function->set(disk, false);
             const std::string path = function->path;
             if (path == kMixed) {
@@ -471,13 +494,13 @@ private:
 
     // ---------------------------------------------------------------- download and import
     // A download (`path` empty) or an offline package. `reply`: the message that asked, answered once the job
-    // has begun; none when the switch did.
+    // has begun; none when a function's switch did.
     void start_job(const std::wstring& path, const Reply& reply = {}) {
         // What comes switches nothing on by itself: a function may be on in the file without its LoRA (a backup of
-        // another computer), and counted as off until now. The same for the model, unless its switch asked.
+        // another computer), and counted as off until now.
         std::vector<const Function*> functions = without_lora();
         functions.erase(std::remove(functions.begin(), functions.end(), for_function_), functions.end());
-        switch_off_everywhere(!installed().present && !for_switch_, functions);
+        switch_off_everywhere(functions);
         busy_ = Busy::kDownloading;
         importing_ = !path.empty();
         note_ = {};
@@ -485,8 +508,7 @@ private:
         cancel_ = std::make_shared<std::atomic<bool>>(false);
         const auto cancel = cancel_;
         const std::string job = job_ = api_.start_job([this, cancel] {  // the page's cancel button
-            if (for_switch_) draft().uni.enable = false;
-            if (for_function_) for_function_->set(draft(), false);
+            if (for_function_ && !own(draft(), *for_function_)) for_function_->set(draft(), false);
             cancel->store(true);
         });
         reply.ok({{"job", job}, {"view", api_.view()}});
@@ -495,7 +517,7 @@ private:
             Status status = Status::kNetwork;
             std::string needs_app;
         };
-        const std::vector<std::string> loras = for_function_ ? std::vector<std::string>{for_function_->lora} : kWithTheBase;
+        const std::vector<std::string> loras = {for_function_ ? for_function_->lora : kSpeedLora};
         auto self = shared_from_this();
         off_thread(
             [self, path, cancel, job, loras] {
@@ -518,7 +540,7 @@ private:
     }
 
     void finished(const std::string& job, Status status, const std::string& needs_app) {
-        const bool still_wanted = for_function_ ? for_function_->on(draft()) : for_switch_ && draft().uni.enable;
+        const bool still_wanted = for_function_ && draft().uni.enable && for_function_->on(draft()) && !own(draft(), *for_function_);
         if (status == Status::kCancelled && cancel_->load() && still_wanted) {
             // Switched off, and on again before the download had ended: it goes on with what has come.
             api_.job_failed(job, "cancelled", tr("learning.cancelled"));
@@ -527,21 +549,17 @@ private:
         busy_ = Busy::kNone;
         job_.clear();
         cancel_.reset();
-        for_switch_ = false;
         const Function* const function = std::exchange(for_function_, nullptr);
+        const bool tested = !installed().loras.empty();
         read_installed();
         if (status != Status::kOk) {
             note_ = needs_app.empty() ? Text{failure_key(status)} : Text{"playground.uni.needs_app", needs_app};
-            if (!installed_.present) {
-                switch_off_everywhere(true);
-                draft().uni.device = api_.draft().loaded().uni.device;  // as before the switch: nothing to save
-            }
-            if (function) switch_off_everywhere(false, {function});
+            if (function) switch_off_everywhere({function});
             api_.job_failed(job, status == Status::kCancelled ? "cancelled" : "failed", text_of(note_));
         } else {
             left_ = false;
             api_.job_done(job, {{"installed", true}});
-            if (!function) start_test();  // also shows that it runs
+            if (!function || !tested || function->lora == kSpeedLora) start_test();  // also shows that it runs
         }
         emit_change();
     }
@@ -601,14 +619,17 @@ private:
     }
 
     // ---------------------------------------------------------------- the speed line
-    void start_test() {
-        if (busy_ != Busy::kNone || !installed().present) return;
-        const std::string device = device_of(draft());
-        const int threads = draft().uni.cpu_threads;
-        busy_ = Busy::kTesting;
+    void forget_speed() {
         hint_ = {};
         hint_warn_ = false;
         speed_ms_ = 0;
+    }
+    void start_test() {
+        if (busy_ != Busy::kNone || installed().loras.empty()) return;
+        const std::string device = device_of(draft());
+        const int threads = draft().uni.cpu_threads;
+        busy_ = Busy::kTesting;
+        forget_speed();
         emit_change();
         off_thread([this, device, threads] { return sv().test_uni(device, threads); },
                    [this, device](const TranslatorTest& tested) {
@@ -619,10 +640,18 @@ private:
                            // Never to the processor by itself: the page says why, and the user chooses. The file
                            // keeps another device that was only left to try this one.
                            Config disk;
-                           if (api_.host().read_config(disk) && disk.uni.device == device) switch_off_everywhere(true);
-                           else draft().uni.enable = false;
-                           hint_ = {"playground.uni.device_failed"};
+                           const bool in_use = api_.host().read_config(disk) && disk.uni.device == device;
+                           std::vector<const Function*> stopped;
+                           for (const Function& function : kFunctions) {
+                               if (!function.lora) continue;
+                               stopped.push_back(&function);
+                               if (!own(draft(), function)) function.set(draft(), false);
+                           }
+                           if (in_use) switch_off_everywhere(stopped);
+                           hint_ = {kDeviceFailed};
                            hint_warn_ = true;
+                       } else if (tested.device_ms == 0 && tested.cpu_ms == 0) {
+                           hint_ = {};  // it starts; the speed is measured with 混输's LoRA
                        } else if (tested.device_ms == 0) {
                            hint_ = {"playground.uni.speed_cpu", cpu_ms};
                        } else if (tested.cpu_ms > 0) {
@@ -653,8 +682,7 @@ private:
     std::string job_;
     std::shared_ptr<std::atomic<bool>> cancel_;
     bool importing_ = false;
-    bool for_switch_ = false;  // the switch started it: switched off again, it is cancelled
-    const Function* for_function_ = nullptr;  // the same for a function's switch
+    const Function* for_function_ = nullptr;  // whose switch started it: switched off again, it is cancelled
     std::uint64_t done_mb_ = 0;
     std::uint64_t total_mb_ = 0;
     std::wstring offline_path_;  // an older package the page is asked about

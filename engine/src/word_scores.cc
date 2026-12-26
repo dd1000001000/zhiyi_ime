@@ -51,6 +51,24 @@ std::vector<Score> average_scores(const std::vector<Score>& a, const std::vector
     return out;
 }
 
+std::vector<Score> join_proposed(std::vector<ProposedWord>* pool, const std::vector<ProposedWord>& other) {
+    constexpr double kNotProposed = -1000.0;  // ln p; finite, or it would be no opinion
+    std::vector<Score> scores;
+    for (const ProposedWord& word : *pool) {
+        if (word.mark) continue;
+        const auto same = std::find_if(other.begin(), other.end(), [&](const ProposedWord& one) { return one.text == word.text; });
+        scores.push_back(same == other.end() ? Score(kNotProposed) : same->ln_p);
+    }
+    const std::size_t proposed = pool->size();
+    for (const ProposedWord& word : other) {
+        const auto end = pool->begin() + static_cast<std::ptrdiff_t>(proposed);
+        if (std::any_of(pool->begin(), end, [&](const ProposedWord& one) { return one.text == word.text; })) continue;
+        pool->push_back({word.text, kNotProposed, false});
+        scores.push_back(word.ln_p);
+    }
+    return scores;
+}
+
 std::vector<std::size_t> order_by_score(const std::vector<Score>& scores) {
     std::vector<std::size_t> order(scores.size());
     std::iota(order.begin(), order.end(), std::size_t{0});

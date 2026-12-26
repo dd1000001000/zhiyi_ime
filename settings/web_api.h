@@ -170,6 +170,10 @@ public:
     // Learning page's one "import from file" (web_api_models.cc) hands a language pack package to it. Empty
     // without that group.
     std::function<void(const std::wstring& path, const WebBridge::Reply& reply)> import_packs_from;
+    // 高级模型's functions (web_api_uni.cc sets both, web_api_models.cc calls them): `row` (models_util.h) of `config`
+    // has just got another model; a plugin was taken away from the draft, the loaded copy and the file.
+    std::function<void(Config& config, int row)> own_model_chosen;
+    std::function<void()> own_model_gone;
 
 private:
     void register_handlers();

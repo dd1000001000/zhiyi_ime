@@ -466,6 +466,7 @@ private:
     void _unadvise_text_edit_sink();
     // Next words: closes the page (the server forgets it) when shown.
     void _close_next_words(const char* reason);
+    static uintptr_t input_box_of(ITfContext* context);
     bool _bind_text_layout_sink(ITfContext* context);
     void _unadvise_text_layout_sink();
     void _request_candidate_position_update(ITfContext* pic,
@@ -638,6 +639,8 @@ private:
     // The selection after this service's last write in _textEditSinkContext (OnEndEdit): the next
     // words stay when the program only confirms it later, and close when the selection moves.
     ITfRange* _ownSelection = nullptr;
+    // The selection has left it: next words that come in late have no place any more.
+    bool _caretMovedAway = false;
     ITfContext* _textLayoutSinkContext = nullptr;
     ITfDocumentMgr* _effectiveDocumentMgr = nullptr;
     ITfContext* _effectiveContext = nullptr;

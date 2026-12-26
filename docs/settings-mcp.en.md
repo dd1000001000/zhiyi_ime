@@ -65,7 +65,9 @@ Think before you turn on two of these:
   go online. While this method is off, the AI cannot use another method to switch on something a plugin does: if you
   chose a next-words plugin but keep next words off, the AI cannot turn next words on. When it is already on, whether
   the plugin gets what you type also depends on the input method, which the AI can change: for example, a word-choice
-  plugin gets nothing in Jyutping, but does in full pinyin.
+  plugin gets nothing in Jyutping, but does in full pinyin. The AI cannot choose the plugins of the advanced model. If you
+  chose one for advanced word choice or next words, turning on word choice or next words counts as switching on something a
+  plugin does, too.
 - **Change privacy and logs**: input collection and the diagnostic log keep typed content on this computer, where an AI
   that can read files can see it. Turning them off again keeps what was recorded; delete it with "Delete all records"
   in Settings > Privacy.

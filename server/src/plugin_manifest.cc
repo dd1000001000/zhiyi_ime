@@ -24,10 +24,10 @@ constexpr std::size_t kMaxCommandParts = 64;
 constexpr std::size_t kMaxPartBytes = 4096;
 constexpr std::size_t kMaxEnvEntries = 64;
 constexpr std::size_t kMaxConsentBytes = 1024 * 1024;
-// N2: a name this host does not know still refuses the manifest; a newer Zhiyi may know it.
+// A name this host does not know is skipped (a newer Zhiyi may know it); one it knows is needed.
 constexpr const char* kCapabilitiesError =
-    "\"capabilities\" must list \"next\", \"rank\", \"compose\", \"translate\" and/or \"voice\" "
-    "(a newer Zhiyi may be needed)";
+    "\"capabilities\" must list \"next\", \"rank\", \"compose\", \"translate\", \"voice\", \"convert\", \"correct\" "
+    "and/or \"remember\" (a newer Zhiyi may be needed)";
 constexpr std::size_t kMaxLanguages = 32;
 constexpr std::size_t kMaxLanguageBytes = 16;
 
@@ -300,11 +300,16 @@ bool read_translate(const nlohmann::json& json, TranslateOptions* out, std::stri
 
 const char* capability_name(Capability capability) {
     switch (capability) {
-        case Capability::kNext: return "next";
-        case Capability::kRank: return "rank";
+        case Capability::kNext:
+        case Capability::kAdvancedNext: return "next";
+        case Capability::kRank:
+        case Capability::kAdvancedRank: return "rank";
         case Capability::kCompose: return "compose";
         case Capability::kTranslate: return "translate";
         case Capability::kVoice: return "voice";
+        case Capability::kConvert: return "convert";
+        case Capability::kCorrect: return "correct";
+        case Capability::kRemember: return "remember";
     }
     return "";
 }
@@ -376,21 +381,18 @@ bool load_manifest(const std::string& plugins_dir, const std::string& id, Manife
     if (capabilities == json.end() || !capabilities->is_array() || capabilities->empty()) {
         return fail(error, kCapabilitiesError);
     }
+    const std::pair<const char*, bool*> known[] = {
+        {"next", &out.next},           {"rank", &out.rank},       {"compose", &out.compose},
+        {"translate", &out.translate}, {"voice", &out.voice},     {"convert", &out.convert},
+        {"correct", &out.correct},     {"remember", &out.remember}};
+    bool any = false;
     for (const auto& capability : *capabilities) {
-        if (capability == "next") {
-            out.next = true;
-        } else if (capability == "rank") {
-            out.rank = true;
-        } else if (capability == "compose") {
-            out.compose = true;
-        } else if (capability == "translate") {
-            out.translate = true;
-        } else if (capability == "voice") {
-            out.voice = true;
-        } else {
-            return fail(error, kCapabilitiesError);
+        if (!capability.is_string()) return fail(error, kCapabilitiesError);
+        for (const auto& [name, offered] : known) {
+            if (capability == name) any = *offered = true;
         }
     }
+    if (!any) return fail(error, kCapabilitiesError);
     // The objects of the F3 capabilities, read only when the capability is listed (an object that does
     // nothing must not make a manifest invalid).
     if ((out.voice && !read_voice(json, &out.voice_options, error)) ||
@@ -404,6 +406,12 @@ bool load_manifest(const std::string& plugins_dir, const std::string& id, Manife
         return fail(error, "\"combine\" must be \"replace\" or \"add\"");
     }
     out.combine_add = combine == "add";
+
+    const auto cloud = json.find("cloud");
+    if (cloud != json.end()) {
+        if (!cloud->is_boolean()) return fail(error, "\"cloud\" must be true or false");
+        out.cloud = cloud->get<bool>();
+    }
 
     const auto generate = json.find("generate");
     if (generate != json.end()) {
@@ -581,6 +589,8 @@ std::map<std::string, Consent> read_consents(const std::string& consent_path) {
         if (time != value.end() && time->is_number_integer()) consent.time = time->get<std::int64_t>();
         const auto voice_ack = value.find("voice_ack");
         if (voice_ack != value.end() && voice_ack->is_string()) consent.voice_ack = voice_ack->get<std::string>();
+        const auto after = value.find("after");
+        consent.after = after != value.end() && after->is_boolean() && after->get<bool>();
         consents[item.key()] = std::move(consent);
     }
     return consents;
@@ -593,6 +603,7 @@ bool write_consents(const std::string& consent_path, const std::map<std::string,
     for (const auto& [id, consent] : consents) {
         json[id] = {{"hash", consent.hash}, {"command", consent.command}, {"time", consent.time}};
         if (!consent.voice_ack.empty()) json[id]["voice_ack"] = consent.voice_ack;
+        if (consent.after) json[id]["after"] = true;
     }
     return replace_file(wide(consent_path),
                         json.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");
@@ -609,7 +620,7 @@ bool grant_consent(const std::string& consent_path, const Manifest& manifest,
     const auto old = consents.find(manifest.id);
     std::string voice_ack = old != consents.end() && old->second.voice_ack == hash ? hash : std::string();
     consents[manifest.id] =
-        Consent{hash, program, static_cast<std::int64_t>(std::time(nullptr)), std::move(voice_ack)};
+        Consent{hash, program, static_cast<std::int64_t>(std::time(nullptr)), std::move(voice_ack), true};
     return write_consents(consent_path, consents);
 }
 

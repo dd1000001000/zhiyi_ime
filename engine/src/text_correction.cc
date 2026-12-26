@@ -759,6 +759,19 @@ std::vector<CorrectionChange> checked_changes(std::wstring_view piece, std::wstr
     return changes;
 }
 
+std::vector<CorrectionChange> all_changes(std::wstring_view piece, std::wstring_view answer) {
+    const std::vector<Token> old_ones = tokens(code_points(piece)), new_ones = tokens(code_points(answer));
+    std::vector<CorrectionChange> changes;
+    std::size_t token = 0, at = 0;
+    for (const Edit& edit : Matcher(old_ones, new_ones).edits()) {
+        for (; token < edit.a; ++token) at += units(old_ones[token].text);
+        const std::size_t start = at;
+        for (; token < edit.a_end; ++token) at += units(old_ones[token].text);
+        changes.push_back({start, at - start, wide(join(new_ones, edit.b, edit.b_end))});
+    }
+    return changes;
+}
+
 bool tidy_wins(std::wstring_view piece, const std::vector<CorrectionChange>& changes, const CorrectionRules& rules) {
     const std::u32string text = lower(code_points(piece));
     const std::size_t after = code_points(apply_changes(piece, changes)).size();

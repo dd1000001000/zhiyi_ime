@@ -17,6 +17,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <cxxime/candidate_selection.h>
+
 namespace cxxime {
 
 class Context;
@@ -42,6 +44,7 @@ struct ZhuyinComposition {
         std::size_t first = 0;  // index into `syllables`
         std::size_t count = 0;
         std::string text;
+        TextSelectionAction selection;  // of a word the window offers: what picking it teaches
     };
     // Every syllable finished since the composition began, in order: a confirmed part's first, then the
     // active input's (its last zhuyin_active_count).
@@ -66,6 +69,15 @@ struct ZhuyinComposition {
     std::vector<Piece> picks;
     std::size_t pick_first = 0;
 
+    // Issue #103: Up marks a word and ← → go by word; the marked one ends at the caret. `words`: the sentence cut into
+    // words (Engine::cut_zhuyin_words), empty without it. `word_ends`: the ends of words picked in part, where no word
+    // goes over until what was left of them is picked.
+    bool by_word = false;
+    std::vector<Piece> words;
+    std::vector<std::size_t> word_ends;
+
+    // 整句式: the sentence shown is not simply the first candidate.
+    bool edited() const { return !by_char && (by_word || window_open || !locks.empty() || !breaks.empty()); }
     bool empty() const { return syllables.empty() && typing.empty(); }
 };
 
@@ -76,9 +88,15 @@ void zhuyin_insert(ZhuyinComposition& zhuyin, const std::vector<ZhuyinCompositio
 // Takes away the syllable at `index` (Backspace before the caret, Delete after it); a word picked over
 // it is let go. False when there is none.
 bool zhuyin_erase(ZhuyinComposition& zhuyin, std::size_t index);
-// Fixes picks[index] as a word (a word picked over the same syllables is let go; a break inside goes).
-// False when there is no such pick.
+// Fixes picks[index] as a word (a word picked over the same syllables is let go; a break inside goes) and
+// closes the window; going by word, what is left of the marked word or the next one is marked. False (nothing
+// changes) when there is no such pick.
 bool zhuyin_pick(ZhuyinComposition& zhuyin, std::size_t index);
+void zhuyin_close_window(ZhuyinComposition& zhuyin);
+// The word marked; null when not going by word.
+const ZhuyinComposition::Piece* zhuyin_marked_word(const ZhuyinComposition& zhuyin);
+// Marks the word after the syllables [0, end); when there is none, ordinary typing goes on behind the sentence.
+void zhuyin_mark_after(ZhuyinComposition& zhuyin, std::size_t end);
 // Tab (zhuyin.tab_break): a break at the caret, or none when there is one already; a word picked over
 // the caret is let go. False at either end of the syllables.
 bool zhuyin_toggle_break(ZhuyinComposition& zhuyin);
@@ -88,8 +106,8 @@ std::vector<ZhuyinComposition::Piece> zhuyin_runs(const ZhuyinComposition& zhuyi
 // What each syllable shows: its characters of the sentence, or its symbols when it has none yet (逐字式
 // always). A piece whose text is not one character a syllable shows on its first syllable.
 std::vector<std::string> zhuyin_cells(const ZhuyinComposition& zhuyin);
-// The text a commit takes: the sentence, the syllable being typed where the caret is (its symbols).
-std::string zhuyin_sentence_text(const Context& context);
+// The keys of syllables [first, first + count): their pinyin, one ' between them ("jin'tian").
+std::string zhuyin_keys(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count);
 
 // How many syllables of the composition's active input are zhuyin syllables (its pieces between ');
 // 0 when the keys only stand for the syllable being typed, or do not match the state.
@@ -107,12 +125,16 @@ std::string zhuyin_active_text(const ZhuyinComposition& zhuyin, const Compositio
 // The text the composition shows after its confirmed part: the sentence (zhuyin_cells), the syllable
 // being typed at the caret ("今天ㄊㄧ"); while the window lists words, the highlighted one in the place it
 // would take. *caret_bytes: where the caret is (after the syllable being typed); *focus_start /
-// *focus_end: the highlighted word's bytes (equal when none). Any of them may be null.
+// *focus_end: the bytes of the highlighted word, else of the marked one (equal when none). Any of them may be null.
 std::string zhuyin_shown_text(const Context& context, std::size_t* caret_bytes = nullptr,
                               std::size_t* focus_start = nullptr, std::size_t* focus_end = nullptr);
 
+// The candidate on the page that is all the composition shows: 逐字式's highlighted character, or the whole
+// input's first one while nothing is picked or cut. -1 when there is none.
+int zhuyin_shown_candidate(const Context& context);
+
 // What a zhuyin composition shows: its confirmed part, then zhuyin_shown_text, with its caret and the
-// highlighted word the focus while the window is open (as show_table_key_names does for a table's key
+// highlighted or marked word the focus (as show_table_key_names does for a table's key
 // names). Nothing changes when the context holds no zhuyin syllables.
 void show_zhuyin(CompositionPresentation& presentation, const Context& context);
 

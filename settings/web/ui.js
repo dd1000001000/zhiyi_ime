@@ -151,7 +151,7 @@
   }
   function row(o) {
     var ctl = o.ctl || "";
-    var stack = /class="(select|seg|num)/.test(ctl) ? " stack" : "";
+    var stack = /class="(select|seg)/.test(ctl) ? " stack" : "";
     var anchor = o.anchor ? ' data-anchor="' + esc(o.anchor) + '"' : "";
     return '<div class="row ' + (o.cls || "") + stack + '"' + anchor + (o.attrs || "") + '><div class="row-text"><div class="row-title">' + o.title + "</div>" +
       (o.desc ? '<div class="row-desc' + (o.descCls ? " " + o.descCls : "") + '"' + (o.descAttrs || "") + ">" + o.desc + "</div>" : "") +

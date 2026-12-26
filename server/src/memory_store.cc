@@ -18,7 +18,6 @@
 #include <cxxime/utf8_path.h>
 #include <cxxime/word_gap.h>
 
-#include "uni_queue.h"
 
 namespace {
 
@@ -122,10 +121,9 @@ cxxime::Config::UniConfig::Memory MemoryStore::settings() const {
 }
 
 void MemoryStore::configure(const cxxime::Config& config) {
-    UniQueue::Options options;
     std::vector<std::shared_ptr<const cxxime::MemoryIndex>> old;
     std::lock_guard<std::mutex> lock(mutex_);
-    enabled_ = uni_options(config, &options) && config.uni.memory.enable;
+    enabled_ = config.uni.enable && config.uni.memory.enable;
     settings_ = config.uni.memory;
     old = take_indexes_locked();
     ++revision_;  // on, off or other numbers: other notes

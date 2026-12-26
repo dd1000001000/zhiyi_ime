@@ -24,6 +24,7 @@ struct DecodedEnginePresentation {
     bool letter_labels = false;  // V mode: candidates labelled a, b, c ...
     // PR #88: English begun by Shift+letter, nothing to offer (PreeditPresentationFlag::CompositionOnly).
     bool composition_only = false;
+    bool sentence = false;  // issue #103: its words are being edited (PreeditPresentationFlag::Sentence)
     // F1 aux codes: bytes at the end of the display preedit that are the lead key and letters
     // (also in PreeditText::aux_suffix of both texts, in UTF-16 units), and whether they match no
     // candidate (nothing is highlighted; Enter and Finalize commit the typed text).

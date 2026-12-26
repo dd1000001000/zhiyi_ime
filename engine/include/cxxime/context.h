@@ -110,11 +110,11 @@ public:
     // as an aux code: shiVQ -> 是VQ at the end of page 1) is still a choice, by its number and by click. Its index
     // on the page, or -1 (not the error state, or no such entry).
     int aux_error_literal_index() const;
-    // Issue #96, with Tab locking: every key typed is converted and nothing follows. Such a composition commits
-    // as the candidates it was made of, not as letters.
+    // Issue #96, with Tab locking, and issue #103, after word editing: every key typed is converted and nothing
+    // follows. Such a composition commits as the candidates it was made of, not as letters.
     bool only_converted() const {
-        return tab_locks && composition_.has_converted_segments() && active_input().empty() &&
-               composition_scheme() == CompositionScheme::kPinyin;
+        return (tab_locks || composition_.from_word_editing()) && composition_.has_converted_segments() &&
+               active_input().empty() && composition_scheme() == CompositionScheme::kPinyin;
     }
     bool release_last_character() { return composition_.release_last_character(); }
     const CompositionState& composition() const { return composition_; }
@@ -164,6 +164,14 @@ public:
     bool commit_candidate(int index);
     bool commit_entry(const CandidateEntry& entry);
     bool finalize_raw(CommitSource source);
+    // A zhuyin composition is open. Its keys are pinyin nobody typed: finalize_raw and commit_with_source
+    // commit what it shows instead (commit_zhuyin).
+    bool composing_zhuyin() const {
+        return is_composing() && composition_scheme() == CompositionScheme::kPinyin && !zhuyin.empty();
+    }
+    // Commits what the zhuyin composition shows (zhuyin_shown_text), the word highlighted in the open window
+    // with it; teaches the candidate when it is one, else the words picked. False when none is open.
+    bool commit_zhuyin();
     // `lock` (issue #96): to stay in the composition, not to commit.
     bool request_candidate_selection(int index, bool lock = false);
     bool lock_requested() const { return lock_requested_; }  // of the request taken last

@@ -11,10 +11,12 @@
 #ifndef CXXIME_SETTINGS_MODELS_UTIL_H_
 #define CXXIME_SETTINGS_MODELS_UTIL_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,16 +80,38 @@ std::string unused_plugin_id(const std::string& base, Exists exists) {
     return base;
 }
 
-// The plugin ids the five scenarios use, each once, in the page's order (选词, 组句, 联想, 翻译, 语音).
+// Every scenario a plugin can serve: its key under "plugins" and its member. The lists below all go by this table.
+struct PluginChoice {
+    const char* key;
+    std::string Config::PluginsConfig::*member;
+};
+inline constexpr PluginChoice kPluginChoices[] = {
+    {"next", &Config::PluginsConfig::next},
+    {"rank", &Config::PluginsConfig::rank},
+    {"compose", &Config::PluginsConfig::compose},
+    {"translate", &Config::PluginsConfig::translate},
+    {"voice", &Config::PluginsConfig::voice},
+    {"convert", &Config::PluginsConfig::convert},
+    {"correct", &Config::PluginsConfig::correct},
+    {"remember", &Config::PluginsConfig::remember},
+    {"advanced_rank", &Config::PluginsConfig::advanced_rank},
+    {"advanced_next", &Config::PluginsConfig::advanced_next},
+};
+// The choices kept while translation / voice is off (2026-12-10).
+inline constexpr PluginChoice kPausedChoices[] = {
+    {"translate_paused", &Config::PluginsConfig::translate_paused},
+    {"voice_paused", &Config::PluginsConfig::voice_paused},
+};
+
+// The plugin ids the scenarios use, each once, in the page's order (选词, 组句, 联想, 翻译, 语音, then 高级模型's).
 inline std::vector<std::string> distinct_chosen(const Config::PluginsConfig& plugins) {
     std::vector<std::string> ids;
-    for (const std::string* id :
-         {&plugins.rank, &plugins.compose, &plugins.next, &plugins.translate, &plugins.voice}) {
-        if (id->empty()) continue;
-        bool seen = false;
-        for (const std::string& known : ids) seen = seen || known == *id;
-        if (!seen) ids.push_back(*id);
-    }
+    const auto add = [&](const std::string& id) {
+        if (!id.empty() && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    };
+    add(plugins.rank);
+    add(plugins.compose);
+    for (const PluginChoice& choice : kPluginChoices) add(plugins.*choice.member);
     return ids;
 }
 
@@ -111,21 +135,17 @@ inline bool plugin_chosen_for(const Config::PluginsConfig& plugins, const std::s
 // plugins.enable follows the choices: any scenario with a plugin turns the plugins on, none
 // turns them off.
 inline bool derived_enable(const Config::PluginsConfig& plugins) {
-    return !plugins.next.empty() || !plugins.rank.empty() || !plugins.compose.empty() ||
-           !plugins.translate.empty() || !plugins.voice.empty();  // F3: translation and voice too
+    return std::any_of(std::begin(kPluginChoices), std::end(kPluginChoices),
+                       [&](const PluginChoice& choice) { return !(plugins.*choice.member).empty(); });
 }
 
-// What the page shows for the three scenarios: with plugins.enable off (an old config that kept
+// What the page shows for the scenarios: with plugins.enable off (an old config that kept
 // the ids while its master switch was off) the engine uses the built-in model, so the page shows
-// "not used" in all three, and a later Apply does not turn the plugin on by itself.
+// "not used" in all of them, and a later Apply does not turn the plugin on by itself.
 inline Config::PluginsConfig shown_plugins(const Config::PluginsConfig& plugins) {
     if (plugins.enable) return plugins;
     Config::PluginsConfig shown = plugins;
-    shown.next.clear();
-    shown.rank.clear();
-    shown.compose.clear();
-    shown.translate.clear();  // F3: the two new rows the same way
-    shown.voice.clear();
+    for (const PluginChoice& choice : kPluginChoices) (shown.*choice.member).clear();
     return shown;
 }
 
@@ -135,8 +155,8 @@ inline Config::PluginsConfig shown_plugins(const Config::PluginsConfig& plugins)
 inline bool is_busy_error(unsigned long error) { return error == 5 || error == 32 || error == 33; }
 
 inline bool uses_plugin(const Config::PluginsConfig& plugins, const std::string& id) {
-    return !id.empty() && (plugins.next == id || plugins.rank == id || plugins.compose == id ||
-                           plugins.translate == id || plugins.voice == id);
+    return !id.empty() && std::any_of(std::begin(kPluginChoices), std::end(kPluginChoices),
+                                      [&](const PluginChoice& choice) { return plugins.*choice.member == id; });
 }
 
 // `id` is chosen for a scenario, or kept for translation / voice while that is off (plugins.*_paused,
@@ -150,13 +170,13 @@ inline bool names_plugin(const Config::PluginsConfig& plugins, const std::string
 // something changed.
 inline bool clear_plugin(Config::PluginsConfig* plugins, const std::string& id) {
     bool changed = false;
-    for (std::string* choice : {&plugins->next, &plugins->rank, &plugins->compose, &plugins->translate,
-                                &plugins->voice, &plugins->translate_paused, &plugins->voice_paused}) {
-        if (!id.empty() && *choice == id) {
-            choice->clear();
-            changed = true;
-        }
-    }
+    const auto clear = [&](const PluginChoice& choice) {
+        if (id.empty() || plugins->*choice.member != id) return;
+        (plugins->*choice.member).clear();
+        changed = true;
+    };
+    std::for_each(std::begin(kPluginChoices), std::end(kPluginChoices), clear);
+    std::for_each(std::begin(kPausedChoices), std::end(kPausedChoices), clear);
     return changed;
 }
 
@@ -170,16 +190,11 @@ inline int next_generation(int generation) {
 
 inline std::string clear_patch(const Config::PluginsConfig& disk, const std::string& id) {
     std::string patch = "{\"plugins\":{";
-    const auto field = [&](const char* key, const std::string& value) {
-        if (!id.empty() && value == id) patch += std::string("\"") + key + "\":\"\",";
+    const auto field = [&](const PluginChoice& choice) {
+        if (!id.empty() && disk.*choice.member == id) patch += std::string("\"") + choice.key + "\":\"\",";
     };
-    field("next", disk.next);
-    field("rank", disk.rank);
-    field("compose", disk.compose);
-    field("translate", disk.translate);
-    field("voice", disk.voice);
-    field("translate_paused", disk.translate_paused);  // 2026-12-10: a paused choice goes too
-    field("voice_paused", disk.voice_paused);
+    std::for_each(std::begin(kPluginChoices), std::end(kPluginChoices), field);
+    std::for_each(std::begin(kPausedChoices), std::end(kPausedChoices), field);  // a paused choice goes too
     patch += "\"generation\":" + std::to_string(next_generation(disk.generation)) + "}}";
     return patch;
 }
@@ -193,19 +208,14 @@ inline std::string restore_patch(const Config::PluginsConfig& before, const std:
                                  int generation) {
     std::string patch = "{\"plugins\":{";
     bool any = false;
-    const auto field = [&](const char* key, const std::string& value) {
-        if (id.empty() || value != id) return;
-        patch += std::string("\"") + key + "\":\"" + id + "\",";
+    const auto field = [&](const PluginChoice& choice) {
+        if (id.empty() || before.*choice.member != id) return;
+        patch += std::string("\"") + choice.key + "\":\"" + id + "\",";
         any = true;
     };
-    field("next", before.next);
-    field("rank", before.rank);
-    field("compose", before.compose);
-    field("translate", before.translate);
-    field("voice", before.voice);
+    std::for_each(std::begin(kPluginChoices), std::end(kPluginChoices), field);
     const bool active = any;  // a paused choice alone never switches the plugins on
-    field("translate_paused", before.translate_paused);
-    field("voice_paused", before.voice_paused);
+    std::for_each(std::begin(kPausedChoices), std::end(kPausedChoices), field);
     if (active && before.enable) patch += "\"enable\":true,";
     patch += "\"generation\":" + std::to_string(generation) + "}}";
     return patch;
@@ -434,51 +444,6 @@ inline std::wstring filled(const std::wstring& text,
     return result;
 }
 
-// ---- F4 (dev/skin_model_plugin_design/v4/F4_context_per_role_design.md 5.1): the "context" boxes. ----
-
-inline bool is_context_space(wchar_t c) { return c == L' ' || c == 0x3000 || c == 0x0009; }
-
-// The number typed in a "context" box. ES_NUMBER can be got around by pasting, so: spaces around are
-// dropped, full-width digits count as digits, an empty box or any other character keeps `previous`, and
-// more than kMaxContext is kMaxContext (a long run of digits cannot overflow).
-constexpr int kMaxContext = 1024;  // cxxime::kMaxContextChars (context_budget.h)
-inline int parse_context_edit(const std::wstring& text, int previous) {
-    std::size_t first = 0;
-    std::size_t last = text.size();
-    while (first < last && is_context_space(text[first])) ++first;
-    while (last > first && is_context_space(text[last - 1])) --last;
-    if (first == last) return previous;
-    long long value = 0;
-    for (std::size_t i = first; i < last; ++i) {
-        wchar_t c = text[i];
-        if (c >= 0xFF10 && c <= 0xFF19) c = static_cast<wchar_t>(L'0' + (c - 0xFF10));  // full-width digit
-        if (c < L'0' || c > L'9') return previous;
-        value = value * 10 + (c - L'0');
-        if (value > kMaxContext) value = kMaxContext + 1;  // stays small: only "more than the most" matters
-    }
-    return value > kMaxContext ? kMaxContext : static_cast<int>(value);
-}
-
-// True when a "context" box holds nothing (or only spaces).
-inline bool context_text_blank(const std::wstring& text) {
-    for (const wchar_t c : text) {
-        if (!is_context_space(c)) return false;
-    }
-    return true;
-}
-
-// What a row of the page says under its number (5.1, D2: shown, never confirmed).
-enum class ContextNote {
-    kNone,        // the built-in model serves it and can use the whole number
-    kBuiltinCap,  // the built-in model serves it and uses only about the last `builtin_chars`
-    kPlugin,      // a plugin serves it: "up to N characters go to this plugin"
-    kPluginNone,  // a plugin serves it and gets nothing (N = 0)
-};
-inline ContextNote context_note(bool plugin, int chars, int builtin_chars) {
-    if (plugin) return chars <= 0 ? ContextNote::kPluginNone : ContextNote::kPlugin;
-    return chars > builtin_chars ? ContextNote::kBuiltinCap : ContextNote::kNone;
-}
-
 // Programs opened before this version read at most about 170 characters (the old message's 2 x 255 bytes),
 // and nothing changes for them while a role reads no more than it did with the settings as loaded. So the
 // page says a restart is needed only when a role that runs (role_read_units: what the TSF module reads for
@@ -501,6 +466,14 @@ inline bool context_needs_restart(const Config& loaded, const Config& now) {
 constexpr int kScenarioRows = 5;
 constexpr int kTranslateRow = 3;
 constexpr int kVoiceRow = 4;
+// Then the rows of 高级模型's functions, on its own page: 混输, 改错, 自动记忆, 高级选词, 高级联想.
+constexpr int kConvertRow = 5;
+constexpr int kCorrectRow = 6;
+constexpr int kRememberRow = 7;
+constexpr int kAdvancedRankRow = 8;
+constexpr int kAdvancedNextRow = 9;
+constexpr int kAllRows = 10;
+inline bool advanced_row(int row) { return row >= kScenarioRows; }
 
 // What a plugin's manifest declares (plugin::Manifest::declares, not what this host runs), for the consent
 // dialog (10.2 rule 1): one part for each capability, the voice part by its mode.
@@ -513,11 +486,16 @@ struct ConsentDeclares {
     bool voice_stream = false;     // voice.mode "stream" (else "final")
     bool voice_cloud = false;      // voice.cloud
     bool translate_cloud = false;  // translate.cloud
+    bool convert = false;
+    bool correct = false;
+    bool remember = false;
+    bool cloud = false;            // "cloud" at the top of the manifest: whatever it does
 };
 
 // The string keys of the consent dialog's "it receives" part, in this order: next words, word choice,
-// composition, translation, voice (by its mode), "it says it uses the network" when a capability it
-// declares says "cloud", and "the text before the caret includes what you committed" when any text goes out.
+// composition, translation, voice (by its mode), 混输, 改错, 自动记忆, "the text after the caret too" (next and rank,
+// used for 高级联想 and 高级选词), "it says it uses the network" when it or a capability it declares
+// says "cloud", and "the text before the caret includes what you committed" when any text goes out.
 inline std::vector<const char*> consent_parts(const ConsentDeclares& d) {
     std::vector<const char*> parts;
     if (d.next) parts.push_back("models.consent_next");
@@ -525,8 +503,14 @@ inline std::vector<const char*> consent_parts(const ConsentDeclares& d) {
     if (d.compose) parts.push_back("models.consent_compose");
     if (d.translate) parts.push_back("models.consent_translate");
     if (d.voice) parts.push_back(d.voice_stream ? "models.consent_voice_stream" : "models.consent_voice_final");
-    if ((d.voice && d.voice_cloud) || (d.translate && d.translate_cloud)) parts.push_back("models.consent_cloud");
-    if (d.next || d.rank || d.compose || d.translate) parts.push_back("models.consent_caret_note");
+    if (d.convert) parts.push_back("models.consent_convert");
+    if (d.correct) parts.push_back("models.consent_correct");
+    if (d.remember) parts.push_back("models.consent_remember");
+    if (d.next || d.rank) parts.push_back("models.consent_after");
+    if (d.cloud || (d.voice && d.voice_cloud) || (d.translate && d.translate_cloud)) parts.push_back("models.consent_cloud");
+    if (d.next || d.rank || d.compose || d.translate || d.convert || d.correct) {
+        parts.push_back("models.consent_caret_note");
+    }
     return parts;
 }
 

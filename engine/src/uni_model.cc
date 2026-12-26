@@ -17,6 +17,7 @@
 #include <cxxime/config.h>
 #include <cxxime/data_path.h>
 #include <cxxime/llama_process.h>
+#include <cxxime/model_provider.h>
 #include <cxxime/script_convert.h>
 #include <cxxime/uni_files.h>
 
@@ -184,8 +185,10 @@ bool find_installed(InstalledModel* installed) {
 }
 
 bool mixed_ready(const Config& config) {
+    if (!config.uni.enable) return false;
+    if (!own_model(config.plugins, AdvancedFunction::kConvert).empty()) return true;
     InstalledModel installed;
-    return config.uni.enable && find_installed(&installed) && installed.has(Lora::kCompose);
+    return find_installed(&installed) && installed.has(Lora::kCompose);
 }
 
 std::string prompt_start(const Prompt& prompt) {

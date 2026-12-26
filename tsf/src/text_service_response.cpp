@@ -42,6 +42,14 @@ bool TextService::_show_next_words(ITfContext* context, const cxxime::IPCRespons
     if (_predicting && response.candidate_revision == _candidatePresentation.candidate_revision()) {
         return true;  // the same page (a key-up): already shown
     }
+    // A model answered late: the user has clicked elsewhere in the text or into another box since. Not with the commit
+    // itself, which a program may still have to write (an edit session that runs later).
+    const bool late = !_predicting && response.commit_text[0] == '\0';
+    if (late && (_caretMovedAway || (_contextReadTarget != 0 && input_box_of(context) != _contextReadTarget))) {
+        if (_sessionId && _client.is_connected()) _client.clear_composition(_sessionId);
+        _hide_candidate_window("hide:next_words_late");
+        return false;
+    }
     cxxime_tsf::DecodedEnginePresentation decoded;
     if (!cxxime_tsf::decode_engine_presentation(response, &decoded) || decoded.candidates.items.empty()) {
         _hide_candidate_window("hide:next_words_empty");
@@ -170,7 +178,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
             candidate_texts.push_back(utf8_to_wstring(item.text.c_str()));
         }
         const std::string preedit_type =
-            cxxime_tsf::preedit_type_shown(_config.preedit_type, response.ime_status.mixed_typing());
+            cxxime_tsf::preedit_type_shown(_config.preedit_type, response.ime_status.mixed_typing() || decoded.sentence);
         const auto decision = cxxime_tsf::decide_preedit(
             _config.inline_preedit, preedit_type, decoded.logical_preedit,
             decoded.display_preedit, candidate_texts, decoded.candidates.highlighted,

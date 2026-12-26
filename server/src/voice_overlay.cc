@@ -75,6 +75,7 @@ struct VoiceOverlay::Impl {
     std::mutex mutex;
     Mode mode = Mode::kHidden;
     Message message = Message::kNoSpeech;
+    std::wstring trouble;      // shown in its place
     std::deque<float> levels;  // newest last; 0 while nobody speaks
     std::wstring partial;      // the text while speaking
     std::wstring plugin;       // F3: the voice plugin's name ("" = the built-in model)
@@ -198,11 +199,14 @@ void VoiceOverlay::show_recognizing_keeping_text(const std::wstring& plugin, int
     if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
 }
 
-void VoiceOverlay::show_message(Message message) {
+void VoiceOverlay::show_message(Message message) { show_trouble(message, {}); }
+
+void VoiceOverlay::show_trouble(Message message, const std::wstring& trouble) {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->mode = Impl::Mode::kMessage;
         impl_->message = message;
+        impl_->trouble = trouble;
         impl_->shown_changed = true;
     }
     if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
@@ -422,6 +426,7 @@ void VoiceOverlay::Impl::draw_microphone(D2D1_POINT_2F c, const D2D1_COLOR_F& ba
 void VoiceOverlay::Impl::render() {
     Mode now;
     Message shown_message;
+    std::wstring shown_trouble;
     cxxime::Theme colors;
     std::string table;
     std::wstring partial_text;
@@ -437,6 +442,7 @@ void VoiceOverlay::Impl::render() {
         waited = plugin_seconds;
         kept = keep_text && !partial.empty();
         shown_message = message;
+        shown_trouble = trouble;
         colors = theme;
         table = ui_table;
         for (std::size_t i = 0; i < levels.size() && i < wanted.size(); ++i) {
@@ -474,7 +480,7 @@ void VoiceOverlay::Impl::render() {
     std::wstring text;
     float bar_width = kBarWidth;
     if (now == Mode::kMessage) {
-        text = strings.messages[static_cast<int>(shown_message)];
+        text = shown_trouble.empty() ? strings.messages[static_cast<int>(shown_message)] : shown_trouble;
         bar_width = (std::min)(560.0f, (std::max)(200.0f, kSideGap + kButton + 12.0f +
                                                               text_width(text, format) + 22.0f));
     } else if (now == Mode::kListening && !partial_text.empty()) {

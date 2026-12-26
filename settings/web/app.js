@@ -503,8 +503,8 @@
     }).then(function (v) {
       check("config.view answers", !!(v && v.values));
       // Every page draws, and every setting of the view has a control on some page: a row's
-      // [data-path], the [data-on] row around a page's own control (fuzzy pairs), a context box
-      // ([data-ctx]), a row's [data-paths] (the settings its own control sets: key boxes, model
+      // [data-path], the [data-on] row around a page's own control (fuzzy pairs), a row's
+      // [data-paths] (the settings its own control sets: key boxes, model
       // rows), or the drawn row of the search entry that names the path (punctuation drawer).
       var drawn = {};
       var byPath = window.ZhiyiSearch.entries().filter(function (e) { return e.path && e.anchor; });
@@ -516,8 +516,8 @@
           var panels = def && def.panels ? def.panels() : [null];
           panels.forEach(function (panel) {
             if (panel) def.reveal(panel);
-            document.querySelectorAll("#page [data-path], #page [data-on], #page [data-ctx]").forEach(function (e) {
-              drawn[e.getAttribute("data-path") || e.getAttribute("data-on") || e.getAttribute("data-ctx")] = true;
+            document.querySelectorAll("#page [data-path], #page [data-on]").forEach(function (e) {
+              drawn[e.getAttribute("data-path") || e.getAttribute("data-on")] = true;
             });
             document.querySelectorAll("#page [data-paths]").forEach(function (e) {
               e.getAttribute("data-paths").split(" ").forEach(function (q) { drawn[q] = true; });

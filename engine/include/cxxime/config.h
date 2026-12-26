@@ -209,6 +209,16 @@ struct Config {
         };
         Correct correct;
 
+        // The functions of 高级模型 served by the user's own model, a plugin (PluginsConfig::convert ...).
+        struct OwnModel {
+            int timeout_ms = 30000;          // one question, 1000-45000
+            // Of the text before the caret, one of kContextSteps (context_budget.h); 改错's does not change.
+            int rank_chars = 256;
+            int next_chars = 512;
+            int convert_chars = 512;
+        };
+        OwnModel own_model;
+
         // playground.uni.memory: 记忆 (memory_finder.h) and 自动记忆 (memory_rules.h). Only `enable` and `model_access`
         // are in Settings.
         struct Memory {
@@ -479,6 +489,13 @@ struct Config {
         // translator / recognizer.
         std::string translate;
         std::string voice;
+        // 高级模型's functions (own_model, model_provider.h): 混输, 改错, 自动记忆, 高级选词, 高级联想; empty = the
+        // downloaded model (uni_model.h).
+        std::string convert;
+        std::string correct;
+        std::string remember;
+        std::string advanced_rank;
+        std::string advanced_next;
         // 2026-12-10 (dev/settings_models_pages/DESIGN.md 4.1): the plugin chosen for translation / voice while
         // that feature is switched off. Only Settings reads and writes these; the engine and the plugin host
         // never look at them, so a paused plugin gets nothing. At most one of translate / translate_paused
@@ -492,9 +509,9 @@ struct Config {
     };
     PluginsConfig plugins;
     // F4 (docs/settings-guide.md, dev/skin_model_plugin_design/v4/F4_context_per_role_design.md): how many
-    // characters (code points) before the caret each model role gets, 0-1024, 0 = none. The same number
-    // for a plugin (it gets exactly that many, English too) and the built-in model (which uses at most its
-    // own window: context_budget.h). The "context" section; read through role_chars (context_budget.h).
+    // characters (code points) before the caret a plugin gets for each role: one of kContextSteps, 0 = none.
+    // The built-in models always get the defaults here. The "context" section; read through role_chars
+    // (context_budget.h).
     struct ContextConfig {
         int rank = 128;      // 选词 (also English word completion)
         int compose = 128;   // 组句
@@ -602,11 +619,11 @@ struct Config {
         // sentence_score_weight * the composer's ln score (Candidate::composed_score).
         double sentence_score_weight = 1.0;
         int sentence_min_chars = 4;
-        // Trailing characters before the caret fed to the model's word choice: derived from context.rank
-        // (normalize_context, context_budget.h: min(rank, 512)); the file's laya.context_chars is only a
-        // migration input now (legacy_context).
+        // Trailing characters before the caret fed to the model's word choice: always the default of
+        // ContextConfig::rank (normalize_context); the file's laya.context_chars is only a migration input
+        // (legacy_context).
         int context_chars = 128;
-        // The same for its composition (min(context.compose, 640)); derived, not in the file.
+        // The same for its composition; not in the file.
         int compose_context_chars = 128;
         // Where the input box cannot be read, the text typed before is the context; it is
         // forgotten after this many seconds without typing (0 = kept).
@@ -656,8 +673,7 @@ struct Config {
         int next_max_chars = 4;
         // English word mode (see EnglishConfig): completions are reranked too.
         bool english = true;
-        // English needs more characters for the same context: derived, min(english_chars(context.rank), 512)
-        // (context_budget.h); no longer read from or written to the file.
+        // English needs more characters for the same context: english_chars of the same default; not in the file.
         int english_context_chars = 192;
         double english_freq_weight = 0.0;  // weight of log P_freq next to log P_laya
         // Spelling corrections: log10 P penalty per unit of typing cost (1 = a wrong letter

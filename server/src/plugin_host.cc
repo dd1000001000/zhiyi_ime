@@ -6,6 +6,7 @@
 #include "plugin_host.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -22,10 +23,12 @@
 
 #include <json.hpp>
 
+#include <cxxime/context_budget.h>
 #include <cxxime/data_path.h>
 #include <cxxime/logging.h>
 #include <cxxime/plugin_package_digest.h>
 #include <cxxime/profile_stats.h>
+#include <cxxime/steady_text.h>
 #include <cxxime/version.h>
 
 #include "plugin_process.h"
@@ -40,6 +43,7 @@ using Clock = std::chrono::steady_clock;
 using Json = nlohmann::json;
 
 constexpr int kMethodNotFound = -32601;
+constexpr int kNoSpeech = -32010;          // voice: an answer like any other
 constexpr int kRequestCancelled = -32800;  // F3: LSP's RequestCancelled, the answer to a "cancel"
 constexpr int kMaxNesting = 64;        // of a message's objects and lists
 constexpr std::size_t kMaxEvents = 256;  // messages read and not yet handled
@@ -52,6 +56,22 @@ constexpr std::size_t kMaxTranslateItems = 100;  // F3 5.2: the largest page
 constexpr std::size_t kMaxPosTags = 8;
 constexpr std::size_t kMaxAlternatives = 2;
 constexpr std::chrono::milliseconds kMaxTranslateTimeout(30000);
+// 高级模型's functions (docs/model-plugins.md), in characters.
+constexpr std::chrono::milliseconds kMaxOwnModelTimeout(45000);
+constexpr std::size_t kMaxQuestionChars = 1024;  // convert's input, correct's and remember's text
+constexpr std::size_t kMaxConvertChars = 1024;
+constexpr std::size_t kMaxCorrectChars = 2048;
+constexpr int kConvertAfter = 128;
+constexpr int kAdvancedAfter = 128;  // 高级选词, 高级联想
+constexpr int kCorrectContext = 128;
+constexpr int kCorrectAfter = 64;
+constexpr std::size_t kConvertWords = 10;
+constexpr std::size_t kCorrectWords = 5;
+constexpr std::size_t kMaxNotes = 10;
+constexpr std::size_t kMaxShownNotes = 8;
+constexpr std::size_t kMaxEdits = 16;
+constexpr std::size_t kMinNoteChars = 4;
+constexpr std::size_t kMaxNoteChars = 256;
 constexpr std::size_t kMaxLatencies = 100;
 constexpr int kMaxWords = 10;
 constexpr std::size_t kMaxWordUnits = 32;  // UTF-16
@@ -98,41 +118,80 @@ const char* state_name(State state) {
 
 std::size_t index_of(Capability capability) { return static_cast<std::size_t>(capability); }
 
-// The plugin chosen for a capability; empty = none.
-std::string chosen_id(const Config::PluginsConfig& settings, std::size_t capability) {
-    if (!settings.enable) return {};
-    const std::string* id = &settings.next;
+// The id the settings hold for a capability, whatever it is.
+const std::string& id_setting(const Config::PluginsConfig& settings, std::size_t capability) {
     switch (static_cast<Capability>(capability)) {
         case Capability::kNext: break;
-        case Capability::kRank: id = &settings.rank; break;
-        case Capability::kCompose: id = &settings.compose; break;
-        case Capability::kTranslate: id = &settings.translate; break;
-        case Capability::kVoice: id = &settings.voice; break;
+        case Capability::kRank: return settings.rank;
+        case Capability::kCompose: return settings.compose;
+        case Capability::kTranslate: return settings.translate;
+        case Capability::kVoice: return settings.voice;
+        case Capability::kConvert: return settings.convert;
+        case Capability::kCorrect: return settings.correct;
+        case Capability::kRemember: return settings.remember;
+        case Capability::kAdvancedRank: return settings.advanced_rank;
+        case Capability::kAdvancedNext: return settings.advanced_next;
     }
-    return valid_plugin_id(*id) ? *id : std::string();
+    return settings.next;
+}
+
+// The plugin chosen for a capability; empty = none.
+std::string chosen_id(const Config::PluginsConfig& settings, std::size_t capability) {
+    const std::string& id = id_setting(settings, capability);
+    return settings.enable && valid_plugin_id(id) ? id : std::string();
+}
+
+// 高级模型's functions that write or read a text.
+bool long_text(std::size_t capability) {
+    return capability == index_of(Capability::kConvert) || capability == index_of(Capability::kCorrect) ||
+           capability == index_of(Capability::kRemember);
 }
 
 // F3: the capabilities whose requests carry their own deadline and may be cancelled.
 bool has_deadlines(std::size_t capability) {
-    return capability == index_of(Capability::kTranslate) || capability == index_of(Capability::kVoice);
+    return capability == index_of(Capability::kTranslate) || capability == index_of(Capability::kVoice) ||
+           long_text(capability);
 }
+
+// The same name in the protocol (rank and advanced_rank): one method of the plugin.
+bool same_method(std::size_t a, std::size_t b) {
+    return std::strcmp(capability_name(static_cast<Capability>(a)), capability_name(static_cast<Capability>(b))) == 0;
+}
+
+// The settings' name of a capability: it tells rank from advanced_rank.
+const char* slot_name(std::size_t capability) {
+    static constexpr const char* kNames[kCapabilityCount] = {"next",    "rank",    "compose",  "translate",     "voice",
+                                                             "convert", "correct", "remember", "advanced_rank", "advanced_next"};
+    return kNames[capability];
+}
+
+// The reason a plugin's error code gives (docs/model-plugins.md).
+Reason reason_of(int code) {
+    switch (code) {
+        case -32020: return Reason::kKey;
+        case -32021: return Reason::kConnect;
+        case -32022: return Reason::kModel;
+        case -32023: return Reason::kQuota;
+    }
+    return Reason::kOther;
+}
+
+}  // namespace
+
+const char* reason_name(Reason reason) {
+    static constexpr const char* kNames[] = {"key", "connect", "model", "quota", "timeout", "stopped", "other"};
+    return kNames[static_cast<std::size_t>(reason)];
+}
+
+namespace {
 
 // What decides which plugin runs and how. F4: the context numbers are not part of it (set_context_caps):
 // changing one must not restart or un-ready anything.
 bool same_settings(const Config::PluginsConfig& a, const Config::PluginsConfig& b) {
-    return a.enable == b.enable && a.next == b.next && a.rank == b.rank && a.compose == b.compose &&
-           a.translate == b.translate && a.voice == b.voice && a.generation == b.generation;
-}
-
-// The last `chars` code points of `text`.
-std::string last_chars(const std::string& text, int chars) {
-    if (chars <= 0) return {};
-    std::size_t at = text.size();
-    while (at > 0 && chars > 0) {
-        --at;
-        if ((static_cast<unsigned char>(text[at]) & 0xC0) != 0x80) --chars;
+    for (std::size_t c = 0; c < kCapabilityCount; ++c) {
+        if (id_setting(a, c) != id_setting(b, c)) return false;
     }
-    return text.substr(at);
+    return a.enable == b.enable && a.generation == b.generation;
 }
 
 // refused_char, invisible_char, code_points and plain_text: plugin_text.h (shared with F3's fold).
@@ -229,6 +288,101 @@ void read_sentences(const Json& result, std::vector<RankSentence>* sentences) {
         }
     }
 }
+
+// Without the white space at either end.
+std::string trimmed(const std::string& text) {
+    const std::size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+// {"text": ...}; null when it says null. False for another shape.
+bool text_member(const Json& result, const std::string** text) {
+    *text = nullptr;
+    if (result.is_null()) return true;
+    if (!result.is_object()) return false;
+    const auto member = result.find("text");
+    if (member == result.end() || !(member->is_null() || member->is_string())) return false;
+    if (member->is_string()) *text = &member->get_ref<const std::string&>();
+    return true;
+}
+
+// convert's answer: one line of plain text (plain_text). *text is empty for null.
+bool read_converted(const Json& result, std::string* text) {
+    const std::string* written = nullptr;
+    text->clear();
+    if (!text_member(result, &written)) return false;
+    if (!written) return true;
+    *text = trimmed(*written);
+    const std::u32string chars = code_points(wide(*text));
+    return chars.size() <= kMaxConvertChars && plain_text(chars);
+}
+
+// correct's answer: any text, but no control character that `asked` does not have. A piece has no blanks at its ends
+// (text_correction.h), so neither has the answer.
+bool read_corrected(const Json& result, const std::u32string& asked, std::string* text) {
+    const std::string* written = nullptr;
+    text->clear();
+    if (!text_member(result, &written)) return false;
+    if (!written) return true;
+    *text = trimmed(*written);
+    for (std::size_t at = 0; (at = text->find("\r\n", at)) != std::string::npos;) text->erase(at, 1);
+    const std::u32string chars = code_points(wide(*text));
+    return chars.size() <= kMaxCorrectChars && !std::all_of(chars.begin(), chars.end(), invisible_char) &&
+           std::none_of(chars.begin(), chars.end(), [&](char32_t c) {
+               return refused_char(c) && c != U'\n' && asked.find(c) == std::u32string::npos;
+           });
+}
+
+// remember's answer: {"edits": [{"op": "add", "text": ...}, {"op": "change", "id": 1, "text": ...}, {"op": "delete",
+// "id": 1}]}. A bad edit is left out, the others stay.
+bool read_edits(const Json& result, const std::vector<bool>& locked, std::vector<MemoryEdit>* edits) {
+    edits->clear();
+    if (result.is_null()) return true;
+    if (!result.is_object()) return false;
+    const auto list = result.find("edits");
+    if (list == result.end() || !list->is_array()) return false;
+    std::size_t read = 0;
+    for (const Json& item : *list) {
+        if (++read > kMaxEdits) break;
+        if (!item.is_object()) continue;
+        const Json op = item.value("op", Json());
+        MemoryEdit edit;
+        if (op == "change") {
+            edit.kind = MemoryEdit::Kind::kChange;
+        } else if (op == "delete") {
+            edit.kind = MemoryEdit::Kind::kDelete;
+        } else if (op != "add") {
+            continue;
+        }
+        if (edit.kind != MemoryEdit::Kind::kAdd) {
+            const auto id = item.find("id");
+            if (id == item.end() || !id->is_number_integer()) continue;
+            const auto number = id->get<std::int64_t>();
+            if (number < 1 || number > static_cast<std::int64_t>(locked.size())) continue;
+            edit.note = static_cast<std::size_t>(number - 1);
+            if (locked[edit.note]) continue;
+        }
+        if (edit.kind != MemoryEdit::Kind::kDelete) {
+            const auto text = item.find("text");
+            if (text == item.end() || !text->is_string()) continue;
+            edit.text = trimmed(text->get_ref<const std::string&>());
+            const std::u32string chars = code_points(wide(edit.text));
+            if (chars.size() < kMinNoteChars || chars.size() > kMaxNoteChars || !plain_text(chars)) continue;
+        }
+        edits->push_back(std::move(edit));
+    }
+    return true;
+}
+
+// "words" and "notes": the first ones, and no member without any.
+void put_list(Json& params, const char* name, const std::vector<std::string>& list, std::size_t most) {
+    if (list.empty()) return;
+    params[name] = std::vector<std::string>(list.begin(), list.begin() + (std::min)(list.size(), most));
+}
+
+// convert's input, correct's and remember's text.
+bool fit_to_ask(const std::u32string& chars) { return !chars.empty() && chars.size() <= kMaxQuestionChars; }
 
 // F3 (5.2): one gloss of a translation: a string, or an object with "text" and an optional "pos". The text
 // is folded (7.6), never refused; nothing visible left = no gloss. pos: the first kMaxPosTags entries
@@ -481,12 +635,16 @@ struct Job {
     Ticket ticket = 0;
     std::chrono::milliseconds timeout{0};
     std::function<bool(const Json& result)> check;
+    std::optional<std::string> plugin;  // the only one it may go to (identity_of)
     // F3 voice "final": the line after the head (voice_recognize_body), handed to the writer as it is;
     // the session's hold; when recording ended, the latest it may be sent and the budget from then (8.5).
     std::string body;
     Ticket hold = 0;
     Clock::time_point ended;
     Clock::time_point ready_by = Clock::time_point::max();
+    // long_text(): how long it waits to be sent, and whether it waits for a process that is started again.
+    Clock::time_point wait_until = Clock::time_point::max();
+    bool outlives_restart = false;
 };
 
 void finish(Job& job, const Outcome& outcome, const Json* result = nullptr) {
@@ -561,7 +719,34 @@ struct Plugin {
     Plugin() { std::fill(std::begin(offers), std::end(offers), true); }
 
     State state = State::kIdle;
-    std::string error;  // the last one; fixed text and numbers only, never what a plugin sent
+    // The last errors; fixed text and numbers only, never what a plugin sent. request_error: a request's, by capability;
+    // gone when the next one is answered, and so is `error` then when it `passes`.
+    std::string error;
+    bool passes = false;
+    bool junk = false;  // since the last answer: only an answer without any ends that error
+    std::string request_error[kCapabilityCount];
+    std::size_t last_failed = 0;  // of request_error
+    void set_error(std::string text, bool passing) {
+        error = std::move(text);
+        passes = passing;
+    }
+    void set_request_error(std::size_t c, std::string text) {
+        if (passes) error.clear();
+        request_error[c] = std::move(text);
+        last_failed = c;
+    }
+    void answered(std::size_t c) {
+        if (passes && !junk) error.clear();
+        junk = false;
+        request_error[c].clear();
+    }
+    const std::string& last_error() const {
+        if (!error.empty() || !request_error[last_failed].empty()) return error.empty() ? request_error[last_failed] : error;
+        for (const std::string& one : request_error) {
+            if (!one.empty()) return one;
+        }
+        return error;
+    }
     std::unique_ptr<Process> process;
     std::uint64_t instance = 0;
     bool offers[kCapabilityCount];                 // by the manifest last read and what this host runs
@@ -590,12 +775,14 @@ struct Plugin {
     // F3 (5.3): translate pages failed in a row, and the pause they led to.
     int translate_failures = 0;
     Clock::time_point translate_paused_until;
+    std::uint64_t unused[kCapabilityCount] = {};  // answers that could not be used (answer_unused)
     // F3 voice: from the manifest last read (the running process's: its start's). consent_hash: the consent
     // record the last check() computed from the package digest, what voice_ack must equal (10.2 rule 3).
     std::string name;
     VoiceOptions voice;
     bool voice_runs_here = false;  // declares voice in a mode this host runs
     std::string consent_hash;
+    bool after_told = false;  // the user has read that 高级选词 and 高级联想 send the text after the caret (Consent::after)
     bool needs_voice_ack = false;  // chosen for voice and only the voice confirmation is missing
     std::shared_ptr<Signals> signals = std::make_shared<Signals>();
     // Decided 2026-12-08: the package digest is read again only when a file's size or write time changed.
@@ -668,8 +855,9 @@ std::string base64(const unsigned char* data, std::size_t size) {
 }
 
 // A voice answer's text: folded (7.6), then cut to kMaxVoiceText bytes on a character boundary.
-std::string voice_text(const std::string& text) {
+std::string voice_text(const std::string& text, bool* shortened = nullptr) {
     std::string folded = fold_plugin_text(text);
+    if (shortened) *shortened = folded.size() > kMaxVoiceText;
     if (folded.size() > kMaxVoiceText) {
         std::size_t cut = kMaxVoiceText;
         while (cut > 0 && (static_cast<unsigned char>(folded[cut]) & 0xC0) == 0x80) --cut;
@@ -699,7 +887,7 @@ std::function<void(const Outcome&, const Json*)> voice_job_done(std::function<vo
                 if (member != result->end() && member->is_string()) text = &*member;
             }
             if (text) {
-                out.text = voice_text(text->get_ref<const std::string&>());
+                out.text = voice_text(text->get_ref<const std::string&>(), &out.shortened);
             } else {
                 out.outcome.status = Status::kAbstain;
             }
@@ -762,30 +950,48 @@ double percentile(const std::deque<double>& values, double share) {
     return std::round(value * 10.0) / 10.0;
 }
 
-// Issue #78: the Profile page's scene of a capability.
-cxxime::ProfileStats::Scene profile_scene(std::size_t c) {
+// Issue #78: the Profile page's scene of a capability; 高级模型's long texts have none.
+std::optional<cxxime::ProfileStats::Scene> profile_scene(std::size_t c) {
     using Scene = cxxime::ProfileStats::Scene;
     switch (static_cast<Capability>(c)) {
-        case Capability::kNext: return Scene::kNext;
+        case Capability::kNext:
+        case Capability::kAdvancedNext: return Scene::kNext;
         case Capability::kCompose: return Scene::kSentence;
         case Capability::kTranslate: return Scene::kTranslate;
         case Capability::kVoice: return Scene::kVoice;
-        case Capability::kRank: break;
+        case Capability::kConvert:
+        case Capability::kCorrect:
+        case Capability::kRemember: return std::nullopt;
+        case Capability::kRank:
+        case Capability::kAdvancedRank: break;
     }
     return Scene::kWord;
 }
 
 void count_profile_time(const std::string& id, std::size_t c, Clock::duration took) {
+    const auto scene = profile_scene(c);
+    if (!scene) return;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(took).count();
-    cxxime::ProfileStats::instance().count_latency(cxxime::ProfileStats::provider_key(true, id), profile_scene(c),
+    cxxime::ProfileStats::instance().count_latency(cxxime::ProfileStats::provider_key(true, id), *scene,
                                                    static_cast<std::uint32_t>((std::max)(ms, decltype(ms){0})));
 }
 
 void count_profile_timeout(const std::string& id, std::size_t c) {
-    cxxime::ProfileStats::instance().count_timeout(cxxime::ProfileStats::provider_key(true, id), profile_scene(c));
+    const auto scene = profile_scene(c);
+    if (scene) cxxime::ProfileStats::instance().count_timeout(cxxime::ProfileStats::provider_key(true, id), *scene);
+}
+
+// Why an answer that came back all right was not used, for the plugin's author.
+const char* unused_reason(std::size_t c) {
+    return c == index_of(Capability::kConvert) ? "did not match the keys" : "did not pass the checks";
 }
 
 }  // namespace
+
+std::string identity_of(const Config::PluginsConfig& settings, Capability capability) {
+    const std::string id = chosen_id(settings, index_of(capability));
+    return id.empty() ? id : id + '#' + std::to_string(settings.generation);
+}
 
 class Host::Impl {
 public:
@@ -823,12 +1029,16 @@ public:
         return true;
     }
 
-    void set_context_caps(const Config::ContextConfig& caps) {
+    void set_context_caps(const Config::ContextConfig& caps, const Config::UniConfig::OwnModel& own) {
         std::lock_guard<std::mutex> lock(mutex_);
-        caps_[index_of(Capability::kNext)] = (std::max)(0, caps.next);
-        caps_[index_of(Capability::kRank)] = (std::max)(0, caps.rank);
-        caps_[index_of(Capability::kCompose)] = (std::max)(0, caps.compose);
-        caps_[index_of(Capability::kTranslate)] = (std::max)(0, caps.translate);
+        caps_ = context_caps(caps, own);
+    }
+
+    std::optional<Trouble> trouble(Capability capability) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::size_t c = index_of(capability);
+        if (stopping_ || config_pending_ || chosen_id(desired_, c).empty()) return std::nullopt;
+        return troubles_[c];
     }
 
     bool selected(Capability capability) const {
@@ -843,8 +1053,7 @@ public:
 
     std::string identity(Capability capability) const {
         std::lock_guard<std::mutex> lock(mutex_);
-        const std::string id = chosen_id(desired_, index_of(capability));
-        return id.empty() ? id : id + '#' + std::to_string(desired_.generation);
+        return identity_of(desired_, capability);
     }
 
     std::string plugin_name(Capability capability) const {
@@ -870,12 +1079,13 @@ public:
         SetEvent(wake_);
     }
 
-    bool next(NextRequest request, NextDone done) {
+    bool next(Capability capability, NextRequest request, NextDone done) {
         if (!done || request.count <= 0) return false;
         const int count = (std::min)(request.count, kMaxWords);
         const double minimum = request.min_probability;
         Job job;
         job.params = {{"lang", request.lang}, {"count", count}};
+        if (request.after) job.params["after"] = first_characters(*request.after, kAdvancedAfter);
         job.done = [done = std::move(done), count, minimum](const Outcome& outcome, const Json* result) {
             NextResult out;
             const Status status = outcome.status;
@@ -885,7 +1095,8 @@ public:
             }
             done(std::move(out));
         };
-        return submit(Capability::kNext, std::move(job), request.context);
+        if (!request.plugin.empty()) job.plugin = std::move(request.plugin);
+        return submit(capability, std::move(job), &request.context);
     }
 
     // "rank" (word candidates) and "compose" (whole-sentence candidates): the same request, the
@@ -906,6 +1117,7 @@ public:
                       {"candidates", std::move(candidates)}};
         // English completion (scheme "english", rank only) has no pinyin: the field is not sent.
         if (request.scheme != kSchemeEnglish) job.params["pinyin"] = request.pinyin;
+        if (request.after) job.params["after"] = first_characters(*request.after, kAdvancedAfter);
         job.done = [done = std::move(done), size, compose](const Outcome& outcome, const Json* result) {
             RankResult out;
             const Status status = outcome.status;
@@ -922,7 +1134,8 @@ public:
             }
             done(std::move(out));
         };
-        return submit(capability, std::move(job), request.context);
+        if (!request.plugin.empty()) job.plugin = std::move(request.plugin);
+        return submit(capability, std::move(job), &request.context);
     }
 
     // F3 translate (design 5.2): the answer's "translations", one per item.
@@ -951,7 +1164,69 @@ public:
             }
             done(std::move(out));
         };
-        return submit(Capability::kTranslate, std::move(job), request.context, ticket);
+        return submit(Capability::kTranslate, std::move(job), &request.context, ticket);
+    }
+
+    // 高级模型's functions (docs/model-plugins.md).
+    bool convert(ConvertRequest request, std::chrono::milliseconds timeout, std::function<void(TextResult)> done,
+                 Ticket* ticket) {
+        if (!done || !fit_to_ask(code_points(wide(request.input)))) return false;
+        Json params = {{"scheme", request.scheme},
+                       {"script", request.script},
+                       {"input", request.input},
+                       {"after", first_characters(request.after, kConvertAfter)}};
+        put_list(params, "words", request.words, kConvertWords);
+        put_list(params, "notes", request.notes, kMaxNotes);
+        return ask_text(Capability::kConvert, std::move(params), read_converted, request, timeout, std::move(done), ticket);
+    }
+
+    bool correct(CorrectRequest request, std::chrono::milliseconds timeout, std::function<void(TextResult)> done,
+                 Ticket* ticket) {
+        const std::u32string asked = code_points(wide(request.text));
+        if (!done || !fit_to_ask(asked)) return false;
+        Json params = {{"script", request.script},
+                       {"text", request.text},
+                       {"after", first_characters(request.after, kCorrectAfter)}};
+        put_list(params, "words", request.words, kCorrectWords);
+        put_list(params, "notes", request.notes, kMaxNotes);
+        const auto read = [asked](const Json& result, std::string* text) { return read_corrected(result, asked, text); };
+        return ask_text(Capability::kCorrect, std::move(params), read, request, timeout, std::move(done), ticket);
+    }
+
+    bool remember(RememberRequest request, std::chrono::milliseconds timeout, std::function<void(RememberResult)> done,
+                  Ticket* ticket) {
+        if (!done || !fit_to_ask(code_points(wide(request.text)))) return false;
+        Json notes = Json::array();
+        std::vector<bool> locked;
+        for (const ShownNote& note : request.notes) {
+            if (locked.size() == kMaxShownNotes) break;
+            locked.push_back(note.locked);
+            Json shown = {{"id", locked.size()}, {"text", note.text}};
+            if (note.locked) shown["locked"] = true;
+            notes.push_back(std::move(shown));
+        }
+        Job job;
+        job.params = {{"text", request.text}, {"notes", std::move(notes)}};
+        job.timeout = own_model_timeout(timeout);
+        job.plugin = std::move(request.plugin);
+        job.check = [locked](const Json& result) {
+            std::vector<MemoryEdit> edits;
+            return read_edits(result, locked, &edits);
+        };
+        job.done = [done = std::move(done), locked](const Outcome& outcome, const Json* result) {
+            RememberResult out;
+            out.outcome = outcome;
+            if (result) read_edits(*result, locked, &out.edits);
+            done(std::move(out));
+        };
+        return submit(Capability::kRemember, std::move(job), nullptr, ticket);
+    }
+
+    void answer_unused(Capability capability, const std::string& plugin) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_ || !thread_.joinable() || !long_text(index_of(capability))) return;
+        unused_.emplace_back(capability, plugin);
+        SetEvent(wake_);
     }
 
     // F3 voice (9.2): only noted here; the host's thread registers it (after applying settings taken in the
@@ -1001,6 +1276,7 @@ public:
         job.check = voice_result_shape;
         job.done = voice_job_done(std::move(done));
         const std::size_t c = index_of(Capability::kVoice);
+        watch(job, c);
         std::lock_guard<std::mutex> lock(mutex_);
         const auto state = hold_states_.find(job.hold);
         const auto mode = hold_modes_.find(job.hold);
@@ -1048,6 +1324,7 @@ public:
         job.done = voice_job_done(std::move(done));
         const int max_seconds = (std::max)(1, request.max_seconds);
         const std::size_t c = index_of(Capability::kVoice);
+        watch(job, c);
         std::lock_guard<std::mutex> lock(mutex_);
         const auto state = hold_states_.find(job.hold);
         const auto mode = hold_modes_.find(job.hold);
@@ -1178,12 +1455,43 @@ public:
     }
 
 private:
-    bool submit(Capability capability, Job job, const std::string& context, Ticket* ticket = nullptr) {
+    static std::chrono::milliseconds own_model_timeout(std::chrono::milliseconds timeout) {
+        return std::clamp(timeout, std::chrono::milliseconds(1), kMaxOwnModelTimeout);
+    }
+
+    // convert and correct. read(result, &text): false when the answer cannot be used, an empty text for null.
+    template <typename Read, typename Request>
+    bool ask_text(Capability capability, Json params, Read read, Request& request, std::chrono::milliseconds timeout,
+                  std::function<void(TextResult)> done, Ticket* ticket) {
+        Job job;
+        job.params = std::move(params);
+        job.timeout = own_model_timeout(timeout);
+        job.plugin = std::move(request.plugin);
+        job.check = [read](const Json& result) {
+            std::string text;
+            return read(result, &text);
+        };
+        job.done = [done = std::move(done), read](const Outcome& outcome, const Json* result) {
+            TextResult out;
+            out.outcome = outcome;
+            if (result) read(*result, &out.text);
+            if (outcome.status == Status::kOk && out.text.empty()) out.outcome.status = Status::kAbstain;
+            done(std::move(out));
+        };
+        return submit(capability, std::move(job), &request.context, ticket);
+    }
+
+    // `context`: null when the capability has none.
+    bool submit(Capability capability, Job job, const std::string* context, Ticket* ticket = nullptr) {
         const std::size_t c = index_of(capability);
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_ || !usable_[c] || !thread_.joinable()) return false;
-        // A backstop (F4): the engine and the sessions cut the context already, each role to its number.
-        job.params["context"] = last_chars(context, caps_[c]);
+        if (job.plugin && *job.plugin != identity_of(desired_, capability)) return false;
+        if (context) {
+            job.params["context"] = steady_text(*context, static_cast<std::size_t>((std::max)(0, caps_[c])), &context_starts_[c]);
+        }
+        watch(job, c);
+        if (long_text(c)) job.wait_until = Clock::now() + job.timeout;
         if (has_deadlines(c)) {
             job.ticket = ++tickets_;
             if (ticket) *ticket = job.ticket;
@@ -1208,6 +1516,51 @@ private:
     }
 
     // Everything below runs on the host's thread.
+
+    // How the job of capability `c` ends is noted before its caller hears of it.
+    void watch(Job& job, std::size_t c) {
+        job.done = [this, c, done = std::move(job.done)](const Outcome& outcome, const Json* result) {
+            note(c, outcome);
+            done(outcome, result);
+        };
+    }
+
+    // An answer, "no opinion" too, ends the trouble. Cancelled, replaced and not sent in time say nothing about the plugin.
+    void note(std::size_t c, const Outcome& outcome) {
+        switch (outcome.status) {
+            case Status::kFailed:
+                if (outcome.code == kRequestCancelled) return;
+                if (outcome.code != kNoSpeech) {
+                    return set_trouble(c, outcome.cause == Cause::kProcessFailed ? Reason::kStopped : reason_of(outcome.code));
+                }
+                [[fallthrough]];
+            case Status::kOk:
+            case Status::kAbstain:
+                if (const auto it = plugins_.find(id_for(c)); it != plugins_.end()) it->second.answered(c);
+                return clear_trouble(c);
+            case Status::kTimeout: return set_trouble(c, Reason::kTimeout);
+            case Status::kUnavailable:
+                if (outcome.cause == Cause::kNotOffered) return set_trouble(c, Reason::kOther);
+                if (outcome.cause == Cause::kCannotRun || outcome.cause == Cause::kProcessFailed) set_trouble(c, Reason::kStopped);
+                return;
+            default: return;
+        }
+    }
+
+    void set_trouble(std::size_t c, Reason reason) {
+        const std::string id = id_for(c);
+        if (id.empty()) return;
+        const std::string& name = plugins_[id].name;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::uint64_t outage = troubles_[c] ? troubles_[c]->outage : ++outages_;
+        troubles_[c] = Trouble{name.empty() ? id : name, reason, outage};
+    }
+
+    void clear_trouble(std::size_t c) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        troubles_[c].reset();
+        not_usable_[c] = false;
+    }
 
     std::string id_for(std::size_t capability) const { return chosen_id(settings_, capability); }
 
@@ -1236,6 +1589,7 @@ private:
             std::optional<Job> stream_submitted;
             std::vector<Job> dropped;
             std::vector<Ticket> abandoned;
+            std::vector<std::pair<Capability, std::string>> unused;
             std::deque<Event> events;
             std::vector<Hold> new_holds;
             std::vector<Ticket> releases;
@@ -1255,6 +1609,7 @@ private:
                 stream_submitted_.reset();
                 dropped.swap(dropped_);
                 abandoned.swap(abandoned_);
+                unused.swap(unused_);
                 events.swap(events_);
                 new_holds.swap(holds_pending_);
                 releases.swap(releases_);
@@ -1284,6 +1639,10 @@ private:
                 stream_ = std::move(added);
             }
             for (const Ticket ticket : abandoned) abandon_ticket(ticket);
+            for (const auto& [capability, plugin] : unused) {
+                const std::size_t c = index_of(capability);
+                if (!plugin.empty() && plugin == identity_of(settings_, capability)) ++plugins_[id_for(c)].unused[c];
+            }
             for (Event& event : events) handle(event);
             for (const std::string& id : exited) handle_exit(id);
             check_timers();
@@ -1334,6 +1693,14 @@ private:
         for (const Zombie& zombie : zombies_) due = (std::min)(due, zombie.due);
         const std::size_t voice = index_of(Capability::kVoice);
         if (queued_[voice]) due = (std::min)(due, queued_[voice]->ready_by);
+        for (std::size_t c = 0; c < kCapabilityCount; ++c) {
+            if (!queued_[c] || !long_text(c)) continue;
+            due = (std::min)(due, queued_[c]->wait_until);
+            const auto it = plugins_.find(id_for(c));
+            if (queued_[c]->outlives_restart && it != plugins_.end() && it->second.state == State::kRestarting) {
+                due = (std::min)(due, it->second.restart_after);
+            }
+        }
         if (stream_) due = (std::min)(due, stream_->phase == Stream::Phase::kWaiting ? stream_->job.ready_by
                                                                                      : stream_->deadline);
         for (const Hold& hold : holds_) {
@@ -1522,6 +1889,9 @@ private:
         const auto before = plugins_.find(voice_before);
         const bool voice_ran = before != plugins_.end() && runs(before->second);
         const std::uint64_t voice_instance = before != plugins_.end() ? before->second.instance : 0;
+        for (std::size_t c = 0; c < kCapabilityCount; ++c) {
+            if (reload || chosen_id(settings, c) != id_for(c)) clear_trouble(c);
+        }
         settings_ = settings;
         applied_ = true;
         for (std::size_t c = 0; c < kCapabilityCount; ++c) {
@@ -1537,6 +1907,7 @@ private:
             if (reload) {
                 stop_gracefully(id, plugin);
                 plugin.error.clear();
+                for (std::string& error : plugin.request_error) error.clear();
                 plugin.failures.clear();
                 plugin.calls = 0;
                 plugin.latencies.clear();
@@ -1546,6 +1917,7 @@ private:
                 for (int& count : plugin.consecutive_timeouts) count = 0;
                 plugin.translate_failures = 0;
                 plugin.translate_paused_until = Clock::time_point();
+                for (std::uint64_t& count : plugin.unused) count = 0;
                 if (!plugin.process) plugin.state = State::kIdle;
             } else if (!chosen(id)) {
                 stop_gracefully(id, plugin);
@@ -1602,7 +1974,9 @@ private:
         if (plugin.offers[c] == acked) return;
         plugin.offers[c] = acked;
         if (acked && plugin.error.rfind(kNeedsVoiceAck, 0) == 0) plugin.error.clear();
-        if (!acked && chosen_for_voice) plugin.error = std::string(kNeedsVoiceAck) + capability_name(Capability::kVoice);
+        if (!acked && chosen_for_voice) {
+            plugin.set_error(std::string(kNeedsVoiceAck) + capability_name(Capability::kVoice), false);
+        }
         restart_if_capabilities_changed(id, plugin);
     }
 
@@ -1647,13 +2021,13 @@ private:
         std::string error;
         if (!load_manifest(options_.plugins_dir, id, manifest, &error)) {
             plugin.state = State::kInvalid;
-            plugin.error = error;
+            plugin.set_error(error, false);
             return false;
         }
         std::string why;
         if (!consent_may_match(options_.consent_path, *manifest, &why)) {
             plugin.state = State::kNeedsConsent;
-            plugin.error = why;  // empty unless the confirmed program has gone
+            plugin.set_error(why, false);  // empty unless the confirmed program has gone
             return false;
         }
         plugin.needs_voice_ack = false;
@@ -1661,13 +2035,13 @@ private:
         if (package.stopped) return false;
         if (!package.ok) {
             plugin.state = State::kInvalid;
-            plugin.error = "the plugin folder cannot be read: " + package.error;
+            plugin.set_error("the plugin folder cannot be read: " + package.error, false);
             return false;
         }
         *digest = package.hex;
         if (!consent_granted(options_.consent_path, *manifest, *digest, program, &why)) {
             plugin.state = State::kNeedsConsent;
-            plugin.error = why;  // empty unless the confirmed program has gone
+            plugin.set_error(why, false);  // empty unless the confirmed program has gone
             return false;
         }
         if (plugin.state == State::kNeedsConsent || plugin.state == State::kInvalid ||
@@ -1682,6 +2056,7 @@ private:
         plugin.name = manifest->name;
         plugin.voice = manifest->voice_options;
         plugin.consent_hash = consent_hash(*digest, *program);
+        plugin.after_told = read_consents(options_.consent_path)[id].after;
         plugin.voice_runs_here = manifest->declares(Capability::kVoice) && mode_runs(manifest->voice_options.mode);
         const bool voice_acked = plugin.voice_runs_here &&
                                  voice_acknowledged(options_.consent_path, id, plugin.consent_hash);
@@ -1697,7 +2072,7 @@ private:
             plugin.offers[c] = declared && runs_here && acked;
             if (id_for(c) == id && !plugin.offers[c]) {
                 const char* why = !declared ? kNotOffered : !runs_here ? kNeedsUpdate : kNeedsVoiceAck;
-                plugin.error = std::string(why) + capability_name(capability);
+                plugin.set_error(std::string(why) + capability_name(capability), false);
                 if (capability == Capability::kVoice && declared && runs_here) plugin.needs_voice_ack = true;
             }
         }
@@ -1722,7 +2097,11 @@ private:
         Json capabilities = Json::array();
         for (std::size_t c = 0; c < kCapabilityCount; ++c) {
             plugin.granted[c] = id_for(c) == id && plugin.offers[c] && !plugin.not_offered[c];
-            if (plugin.granted[c]) capabilities.push_back(capability_name(static_cast<Capability>(c)));
+            const char* name = capability_name(static_cast<Capability>(c));
+            // Once, though the plugin may serve rank or next in two places.
+            if (plugin.granted[c] && std::find(capabilities.begin(), capabilities.end(), name) == capabilities.end()) {
+                capabilities.push_back(name);
+            }
             any = any || plugin.granted[c];
         }
         if (!any) return;
@@ -1818,6 +2197,9 @@ private:
         // F3 (section 2): only to a plugin granted a capability of F3, so the old ones see the same bytes.
         if (plugin.granted[index_of(Capability::kTranslate)] || plugin.granted[index_of(Capability::kVoice)]) {
             params["features"] = Json::array({"cancel", "voice.progress"});
+        } else if (plugin.granted[index_of(Capability::kConvert)] || plugin.granted[index_of(Capability::kCorrect)] ||
+                   plugin.granted[index_of(Capability::kRemember)]) {
+            params["features"] = Json::array({"cancel"});
         }
         if (plugin.granted[index_of(Capability::kVoice)]) params["voice_mode"] = voice_mode_name(plugin.voice.mode);
         plugin.process->write(dump({{"jsonrpc", "2.0"},
@@ -1961,9 +2343,8 @@ private:
         if (!timed_out) return;
         count_profile_timeout(flight.plugin, c);
         const char* method = capability_name(static_cast<Capability>(c));
-        plugin.error = std::string(method) + ": no answer within " +
-                       seconds_text(std::chrono::duration_cast<std::chrono::milliseconds>(
-                           flight.job.timeout));
+        plugin.set_request_error(c, std::string(method) + ": no answer within " +
+                                        seconds_text(std::chrono::duration_cast<std::chrono::milliseconds>(flight.job.timeout)));
         if (c == index_of(Capability::kTranslate)) translate_failed(plugin, now);
         // 8.7 rule 2: several in a row of one capability restart a ready process (a worker deadlocked).
         if (++plugin.consecutive_timeouts[c] >= (std::max)(options_.max_consecutive_timeouts, 1) &&
@@ -1979,13 +2360,15 @@ private:
         if (++plugin.translate_failures < (std::max)(options_.max_translate_failures, 1)) return;
         plugin.translate_failures = 0;
         plugin.translate_paused_until = now + options_.translate_pause;
-        plugin.error = "translate: " + std::to_string((std::max)(options_.max_translate_failures, 1)) +
-                       " failed pages in a row; paused for " + seconds_text(options_.translate_pause);
+        plugin.set_request_error(index_of(Capability::kTranslate),
+                                 "translate: " + std::to_string((std::max)(options_.max_translate_failures, 1)) +
+                                     " failed pages in a row; paused for " + seconds_text(options_.translate_pause));
     }
 
     // F3 (8.7 rule 5): a zombie not answered in time or timeouts in a row. Ended like a crash but counted
-    // apart: the max_timeout_restarts-th within crash_window disables it until a reload.
-    void timeout_restart(const std::string& id, Plugin& plugin, const std::string& reason) {
+    // apart: the max_timeout_restarts-th within crash_window disables it until a reload. The question of `kept` is then
+    // asked of the new process.
+    void timeout_restart(const std::string& id, Plugin& plugin, const std::string& reason, std::size_t kept = kCapabilityCount) {
         plugin.process.reset();
         plugin.consent_withdrawn = false;
         forget_zombies(id);
@@ -2001,17 +2384,22 @@ private:
         const std::size_t count = plugin.timeout_restarts.size();
         if (count >= static_cast<std::size_t>((std::max)(options_.max_timeout_restarts, 1))) {
             plugin.state = State::kDisabled;
-            plugin.error = reason + "; stopped after " + std::to_string(count) +
-                           " restarts without an answer, reload to try again";
+            plugin.set_error(reason + "; stopped after " + std::to_string(count) +
+                                 " restarts without an answer, reload to try again",
+                             true);
         } else {
             plugin.state = State::kRestarting;
-            plugin.error = reason;
+            plugin.set_error(reason, true);
             plugin.restart_after =
                 now + (options_.restart_backoff.empty() ? std::chrono::milliseconds(0) : options_.restart_backoff[0]);
         }
         fail_flights(id, Status::kFailed, Cause::kProcessFailed);
         for (std::size_t c = 0; c < kCapabilityCount; ++c) {
-            if (id_for(c) == id) finish(queued_[c], Status::kUnavailable, Cause::kProcessFailed);
+            if (c == kept && queued_[c] && plugin.state == State::kRestarting) {
+                queued_[c]->outlives_restart = true;
+            } else if (id_for(c) == id) {
+                finish(queued_[c], Status::kUnavailable, Cause::kProcessFailed);
+            }
         }
     }
 
@@ -2051,11 +2439,10 @@ private:
         const std::size_t count = plugin.failures.size();
         if (count >= static_cast<std::size_t>((std::max)(options_.max_crashes, 1))) {
             plugin.state = State::kDisabled;
-            plugin.error = reason + "; stopped after " + std::to_string(count) +
-                           " failures, reload to try again";
+            plugin.set_error(reason + "; stopped after " + std::to_string(count) + " failures, reload to try again", true);
         } else {
             plugin.state = State::kRestarting;
-            plugin.error = reason;
+            plugin.set_error(reason, true);
             std::chrono::milliseconds backoff(0);
             if (!options_.restart_backoff.empty()) {
                 backoff = options_.restart_backoff[(std::min)(count, options_.restart_backoff.size()) - 1];
@@ -2075,7 +2462,8 @@ private:
         Plugin& plugin = it->second;
         if (!plugin.process || plugin.instance != event.instance) return;  // an earlier process's
         if (event.kind == Event::Kind::kJunk) {
-            plugin.error = "stdout had a line that is not a message (logs belong on stderr)";
+            plugin.set_error("stdout had a line that is not a message (logs belong on stderr)", true);
+            plugin.junk = true;
             return;
         }
         if (event.kind == Event::Kind::kDropped) {
@@ -2170,11 +2558,13 @@ private:
             // F3 (8.7 rule 2): an answer that is not a cancellation ends a run of timeouts.
             if (code != kRequestCancelled) plugin.consecutive_timeouts[c] = 0;
             if (code == kMethodNotFound) {
-                plugin.not_offered[c] = true;
-                plugin.error = std::string(method) + ": method not found";
+                for (std::size_t other = 0; other < kCapabilityCount; ++other) {
+                    if (same_method(c, other)) plugin.not_offered[other] = true;
+                }
+                plugin.set_error(std::string(method) + ": method not found", false);
                 finish(flight.job, Outcome{Status::kUnavailable, Cause::kNotOffered, code});
             } else {
-                plugin.error = std::string(method) + ": error " + std::to_string(code);
+                if (code != kRequestCancelled) plugin.set_request_error(c, std::string(method) + ": error " + std::to_string(code));
                 if (translate) translate_failed(plugin, now);
                 finish(flight.job, Outcome{Status::kFailed, Cause::kNone, code});
             }
@@ -2185,7 +2575,7 @@ private:
         const auto result = message.find("result");
         if (flight.job.check && (result == message.end() || !flight.job.check(*result))) {
             // F3 (5.2 rule 4): a translate answer of the wrong shape fails the page.
-            plugin.error = std::string(method) + ": the answer has the wrong shape";
+            plugin.set_request_error(c, std::string(method) + ": the answer has the wrong shape");
             if (translate) translate_failed(plugin, now);
             finish(flight.job, Status::kFailed);
             return;
@@ -2209,21 +2599,21 @@ private:
             Flight given_up = std::move(flight);
             flight_[c].reset();
             forget_voice_in_flight(given_up.job.ticket);
-            plugin.error = method + ": " + kNotUtf8;
+            plugin.set_request_error(c, method + ": " + kNotUtf8);
             finish(given_up.job, Status::kFailed);
             return;
         }
         if (flight.sends < kMaxSends) {
             ++flight.sends;
             flight.id = ++requests_;  // a late copy of an earlier answer is stale
-            plugin.error = method + ": " + kNotUtf8 + "; sent again";
+            plugin.set_request_error(c, method + ": " + kNotUtf8 + "; sent again");
             send(c, plugin, flight);
             return;
         }
         Flight given_up = std::move(flight);
         flight_[c].reset();
-        plugin.error = method + ": " + kNotUtf8 + " " + std::to_string(kMaxSends) +
-                       " times; the request was given up";
+        plugin.set_request_error(c, method + ": " + kNotUtf8 + " " + std::to_string(kMaxSends) +
+                                        " times; the request was given up");
         if (c == index_of(Capability::kTranslate)) translate_failed(plugin, Clock::now());
         finish(given_up.job, Status::kFailed);
     }
@@ -2243,6 +2633,11 @@ private:
             const std::string id = id_for(c);
             if (!id.empty()) refresh_offers(id, plugins_[id]);
         }
+        const std::map<std::string, Consent> consents = read_consents(options_.consent_path);
+        for (auto& [id, plugin] : plugins_) {
+            const auto consent = consents.find(id);
+            plugin.after_told = consent != consents.end() && consent->second.after;
+        }
         for (auto& [id, plugin] : plugins_) {
             if (!runs(plugin)) continue;
             std::string program;
@@ -2252,7 +2647,7 @@ private:
             if (withdrawn == plugin.consent_withdrawn) continue;
             plugin.consent_withdrawn = withdrawn;
             if (withdrawn) {
-                plugin.error = (why.empty() ? std::string(kConsentWithdrawn) : why) + kStopsAtReload;
+                plugin.set_error((why.empty() ? std::string(kConsentWithdrawn) : why) + kStopsAtReload, false);
             } else if (plugin.error.size() >= std::strlen(kStopsAtReload) &&
                        plugin.error.compare(plugin.error.size() - std::strlen(kStopsAtReload),
                                             std::string::npos, kStopsAtReload) == 0) {
@@ -2280,6 +2675,12 @@ private:
                 abandon_flight(c, Status::kTimeout, true);
             }
         }
+        // A question of 高级模型's functions that could not be sent: the plugin still loads, or is at work on a cancelled one.
+        for (std::size_t c = 0; c < kCapabilityCount; ++c) {
+            if (!queued_[c] || !long_text(c) || now < queued_[c]->wait_until) continue;
+            const auto it = plugins_.find(id_for(c));
+            finish(queued_[c], it != plugins_.end() && it->second.state == State::kReady ? Status::kTimeout : Status::kLoading);
+        }
         // 8.5: a recognition the plugin was not ready for by its limit is not sent (the process is not killed).
         const std::size_t voice = index_of(Capability::kVoice);
         if (queued_[voice] && now >= queued_[voice]->ready_by) finish(queued_[voice], Status::kLoading);
@@ -2298,7 +2699,8 @@ private:
             if (it == plugins_.end() || !it->second.process || it->second.instance != zombie.instance) continue;
             timeout_restart(it->first, it->second,
                             std::string(capability_name(static_cast<Capability>(zombie.capability))) +
-                                ": a cancelled request was not answered in time; restarted");
+                                ": a cancelled request was not answered in time; restarted",
+                            long_text(zombie.capability) ? zombie.capability : kCapabilityCount);
         }
         zombies_.erase(std::remove_if(zombies_.begin(), zombies_.end(),
                                       [&](const Zombie& zombie) { return now >= zombie.due; }),
@@ -2311,14 +2713,19 @@ private:
             } else if (plugin.state == State::kReady && now >= ready_deadline(id, plugin)) {
                 bool busy = false;
                 bool wanted = false;
+                bool hung[kCapabilityCount] = {};
                 for (std::size_t c = 0; c < kCapabilityCount; ++c) {
                     const bool owed = flight_[c] && flight_[c]->plugin == id && !flight_[c]->has_deadline();
                     if (owed) count_profile_timeout(id, c);
+                    hung[c] = owed;
                     busy = busy || owed;
                     wanted = wanted || (queued_[c] && id_for(c) == id);
                 }
                 if (busy) {
                     failed(id, plugin, "no answer within " + seconds_text(options_.call_timeout));
+                    for (std::size_t c = 0; c < kCapabilityCount; ++c) {
+                        if (hung[c]) set_trouble(c, Reason::kTimeout);
+                    }
                 } else if (!wanted && !owes(id) && !held(id)) {
                     stop_gracefully(id, plugin);  // idle
                 }
@@ -2340,6 +2747,9 @@ private:
         if (!queued_[c] || flight_[c]) return;
         const std::string id = id_for(c);
         if (id.empty()) return finish(queued_[c], Status::kUnavailable, Cause::kSettingsChanged);
+        if (queued_[c]->plugin && *queued_[c]->plugin != identity_of(settings_, static_cast<Capability>(c))) {
+            return finish(queued_[c], Status::kUnavailable, Cause::kSettingsChanged);
+        }
         Plugin& plugin = plugins_[id];
         if (c == index_of(Capability::kVoice)) {
             // F3 voice: only for a live hold on this plugin; waits while it loads or restarts (the hold keeps
@@ -2384,6 +2794,7 @@ private:
         }
         if (plugin.state == State::kIdle || plugin.state == State::kRestarting) {
             start_for(c);
+            if (plugin.state == State::kRestarting && queued_[c]->outlives_restart) return;
             // Still not on its way: it may not run, or it is too soon after a failure.
             if (plugin.state != State::kStarting) finish(queued_[c], Status::kUnavailable, Cause::kCannotRun);
             return;
@@ -2394,17 +2805,29 @@ private:
             if (!plugin.offers[c]) return finish(queued_[c], Status::kUnavailable, Cause::kNotOffered);
             return stop_gracefully(id, plugin);  // started again, with this capability
         }
+        // Still at work on one that was cancelled: this one, or a later one in its place, goes when that is answered.
+        if (long_text(c) && std::any_of(zombies_.begin(), zombies_.end(), [&](const Zombie& zombie) {
+                return zombie.plugin == id && zombie.capability == c;
+            })) {
+            return;
+        }
         Flight flight;
         flight.id = ++requests_;
         flight.plugin = id;
         flight.sent = Clock::now();
         flight.job = std::move(*queued_[c]);
         queued_[c].reset();
+        // Only 高级选词's and 高级联想's consent may be of a time when nothing after the caret was sent. They work without.
+        if (!plugin.after_told && (c == index_of(Capability::kAdvancedRank) || c == index_of(Capability::kAdvancedNext))) {
+            flight.job.params.erase("after");
+        }
         // F3 (5.3, 8.5): the deadline counts from now, the moment it is handed to the plugin.
         if (has_deadlines(c)) {
-            if (flight.job.timeout.count() <= 0) flight.job.timeout = plugin.translate_timeout;
-            // Decided 2026-12-08: never under 1 s (HostOptions::min_translate_timeout; tests may lower it).
-            flight.job.timeout = (std::max)(flight.job.timeout, options_.min_translate_timeout);
+            if (c == index_of(Capability::kTranslate)) {
+                if (flight.job.timeout.count() <= 0) flight.job.timeout = plugin.translate_timeout;
+                // Decided 2026-12-08: never under 1 s (HostOptions::min_translate_timeout; tests may lower it).
+                flight.job.timeout = (std::max)(flight.job.timeout, options_.min_translate_timeout);
+            }
             flight.deadline = flight.sent + flight.job.timeout;
         }
         send(c, plugin, flight);
@@ -2470,7 +2893,7 @@ private:
         end_stream(outcome);
         if (!timed_out) return;
         count_profile_timeout(id, c);
-        plugin.error = std::string(was_end ? "voice.end" : "voice.begin") + ": no answer in time";
+        plugin.set_request_error(c, std::string(was_end ? "voice.end" : "voice.begin") + ": no answer in time");
         // 8.7 rule 2: several in a row restart a ready process (a worker deadlocked).
         if (++plugin.consecutive_timeouts[c] >= (std::max)(options_.max_consecutive_timeouts, 1) &&
             plugin.state == State::kReady) {
@@ -2494,7 +2917,7 @@ private:
         const char* method = s.phase == Stream::Phase::kBeginning ? "voice.begin" : "voice.end";
         if (event.kind == Event::Kind::kNotUtf8) {
             // 8.7 rule 7: never sent again; the session ends and the plugin lets it go (the request was answered).
-            plugin.error = std::string(method) + ": " + kNotUtf8;
+            plugin.set_request_error(c, std::string(method) + ": " + kNotUtf8);
             plugin.process->drop_all_unwritten(stream_tag());
             plugin.process->write_front(
                 dump({{"jsonrpc", "2.0"}, {"method", "voice.cancel"}, {"params", {{"session", s.name}}}}));
@@ -2513,10 +2936,10 @@ private:
             plugin.process->drop_all_unwritten(stream_tag());
             if (code == kMethodNotFound) {
                 plugin.not_offered[c] = true;
-                plugin.error = std::string(method) + ": method not found";
+                plugin.set_error(std::string(method) + ": method not found", false);
                 return end_stream(Outcome{Status::kUnavailable, Cause::kNotOffered, code});
             }
-            plugin.error = std::string(method) + ": error " + std::to_string(code);
+            if (code != kRequestCancelled) plugin.set_request_error(c, std::string(method) + ": error " + std::to_string(code));
             return end_stream(Outcome{Status::kFailed, Cause::kNone, code});
         }
         plugin.consecutive_timeouts[c] = 0;
@@ -2533,7 +2956,7 @@ private:
         plugin.latencies.push_back(std::chrono::duration<double, std::milli>(now - s.end_sent).count());
         if (plugin.latencies.size() > kMaxLatencies) plugin.latencies.pop_front();
         if (result != message.end() && !voice_result_shape(*result)) {
-            plugin.error = "voice.end: the answer has the wrong shape";
+            plugin.set_request_error(c, "voice.end: the answer has the wrong shape");
             return end_stream(Outcome{Status::kFailed, Cause::kNone, 0});
         }
         const bool has_text = result != message.end() && result->is_object() && result->contains("text") &&
@@ -2670,14 +3093,26 @@ private:
         for (std::size_t c = 0; c < kCapabilityCount; ++c) {
             const std::string id = id_for(c);
             if (id.empty()) continue;
-            Plugin& plugin = plugins_[id];
-            names[c] = plugin.name;
+            const Plugin& plugin = plugins_[id];
             usable[c] = plugin.state != State::kDisabled && plugin.state != State::kNeedsConsent &&
                         plugin.state != State::kInvalid && plugin.offers[c] && !plugin.not_offered[c];
+            // Nothing is asked of a plugin that cannot be used, so no request tells.
+            if (!usable[c] && !troubles_[c]) {
+                set_trouble(c, Reason::kStopped);
+                not_usable_[c] = true;
+            } else if (usable[c] && not_usable_[c]) {
+                clear_trouble(c);
+            }
+        }
+        for (std::size_t c = 0; c < kCapabilityCount; ++c) {
+            const std::string id = id_for(c);
+            if (id.empty()) continue;
+            Plugin& plugin = plugins_[id];
+            names[c] = plugin.name;
             ready[c] = plugin.state == State::kReady && plugin.granted[c] && !plugin.not_offered[c];
             if (c == index_of(Capability::kCompose)) generates = usable[c] && plugin.generate;
             Json entry = {{"state", state_name(plugin.state)},
-                          {"last_error", plugin.error},
+                          {"last_error", plugin.last_error()},
                           {"calls", plugin.calls},
                           {"p50_ms", percentile(plugin.latencies, 0.5)},
                           {"p95_ms", percentile(plugin.latencies, 0.95)}};
@@ -2685,14 +3120,22 @@ private:
             if (!plugin.timeout_restarts.empty()) entry["timeout_restarts"] = plugin.timeout_restarts.size();
             if (plugin.needs_voice_ack && id_for(index_of(Capability::kVoice)) == id) entry["needs_voice_ack"] = true;
             if (const std::uint64_t dropped = plugin.signals->dropped.load()) entry["dropped_notifications"] = dropped;
+            for (std::size_t u = 0; u < kCapabilityCount; ++u) {
+                if (plugin.unused[u] == 0) continue;
+                entry["unused"][capability_name(static_cast<Capability>(u))] = {{"count", plugin.unused[u]},
+                                                                               {"reason", unused_reason(u)}};
+            }
+            for (std::size_t t = 0; t < kCapabilityCount; ++t) {
+                if (troubles_[t] && id_for(t) == id) entry["trouble"][slot_name(t)] = reason_name(troubles_[t]->reason);
+            }
             const std::string text = dump(entry);
             if (text != plugin.reported) {
                 plugin.reported = text;
                 plugin.updated = static_cast<std::int64_t>(std::time(nullptr));
             }
             entry["time"] = plugin.updated;
+            key += id + '\n' + state_name(plugin.state) + '\n' + plugin.last_error() + '\n' + dump(entry.value("trouble", Json())) + '\n';
             status[id] = std::move(entry);
-            key += id + '\n' + state_name(plugin.state) + '\n' + plugin.error + '\n';
         }
         const std::string text = dump(status);
         // 9.2: the snapshot a hold hands out, published with usable_ (the consented manifest's voice options).
@@ -2784,13 +3227,21 @@ private:
     bool configured_ = false;
     bool config_pending_ = false;
     Config::PluginsConfig desired_;
-    // F4: the most characters before the caret each capability's plugin gets (context.next / rank /
-    // compose), by Capability; the defaults of Config::ContextConfig until set_context_caps.
-    int caps_[kCapabilityCount] = {Config::ContextConfig().next, Config::ContextConfig().rank,
-                                   Config::ContextConfig().compose, Config::ContextConfig().translate, 0};
+    // The most characters before the caret each capability's plugin gets, by Capability.
+    using Caps = std::array<int, kCapabilityCount>;
+    static Caps context_caps(const Config::ContextConfig& caps, const Config::UniConfig::OwnModel& own) {
+        return {caps.next, caps.rank, caps.compose, caps.translate, 0,
+                own.convert_chars, kCorrectContext, 0, own.rank_chars, own.next_chars};
+    }
+    Caps caps_ = context_caps({}, {});
+    std::string context_starts_[kCapabilityCount];  // where each began last (steady_text)
+    // Written on the host's thread only.
+    std::optional<Trouble> troubles_[kCapabilityCount];
+    std::uint64_t outages_ = 0;
     std::optional<Job> submitted_[kCapabilityCount];
     std::vector<Job> dropped_;  // replaced before the host's thread saw them
     std::vector<Ticket> abandoned_;  // F3: abandon() of a request the host's thread has taken
+    std::vector<std::pair<Capability, std::string>> unused_;  // answer_unused()
     Ticket tickets_ = 0;
     bool start_wanted_[kCapabilityCount] = {};
     std::deque<Event> events_;
@@ -2839,6 +3290,7 @@ private:
     std::map<std::string, Plugin> plugins_;  // kept once seen: a disabled one stays disabled
     std::optional<Job> queued_[kCapabilityCount];
     std::optional<Flight> flight_[kCapabilityCount];
+    bool not_usable_[kCapabilityCount] = {};  // the trouble is only that it cannot be used
     std::vector<Zombie> zombies_;  // F3 (8.7)
     std::vector<Hold> holds_;      // F3 voice (9.2)
     // F3 "stream" (7.3): the one session, from voice_stream_begin until its done. kWaiting: voice.begin not
@@ -2881,7 +3333,10 @@ Host::Host(HostOptions options) : impl_(std::make_unique<Impl>(std::move(options
 Host::~Host() = default;
 
 bool Host::configure(const Config::PluginsConfig& settings) { return impl_->configure(settings); }
-void Host::set_context_caps(const Config::ContextConfig& caps) { impl_->set_context_caps(caps); }
+void Host::set_context_caps(const Config::ContextConfig& caps, const Config::UniConfig::OwnModel& own) {
+    impl_->set_context_caps(caps, own);
+}
+std::optional<Trouble> Host::trouble(Capability capability) const { return impl_->trouble(capability); }
 bool Host::selected(Capability capability) const { return impl_->selected(capability); }
 std::string Host::identity(Capability capability) const { return impl_->identity(capability); }
 std::string Host::plugin_name(Capability capability) const { return impl_->plugin_name(capability); }
@@ -2890,12 +3345,12 @@ bool Host::ready(Capability capability) const { return impl_->ready(capability);
 void Host::start(Capability capability) { impl_->start(capability); }
 bool Host::generates(Capability capability) const { return impl_->generates(capability); }
 
-bool Host::next(NextRequest request, NextDone done) {
-    return impl_->next(std::move(request), std::move(done));
+bool Host::next(NextRequest request, NextDone done, Capability capability) {
+    return impl_->next(capability, std::move(request), std::move(done));
 }
 
-bool Host::rank(RankRequest request, RankDone done) {
-    return impl_->score(Capability::kRank, std::move(request), std::move(done));
+bool Host::rank(RankRequest request, RankDone done, Capability capability) {
+    return impl_->score(capability, std::move(request), std::move(done));
 }
 
 bool Host::compose(RankRequest request, RankDone done) {
@@ -2906,6 +3361,23 @@ bool Host::translate(TranslateRequest request, std::chrono::milliseconds timeout
                      std::function<void(TranslateResult)> done, Ticket* ticket) {
     return impl_->translate(std::move(request), timeout, std::move(done), ticket);
 }
+
+bool Host::convert(ConvertRequest request, std::chrono::milliseconds timeout, std::function<void(TextResult)> done,
+                   Ticket* ticket) {
+    return impl_->convert(std::move(request), timeout, std::move(done), ticket);
+}
+
+bool Host::correct(CorrectRequest request, std::chrono::milliseconds timeout, std::function<void(TextResult)> done,
+                   Ticket* ticket) {
+    return impl_->correct(std::move(request), timeout, std::move(done), ticket);
+}
+
+bool Host::remember(RememberRequest request, std::chrono::milliseconds timeout, std::function<void(RememberResult)> done,
+                    Ticket* ticket) {
+    return impl_->remember(std::move(request), timeout, std::move(done), ticket);
+}
+
+void Host::answer_unused(Capability capability, const std::string& plugin) { impl_->answer_unused(capability, plugin); }
 
 void Host::abandon(Ticket ticket) { impl_->abandon(ticket); }
 Ticket Host::hold(VoiceManifest* snapshot) { return impl_->hold(snapshot); }
@@ -2976,14 +3448,14 @@ Result wait_for_answer(Send send) {
 NextResult Host::next_blocking(NextRequest request) {
     if (impl_->on_host_thread()) return {};  // it would wait for itself
     return wait_for_answer<NextResult>([&](NextDone done) {
-        return impl_->next(std::move(request), std::move(done));
+        return impl_->next(Capability::kNext, std::move(request), std::move(done));
     });
 }
 
-RankResult Host::rank_blocking(RankRequest request) {
+RankResult Host::rank_blocking(RankRequest request, Capability capability) {
     if (impl_->on_host_thread()) return {};
     return wait_for_answer<RankResult>([&](RankDone done) {
-        return impl_->score(Capability::kRank, std::move(request), std::move(done));
+        return impl_->score(capability, std::move(request), std::move(done));
     });
 }
 

@@ -62,6 +62,26 @@ bool voice_plugin_chosen(const Config& config) {
     return config.plugins.enable && valid_plugin_id_syntax(config.plugins.voice);
 }
 
+std::string own_model(const Config::PluginsConfig& plugins, AdvancedFunction function) {
+    const std::string& id = [&]() -> const std::string& {
+        switch (function) {
+            case AdvancedFunction::kConvert: return plugins.convert;
+            case AdvancedFunction::kCorrect: return plugins.correct;
+            case AdvancedFunction::kRemember: return plugins.remember;
+            case AdvancedFunction::kRank: return plugins.advanced_rank;
+            case AdvancedFunction::kNext: break;
+        }
+        return plugins.advanced_next;
+    }();
+    return plugins.enable && valid_plugin_id_syntax(id) ? id : std::string();
+}
+
+bool asked_already(const Config::PluginsConfig& plugins, AdvancedFunction function) {
+    if (function != AdvancedFunction::kRank && function != AdvancedFunction::kNext) return false;
+    const std::string id = own_model(plugins, function);
+    return !id.empty() && id == (function == AdvancedFunction::kRank ? plugins.rank : plugins.next);
+}
+
 ModelProviderInfo configured_provider(ModelScenario scenario, const Config& config) {
     if (!plugin_chosen(config, scenario)) return builtin_provider_info(scenario);
     return plugin_provider_info(scenario, plugin_id(config, scenario));

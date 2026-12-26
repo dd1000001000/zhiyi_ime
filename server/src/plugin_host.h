@@ -20,6 +20,10 @@
 // for the text, voice.cancel when it is not wanted any more).
 // plugin_status.json tells Settings how each chosen plugin is doing; no typed text goes into it.
 //
+// 高级模型's functions (convert, correct, remember) have deadlines and "cancel" as translate has. They write long texts,
+// often one at a time: while the plugin still owes the answer to a cancelled one, the next of the same capability
+// waits (the latest only) instead of piling up behind it.
+//
 // Independent of the sessions: the caller decides what may be sent (never anything from a
 // private input box) and whether an answer still applies.
 #ifndef CXXIME_SERVER_PLUGIN_HOST_H_
@@ -36,6 +40,7 @@
 #include <vector>
 
 #include <cxxime/config.h>
+#include <cxxime/memory_rules.h>
 #include <cxxime/plugin_package_digest.h>
 
 #include "plugin_manifest.h"
@@ -71,11 +76,28 @@ struct Outcome {
     int code = 0;  // the plugin's error code when it answered with an error
 };
 
+// Why a chosen plugin does not work, as the user is told (plugin_trouble.h).
+enum class Reason { kKey, kConnect, kModel, kQuota, kTimeout, kStopped, kOther };
+const char* reason_name(Reason reason);  // "key", "connect", ...: in plugin_status.json and the end of the ui key
+
+struct Trouble {
+    std::string plugin;         // its name
+    Reason reason = Reason::kOther;
+    std::uint64_t outage = 0;   // the same until the plugin has answered again
+};
+
+// "<id>#<generation>" of the plugin `settings` choose for the capability; empty when none. In a request's `plugin`:
+// refused unless the host is configured with that very one (new settings reach the sessions before the host).
+std::string identity_of(const Config::PluginsConfig& settings, Capability capability);
+
 struct NextRequest {
     std::string lang;     // "zh", "en"
     std::string context;  // the host cuts it to context.next (set_context_caps)
     int count = 5;        // 1..10
     double min_probability = 0.0;  // words the plugin gives a smaller "p" are left out
+    // Behind the caret, its first 128 characters: for 高级联想 only (the field is always there then), else not sent.
+    std::optional<std::string> after;
+    std::string plugin;   // identity_of; empty = whichever the host has
 };
 
 struct NextResult {
@@ -102,6 +124,8 @@ struct RankRequest {
     std::string pinyin;             // its full pinyin, when known (not sent for english)
     std::string context;            // the host cuts it to context.rank / context.compose (set_context_caps)
     std::vector<RankCandidate> candidates;
+    std::optional<std::string> after;  // as NextRequest::after, for 高级选词
+    std::string plugin;             // identity_of; empty = whichever the host has
 };
 
 // A sentence a compose plugin wrote itself (the "sentences" of its answer); only checked for its shape here,
@@ -156,6 +180,49 @@ struct TranslateResult {
     std::vector<std::optional<Translation>> translations;
 };
 
+// 混输 ("convert"): a typed line as text. Refused with an empty input, or one over 1024 characters.
+struct ConvertRequest {
+    std::string plugin;                         // identity_of
+    std::string scheme;                         // "pinyin", "jyutping", "english" (nothing Chinese in it)
+    std::string script;                         // "hans", "hant"
+    std::string input;                          // mixed_plugin_input (mixed_keys.h)
+    std::string context, after;                 // around the caret: set_context_caps, and the first 128 characters
+    std::vector<std::string> words, notes;      // the first 10 of each are sent; none: not in the request
+};
+
+// 改错 ("correct"): a piece of text, set right.
+struct CorrectRequest {
+    std::string plugin;
+    std::string script;
+    std::string text;                           // as convert's input
+    std::string context, after;                 // 128, 64
+    std::vector<std::string> words, notes;      // 5, 10
+};
+
+// The answer of both. kAbstain: null, for correct "nothing to change". A text that is blank, too long (1024 and 2048
+// characters) or holds a control character is kFailed; only correct's may have line breaks.
+struct TextResult {
+    Outcome outcome;
+    std::string text;
+};
+
+// 自动记忆 ("remember"): what to change in the notes after `text` was typed. No text around the caret is sent.
+struct ShownNote {
+    std::string text;
+    bool locked = false;  // may not be changed
+};
+struct RememberRequest {
+    std::string plugin;
+    std::string text;
+    std::vector<ShownNote> notes;               // the first 8 are sent
+};
+struct RememberResult {
+    Outcome outcome;                            // kAbstain: null
+    // Of the first 16 those of a right form: an index into the request's notes, not a locked one; 4 to 256 characters.
+    // What they say is for the caller to check (memory_rules.h).
+    std::vector<MemoryEdit> edits;
+};
+
 // Names a request of the new capabilities from its submission on (the JSON-RPC id only exists once it is
 // sent): abandon() takes it. Never 0.
 using Ticket = std::uint64_t;
@@ -204,6 +271,7 @@ struct VoiceResult {
     // With kOk: the text, folded (fold_plugin_text) and cut to 2047 bytes; empty = nothing recognized.
     // kAbstain: the answer was null.
     std::string text;
+    bool shortened = false;
 };
 
 // ,"method":"voice.recognize","params":{...,"pcm":"<base64 of 16 kHz mono s16le>"}} for `count` samples
@@ -283,11 +351,10 @@ public:
     // A new `generation` ("reload plugins") restarts everything and forgets crashes. True when the
     // settings were taken (they differ from the last ones): what the plugins answer may change.
     bool configure(const Config::PluginsConfig& settings);
-    // F4: the most characters before the caret each capability's plugin gets (context.next / rank / compose;
-    // a backstop: the callers cut already). Not part of configure: a changed number takes effect at the next
-    // request without restarting anything, a new epoch or the plugins losing "ready". Until called: the
-    // defaults of Config::ContextConfig.
-    void set_context_caps(const Config::ContextConfig& caps);
+    // F4: the most characters before the caret each capability's plugin gets; what is sent of them: steady_text.h. Not
+    // part of configure: a changed number takes effect at the next request without restarting anything, a new
+    // epoch or the plugins losing "ready". Until called: the defaults.
+    void set_context_caps(const Config::ContextConfig& caps, const Config::UniConfig::OwnModel& own = {});
 
     // Enabled, and a plugin is chosen for the capability.
     bool selected(Capability capability) const;
@@ -299,6 +366,8 @@ public:
     std::string plugin_name(Capability capability) const;
     // selected, and nothing known stands in the way (consent, manifest, crashes, method).
     bool usable(Capability capability) const;
+    // Its last request failed, or it cannot be used at all; none again after the next answer ("no opinion" too).
+    std::optional<Trouble> trouble(Capability capability) const;
     // Its process has answered "initialize": a request goes straight to it.
     bool ready(Capability capability) const;
     // Starts the chosen plugin in the background without a request.
@@ -313,13 +382,14 @@ public:
     // compose for those of whole-sentence candidates (the same request; compose's answer may also
     // hold sentences of the plugin's own). `candidates` may be empty only for compose of a plugin
     // that generates.
-    bool next(NextRequest request, NextDone done);
-    bool rank(RankRequest request, RankDone done);
+    // `capability`: kAdvancedNext / kAdvancedRank ask 高级联想's / 高级选词's plugin the same way.
+    bool next(NextRequest request, NextDone done, Capability capability = Capability::kNext);
+    bool rank(RankRequest request, RankDone done, Capability capability = Capability::kRank);
     bool compose(RankRequest request, RankDone done);
     // The same, waiting for the answer (for a worker thread of the caller's; stop() ends the
     // wait). Not from a callback.
     NextResult next_blocking(NextRequest request);
-    RankResult rank_blocking(RankRequest request);
+    RankResult rank_blocking(RankRequest request, Capability capability = Capability::kRank);
     RankResult compose_blocking(RankRequest request);
 
     // F3 translate (design 5.5): queued like the others, but the deadline is `timeout` (at most 30 s;
@@ -330,6 +400,17 @@ public:
     // kUnavailable at once. `ticket` (optional) receives the request's ticket.
     bool translate(TranslateRequest request, std::chrono::milliseconds timeout,
                    std::function<void(TranslateResult)> done, Ticket* ticket = nullptr);
+    // 高级模型's functions, as translate; `timeout` is at most 45 s, so that a "rank" waiting behind one in a plugin that does
+    // one thing at a time is not taken for hung (call_timeout).
+    bool convert(ConvertRequest request, std::chrono::milliseconds timeout, std::function<void(TextResult)> done,
+                 Ticket* ticket = nullptr);
+    bool correct(CorrectRequest request, std::chrono::milliseconds timeout, std::function<void(TextResult)> done,
+                 Ticket* ticket = nullptr);
+    bool remember(RememberRequest request, std::chrono::milliseconds timeout, std::function<void(RememberResult)> done,
+                  Ticket* ticket = nullptr);
+    // An answer that came back kOk could not be used (convert: it does not match the keys; remember: no edit passed the
+    // checks). Only counted, for the plugin's author: "unused" in status_json. `plugin`: the request's.
+    void answer_unused(Capability capability, const std::string& plugin);
     // The request is no longer wanted: taken away if not sent yet (nothing reaches the plugin), else
     // the plugin gets "cancel". `done` (kSuperseded) runs on the host's thread soon after; a ticket
     // whose request has ended already is ignored. Never waits; may be called with the caller's locks held.
@@ -379,7 +460,8 @@ public:
     // Changes whenever the settings do: part of the key of anything cached from an answer.
     std::uint64_t epoch() const;
     // The text of plugin_status.json:
-    // {id: {state, last_error, calls, p50_ms, p95_ms, time}}, and "consent_withdrawn": true while a
+    // {id: {state, last_error, calls, p50_ms, p95_ms, time}}, "unused": {"convert": {"count": 3, "reason":
+    // "did not match the keys"}} once there are some (answer_unused), and "consent_withdrawn": true while a
     // plugin whose consent was withdrawn still runs (it stops at the next reload; not started again).
     std::string status_json() const;
 

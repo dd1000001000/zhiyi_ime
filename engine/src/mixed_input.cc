@@ -582,8 +582,10 @@ MixedInput::Outcome MixedInput::finish_group() {
     fit_space(&groups_, focus_ + 1, whole_.text, group.text, line_);
 
     const std::size_t next = next_group(focus_ + 1, true);
-    // What stands behind the word may read otherwise now. An earlier question for it is dropped by this pick: asked again.
-    const bool rewrite = last && next < groups_.size() && (!same || rewriting_ || rewritten_);
+    // What stands behind the word may read otherwise now. An earlier question for what is behind the last picked word is
+    // dropped by this pick: asked again.
+    const bool waits = rewriting_ || rewritten_ || notice_ == Notice::kLoading;
+    const bool rewrite = ((last && !same) || waits) && next_group(kept_end(), true) < groups_.size();
     focus_ = next;
     rewritten_.reset();
     state_ = State::kConverted;
@@ -910,6 +912,16 @@ void MixedInput::take_line(std::string line, std::vector<bool> number_pad) {
     caret_ = line_.size();
     state_ = State::kLetters;
     changed_line();
+}
+
+void MixedInput::open(std::string line, MixedSentence sentence) {
+    clear(false);
+    take_line(std::move(line), {});
+    number_pad_.assign(line_.size(), false);
+    groups_ = std::move(sentence.groups);
+    reading_ = std::move(sentence.reading);
+    focus_ = next_group(groups_.size(), false);
+    state_ = State::kConverted;
 }
 
 void MixedInput::forget_cleared() {

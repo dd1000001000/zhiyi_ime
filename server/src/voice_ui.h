@@ -31,6 +31,7 @@ public:
         kPluginPrivate,          // a password box, or the box is not known yet
         kPluginSettingsChanged,  // the plugin settings changed during the recording
         kPluginLanguage,         // the plugin does not take the recognition language set (and not "auto")
+        kShortened,              // the text was longer than an input takes: its beginning is typed
     };
 
     virtual ~VoiceUi() = default;
@@ -53,6 +54,8 @@ public:
         show_recognizing(plugin, seconds);
     }
     virtual void show_message(Message message) = 0;
+    // `trouble` (plugin_trouble.h) in the words' place.
+    virtual void show_trouble(Message message, const std::wstring& /*trouble*/) { show_message(message); }
     virtual void hide() = 0;
 };
 

@@ -27,6 +27,7 @@
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/laya_rerank.h>
+#include <cxxime/mixed_align.h>
 #include <cxxime/mixed_keys.h>
 #include <cxxime/model_provider.h>
 #include <cxxime/output_options.h>
@@ -78,6 +79,12 @@ struct MixedPart {
     std::vector<CandidateEntry> picked;  // the words the user picked, one after another; empty:
     MixedRun run;                        // the keys of words nobody picked, and what they read (syllables joined by ':')
     std::string text, syllables;
+};
+
+// Word editing in ordinary pinyin (issue #103): the letters typed and the sentence they stand for, in word groups.
+struct WordEditing {
+    std::string line;
+    MixedSentence sentence;
 };
 
 class Engine {
@@ -185,8 +192,8 @@ public:
     // nullptr (the default) = none. Not owned. A second instance of the same interface: its queries
     // hold sentences only.
     void set_plugin_composer(PluginRanker* composer) { plugin_composer_ = composer; }
-    // 高级选词 (word_scores.h): a second opinion on the words of the first page, averaged with whoever ranks them;
-    // English completions too. It never ranks alone: asked only on a page the built-in model or the rank plugin ranks.
+    // 高级选词 (word_scores.h; the 0.5B or the user's own model): a second opinion on the words of the first page,
+    // averaged with whoever ranks them; English completions too. It never ranks alone: asked only on a page the built-in model or the rank plugin ranks.
     // nullptr (the default) = none. Not owned.
     void set_choice_scorer(PluginRanker* scorer) { choice_scorer_ = scorer; }
     std::shared_ptr<const PluginRankQuery> take_choice_work(std::string* key) { return choice_page_.take_work(key); }
@@ -300,6 +307,21 @@ public:
     void learn_mixed(const std::vector<std::vector<MixedPart>>& runs);
     // What committing `text` for the letters `typed` teaches in English mode.
     void learn_mixed_english(const std::string& typed, const std::string& text);
+    // Word editing (word_editing.cc). The first candidate, highlighted, cut into word groups for MixedInput; the
+    // composition is set aside until the end, with the count of candidates the window shows of it. nullopt: not offered
+    // here, nothing changed.
+    std::optional<WordEditing> begin_word_editing(int visible_candidate_count = 0);
+    // The letters of a changed group: as ordinary typing reads them, and what nothing reads stays letters. `english`: it
+    // was an English word and is one again.
+    MixedSentence convert_words(const std::string& keys, const std::string& before, bool english = false);
+    // The sentence cut into words anew, with the spaces the commit will have.
+    void cut_words(MixedSentence* sentence, const std::string& line);
+    // The composition again, unless none is set aside: as it was when the sentence is, else with the sentence as
+    // converted parts. `caret_back`: a composition as it was has its caret where it was, not at the end.
+    void end_word_editing(const std::string& line, const MixedSentence& sentence, bool caret_back = false);
+    // As letters, which are as they were or typed anew; without any it is over.
+    void end_word_editing(const std::string& letters);
+    bool editing_words() const { return kept_.has_value(); }
     void set_partial_selection_enabled(bool enabled) {
         translation_policy_.allow_partial_selection = enabled;
     }
@@ -428,13 +450,35 @@ private:
     // `read` with `before` as all the text the models read, and nothing of its questions left behind.
     void read_mixed(const std::string& before, const std::function<void()>& read);
     std::optional<ConvertedSegment> mixed_segment(const MixedPart& part);
+    // Adds what committing the part teaches; false: its words are not read by its keys.
+    bool mixed_segments(const MixedPart& part, std::vector<ConvertedSegment>* segments);
+    // word_editing.cc
+    // The candidate, typed from `begin` on, as groups behind the sentence. False: its text does not tell which letters are
+    // whose, nothing is added. `ends`: typed_ends_of a pinyin one.
+    bool add_candidate(MixedSentence* sentence, const std::string& line, std::size_t begin, const CandidateEntry& entry,
+                       const std::vector<std::uint16_t>& ends);
+    bool add_english(MixedSentence* sentence, const std::string& line, std::size_t begin,
+                     const TextSelectionAction& action) const;
+    bool add_capitals(MixedSentence* sentence, const std::string& line, std::size_t begin, std::size_t end,
+                      const std::string& text);
+    // The candidate with this text for the letters [begin, end).
+    bool add_read(MixedSentence* sentence, const std::string& line, std::size_t begin, std::size_t end,
+                  const std::string& text);
+    // The syllable the letters spell of the character; "" when none.
+    std::string syllable_of(const std::string& character, const std::string& letters) const;
+    std::string as_first_typed(std::string letters) const;
+    std::vector<std::uint16_t> typed_ends_of(const CandidateEntry& entry, const std::string& input) const;
+    std::vector<ConvertedSegment> edited_segments(const std::string& line, const MixedSentence& sentence);
     // The free syllables [first, last) as pieces of the sentence: each the first candidate reading from
     // where the last one ended (`head`: the first one's list when the caller has it already), a syllable
     // nothing reads shown in symbols.
     std::vector<ZhuyinComposition::Piece> compose_zhuyin_run(std::size_t first, std::size_t last, std::string before,
                                                              const QueryDeadline& deadline,
                                                              const TranslationResult* head);
-    // The words at the caret (zhuyin.select_from), longest first, and the entries the window shows for them.
+    // word_editing.cc: the sentence as ZhuyinComposition::words, the caret behind the word that has the syllable before it.
+    // A word picked is one word; none goes over a break or a word_ends.
+    void cut_zhuyin_words();
+    // The words at the caret (zhuyin.select_from) or of the marked word, longest first, and the entries the window shows for them.
     void list_zhuyin_picks(const QueryDeadline& deadline);
     TranslationResult translate_composition(const CompositionState& state,
                                             int page_index,
@@ -638,7 +682,12 @@ private:
     std::string choice_scheme(CompositionScheme scheme) const;
     // The page of a 繁體 table the built-in model does not rank (stage_active): the 0.5B alone picks.
     bool choice_ranks_alone(CompositionScheme scheme) const;
-    void rank_with_choice(const CompositionState& state, TranslationResult& result, const SecondScores& second_scores);
+    // `spells_exactly`: as rank_with_plugin's; empty for a table, whose codes are compared.
+    void rank_with_choice(const CompositionState& state, TranslationResult& result, const SecondScores& second_scores,
+                          const std::function<bool(const Candidate&)>& spells_exactly = {});
+    bool rank_english_with_choice(const CompositionState& state, const std::string& typed, std::vector<EnglishWord>& words);
+    // The user's own 高级选词 model ranks where the built-in one would: that one is not there (not downloaded, failed).
+    bool choice_replaces_model() const;
     // The user's own words of a page (Dict::is_own_word).
     std::vector<std::string> own_words(CompositionScheme scheme, const TranslationResult& result) const;
     PluginRanker* choice_scorer_ = nullptr;
@@ -827,6 +876,12 @@ private:
     std::unique_ptr<ITranslator> translator_;
 
     Context context_;
+    struct KeptComposition {
+        Context context;
+        std::string line, text;  // as word editing began
+    };
+    std::optional<KeptComposition> kept_;  // while words are edited
+    std::shared_ptr<const WordCounts> word_counts_;
     AsciiComposer ascii_composer_;
     SymbolProcessor symbol_processor_;
     UvModeProcessor uv_processor_;

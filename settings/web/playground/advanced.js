@@ -1,6 +1,6 @@
 // The Playground page's 高级模型: its sub-page with the switch, the model's files (download, update, remove,
-// offline package), where it runs and its functions; a function's own sub-page is in `pages`. What the page shows is view.playground.uni (settings/web_api_uni.cc). The
-// card on the page and the way in and out: pages/playground.js.
+// offline package), where it runs and its functions; a function's own sub-page is in `pages`. What the page shows is view.playground.uni (settings/web_api_uni.cc)
+// and view.models.own (settings/web_api_models.cc: the functions' models). The card on the page and the way in and out: pages/playground.js.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -8,29 +8,41 @@
   var C = window.ZhiyiModelCards;
   var t = U.t, esc = U.esc;
 
+  // The functions the user's own model can do: the row of view.models.own -> the function's switch.
+  var OWN = {
+    convert: "playground.uni.mixed", correct: "playground.uni.correct.enable", remember: "playground.uni.memory.model_access",
+    advanced_rank: "playground.uni.choice.enable", advanced_next: "playground.uni.predict.enable",
+  };
+
+  // Their numbers of characters before the caret.
+  var CONTEXT = {
+    convert: "playground.uni.own_model.convert_chars", advanced_rank: "playground.uni.own_model.rank_chars",
+    advanced_next: "playground.uni.own_model.next_chars",
+  };
+
   function create(anchors) {
-    var root = null, info = null;  // info: view.playground.uni
-    var memory = window.ZhiyiMemory.create(anchors, functionRow);
+    var root = null, info = null, own = null;  // view.playground.uni, view.models.own
+    var memory = window.ZhiyiMemory.create(anchors, functionRow, ownRow);
     var boxes = window.ZhiyiKeyBoxes.create({ page: "playground", slots: [{ slot: 5, path: "shortcuts.correct", title: "keys.correct" }], restore: [5] });
 
     function html() {
       var model = '<span class="model-state" id="uni-state"></span>' +
         '<div class="progress" id="uni-bar" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>';
       return U.card(
-        U.row({ anchor: anchors.enable, title: esc(t("playground.uni.title")), desc: esc(t("playground.uni.desc")), ctl: U.sw("playground.uni.enable") }) +
+        U.row({ anchor: anchors.enable, title: esc(t("playground.uni.title")), desc: " ", descAttrs: ' id="uni-desc"', ctl: U.sw("playground.uni.enable") }) +
         U.row({ anchor: anchors.model, title: esc(t("playground.uni.model")), desc: model, ctl: '<div class="row-ctl" id="uni-actions"></div>' }) +
         U.block({ anchor: anchors.offline, cls: "sub-links uni-links" }, C.link(t("offline.link"), "uni-offline-link") +
           '<span class="models-grow"></span>' + U.btn(t("offline.import"), "uni-import")) +
         U.row({ anchor: anchors.device, title: esc(U.label("learning.translator_device")), desc: " ", descAttrs: ' id="uni-hint" aria-live="polite"', attrs: ' data-on="playground.uni.device"',
           ctl: U.sel("playground.uni.device", "wide") })) +
         U.section(t("playground.uni.functions"), U.card(
-          functionRow("playground.uni.mixed", anchors.mixed, t("playground.uni.mixed"), t("playground.uni.mixed_desc"), "mixed") +
+          functionRow("playground.uni.mixed", anchors.mixed, t("playground.uni.mixed"), t("playground.uni.mixed_desc"), "mixed") + ownRow("convert") +
           functionRow("playground.uni.correct.enable", anchors.correct, t("playground.uni.correct"), t("playground.uni.correct_desc")) +
           U.collapsible("playground.uni.correct.enable", U.row({ anchor: anchors.shortcut, cls: "child kbox-row", attrs: ' data-paths="shortcuts.correct"',
-            title: esc(t("playground.uni.correct_key")), desc: boxes.note(5), ctl: boxes.box(5) })) +
+            title: esc(t("playground.uni.correct_key")), desc: boxes.note(5), ctl: boxes.box(5) })) + ownRow("correct") +
           functionRow("playground.uni.memory.enable", anchors.memory, t("playground.uni.memory"), t("playground.uni.memory_desc"), "memory") +
-          functionRow("playground.uni.choice.enable", anchors.choice, t("playground.uni.choice"), t("playground.uni.choice_desc")) +
-          functionRow("playground.uni.predict.enable", anchors.predict, t("playground.uni.predict"), t("playground.uni.predict_desc"))));
+          functionRow("playground.uni.choice.enable", anchors.choice, t("playground.uni.choice"), t("playground.uni.choice_desc")) + ownRow("advanced_rank") +
+          functionRow("playground.uni.predict.enable", anchors.predict, t("playground.uni.predict"), t("playground.uni.predict_desc")) + ownRow("advanced_next")));
     }
     // › to a function's sub-page (pages/playground.js opens it).
     function opens(page, name) {
@@ -43,6 +55,37 @@
       return U.row({ anchor: anchor, title: esc(title), attrs: ' data-on="' + path + '"',
         desc: esc(desc) + '<span data-fn-hint="' + path + '"></span>', ctl: (ctl || U.sw(path)) + (page ? opens(page, title) : "") });
     }
+    // Which model the function uses; shown when a plugin can do it. The page handles the choice itself (consent).
+    function ownRow(name) {
+      return U.row({ cls: "child uni-own", attrs: ' data-own-row="' + name + '" hidden', title: esc(t("playground.uni.own_model")), desc: " ",
+        ctl: U.sel("models.own-" + name).replace('data-path="models.own-' + name + '"', 'data-own="' + name + '"') +
+          (CONTEXT[name] ? U.sel(CONTEXT[name], "ctx").replace(' aria-haspopup', ' aria-label="' + esc(t("models.context")) + '" aria-haspopup') : "") });
+    }
+    function paintOwn(name) {
+      var r = own[name], can = info.functions[OWN[name]].choose && !window.ZhiyiApp.view().models.choosing;
+      var item = r.items.filter(function (o) { return o.v === r.value; })[0];
+      document.querySelectorAll('[data-own-row="' + name + '"]').forEach(function (el) {
+        var sel = el.querySelector("[data-own]"), desc = el.querySelector(".row-desc");
+        el.hidden = !r.shown;
+        sel.querySelector(".val").textContent = item ? item.text : r.value;
+        if (can) sel.removeAttribute("aria-disabled"); else sel.setAttribute("aria-disabled", "true");
+        desc.textContent = r.note;
+        desc.hidden = !r.note;
+        var context = el.querySelector(".select.ctx");
+        if (context) context.hidden = window.ZhiyiApp.view().enabled[CONTEXT[name]] === false;
+      });
+    }
+    function chooseOwn(button) {
+      var name = button.dataset.own, r = own[name];
+      if (button.getAttribute("aria-disabled") === "true") return;
+      if (U.menuOpenFor(button)) { U.closeMenu(false); return; }
+      U.showMenu(button, r.items, r.value, function (v) {
+        var item = r.items.filter(function (o) { return o.v === v; })[0];
+        if (!item || item.gone || v === r.value) return;
+        B.call("models.choose", { row: name, value: v }).then(C.showResult).catch(C.failed);
+      });
+    }
+
     // Over the document: a function's row may stand on another sub-page.
     function setFunctionHint(path, text, warn) {
       document.querySelectorAll('[data-fn-hint="' + path + '"]').forEach(function (el) {
@@ -67,11 +110,10 @@
 
     function update(view) {
       info = view.playground.uni;
+      own = view.models.own;
       if (!root) return;
       boxes.update(view);
-      // The card's switch downloads too: how much is said there as well.
-      var absent = !info.present && info.busy === "none";
-      document.getElementById("exp-uni-d").textContent = t("playground.uni.desc") + (absent ? " · " + info.state : "");
+      document.getElementById("exp-uni-d").textContent = root.querySelector("#uni-desc").textContent = info.desc;
       C.paintHead(root, "uni", info, "uni");
       var hint = root.querySelector("#uni-hint");
       if (hint.textContent !== info.hint) hint.textContent = info.hint;
@@ -79,6 +121,10 @@
       hint.classList.toggle("warn-text", info.hintWarn);
       root.querySelector('[data-act="uni-import"]').disabled = !info.importEnabled;
       Object.keys(info.functions).forEach(function (path) { setFunctionHint(path, info.functions[path].hint, info.functions[path].warn); });
+      Object.keys(OWN).forEach(function (name) {
+        paintOwn(name);
+        if (own[name].problem && !info.functions[OWN[name]].hint) setFunctionHint(OWN[name], own[name].problem, true);
+      });
     }
 
     // job.progress: the bar and the text, without a whole view.
@@ -93,11 +139,13 @@
       if (info && info.job && info.job === d.job && !d.ok && d.error.code !== "cancelled") U.toast(d.error.text, "error");
     }
 
-    // The files and the cards again: another program may have changed them.
+    // The files, the cards and the plugins again: another program may have changed them.
     function refresh() {
+      B.call("models.state").then(C.showResult).catch(function () {});
       B.call("uni.state").then(C.showResult).catch(function () {});
     }
-    function onActive(d) { if (d && d.active && !root.hidden) refresh(); }
+    function onActive(d) { if (d && d.active && (!root.hidden || memoryShown())) refresh(); }
+    function memoryShown() { return !document.querySelector('[data-exp-page="memory"]').hidden; }
 
     function call(type) { B.call(type).then(C.showResult).catch(C.failed); }
     function onClick(e) {
@@ -117,8 +165,15 @@
       }
     }
 
+    // Over the document, as setFunctionHint.
+    function onOwn(e) {
+      var sel = e.target.closest("[data-own]");
+      if (sel) chooseOwn(sel);
+    }
+
     function mount(el) {
       root = el;
+      document.addEventListener("click", onOwn);
       root.addEventListener("click", onClick);
       boxes.mount(root);
       B.on("job.progress", onProgress);
@@ -127,6 +182,7 @@
     }
     function unmount() {
       boxes.unmount();
+      document.removeEventListener("click", onOwn);
       root.removeEventListener("click", onClick);
       B.off("job.progress", onProgress);
       B.off("job.done", onDone);
@@ -143,7 +199,7 @@
         reveal: function (anchor) { return [anchors.hans, anchors.en, anchors.hant, anchors.space, anchors.expand].indexOf(anchor) >= 0; } }, memory],
       reveal: function (anchor) { return [anchors.enable, anchors.model, anchors.offline, anchors.device, anchors.mixed, anchors.correct, anchors.shortcut, anchors.memory, anchors.choice, anchors.predict].indexOf(anchor) >= 0; },
       options: function (path, view) {
-        return path !== "playground.uni.device" ? null
+        return path.indexOf("playground.uni.") !== 0 || !view.options[path] ? null
           : view.options[path].map(function (o) { return { v: o.v, text: o.text }; });
       },
     };

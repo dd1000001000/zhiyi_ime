@@ -412,6 +412,10 @@ std::vector<std::size_t> word_ends(const std::vector<MixedPiece>& pieces, const 
             if (syllables.size() <= kMaxWordCharacters) {
                 score = words.list ? words.list->log_p(listed) : dictionary_log_p(text, syllables, dict, readings);
             }
+            // The list has no words with letters in them (U盘).
+            if (!score && words.list && std::any_of(text.begin(), text.end(), [](char c) { return is_letter(c); })) {
+                score = dictionary_log_p(text, syllables, dict, readings);
+            }
             if (syllables.size() > 1 && is_own(text, syllables, dict, words.learned)) {
                 // One the dictionary has too may be 我的: it stays whole unless its parts are far likelier.
                 const bool known = dictionary_log_p(text, syllables, dict, readings).has_value();
@@ -748,7 +752,8 @@ void cut_mixed(MixedSentence* sentence, const std::string& line, MixedScheme sch
     };
     // A space or a ' typed there; 注音's space is a tone.
     const auto parted = [&](const MixedPiece& piece) {
-        return scheme != MixedScheme::kZhuyin && piece.begin > 0 && (line[piece.begin - 1] == ' ' || line[piece.begin - 1] == '\'');
+        return words.typed_borders && scheme != MixedScheme::kZhuyin && piece.begin > 0 &&
+               (line[piece.begin - 1] == ' ' || line[piece.begin - 1] == '\'');
     };
     std::vector<MixedGroup> groups;
     std::vector<MixedPiece> pieces;  // an unbroken run of Chinese

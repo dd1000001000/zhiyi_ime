@@ -10,6 +10,7 @@
 #include <windows.h>
 #include "machine_translator.h"
 #include "mixed_session.h"
+#include "own_model.h"
 #include "word_list_service.h"
 
 #include <algorithm>
@@ -31,6 +32,7 @@
 #include <cxxime/candidate_preference.h>
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/context_budget.h>
+#include <cxxime/steady_text.h>
 #include <cxxime/diagnostics_config.h>
 #include <cxxime/disabled_system_lexicon.h>
 #include <cxxime/english_learning.h>
@@ -312,9 +314,22 @@ bool same_visible_status(const cxxime::ImeStatus& a, const cxxime::ImeStatus& b)
 struct CandidateStateToken {
     uint64_t composition_revision = 0;
     cxxime::CandidatePresentationPage presentation;
-    cxxime::MixedView mixed;  // 混输's line as the window shows it; its words are `presentation`
+    cxxime::MixedView mixed;  // the line over the words (混输's, zhuyin_line); the words are `presentation`
     bool composing = false;
 };
+
+// Issue #103: the line over the candidates while a word of a zhuyin sentence is marked: the sentence with that word.
+// (No line otherwise: the program's own text shows the sentence, but not every program shows which word is marked.)
+cxxime::MixedView zhuyin_line(const SessionEntry& entry, uint64_t candidate_revision) {
+    cxxime::MixedView view;
+    view.candidate_revision = candidate_revision;
+    const cxxime::Context& context = entry.engine->context();
+    if (!context.composing_zhuyin() || !context.zhuyin.by_word) return view;
+    view.text = cxxime::zhuyin_shown_text(context, nullptr, &view.focus.begin, &view.focus.end);
+    view.caret = std::string::npos;
+    view.open = view.focus.begin < view.focus.end;
+    return view;
+}
 
 CandidateStateToken candidate_state_token(const SessionEntry& entry) {
     const cxxime::Context& context = entry.engine->context();
@@ -325,6 +340,7 @@ CandidateStateToken candidate_state_token(const SessionEntry& entry) {
         token.mixed = entry.mixed->view(0);
         token.presentation = entry.mixed->page();
     } else {
+        token.mixed = zhuyin_line(entry, 0);
         token.presentation = context.translation().presentation_page();
     }
     return token;
@@ -386,6 +402,7 @@ bool next_words_settings_differ(const cxxime::Config& before, const cxxime::Conf
            before.plugins.enable != after.plugins.enable || before.plugins.next != after.plugins.next ||
            before.uni.enable != after.uni.enable || before.uni.device != after.uni.device ||
            before.uni.predict.enable != after.uni.predict.enable ||
+           before.plugins.advanced_next != after.plugins.advanced_next ||
            before.page_size != after.page_size;
 }
 
@@ -605,6 +622,13 @@ bool modifier_key(uint32_t vk) {
            vk == VK_RWIN || vk == VK_CAPITAL;
 }
 
+// CapsLock is on and ends a composition (ascii_composer.switch_key; "append" and an unused CapsLock keep it).
+bool caps_lock_ends_composition(const SessionEntry& s, const cxxime::KeyEvent& event) {
+    using Style = cxxime::AsciiModeSwitchStyle;
+    const Style style = s.engine->ascii_composer().get_binding(VK_CAPITAL);
+    return event.is_caps_lock() && (style == Style::CODE || style == Style::CLEAR || style == Style::CANDIDATE);
+}
+
 bool arrow_key(uint32_t vk) {
     return vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT;
 }
@@ -657,6 +681,13 @@ void add_aux_code_hints(const SessionEntry& entry, cxxime::CandidatePresentation
     for (std::size_t i = 0; i < page.items.size(); ++i) page.items[i].hint = std::move(hints[i]);
 }
 
+// Before the first candidate's own comment, or in its place when there is no room for both.
+void put_notice(const std::string& notice, cxxime::CandidatePresentationPage& page) {
+    cxxime::CandidatePresentationItem& item = page.items.front();
+    std::string merged = item.hint.empty() ? notice : notice + " · " + item.hint;
+    item.hint = merged.size() < cxxime::kCandidateCommentCapacity ? std::move(merged) : notice;
+}
+
 // F8 §4.4: the shuangpin scheme or the aux-code scheme the configuration names could not be read
 // (the server uses Xiaohe / no aux codes instead): the first candidate of the next composition
 // says so, once a session ("方案读取失败"), besides the log; Settings shows the reason.
@@ -680,11 +711,17 @@ void add_scheme_notice(const SessionEntry& entry, cxxime::CandidatePresentationP
     }
     if (key.empty() || key == entry.scheme_notice_done) return;
     entry.scheme_notice_shown = key;
-    const std::string notice =
-        cxxime::scheme_load_failed_notice(cxxime::ime_menu_uses_chinese(config.ui_language), aux);
-    cxxime::CandidatePresentationItem& item = page.items.front();
-    std::string merged = item.hint.empty() ? notice : notice + " · " + item.hint;
-    item.hint = merged.size() < cxxime::kCandidateCommentCapacity ? std::move(merged) : notice;
+    put_notice(cxxime::scheme_load_failed_notice(cxxime::ime_menu_uses_chinese(config.ui_language), aux), page);
+}
+
+// A plugin asked about this composition, or about the next words before it, does not work.
+void add_plugin_notice(const SessionEntry& entry, cxxime::CandidatePresentationPage& page) {
+    if (page.items.empty() || !entry.resources.runtime || !entry.plugin_notices || !entry.may_use_model()) return;
+    const cxxime::Engine& engine = *entry.engine;
+    const bool pinyin = engine.context().composition_scheme() == cxxime::CompositionScheme::kPinyin;
+    const std::string notice = entry.plugin_notices->text(entry.resources.runtime->config(), pinyin && !engine.jyutping_input(),
+                                                          engine.jyutping_input(), &entry.plugin_told);
+    if (!notice.empty()) put_notice(notice, page);
 }
 
 // 混输's line: every answer while it is open carries it (one without a composition ends the program's).
@@ -702,6 +739,10 @@ void fill_mixed_presentation(const SessionEntry& entry, ProcessKeyResult& result
         result.focused_preedit_end_bytes = shown.text.size();
     }
     result.presentation = entry.mixed->page();
+    if (entry.word_editing()) {
+        result.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::Sentence);
+    }
 }
 
 void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& result) {
@@ -719,6 +760,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
             entry.scheme_notice_done = std::move(entry.scheme_notice_shown);
             entry.scheme_notice_shown.clear();
         }
+        entry.plugin_told.reset();
         return;
     }
     std::size_t focused_input_bytes = context.active_input().size();
@@ -798,6 +840,12 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         result.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::CompositionOnly);
     }
+    // Issue #103: a zhuyin sentence with a word marked, picked or listed is shown as it stands, not as a candidate.
+    if (context.composing_zhuyin() && context.zhuyin.edited() &&
+        (entry.client_capabilities & cxxime::kClientCapabilityWordEditing) != 0) {
+        result.preedit_presentation_flags |=
+            cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::Sentence);
+    }
     // Aux codes: an older TSF DLL rejects flags it does not know; it sees the suffix as text.
     // The lead key's suffix and the uppercase aux letters alike: AuxError greys the list and draws
     // the letters in the error colour (Context::aux_error, kept on later pages: Engine::paging_aux_state).
@@ -825,6 +873,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     result.presentation = context.translation().presentation_page();
     add_glosses(entry, result.presentation);
     add_aux_code_hints(entry, result.presentation);
+    add_plugin_notice(entry, result.presentation);
     add_scheme_notice(entry, result.presentation);
 }
 
@@ -1205,12 +1254,22 @@ SharedResourceSnapshot SharedResources::snapshot_for(cxxime::Language chinese,
     if (made && table && made->wubi_dict_ptr() != table->dict) made.reset();  // the table was opened again
     if (made && words && made->pinyin_dict_ptr() != words) made.reset();  // the dictionary was opened again
     if (!made) {
+        cxxime::Config config = table ? cxxime::table_method_config(runtime->config(), chinese, method, *table)
+                                      : cxxime::method_config(runtime->config(), chinese, method);
+        // The loaded spellings are those of Simplified's shuangpin scheme; Traditional can have its own.
+        std::shared_ptr<const cxxime::PinyinResourceSet> shuangpin = runtime->shuangpin_resources_ptr();
+        const std::string scheme = cxxime::normalize_shuangpin_scheme_ref(config.shuangpin_scheme);
+        cxxime::DictionaryManifest manifest;
+        if (chinese == cxxime::Language::kHant && method == "shuangpin" &&
+            scheme != cxxime::normalize_shuangpin_scheme_ref(runtime->config().shuangpin_scheme) &&
+            cxxime::load_dictionary_manifest(manifest_path, manifest, nullptr)) {
+            shuangpin = load_shuangpin_resources(manifest, scheme);
+        }
         made = cxxime::EngineRuntimeState::create(
-            table ? cxxime::table_method_config(runtime->config(), chinese, method, *table)
-                  : cxxime::method_config(runtime->config(), chinese, method),
+            std::move(config),
             words ? words : runtime->pinyin_dict_ptr(), table ? table->dict : runtime->wubi_dict_ptr(),
             jyutping ? jyutping_resources : runtime->pinyin_resources_ptr(), runtime->symbol_table_ptr(),
-            runtime->shuangpin_resources_ptr());
+            std::move(shuangpin));
     }
     if (made) s.runtime = made;  // else (never expected) the loaded settings
     return s;
@@ -1807,6 +1866,7 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
     entry->engine = std::move(engine);
     entry->last_activity = std::chrono::steady_clock::now();
     entry->resources = std::move(resources);
+    entry->plugin_notices = plugin_notices_.get();
     entry->client_capabilities =
         client_capabilities & (cxxime::kClientCapabilitySegmentedSelection |
                                cxxime::kClientCapabilitySegmentedPreeditPresentation |
@@ -1820,7 +1880,8 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityNextWordKeys |
                                cxxime::kClientCapabilityCompositionOnly |
                                cxxime::kClientCapabilityLongText |
-                               cxxime::kClientCapabilityCorrection);
+                               cxxime::kClientCapabilityCorrection |
+                               cxxime::kClientCapabilityWordEditing);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
     const bool segmented_selection =
@@ -1834,10 +1895,14 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
 
 void SessionManager::set_plugin_host(cxxime::plugin::Host* host) {
     plugin_host_ = host;
+    plugin_notices_ = host ? std::make_unique<cxxime::plugin::Notices>(*host) : nullptr;
     next_words_plugin_ = std::make_unique<cxxime::PluginNextWords>(host);
     plugin_ranking_ = host ? std::make_unique<cxxime::plugin::Ranking>(*host) : nullptr;
     plugin_composing_ =
         host ? std::make_unique<cxxime::plugin::Ranking>(*host, cxxime::plugin::Capability::kCompose)
+             : nullptr;
+    choice_ranking_ =
+        host ? std::make_unique<cxxime::plugin::Ranking>(*host, cxxime::plugin::Capability::kAdvancedRank)
              : nullptr;
 }
 
@@ -1870,7 +1935,7 @@ void SessionManager::add_notes(cxxime::uni::Lora lora, const cxxime::PluginRankQ
     if (by_text) {
         if (dict.runtime) {  // else there is no dictionary either, and nothing is searched
             const auto& predict = dict.runtime->config().uni.predict;
-            query.text = last_characters(asked.context, static_cast<std::size_t>(predict.note_text_chars));
+            query.text = cxxime::last_characters(asked.context, static_cast<std::size_t>(predict.note_text_chars));
             query.text_min_score = predict.note_min_score;
         }
     } else {
@@ -1957,7 +2022,15 @@ void SessionManager::update_plugin_access(SessionEntry& entry) {
     const bool allowed = plugin_ranking_ && external_provider_allowed(entry);
     entry.engine->set_plugin_ranker(allowed ? plugin_ranking_.get() : nullptr);
     entry.engine->set_plugin_composer(allowed ? plugin_composing_.get() : nullptr);
-    entry.engine->set_choice_scorer(external_provider_allowed(entry) ? &choice_scorer_ : nullptr);
+    const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+    entry.engine->set_choice_scorer(runtime && external_provider_allowed(entry) ? choice_ranker(runtime->config()) : nullptr);
+}
+
+cxxime::PluginRanker* SessionManager::choice_ranker(const cxxime::Config& config) {
+    using cxxime::AdvancedFunction;
+    if (cxxime::own_model(config.plugins, AdvancedFunction::kRank).empty()) return &choice_scorer_;
+    const bool on = config.uni.enable && config.uni.choice.enable;
+    return on && !cxxime::asked_already(config.plugins, AdvancedFunction::kRank) ? choice_ranking_.get() : nullptr;
 }
 
 void SessionManager::destroy_session(uint32_t id) {
@@ -2579,6 +2652,7 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
     // The plugins the settings choose: answers cached for another one are not shown any more.
     if (plugin_ranking_) plugin_ranking_->follow(config->plugins);
     if (plugin_composing_) plugin_composing_->follow(config->plugins);
+    if (choice_ranking_) choice_ranking_->follow(config->plugins);
     choice_scorer_.follow(config);
     predict_scorer_.follow(config);
     auto resources = shared_.snapshot();
@@ -2622,6 +2696,7 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
             const CandidateStateToken candidate_state_before =
                 candidate_state_token(*entry);
             align_session_to_global(*entry);  // the new runtime of the session's method
+            update_plugin_access(*entry);     // 高级选词 may have another model
             if (next_words_changed) {
                 // The generation moves on: an answer still on its way is for the old provider (next_words_done).
                 ++entry->next_generation;
@@ -2711,8 +2786,9 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_chinese(u
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     // This answer has no commit text. Clients of today send SET_LANGUAGE instead, which ends an open line of 混输.
-    if (entry->mixed->composing()) return {cxxime::IPCStatus::OK, entry->ime_status};
+    if (entry->mixed_line()) return {cxxime::IPCStatus::OK, entry->ime_status};
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
+    leave_word_editing(*entry, WordsBack::kSentence);
     GlobalVisibleState state = snapshot_global_state();
     const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
     const bool changed =
@@ -2758,12 +2834,15 @@ ProcessKeyResult SessionManager::change_language(uint32_t id, std::optional<cxxi
 
     GlobalVisibleState state = snapshot_global_state();
     const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
-    const bool line_open = entry->mixed->composing();  // of 混输, whatever language was switched to elsewhere
+    const bool line_open = entry->mixed_line();  // of 混输, whatever language was switched to elsewhere
     const cxxime::Language target =
         to.value_or(cxxime::next_language(languages, line_open ? cxxime::Language::kMixed : state.language));
     const bool changed = switch_language(state, target, languages);
     if (line_open && target != cxxime::Language::kMixed && state.language == target) {
         result.commit_text = end_mixed_line(*entry, cxxime::OutputOptions::from(entry->ime_status));
+        result.result = cxxime::ProcessResult::COMMITTED;
+    } else if (changed && (entry->word_editing() || entry->engine->context().composing_zhuyin())) {
+        result.commit_text = commit_words(*entry, cxxime::OutputOptions::from(entry->ime_status));
         result.result = cxxime::ProcessResult::COMMITTED;
     } else if (changed && entry->engine->context().is_composing()) {
         result.commit_text = entry->engine->commit_raw_composition();
@@ -2826,6 +2905,7 @@ SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode) {
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
+    leave_word_editing(*entry, WordsBack::kSentence);
     align_session_to_global(*entry);
     entry->engine->switch_mode(mode);
     GlobalVisibleState state = snapshot_global_state();
@@ -2846,6 +2926,7 @@ SessionManager::set_english_style(uint32_t id, bool value) {
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
     GlobalVisibleState state = snapshot_global_state();
     const bool before = state.english_words;
+    leave_word_editing(*entry, WordsBack::kSentence);
     state.english_words = value;
     commit_global_state(state);
     align_session_to_global(*entry);  // an English method not ticked gives way (issue #62)
@@ -2872,6 +2953,7 @@ SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style) {
     GlobalVisibleState state = snapshot_global_state();
     if (state.chinese_is_mixed()) return {cxxime::IPCStatus::OK, entry->ime_status};  // as switch_input_mode
     const bool changed = state.pinyin_style != style;
+    leave_word_editing(*entry, WordsBack::kSentence);
     state.pinyin_style = style;
     commit_global_state(state);
     align_session_to_global(*entry);
@@ -2892,6 +2974,7 @@ SessionManager::set_traditional_method(uint32_t id, const std::string& method) {
     GlobalVisibleState state = snapshot_global_state();
     if (state.chinese_is_mixed()) return {cxxime::IPCStatus::OK, entry->ime_status};  // as switch_input_mode
     const std::string before = state.hant_method;
+    leave_word_editing(*entry, WordsBack::kSentence);
     state.hant_method = method;
     commit_global_state(state);
     align_session_to_global(*entry);  // a method not ticked (or not usable) gives way
@@ -3157,8 +3240,9 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
     }
     entry->engine->set_text_after_caret({});  // of another place; SET_TEXT_AFTER_CARET follows
     update_plugin_access(*entry);
+    // Next words are for the text of the box they were asked in.
+    if (entry->private_input || (flags & cxxime::kContextNewInputBox)) drop_next_words(*entry);
     if (entry->private_input) {  // what waits was for another box: not asked for any more
-        ++entry->next_generation;
         cancel_request(entry->mixed_ticket);
         cancel_request(entry->mixed_read_ahead);
         std::lock_guard<std::mutex> worker_lock(continuation_mutex_);
@@ -3179,12 +3263,28 @@ bool SessionManager::set_text_after_caret(uint32_t id, const std::string& text) 
     return true;
 }
 
+namespace {
+
+// 混输 is written by the user's own model.
+bool own_model_writes(const cxxime::Config& config) {
+    return !cxxime::own_model(config.plugins, cxxime::AdvancedFunction::kConvert).empty();
+}
+
+}  // namespace
+
 bool SessionManager::mixed_view(uint32_t id, cxxime::MixedView* view) {
     auto entry = lookup_session(id);
     if (!entry || !view) return false;
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (entry->closing) return false;
-    *view = entry->mixed->view(entry->candidate_revision);
+    *view = entry->mixed->composing() || !entry->engine ? entry->mixed->view(entry->candidate_revision)
+                                                        : zhuyin_line(*entry, entry->candidate_revision);
+    // The settings of now, as ask_mixed_model: an open line keeps its runtime.
+    const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
+    if (entry->mixed_line() && entry->may_use_model() && loaded && loaded->config().uni.enable &&
+        own_model_writes(loaded->config())) {
+        view->trouble = cxxime::plugin::trouble_text(plugin_host_, cxxime::plugin::Capability::kConvert, loaded->config());
+    }
     return true;
 }
 
@@ -3200,39 +3300,63 @@ ProcessKeyResult finish_mixed(SessionEntry& s, ProcessKeyResult ret, const Candi
     return ret;
 }
 
+// The same in word editing; its keys belong to the record of the input too.
+ProcessKeyResult finish_word_editing(SessionEntry& s, const cxxime::KeyEvent* event, ProcessKeyResult ret,
+                                     const CandidateStateToken& before) {
+    ret = finish_mixed(s, std::move(ret), before);
+    if (!s.word_editing()) track_input(s, event, true, true, ret, std::nullopt);
+    else if (event && s.input_open && s.experience()) s.input.keys.push_back(input_key_name(*event));
+    return ret;
+}
+
+// The keys that switch something. The engine reads them with a line open too.
+bool switch_shortcut(const SessionEntry& s, const cxxime::KeyEvent& event) {
+    if (!s.resources.runtime) return false;
+    const cxxime::Config& config = s.resources.runtime->config();
+    return config.ascii_toggle_shortcut.matches(event) || config.punct_toggle_shortcut.matches(event) ||
+           config.shape_toggle_shortcut.matches(event) || config.english_style_shortcut.matches(event) ||
+           (config.voice_enable && config.voice_input_shortcut.matches(event));
+}
+
 }  // namespace
 
 bool SessionManager::mixed_takes_key(const SessionEntry& s, const cxxime::KeyEvent& event) {
     if (event.is_key_up || modifier_key(event.keycode) || event.is_ctrl() || event.is_alt()) return false;
     // A function of the engine that a symbol key started, or a recording, has every key until it is done.
     if (s.engine->context().is_composing() || s.engine->voice_capture()) return false;
-    if (!s.resources.runtime) return false;
-    const cxxime::Config& config = s.resources.runtime->config();
-    if (config.ascii_toggle_shortcut.matches(event) || config.punct_toggle_shortcut.matches(event) ||
-        config.shape_toggle_shortcut.matches(event) || config.english_style_shortcut.matches(event) ||
-        (config.voice_enable && config.voice_input_shortcut.matches(event))) {
-        return false;
-    }
+    if (!s.resources.runtime || switch_shortcut(s, event)) return false;
     if (s.mixed->composing()) return true;
     const GlobalVisibleState state = snapshot_global_state();
     return state.language == cxxime::Language::kMixed && !state.caps_lock;
 }
 
 void SessionManager::cancel_request(UniQueue::Ticket& ticket) {
-    if (ticket != 0) mixed_model_.cancel(ticket);
+    if (OwnModel::is_own(ticket)) own_model_->cancel(ticket);
+    else if (ticket != 0) mixed_model_.cancel(ticket);
     ticket = 0;
 }
 
-void SessionManager::prepare_mixed(SessionEntry& s) {
+namespace {
+
+// The settings let 混输 ask its model; the 0.5B needs a device too.
+bool may_write(const cxxime::Config& config, UniQueue::Options* options) {
+    return own_model_writes(config) ? config.uni.enable : uni_options(config, options);
+}
+
+}  // namespace
+
+void SessionManager::prepare_mixed(SessionEntry& s, bool ordinary) {
     const GlobalVisibleState state = snapshot_global_state();
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     MixedSession::Setup setup;
-    setup.script = state.mixed_script;
+    setup.ordinary = ordinary;
+    setup.script = ordinary ? state.chinese_language() : state.mixed_script;
     setup.method = chinese_method(loaded.get(), state);
     setup.engine = s.engine.get();
     setup.resources = s.resources;
     UniQueue::Options options;
-    setup.use_model = s.may_use_model() && loaded && uni_options(loaded->config(), &options);
+    setup.use_model = s.may_use_model() && loaded && may_write(loaded->config(), &options);
+    setup.own_model = loaded && own_model_writes(loaded->config());
     setup.model_loaded = mixed_model_.ready();
     setup.can_refresh = (s.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
     setup.long_text = (s.client_capabilities & cxxime::kClientCapabilityLongText) != 0;
@@ -3244,7 +3368,8 @@ void SessionManager::set_mixed_window(SessionEntry& s, bool expand_supported, ui
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     const bool side_by_side = loaded && loaded->config().layout == "horizontal";
     const bool allowed = expand_supported && expanded_panel_client(s) && side_by_side &&
-                         loaded->config().input_methods.mixed_settings.expand_on_down;
+                         (s.word_editing() ? loaded->config().expand_on_down
+                                           : loaded->config().input_methods.mixed_settings.expand_on_down);
     s.mixed->set_window(allowed, static_cast<int>(visible), side_by_side);
 }
 
@@ -3308,27 +3433,103 @@ ProcessKeyResult SessionManager::mixed_answer(uint32_t id, SessionEntry& s, cons
     return ret;
 }
 
+// ---- Word editing in ordinary pinyin (issue #103) ----
+
+bool SessionManager::begin_word_editing(SessionEntry& s, const cxxime::KeyEvent& event, uint32_t visible) {
+    if (event.keycode != VK_UP || event.is_key_up || (event.modifiers & cxxime::kShortcutModifierMask) != 0 ||
+        s.mixed->composing() || (s.client_capabilities & cxxime::kClientCapabilityWordEditing) == 0) {
+        return false;
+    }
+    std::optional<cxxime::WordEditing> words = s.engine->begin_word_editing(static_cast<int>(visible));
+    if (!words) return false;
+    prepare_mixed(s, true);
+    s.mixed->open(std::move(*words));
+    return true;
+}
+
+void SessionManager::leave_word_editing(SessionEntry& s, WordsBack how) {
+    if (!s.engine->editing_words()) return;
+    if (how == WordsBack::kLetters) {
+        // None: all of them were deleted.
+        s.engine->end_word_editing(s.mixed->composing() ? s.mixed->take_letters().line : std::string());
+        return;
+    }
+    const MixedSession::Outcome shown = s.mixed->take_shown();
+    if (shown.handled) s.engine->end_word_editing(shown.line, shown.sentence, how == WordsBack::kCaretBack);
+    else s.engine->end_word_editing(std::string());
+}
+
+bool SessionManager::leave_word_editing_for(SessionEntry& s, const cxxime::KeyEvent& event) {
+    const bool voice_key = event.keycode == cxxime::kVoiceKeyPress || event.keycode == cxxime::kVoiceKeyRelease ||
+                           event.keycode == cxxime::kVoiceKeyCancel;
+    if (!s.word_editing() || event.is_key_up || modifier_key(event.keycode) || voice_key || switch_shortcut(s, event) ||
+        s.mixed->word_key(event) != MixedSession::WordKey::kOther) {
+        return false;
+    }
+    const cxxime::Config::AdvancedConfig& advanced = s.resources.runtime->config().advanced;
+    const bool plain = (event.modifiers & cxxime::kShortcutModifierMask) == 0;
+    const bool jumps = event.is_ctrl() && (event.keycode == VK_LEFT || event.keycode == VK_RIGHT);
+    const bool aux_lead = plain && advanced.aux_code && event.keycode == cxxime::aux_lead_vk(advanced.aux_code_key);
+    const bool letters = event.keycode == VK_RETURN && event.is_shift() && !event.is_ctrl() && !event.is_alt();
+    leave_word_editing(s, letters              ? WordsBack::kLetters
+                          : jumps || aux_lead ? WordsBack::kCaretBack
+                                              : WordsBack::kSentence);
+    return true;
+}
+
+std::string SessionManager::commit_words(SessionEntry& s, const cxxime::OutputOptions& opts) {
+    leave_word_editing(s, WordsBack::kSentence);
+    const auto [raw, source] = s.engine->commit_composition_with_source();
+    const std::string text = cxxime::OutputComposer::transform(raw, opts, source);
+    count_typing(s, snapshot_global_state(), nullptr, text);
+    return text;
+}
+
+ProcessKeyResult SessionManager::word_editing_answer(uint32_t id, SessionEntry& s, uint32_t key) {
+    using State = cxxime::MixedInput::State;
+    const cxxime::MixedInput& line = s.mixed->input();
+    if (line.state() == State::kEmpty || line.state() == State::kLetters) {
+        leave_word_editing(s, WordsBack::kLetters);
+    } else if (line.state() == State::kConverted && line.focus() < 0 && (key == VK_RIGHT || key == VK_END)) {
+        leave_word_editing(s, WordsBack::kSentence);
+    }
+    if (!s.word_editing()) {
+        align_session_to_global(s);  // what was switched elsewhere meanwhile
+        schedule_continuation(id, s);
+        s.plugin_refreshes = 0;
+        schedule_plugin_rank(id, s);
+    }
+    ProcessKeyResult ret;
+    ret.status = cxxime::IPCStatus::OK;
+    ret.result = cxxime::ProcessResult::ACCEPTED;
+    ret.key_handled = true;
+    return ret;
+}
+
 void SessionManager::ask_mixed_model(uint32_t id, SessionEntry& s) {
     if (!s.mixed->asking()) cancel_request(s.mixed_ticket);
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     UniQueue::Options options;
-    const bool allowed = s.may_use_model() && loaded && uni_options(loaded->config(), &options);
+    const bool allowed = s.may_use_model() && loaded && may_write(loaded->config(), &options);
+    const bool own = allowed && own_model_writes(loaded->config());
     while (std::optional<MixedSession::Ask> ask = s.mixed->take_ask()) {
         cancel_request(s.mixed_ticket);
-        if (allowed) {
-            s.mixed_ticket = mixed_model_.write(
-                options, UniQueue::Priority::kAsked, cxxime::uni::Lora::kCompose, std::move(ask->prompt), ask->max_tokens,
-                ask->timeout_ms, [this, id, request = ask->request](cxxime::uni::Written written) {
-                    mixed_done(id, request, written);
-                });
+        auto done = [this, id, request = ask->request](cxxime::uni::Written written) { mixed_done(id, request, written); };
+        const bool asks = allowed && ask->own == own;  // else another model was chosen since the question was made
+        if (asks && !own) {
+            s.mixed_ticket = mixed_model_.write(options, UniQueue::Priority::kAsked, cxxime::uni::Lora::kCompose,
+                                                std::move(ask->prompt), ask->max_tokens, ask->timeout_ms, std::move(done));
+        } else if (asks && own_model_) {
+            s.mixed_ticket = own_model_->convert(loaded->config(), ask->prompt, std::move(done));
         }
         if (s.mixed_ticket != 0) break;
-        cxxime::uni::Written none;  // the queue has stopped: no answer will come
+        cxxime::uni::Written none;  // refused: no answer will come
         none.status = cxxime::uni::Status::kUnavailable;
         s.mixed->answered(ask->request, none);
     }
     if (std::optional<cxxime::uni::Prompt> prompt = s.mixed->take_read_ahead(); prompt && allowed) {
-        read_ahead(s, options, std::move(*prompt), loaded->config().mixed.late_ms);
+        if (!own) read_ahead(s, options, std::move(*prompt), loaded->config().mixed.late_ms);
+        else if (own_model_) own_model_->start(loaded->config(), cxxime::AdvancedFunction::kConvert);
     }
 }
 
@@ -3342,12 +3543,17 @@ void SessionManager::read_ahead(SessionEntry& s, const UniQueue::Options& option
 
 void SessionManager::load_mixed_model(SessionEntry& s) {
     if (!s.ime_status.mixed_typing() ||
-        (s.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) == 0 || mixed_model_.ready()) {
+        (s.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) == 0) {
         return;
     }
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     UniQueue::Options options;
-    if (loaded && uni_options(loaded->config(), &options)) read_ahead(s, options, {}, loaded->config().mixed.late_ms);
+    if (!loaded || !may_write(loaded->config(), &options)) return;
+    if (own_model_writes(loaded->config())) {
+        if (own_model_) own_model_->start(loaded->config(), cxxime::AdvancedFunction::kConvert);
+    } else if (!mixed_model_.ready()) {
+        read_ahead(s, options, {}, loaded->config().mixed.late_ms);
+    }
 }
 
 void SessionManager::mixed_done(uint32_t id, std::uint64_t request, const cxxime::uni::Written& written) {
@@ -3358,6 +3564,9 @@ void SessionManager::mixed_done(uint32_t id, std::uint64_t request, const cxxime
         if (entry->closing) return;
         const CandidateStateToken before = candidate_state_token(*entry);
         entry->mixed->answered(request, written);
+        if (entry->mixed->take_unfit() && own_model_) {
+            own_model_->answer_unused(shared_.snapshot().runtime->config(), cxxime::AdvancedFunction::kConvert);
+        }
         ask_mixed_model(id, *entry);
         if (same_candidate_state(before, candidate_state_token(*entry))) return;
         advance_candidate_revision(*entry, before);
@@ -3429,6 +3638,25 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
             cxxime::DiagnosticTraceMode::kOff;
     }
     engine.set_trace_enabled(trace_enabled);
+
+    // Word editing (issue #103): CapsLock, which ends or clears a composition, commits the sentence instead; a key that
+    // is none of its own finds the composition in the engine again. There Enter commits the sentence, as Space does.
+    const bool up_repeats = event.keycode == VK_UP && !event.is_key_up && s.up_held;
+    if (!event.is_key_up || event.keycode == VK_UP) s.up_held = event.keycode == VK_UP && !event.is_key_up;
+    std::string due_commit;  // it goes before what this key does
+    bool words_ended = false;
+    if (s.word_editing() && !event.is_key_up && caps_lock_ends_composition(s, event)) {
+        due_commit = commit_words(s, cxxime::OutputOptions::from(s.ime_status));
+        words_ended = true;
+    }
+    cxxime::KeyEvent engine_event = event;
+    if (leave_word_editing_for(s, event)) {
+        // The key came with the count of the sentence's window, not of the candidates it goes to.
+        visible_candidate_count = static_cast<uint32_t>(engine.context().visible_candidate_count);
+        if (event.keycode == VK_RETURN && (event.modifiers & cxxime::kShortcutModifierMask) == 0) {
+            engine_event.keycode = VK_SPACE;
+        }
+    }
 
     align_session_to_global(s);
 
@@ -3528,9 +3756,12 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
 
     // 混输: its line has the key, or it starts one.
     if (s.mixed->swallows(event)) return finish_mixed(s, mixed_answer(id, s, {}, {}, opts), candidate_state_before);
-    std::string due_commit;  // Space or Enter came before the sentence was made: it goes before what this key does
+    if (!up_repeats && begin_word_editing(s, event, visible_candidate_count)) {
+        return finish_word_editing(s, &event, word_editing_answer(id, s, event.keycode), candidate_state_before);
+    }
     if (mixed_takes_key(s, event)) {
         prepare_mixed(s);
+        // Space or Enter came before the sentence was made.
         if (MixedSession::Outcome due = s.mixed->take_due_commit(&event, opts); due.handled) {
             due_commit = commit_mixed(s, due, opts, true);
             align_session_to_global(s);
@@ -3542,16 +3773,20 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     if (mixed_takes_key(s, event)) {
         prepare_mixed(s);
         set_mixed_window(s, expand_supported, visible_candidate_count);
-        const MixedSession::Outcome typed = s.mixed->key(event, opts);
-        if (typed.handled) {
+        const bool eaten = up_repeats && s.word_editing() && s.mixed->input().state() == cxxime::MixedInput::State::kConverted;
+        const MixedSession::Outcome typed = eaten ? MixedSession::Outcome{} : s.mixed->key(event, opts);
+        if (typed.handled || eaten) {
             // Shift held for a capital letter is no tapped Shift.
             engine.ascii_composer().process_key(event.keycode, false, engine.context(), event.is_caps_lock());
+            if (s.mixed->ordinary()) {
+                return finish_word_editing(s, &event, word_editing_answer(id, s, event.keycode), candidate_state_before);
+            }
             return finish_mixed(s, mixed_answer(id, s, typed, std::move(due_commit), opts), candidate_state_before);
         }
     }
     // The program or the engine gets this key: a line cleared by Esc no longer belongs where the caret is.
     if (!event.is_key_up && !modifier_key(event.keycode)) s.mixed->forget_cleared();
-    const bool line_open = s.mixed->composing();
+    const bool line_open = s.mixed_line(), words_open = s.word_editing();
 
     // 4. call Engine
     const bool was_composing = engine.context().is_composing();
@@ -3559,7 +3794,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // A key-up comes without the window's context (expand_supported reads false): it keeps what
     // the key-down set, or the panel would close right after every key (issue #69).
     if (!event.is_key_up) engine.set_expand_supported(expand_supported && expanded_panel_client(s));
-    auto result = engine.process_key(event, opts, static_cast<int>(visible_candidate_count));
+    auto result = engine.process_key(engine_event, opts, static_cast<int>(visible_candidate_count));
     // The program gets this key and may move the caret: the text after it is read again with the next word.
     if (result == cxxime::ProcessResult::REJECTED && !event.is_key_up && !modifier_key(event.keycode)) {
         engine.set_text_after_caret({});
@@ -3611,7 +3846,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     const cxxime::Language language_before = state.language;
     const cxxime::Language script_before = state.mixed_script;
     bool shared_state_changed = false;
-    bool ends_line = false;  // of 混输, by a switch of the language or by voice input
+    bool ends_line = false;  // of 混输 or word editing, by a switch of the language or by voice input
     std::optional<MixedSession::Letters> kept;  // a switch of the script: the line stays
     if (is_caps_lock_key && !event.is_key_up) {
         state.caps_lock = event.is_caps_lock();
@@ -3622,12 +3857,13 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // Shift change no language. A language not ticked is not switched to.
     const std::vector<cxxime::Language> languages = switch_languages(resources.runtime.get());
     const bool language_step = engine.ascii_composer().take_language_step();
-    if (line_open) {
+    if (line_open || words_open) {
         // Seen from 混输, whatever language was switched to elsewhere.
-        const cxxime::Language to = language_step ? cxxime::next_language(languages, cxxime::Language::kMixed)
+        const cxxime::Language from = line_open ? cxxime::Language::kMixed : state.language;
+        const cxxime::Language to = language_step ? cxxime::next_language(languages, from)
                                     : new_ascii && !state.caps_lock && !temporary_ascii ? cxxime::Language::kEnglish
-                                                                                        : cxxime::Language::kMixed;
-        if (to != cxxime::Language::kMixed) {
+                                                                                        : from;
+        if (to != from) {
             shared_state_changed |= switch_language(state, to, languages);
             ends_line = state.language == to;
         }
@@ -3651,6 +3887,15 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // A pair typed or a closer stepped over: the key is the IME's even with nothing committed.
     ret.caret_shift = engine.take_caret_shift();
     if (ret.caret_shift != 0) ret.key_handled = true;
+    const bool other_method =
+        result == cxxime::ProcessResult::SWITCH_INPUT_MODE || result == cxxime::ProcessResult::CYCLE_INPUT_STYLE;
+    // 注音's keys would go on as pinyin letters in another method.
+    if ((words_open && (ends_line || other_method ||
+                        ret.voice_request == cxxime::Engine::VoiceRequest::kToggle)) ||
+        (other_method && engine.context().composing_zhuyin())) {
+        due_commit = commit_words(s, opts);
+        words_ended = true;
+    }
 
     // Handle toggle results and return updated ImeStatus.
     if (result == cxxime::ProcessResult::TOGGLE_SHAPE) {
@@ -3658,7 +3903,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         shared_state_changed = true;
     } else if (result == cxxime::ProcessResult::TOGGLE_PUNCT) {
         // In English mode, the punctuation switch also switches to Chinese mode
-        if (!line_open && !state.caps_lock && !state.chinese() &&
+        if (!line_open && !words_open && !state.caps_lock && !state.chinese() &&
             switch_language(state, state.last_chinese, languages)) {
             engine.ascii_composer().set_ascii_mode(false);
         }
@@ -3689,6 +3934,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     if (line_open && (ends_line || ret.voice_request == cxxime::Engine::VoiceRequest::kToggle)) {
         due_commit = end_mixed_line(s, opts);
     }
+
+    // Taken first: the runtime of another Chinese language resets the engine.
+    std::pair<std::string, cxxime::CommitSource> committed;
+    if (result == cxxime::ProcessResult::COMMITTED) committed = engine.take_commit_text_with_source();
 
     if (shared_state_changed) {
         commit_global_state(state);
@@ -3726,7 +3975,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
 
     std::string next_lang;  // a word committed: next words in this language
     if (result == cxxime::ProcessResult::COMMITTED) {
-        auto [raw, source] = engine.take_commit_text_with_source();
+        const auto& [raw, source] = committed;
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
         count_typing(s, typed_state, typed_translation ? "translate" : nullptr, ret.commit_text);
         if (!translated_by.empty() && !ret.commit_text.empty()) {
@@ -3762,7 +4011,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     advance_candidate_revision(s, candidate_state_before);
     fill_session_presentation(s, ret);
     if (!ret.composing && !s.next_words.empty()) fill_next_words_presentation(s, ret);
-    if (!event.is_key_up && !line_open && due_commit.empty()) {  // no input records from 混输
+    if (words_ended) {
+        track_input(s, nullptr, true, true, ret, pick);
+    } else if (!event.is_key_up && !line_open && !words_open && due_commit.empty()) {  // no input records from 混输
         track_input(s, &event, was_composing, result != cxxime::ProcessResult::REJECTED, ret,
                     pick);
     }
@@ -4039,6 +4290,9 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
             fill_session_presentation(s, ret);
             return ret;
         }
+        if (s.mixed->ordinary()) {
+            return finish_word_editing(s, nullptr, word_editing_answer(id, s, 0), candidate_state_before);
+        }
         return finish_mixed(s, mixed_answer(id, s, picked, {}, opts), candidate_state_before);
     }
     // Aux codes matching nothing: an older TSF DLL (no kClientCapabilityAuxCode) does not know the
@@ -4086,6 +4340,10 @@ SessionEntry::~SessionEntry() = default;
 bool SessionEntry::composing() const {
     return engine->context().is_composing() || mixed->composing();
 }
+
+bool SessionEntry::mixed_line() const { return mixed->composing() && !mixed->ordinary(); }
+
+bool SessionEntry::word_editing() const { return mixed->composing() && mixed->ordinary(); }
 
 SessionManager::SessionManager()
     : next_words_builtin_(std::make_unique<cxxime::BuiltinNextWords>()),
@@ -4136,6 +4394,9 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
         [this](const cxxime::PluginRankQuery& query) {
             const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
             if (!runtime) return false;
+            const cxxime::PluginRanker* ranker = choice_ranker(runtime->config());
+            if (!ranker) return false;
+            if (ranker != &choice_scorer_) return choice_ranking_->ask(query);
             const std::chrono::milliseconds limit(runtime->config().uni.choice.timeout_ms);
             return choice_scorer_.ask(query, UniScorer::Clock::now() + limit).has_value();
         },
@@ -4151,14 +4412,29 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
         // model. A plugin with no answer (not running yet, failed) gives an empty list, never the model's.
         [this, builtin = *next_words_builtin_, plugin = *next_words_plugin_](
             const NextWordsWorker::Request& request) mutable {
+            if (request.late) return request.late->page();
             const cxxime::NextWordsAsk ask{request.context, request.lang, request.count,
                                            &request.runtime->config(), request.chinese_punctuation};
             std::vector<cxxime::NextWordsProvider*> chain;
             if (request.plugin) chain.push_back(&plugin);
             if (request.builtin) chain.push_back(&builtin);
             long long ms = 0;
-            std::vector<std::string> words =
-                scored_next_words(chain, ask, predict_scorer_, request.second.get(), request.until, &ms);
+            std::vector<std::string> words;
+            if (request.own) {
+                const auto two = std::make_shared<NextWordsOfTwo>(
+                    std::shared_ptr<const cxxime::Config>(request.runtime, ask.config), ask,
+                    [this, request](const std::shared_ptr<NextWordsOfTwo>& late) {
+                        NextWordsWorker::Request again = request;
+                        again.late = late;
+                        again.profile_provider.clear();
+                        std::lock_guard<std::mutex> lock(continuation_mutex_);
+                        if (next_words_worker_) next_words_worker_->submit(request.session_id, std::move(again));
+                    });
+                two->start(*plugin_host_, *request.own, request.builtin ? &builtin : nullptr, &ms);
+                words = two->wait(request.until);
+            } else {
+                words = scored_next_words(chain, ask, predict_scorer_, request.second.get(), request.until, &ms);
+            }
             if (!words.empty() && !request.profile_provider.empty()) {  // issue #78: the model's time
                 cxxime::ProfileStats::instance().count_latency(request.profile_provider,
                                                                cxxime::ProfileStats::Scene::kNext,
@@ -4225,10 +4501,10 @@ void SessionManager::schedule_continuation(uint32_t id, SessionEntry& entry) {
                                  entry.profile() != nullptr);
 }
 
-bool SessionManager::schedule_choice(uint32_t id, SessionEntry& entry) {
+bool SessionManager::schedule_choice(uint32_t id, SessionEntry& entry, bool refresh) {
     std::string key;
     std::shared_ptr<const cxxime::PluginRankQuery> work = entry.engine->take_choice_work(&key);
-    if (!work && !choice_scorer_.active()) return false;  // what still waits is refused when its turn comes
+    if (work && refresh && choice_ranking_ && choice_ranking_->failed(*work)) work = nullptr;
     std::chrono::milliseconds delay(0);
     if (work) {
         const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
@@ -4244,13 +4520,15 @@ bool SessionManager::schedule_choice(uint32_t id, SessionEntry& entry) {
     return true;
 }
 
-bool SessionManager::schedule_plugin_rank(uint32_t id, SessionEntry& entry) {
-    const bool choice_asked = schedule_choice(id, entry);
+bool SessionManager::schedule_plugin_rank(uint32_t id, SessionEntry& entry, bool refresh) {
+    const bool choice_asked = schedule_choice(id, entry, refresh);
     std::string key;
     std::string compose_key;
     std::shared_ptr<const cxxime::PluginRankQuery> work = entry.engine->take_plugin_rank_work(&key);
     std::shared_ptr<const cxxime::PluginRankQuery> compose_work =
         entry.engine->take_plugin_compose_work(&compose_key);
+    if (work && refresh && plugin_ranking_ && plugin_ranking_->failed(*work)) work = nullptr;
+    if (compose_work && refresh && plugin_composing_ && plugin_composing_->failed(*compose_work)) compose_work = nullptr;
     std::chrono::milliseconds delay(0);
     if (work || compose_work) {
         const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
@@ -4307,8 +4585,11 @@ void SessionManager::plugins_reconfigured() {
     }
     // Nothing to ask (no host, or no rank or compose plugin chosen and running under the host's settings):
     // no session is told, so the pages of the built-in model stay exactly as they are.
+    const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+    const bool own_choice = choice_ranking_ && choice_ranking_->active() && runtime &&
+                            choice_ranker(runtime->config()) == choice_ranking_.get();
     const bool asking = (plugin_ranking_ && plugin_ranking_->active()) ||
-                        (plugin_composing_ && plugin_composing_->active());
+                        (plugin_composing_ && plugin_composing_->active()) || own_choice;
     if (!notifier || !asking) return;
     std::vector<std::pair<uint32_t, std::shared_ptr<SessionEntry>>> entries;
     {
@@ -4363,7 +4644,10 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
                         ? "a plugin is chosen but not allowed here"
                         : "off in the settings");
     }
-    if (builtin) {
+    // 高级联想: Chinese only (English gained nothing), and never in a private box.
+    std::shared_ptr<const cxxime::plugin::NextRequest> own;
+    if (lang == "zh") own = own_next_question(entry, config);
+    if (builtin && !own) {  // the user's own model has words without it
         bool has_source = false;
         {
             std::lock_guard<std::mutex> lock(continuation_mutex_);
@@ -4394,9 +4678,9 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
                                        committed);
     }
     request.context = plain_line_breaks(context);
-    // 高级联想: Chinese only (English gained nothing), and never in a private box.
     if (lang == "zh") request.second = next_words_question(entry, config, committed);
-    if (request.second) {
+    request.own = std::move(own);
+    if (request.second || request.own) {
         request.until = std::chrono::steady_clock::now() + std::chrono::milliseconds(config.uni.predict.wait_ms);
     }
     request.lang = lang;
@@ -4426,6 +4710,23 @@ std::shared_ptr<cxxime::PluginRankQuery> SessionManager::next_words_question(
         question->user_words = cxxime::own_words_begun(*dict.get(), question->context, config.candidate_learning,
                                                        static_cast<std::size_t>(config.uni.predict.user_words));
     }
+    return question;
+}
+
+std::shared_ptr<const cxxime::plugin::NextRequest> SessionManager::own_next_question(SessionEntry& entry,
+                                                                                     const cxxime::Config& config) {
+    constexpr int kMostWords = 10;  // as many as the protocol has: the more, the more words both sides know
+    const bool chosen = !cxxime::own_model(config.plugins, cxxime::AdvancedFunction::kNext).empty() &&
+                        !cxxime::asked_already(config.plugins, cxxime::AdvancedFunction::kNext);
+    if (!plugin_host_ || !chosen || !config.uni.enable || !config.uni.predict.enable || !external_provider_allowed(entry)) {
+        return nullptr;
+    }
+    const cxxime::AroundCaret chars = cxxime::advanced_chars(config, cxxime::AdvancedFunction::kNext);
+    // No smallest probability: the page's cut-off is for the merged one.
+    auto question = std::make_shared<cxxime::plugin::NextRequest>(cxxime::plugin::next_request(
+        plain_line_breaks(entry.engine->laya_context(static_cast<std::size_t>(chars.before))), "zh", kMostWords, 0.0));
+    question->after = entry.engine->text_after_caret(chars.after);
+    question->plugin = cxxime::plugin::identity_of(config.plugins, cxxime::plugin::Capability::kAdvancedNext);
     return question;
 }
 
@@ -4463,11 +4764,17 @@ void SessionManager::next_words_done(uint32_t id, uint64_t generation, std::vect
         if (entry->closing || generation != entry->next_generation || entry->composing()) {
             return;
         }
-        entry->next_words = std::move(words);
-        entry->next_highlight = -1;  // a new page: no highlight until an arrow key
-        ++entry->candidate_revision;
-        if (!entry->next_provider.empty()) {
-            if (cxxime::ProfileStats* stats = entry->profile()) stats->count_next_shown(entry->next_provider);
+        if (entry->next_words.empty()) {
+            entry->next_words = std::move(words);
+            entry->next_highlight = -1;  // a new page: no highlight until an arrow key
+            ++entry->candidate_revision;
+            if (!entry->next_provider.empty()) {
+                if (cxxime::ProfileStats* stats = entry->profile()) stats->count_next_shown(entry->next_provider);
+            }
+        } else {  // the page of this place made again: not under a highlight the user has moved
+            if (entry->next_highlight >= 0 || words == entry->next_words) return;
+            entry->next_words_again = std::move(words);
+            entry->next_again_generation = generation;
         }
     }
     notify();
@@ -4551,6 +4858,9 @@ ProcessKeyResult SessionManager::expanded_panel_action(uint32_t id,
         prepare_mixed(s);
         set_mixed_window(s, expand_supported, visible_candidate_count);
         const MixedSession::Outcome moved = s.mixed->panel(action);
+        if (s.mixed->ordinary()) {
+            return finish_word_editing(s, nullptr, word_editing_answer(id, s, 0), candidate_state_before);
+        }
         return finish_mixed(s, mixed_answer(id, s, moved, {}, cxxime::OutputOptions::from(s.ime_status)),
                             candidate_state_before);
     }
@@ -4597,6 +4907,13 @@ ProcessKeyResult SessionManager::refresh_candidates(uint32_t id) {
     }
     // Next words came in (next_words_done): the page with no composition.
     if (!s.engine->context().is_composing() && !s.next_words.empty()) {
+        if (!s.next_words_again.empty()) {
+            if (s.next_again_generation == s.next_generation && s.next_highlight < 0) {
+                s.next_words = std::move(s.next_words_again);
+                ++s.candidate_revision;
+            }
+            s.next_words_again.clear();
+        }
         ret.status = cxxime::IPCStatus::OK;
         ret.result = cxxime::ProcessResult::ACCEPTED;
         fill_next_words_presentation(s, ret);
@@ -4617,7 +4934,7 @@ ProcessKeyResult SessionManager::refresh_candidates(uint32_t id) {
             // The page composed again may hold candidates the plugin has not seen (the model's
             // sentences): asked once more, a few times at most (a word choice and a composition
             // may each need one).
-            if (s.plugin_refreshes < 4 && schedule_plugin_rank(id, s)) ++s.plugin_refreshes;
+            if (s.plugin_refreshes < 4 && schedule_plugin_rank(id, s, true)) ++s.plugin_refreshes;
         }
     }
     ret.status = cxxime::IPCStatus::OK;
@@ -4652,7 +4969,7 @@ ProcessKeyResult SessionManager::commit_composition(uint32_t id) {
     s.next_words.clear();
     ++s.next_generation;
     const CandidateStateToken candidate_state_before = candidate_state_token(s);
-    if (s.mixed->composing()) {
+    if (s.mixed_line()) {
         const MixedSession::Outcome shown = s.mixed->take_shown();
         cancel_request(s.mixed_ticket);
         ret.commit_text = commit_mixed(s, shown, opts, true);
@@ -4662,6 +4979,7 @@ ProcessKeyResult SessionManager::commit_composition(uint32_t id) {
         fill_session_presentation(s, ret);
         return ret;
     }
+    leave_word_editing(s, WordsBack::kSentence);
     auto [raw, source] = s.engine->commit_composition_with_source();
     if (!raw.empty()) {
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);

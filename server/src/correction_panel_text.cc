@@ -86,9 +86,10 @@ const CorrectionPanelText& correction_panel_text(const std::string& code) {
     return texts[index];
 }
 
-std::wstring correction_notice(const CorrectionPanelText& text, CorrectionView::Notice notice, int count) {
-    std::wstring shown = text.notices[static_cast<int>(notice)];
+std::wstring correction_notice(const CorrectionPanelText& text, const CorrectionView& view) {
+    if (!view.trouble.empty() && view.notice != CorrectionView::Notice::kSomeFailed) return view.trouble;
+    std::wstring shown = text.notices[static_cast<int>(view.notice)];
     const std::size_t at = shown.find(L"{0}");
-    if (at != std::wstring::npos) shown.replace(at, 3, std::to_wstring(count));
-    return shown;
+    if (at != std::wstring::npos) shown.replace(at, 3, std::to_wstring(view.count));
+    return view.trouble.empty() ? shown : shown + L" · " + view.trouble;
 }

@@ -35,6 +35,7 @@ struct MixedView {
     std::vector<Span> changed;  // brief wash
     Hint hint = Hint::kNone;    // kNone while the word list is open
     Notice notice = Notice::kNone;
+    std::string trouble;        // the user's own model does not work: shown in the notice's place, unless it is asked
 };
 
 inline bool operator==(const MixedView::Span& a, const MixedView::Span& b) { return a.begin == b.begin && a.end == b.end; }
@@ -43,7 +44,7 @@ inline bool operator==(const MixedView& a, const MixedView& b) {
     return a.open == b.open && a.candidate_revision == b.candidate_revision && a.keys == b.keys &&
            a.focused_keys == b.focused_keys && a.keys_caret == b.keys_caret && a.text == b.text && a.caret == b.caret && a.focus == b.focus &&
            a.groups == b.groups && a.unsure == b.unsure && a.fixed == b.fixed && a.changed == b.changed && a.hint == b.hint &&
-           a.notice == b.notice;
+           a.notice == b.notice && a.trouble == b.trouble;
 }
 
 }  // namespace cxxime

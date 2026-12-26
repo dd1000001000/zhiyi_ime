@@ -11,7 +11,9 @@
 #include <unordered_set>
 #include <utility>
 
+#include <cxxime/model_provider.h>
 #include <cxxime/script_convert.h>
+#include <cxxime/steady_text.h>
 #include <cxxime/uni_files.h>
 #include <cxxime/word_scores.h>
 
@@ -29,21 +31,6 @@ namespace {
 
 constexpr std::size_t kMaxAnswers = 4096;
 constexpr std::chrono::seconds kPauseAfterFailure(30);
-
-bool starts_character(char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }
-
-std::size_t characters(const std::string& text) {
-    return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), starts_character));
-}
-
-std::string first_characters(const std::string& text, std::size_t count) {
-    std::size_t end = 0;
-    while (end < text.size() && (count > 0 || !starts_character(text[end]))) {
-        if (starts_character(text[end])) --count;
-        ++end;
-    }
-    return text.substr(0, end);
-}
 
 const char* tag_of(const std::string& scheme) {
     static const std::unordered_map<std::string, const char*> kTags = {
@@ -79,14 +66,6 @@ Prompt scoring_prompt(const PluginRankQuery& query, const UniScorer::Reading& re
 
 }  // namespace
 
-std::string last_characters(const std::string& text, std::size_t count) {
-    std::size_t begin = text.size();
-    while (begin > 0 && count > 0) {
-        if (starts_character(text[--begin])) --count;
-    }
-    return text.substr(begin);
-}
-
 std::string next_scheme(const Config& config) {
     const std::string table = cxxime::table_scheme(config);
     if (!table.empty()) return table;
@@ -101,26 +80,6 @@ Prompt choice_prompt(const PluginRankQuery& query, const UniScorer::Reading& rea
 }
 
 Prompt next_prompt(const PluginRankQuery& query, const UniScorer::Reading& reading) { return scoring_prompt(query, reading); }
-
-std::string steady_text(const std::string& text, std::size_t room, std::string* start) {
-    constexpr std::size_t kStartChars = 32;  // enough to find the place again
-    std::string kept = last_characters(text, room);
-    // The text is a window that slides once it is full: a quarter is dropped at once then, and the new start stays
-    // until that quarter is typed again. The window is counted in UTF-16 units with the line breaks of the program, so
-    // it is taken as full a little below `room` characters.
-    // The first text of all is cut the same way: what is read ahead of it must still be its start one word later.
-    if (room >= 2 * kStartChars) {
-        const std::size_t at = start->empty() ? std::string::npos : kept.find(*start);
-        const bool same = at == 0 || (at != std::string::npos && characters(*start) == kStartChars);
-        if (same) {
-            kept.erase(0, at);
-        } else if (characters(kept) >= room * 7 / 8) {
-            kept = last_characters(kept, room * 3 / 4);
-        }
-    }
-    *start = first_characters(kept, kStartChars);
-    return kept;
-}
 
 struct UniScorer::State {
     explicit State(Lora which) : lora(which) {}
@@ -141,9 +100,15 @@ struct UniScorer::State {
 
     bool choice() const { return lora == Lora::kChoice; }
 
+    // The user's own model does it: the 0.5B is not even loaded for it.
+    bool replaced() const {
+        return !cxxime::own_model(config->plugins, choice() ? cxxime::AdvancedFunction::kRank : cxxime::AdvancedFunction::kNext)
+                    .empty();
+    }
+
     // Under the mutex.
     bool on() const {
-        return config && model.score && config->uni.enable && !config->uni.device.empty() &&
+        return config && model.score && config->uni.enable && !config->uni.device.empty() && !replaced() &&
                (choice() ? config->uni.choice.enable : config->uni.predict.enable) && Clock::now() >= unavailable_until;
     }
 
@@ -201,7 +166,7 @@ struct UniScorer::State {
         if (!config) return {};
         Reading reading;
         const int room = choice() ? config->uni.choice.context_chars : config->uni.predict.context_chars;
-        reading.text = steady_text(query.context, static_cast<std::size_t>(room), &start);
+        reading.text = cxxime::steady_text(query.context, static_cast<std::size_t>(room), &start);
         reading.notes = notes.next(std::move(found), tag_of(query.scheme), reading.text,
                                    revision, config->uni.memory);
         return reading;

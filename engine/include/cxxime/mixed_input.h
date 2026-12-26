@@ -24,7 +24,7 @@ public:
     enum class State { kEmpty, kLetters, kConverting, kConverted, kList, kCorrecting };
     enum class Key { kText, kNumberPad, kSpace, kTab, kShiftTab, kEnter, kShiftEnter, kBackspace, kShiftBackspace, kDelete,
                      kEscape, kLeft, kRight, kHome, kEnd, kUp, kDown, kPageUp, kPageDown };
-    enum class Notice { kNone, kLoading, kNotUsed };  // 高级模型加载中 / 这次没用高级模型
+    enum class Notice { kNone, kLoading, kNotUsed };  // 等高级模型答复 / 这次没用高级模型
     // kMoreWords: the key goes past the words listed so far; nothing happened yet. add_words(), then the same key again.
     // kNoWait: a letter for behind the sentence came while corrected ones wait for the model; nothing happened yet.
     // converted() with the engine's words, then the same key again.
@@ -114,6 +114,7 @@ public:
     std::string shown_text() const;  // for the program: the line, or the sentence and the tail
     Outcome take_shown();  // kCommit of shown_text(), the line is empty after it: a language or method switch, voice
     void take_line(std::string line, std::vector<bool> number_pad);  // into the empty one, as its letters
+    void open(std::string line, MixedSentence sentence);  // into the empty one: a sentence made elsewhere, its last word marked
     void clear(bool keep_for_restore);
     void forget_cleared();  // a key went to the program: Shift+Backspace no longer brings the line back
 

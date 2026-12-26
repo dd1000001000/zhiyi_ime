@@ -1,7 +1,7 @@
 /* The models page's own styles (shared ones are in ../style.css). Linked by index.html. */
 
-/* A row's model list and its context box side by side; they wrap under the title when narrow. */
-.row .row-ctl .num { flex: none; }
+/* How much text a plugin gets, beside its row's model list; they wrap under the title when narrow. */
+.row .row-ctl .select.ctx { flex: none; min-width: 130px; }
 .models-grow { flex: 1; }
 .warn-text { color: var(--warn); }
 .models-restart { color: var(--warn); }
@@ -16,7 +16,6 @@
 .mrow-note { padding: 0 16px 10px; display: grid; gap: 4px; }
 .mrow-note[hidden] { display: none; }
 .mrow-note .btn { margin-left: 6px; }
-.row .num input:disabled { opacity: 0.5; }
 
 /* The model lines on the Learning and Voice pages (model_cards.js) */
 .sub-panel .model-head .row-ctl { display: flex; gap: 8px; flex: none; }

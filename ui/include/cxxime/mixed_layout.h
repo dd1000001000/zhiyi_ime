@@ -24,7 +24,7 @@ struct MixedTexts {
     std::wstring letters = L"Back to letters";
     std::wstring done = L"Done";
     std::wstring cancel = L"Cancel";
-    std::wstring loading = L"Advanced model loading";
+    std::wstring loading = L"Waiting for the advanced model";
     std::wstring not_used = L"Advanced model not used this time";
 };
 

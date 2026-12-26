@@ -21,7 +21,11 @@
 namespace cxxime {
 class EngineRuntimeState;
 struct PluginRankQuery;
+namespace plugin {
+struct NextRequest;
+}
 }  // namespace cxxime
+class NextWordsOfTwo;
 
 class NextWordsWorker {
 public:
@@ -41,6 +45,11 @@ public:
         // for the answer; null: not asked.
         std::shared_ptr<const cxxime::PluginRankQuery> second;
         std::chrono::steady_clock::time_point until;
+        // 高级联想 by the user's own model: the question to it, in place of `second`. An answer after `until` submits the
+        // request again with `late`, whose page is then asked for.
+        std::shared_ptr<const cxxime::plugin::NextRequest> own;
+        std::shared_ptr<NextWordsOfTwo> late;
+        std::uint32_t session_id = 0;  // set by submit
     };
     // The words for `request` (blocks for the model).
     using Compute = std::function<std::vector<std::string>(const Request& request)>;
@@ -50,7 +59,7 @@ public:
     NextWordsWorker(Compute compute, Done done);
     ~NextWordsWorker();
 
-    // Replaces what is waiting for the session.
+    // Replaces what is waiting for the session, unless that is for a later place.
     void submit(std::uint32_t session_id, Request request);
     // Waits for the computation running, if any; nothing else is computed or reported.
     void stop();

@@ -16,6 +16,9 @@ void NextWordsWorker::submit(std::uint32_t session_id, Request request) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_) return;
+        const auto waiting = jobs_.find(session_id);
+        if (waiting != jobs_.end() && waiting->second.generation > request.generation) return;
+        request.session_id = session_id;
         jobs_[session_id] = std::move(request);
     }
     wake_.notify_one();

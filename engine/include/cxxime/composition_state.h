@@ -39,9 +39,10 @@ struct ConvertedSegment {
     std::size_t primary_variant = 0;
     bool english_start = false;  // the candidate's TextSelectionAction::english_start / _end
     bool english_end = false;
-    // Issue #96, with Tab locking only (release_last_character): the byte of raw_input each character's
+    // Issue #96, with Tab locking or word editing only (release_last_character): the byte of raw_input each character's
     // syllable ends at; empty when not known.
     std::vector<std::uint16_t> typed_ends;
+    bool from_word_editing = false;  // CompositionState::set_converted
 };
 
 // Issue #96: a character of the sentence shown.
@@ -131,6 +132,10 @@ public:
     bool is_composing() const;
     // Part of the input is converted already (a candidate for its beginning was picked).
     bool has_converted_segments() const { return !converted_segments_.empty(); }
+    // Issue #103: the segments of a sentence changed by word editing, in place of everything typed. False (nothing
+    // changes) without room.
+    bool set_converted(std::vector<ConvertedSegment> segments);
+    bool from_word_editing() const { return has_converted_segments() && converted_segments_.front().from_word_editing; }
     // The keys of the segments and of the input, with the marks' (not the aux state's: aux_suffix).
     std::size_t raw_input_size() const;
     // The three that replace the input or its meaning (set_scheme, set_active_input,

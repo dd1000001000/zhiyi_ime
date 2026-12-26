@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // 改错 (高级模型): one text at a time, from the key to the edits the text service writes. The text goes to the model
-// piece by piece, each piece twice at once: 整理 (fillers, words taken back) and 改错 (wrong characters); 整理's answer is
-// used when it makes the piece shorter. text_correction.h says which changes are shown.
+// piece by piece. The built-in one gets each piece twice at once: 整理 (fillers, words taken back) and 改错 (wrong
+// characters); 整理's answer is used when it makes the piece shorter. text_correction.h says which changes are shown.
+// The user's own model (plugins.correct) gets it once, and every change it makes is shown.
 // Text and answers are never logged, only lengths, counts and times.
 #ifndef CXXIME_SERVER_CORRECTION_SERVICE_H_
 #define CXXIME_SERVER_CORRECTION_SERVICE_H_
@@ -21,14 +22,19 @@
 #include "correction_ui.h"
 #include "uni_queue.h"
 
-// UniQueue::instance() and uni::find_installed, or a test's fake.
+// UniQueue::instance() and uni::find_installed, and OwnModel for the user's own model; or a test's fake.
 struct CorrectionModel {
     // Switched on, a device chosen, the LoRA there.
     std::function<bool(const cxxime::Config& config, UniQueue::Options* options)> usable;
     std::function<bool()> loaded;
     std::function<UniQueue::Ticket(const UniQueue::Options& options, cxxime::uni::Prompt prompt, int max_tokens, int timeout_ms,
                                    std::function<void(cxxime::uni::Written)> done)> write;
-    std::function<void(UniQueue::Ticket ticket)> cancel;
+    // The user's own model, asked instead of the above: OwnModel::ready and correct. 0: refused, no callback comes.
+    std::function<bool(const cxxime::Config& config)> own_ready;
+    std::function<UniQueue::Ticket(const cxxime::Config& config, const cxxime::uni::Prompt& prompt,
+                                   std::function<void(cxxime::uni::Written)> done)> write_own;
+    std::function<std::string(const cxxime::Config& config)> own_trouble;  // CorrectionView::trouble
+    std::function<void(UniQueue::Ticket ticket)> cancel;  // of either
     // 记忆: puts the global notes and those found for this piece of text into the prompt, whose tag is 改错's. 整理
     // gets the same. Empty: no notes.
     std::function<void(const std::string& piece, cxxime::uni::Prompt* prompt)> add_notes;

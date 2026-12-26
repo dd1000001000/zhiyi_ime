@@ -367,6 +367,22 @@ void CompositionState::convert(const TextSelectionAction& action, std::vector<st
     touch(active_.input.size());
 }
 
+bool CompositionState::set_converted(std::vector<ConvertedSegment> segments) {
+    std::size_t input_size = 0;
+    for (const ConvertedSegment& segment : segments) input_size += segment.raw_input.size();
+    if (segments.empty() || input_size > kMaxInputCodeLength ||
+        converted_text_size(segments) >= kCandidateTextCapacity) {
+        return false;
+    }
+    for (ConvertedSegment& segment : segments) segment.from_word_editing = true;
+    converted_segments_ = std::move(segments);
+    ActiveSegment rest;
+    rest.scheme = active_.scheme;
+    active_ = std::move(rest);
+    touch();
+    return true;
+}
+
 bool CompositionState::release_last_character() {
     if (converted_segments_.empty() || converted_segments_.back().typed_ends.empty()) {
         return false;

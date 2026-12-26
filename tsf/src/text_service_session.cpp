@@ -97,7 +97,8 @@ bool TextService::_ensure_ipc_session() {
         cxxime::kClientCapabilityNextWordKeys |   // arrow keys and Space on the next words
         cxxime::kClientCapabilityCompositionOnly |  // PR #88: Shift+letter English, no window
         cxxime::kClientCapabilityLongText |  // 混输: a line longer than commit_text and preedit
-        cxxime::kClientCapabilityCorrection;
+        cxxime::kClientCapabilityCorrection |
+        cxxime::kClientCapabilityWordEditing;  // issue #103: the sentence flag
     if (!_client.start_session(session_id, kClientCapabilities) ||
         session_id == 0) {
         CXXIME_LOG(L"Failed to start IPC session");

@@ -63,15 +63,16 @@ Linked pages whose name does not end in `.en.md` are in Chinese.
 - **Candidate window**: vertical or horizontal; in the horizontal layout, Down [opens more candidates](docs/candidate-window.md#横排展开更多候选issue-69).
   Light, dark or your own [skin](docs/skins.en.md).
 - **Profile**: characters typed, a heat map and how often the models helped; numbers only, never what you typed.
-- **[Model plugins](docs/model-plugins.en.md)**: use your own model for word choice, sentences, next words, translation or voice.
-- **[Advanced model](docs/settings-guide.md#实验室)**: downloaded in the Playground page and run on your computer. Type pinyin, English and numbers in one line and turn it
+- **[Model plugins](docs/model-plugins.en.md)**: use your own model, such as DeepSeek or Ollama, for word choice, sentences, next words, translation, voice and
+  the functions of the advanced model.
+- **[Advanced model](docs/settings-guide.md#实验室)**: turned on in the Playground page, downloaded when first needed and run on your computer. Type pinyin, English and numbers in one line and turn it
   into a sentence, correct text, and get better word choice and next words; off by default.
 - **[Let AI change settings](docs/settings-mcp.en.md)**: once turned on in the Playground page, AI apps that speak MCP can read and change settings; off by default.
 - **Backup and transfer**: settings, dictionaries and learning records in one file for another computer; the data can live on another drive.
 - The interface comes in Simplified Chinese, Traditional Chinese and English.
 
 **Privacy**: the built-in models for word choice, sentences, learning mode, translation and voice and the advanced model all run on your computer; what you
-type is not uploaded. Third-party model plugins and the AI apps you connect decide for themselves whether they use the network.
+type is not uploaded. Third-party model plugins you choose and the AI apps you connect decide for themselves whether they use the network.
 The user experience program is off by default and keeps its records on your computer. See the [privacy notes](docs/privacy.en.md).
 
 <img src="docs/media/learning-mode.png" alt="Learning mode: Chinese candidates in English and Japanese, English candidates in Chinese" width="100%">

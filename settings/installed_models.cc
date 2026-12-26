@@ -64,6 +64,9 @@ PluginInfo read_plugin(const std::string& plugins_dir, const std::string& id) {
     info.compose = manifest.declares(plugin::Capability::kCompose);
     info.translate = manifest.declares(plugin::Capability::kTranslate);
     info.voice = manifest.declares(plugin::Capability::kVoice);
+    info.convert = manifest.declares(plugin::Capability::kConvert);
+    info.correct = manifest.declares(plugin::Capability::kCorrect);
+    info.remember = manifest.declares(plugin::Capability::kRemember);
     info.voice_runs = plugin::voice_mode_supported(manifest.voice_options.mode);
     info.voice_stream = manifest.voice_options.mode == plugin::VoiceMode::kStream;
     info.voice_itn = manifest.voice_options.itn;

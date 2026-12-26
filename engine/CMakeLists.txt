@@ -73,6 +73,7 @@ add_library(cxxime-engine STATIC
     src/expanded_panel.cc  # issue #69
     src/key_segments.cc
     src/engine_mixed.cc
+    src/word_editing.cc
     src/config_skin.cc
     src/glossary.cc
     src/candidate_placement.cc
@@ -96,6 +97,7 @@ add_library(cxxime-engine STATIC
     src/plugin_sentences.cc
     src/model_provider.cc
     src/context_budget.cc
+    src/steady_text.cc
     src/u_mode.cc
     src/uv_mode_processor.cc
     src/v_mode.cc

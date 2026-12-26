@@ -27,6 +27,7 @@
 .exp-goes .exp-toggle > svg { transform: rotate(-90deg); }
 
 /* 高级模型 (../playground/advanced.js). */
+.uni-own[hidden], .uni-own .row-desc[hidden] { display: none; }
 .tile.t-uni { background: linear-gradient(160deg, #4fb6f5, #1c6fe0); }
 [data-exp-page] > .card + .section { margin-top: 24px; }
 .uni-links { padding: 0 16px 12px; margin-top: -4px; }

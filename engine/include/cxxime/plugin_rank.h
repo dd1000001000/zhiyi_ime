@@ -41,9 +41,13 @@ struct PluginRankQuery {
     std::string input;    // the typed code (english: the typed letters, as typed)
     std::string pinyin;   // the reading of the first candidate for the whole input ("ni'hao"); empty for english
     std::string context;  // the text before the caret, cut to the role's number (context.rank / compose)
-    std::string after;    // the text after the caret, already cut: for 高级模型 only, a plugin is never told it
+    std::string after;    // the text after the caret, already cut: for 高级模型 only
     std::vector<PluginRankCandidate> candidates;  // english: the completions, all words
-    std::vector<std::string> user_words;  // the user's own words the model is told, as `after`
+    std::vector<std::string> user_words;  // the user's own words the 0.5B is told, a plugin never
+    // 高级选词 only, whose `scheme`, `input` and `pinyin` are written as the 0.5B learned them: the same as every plugin
+    // gets it, the typed code and the reading ("ni'hao"). For the user's own model in the 0.5B's place.
+    std::string keys;
+    std::string syllables;
 };
 
 constexpr std::size_t kPluginMaxSentences = 16;        // sentences compared / proposed per page

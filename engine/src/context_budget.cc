@@ -20,6 +20,14 @@ bool learning_mode_shown(const Config& config) {
 
 }  // namespace
 
+int context_step(int chars) {
+    int step = 0;
+    for (const int one : kContextSteps) {
+        if (one <= chars) step = one;
+    }
+    return step;
+}
+
 int approx_builtin_cap(ContextRole role, bool /*english*/) {
     // About 4 characters a token covers English too (3.7 measured); the windows: word choice and next
     // words 128 tokens, composition 160 (with its prefix). The translator: what fit_translation_context
@@ -34,27 +42,22 @@ int approx_builtin_cap(ContextRole role, bool /*english*/) {
     return 0;
 }
 
-int approx_builtin_chars(ContextRole role) {
-    switch (role) {
-        case ContextRole::kRank: return 170;
-        case ContextRole::kCompose: return 200;
-        case ContextRole::kNext: return 170;
-        case ContextRole::kTranslate: return kTranslateBuiltinChars;
-    }
-    return 0;
-}
-
 int english_chars(int rank_chars) {
     const int chars = clamp_chars(rank_chars);
     return (std::min)(kMaxContextChars, chars * 3 / 2);
 }
 
 int role_chars(const Config& config, ContextRole role) {
+    const Config::ContextConfig defaults;
     switch (role) {
-        case ContextRole::kRank: return clamp_chars(config.context.rank);
-        case ContextRole::kCompose: return clamp_chars(config.context.compose);
-        case ContextRole::kNext: return clamp_chars(config.context.next);
-        case ContextRole::kTranslate: return clamp_chars(config.context.translate);
+        case ContextRole::kRank:
+            return plugin_chosen(config, ModelScenario::kRank) ? clamp_chars(config.context.rank) : defaults.rank;
+        case ContextRole::kCompose:
+            return plugin_chosen(config, ModelScenario::kCompose) ? clamp_chars(config.context.compose) : defaults.compose;
+        case ContextRole::kNext:
+            return plugin_chosen(config, ModelScenario::kNext) ? clamp_chars(config.context.next) : defaults.next;
+        case ContextRole::kTranslate:
+            return translate_plugin_chosen(config) ? clamp_chars(config.context.translate) : defaults.translate;
     }
     return 0;
 }
@@ -65,51 +68,61 @@ bool translation_wants_context(const Config& config) {
 
 int role_read_units(const Config& config, ContextRole role) {
     const int chars = role_chars(config, role);
-    const auto builtin = [&](bool runs) { return runs ? (std::min)(chars, approx_builtin_cap(role)) : 0; };
     switch (role) {
         case ContextRole::kRank: {  // word choice and English word completion
             // laya.rank is the switch for both providers (issue #95), as compose and next_words below.
             if (!config.laya.rank) return 0;
-            if (plugin_chosen(config, ModelScenario::kRank)) return chars;
-            int units = builtin(true);
-            if (config.laya.english) {
-                units = (std::max)(units, (std::min)(english_chars(chars), approx_builtin_cap(role, true)));
-            }
-            return units;
+            if (plugin_chosen(config, ModelScenario::kRank) || !config.laya.english) return chars;
+            return english_chars(chars);
         }
         case ContextRole::kCompose:
             if (!config.laya.compose) return 0;
-            if (plugin_chosen(config, ModelScenario::kCompose)) return chars;
-            return builtin(config.laya.continuation);
+            return plugin_chosen(config, ModelScenario::kCompose) || config.laya.continuation ? chars : 0;
         case ContextRole::kNext:
             // laya.next_words is the switch for both providers (SessionManager::schedule_next_words).
-            if (!config.laya.next_words) return 0;
-            if (plugin_chosen(config, ModelScenario::kNext)) return chars;
-            return builtin(true);
+            return config.laya.next_words ? chars : 0;
         case ContextRole::kTranslate:
-            // A translate plugin takes its number as the other plugins do (only while learning mode asks
-            // for translations); the built-in translator at most its cap.
             if (translate_plugin_chosen(config)) return learning_mode_shown(config) ? chars : 0;
-            return builtin(translation_wants_context(config));
+            return translation_wants_context(config) ? chars : 0;
     }
     return 0;
 }
 
-int uni_read_units(const Config& config) {
-    int units = 0;
-    if (!config.uni.enable) return 0;
-    if (config.uni.choice.enable && config.laya.rank) units = (std::max)(units, config.uni.choice.context_chars);
-    if (config.uni.predict.enable && config.laya.next_words) units = (std::max)(units, config.uni.predict.context_chars);
-    return units;
+AroundCaret advanced_chars(const Config& config, AdvancedFunction function) {
+    const bool rank = function == AdvancedFunction::kRank;
+    if (asked_already(config.plugins, function)) return {};
+    const bool own = !own_model(config.plugins, function).empty();
+    const Config::UniConfig& uni = config.uni;
+    if (rank) return {own ? uni.own_model.rank_chars : uni.choice.context_chars, uni.choice.after_chars};
+    return {own ? uni.own_model.next_chars : uni.predict.context_chars, uni.predict.after_chars};
 }
 
-int uni_after_units(const Config& config) {
-    int units = 0;
-    if (!config.uni.enable) return 0;
-    if (config.uni.choice.enable && config.laya.rank) units = (std::max)(units, config.uni.choice.after_chars);
-    if (config.uni.predict.enable && config.laya.next_words) units = (std::max)(units, config.uni.predict.after_chars);
-    return units;
+int convert_chars(const Config& config) {
+    const bool own = !own_model(config.plugins, AdvancedFunction::kConvert).empty();
+    return own ? config.uni.own_model.convert_chars : config.mixed.before_chars;
 }
+
+namespace {
+
+// The most of the two that are on.
+AroundCaret advanced_units(const Config& config) {
+    AroundCaret most;
+    const auto add = [&](bool on, AdvancedFunction function) {
+        if (!on) return;
+        const AroundCaret chars = advanced_chars(config, function);
+        most.before = (std::max)(most.before, chars.before);
+        most.after = (std::max)(most.after, chars.after);
+    };
+    add(config.uni.enable && config.uni.choice.enable && config.laya.rank, AdvancedFunction::kRank);
+    add(config.uni.enable && config.uni.predict.enable && config.laya.next_words, AdvancedFunction::kNext);
+    return most;
+}
+
+}  // namespace
+
+int uni_read_units(const Config& config) { return advanced_units(config).before; }
+
+int uni_after_units(const Config& config) { return advanced_units(config).after; }
 
 int context_read_units(const Config& config) {
     int need = uni_read_units(config);
@@ -121,14 +134,14 @@ int context_read_units(const Config& config) {
 }
 
 void normalize_context(Config& config) {
-    config.context.rank = clamp_chars(config.context.rank);
-    config.context.compose = clamp_chars(config.context.compose);
-    config.context.next = clamp_chars(config.context.next);
-    config.context.translate = clamp_chars(config.context.translate);
-    const Config::ContextConfig& c = config.context;
-    config.laya.context_chars = (std::min)(c.rank, approx_builtin_cap(ContextRole::kRank));
-    config.laya.compose_context_chars = (std::min)(c.compose, approx_builtin_cap(ContextRole::kCompose));
-    config.laya.english_context_chars = (std::min)(english_chars(c.rank), approx_builtin_cap(ContextRole::kRank, true));
+    config.context.rank = context_step(config.context.rank);
+    config.context.compose = context_step(config.context.compose);
+    config.context.next = context_step(config.context.next);
+    config.context.translate = context_step(config.context.translate);
+    const Config::ContextConfig defaults;
+    config.laya.context_chars = defaults.rank;
+    config.laya.compose_context_chars = defaults.compose;
+    config.laya.english_context_chars = english_chars(defaults.rank);
 }
 
 }  // namespace cxxime

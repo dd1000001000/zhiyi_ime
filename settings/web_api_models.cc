@@ -25,7 +25,9 @@
 //
 // Messages:
 //   models.state                     the files again (plugins, consents, models, cards) -> {view}
-//   models.choose {row, value}       a row's choice (consent first for a plugin) -> {view, declined?, error?}
+//   models.choose {row, value}       a row's choice (consent first for a plugin) -> {view, declined?, error?};
+//                                    also the rows of 高级模型's functions, which are drawn on its page
+//                                    (playground/advanced.js): view.models.own
 //   models.select {id}               the plugin selected in the list ("@builtin", "" none) -> {view}
 //   plugins.import                   a .zip (file dialog) -> {job}; job.done {result: {imported | collision | error}}
 //   plugins.importFinish {choice}    after a collision: "replace" | "saveas" | "cancel" -> {view, note?, error?}
@@ -40,8 +42,8 @@
 //       | {error: text}
 //   learning.importOffline           the Learning page's one import: a language pack file goes to the packs
 //       (packs.importOffline's answer, kind "glossary"), a translator package here (kind "translator")
-// Settings (config.set): plugins.rank, plugins.compose, plugins.next (built-in "" only; plugins go through
-// models.choose), models.translate, models.voice (downloaded built-in values only), learning.translator and
+// Settings (config.set): plugins.rank, plugins.compose, plugins.next and the advanced rows' (built-in "" only;
+// plugins go through models.choose), models.translate, models.voice (downloaded built-in values only), learning.translator and
 // voice.enable (the switches), context.rank / compose / next / translate, learning.translator_device,
 // voice.device, voice.language, voice.itn.
 
@@ -96,8 +98,9 @@ bool word_row_on(const Config& config, int row) {
     if (row == 1) return config.laya.compose;
     return config.laya.next_words;
 }
-// A row is switched off: a word row by its General page switch, translation / voice by theirs.
+// A row is switched off: a word row by its General page switch, translation / voice / 高级模型's functions by theirs.
 bool row_off(const Config& config, int row) {
+    if (models::advanced_row(row)) return !advanced_row_on(config, row);
     return two_part(row) ? !models::feature_on(config, row == models::kTranslateRow ? models::Feature::kTranslate
                                                                                     : models::Feature::kVoice)
                          : !word_row_on(config, row);
@@ -169,6 +172,14 @@ std::string short_name(const std::string& text) {
     const std::size_t ascii = text.find(" (");
     if (ascii != std::string::npos && (at == std::string::npos || ascii < at)) at = ascii;
     return at == std::string::npos ? text : text.substr(0, at);
+}
+
+// The reason plugin_status.json has for `slot` (a name of kRows, plugin_host.h Reason); "": it works.
+std::string trouble_of(const json& entry, const std::string& slot) {
+    const auto troubles = entry.find("trouble");
+    if (troubles == entry.end() || !troubles->is_object()) return {};
+    const auto found = troubles->find(slot);
+    return found != troubles->end() && found->is_string() ? found->get<std::string>() : std::string();
 }
 
 std::string status_text_key(Status status, bool imported, bool voice) {
@@ -254,7 +265,7 @@ private:
     bool choice_usable(const Config& config, int row) const { return models_page::choice_usable(facts_, config, row); }
     Config::PluginsConfig chosen_plugins(const Config& config) const {
         Config::PluginsConfig plugins;
-        for (int i = 0; i < models::kScenarioRows; ++i) plugins.*(kRows[i].member) = row_plugin(config, i);
+        for (int i = 0; i < models::kAllRows; ++i) plugins.*(kRows[i].member) = row_plugin(config, i);
         return plugins;
     }
 
@@ -299,7 +310,9 @@ private:
 
     void ensure_translator_device(Config& config) { models_page::ensure_translator_device(facts_, config); }
     bool write_row(Config& config, int row, const std::string& value) {
-        return models_page::write_row(facts_, config, row, value);
+        const bool test = models_page::write_row(facts_, config, row, value);
+        if (models::advanced_row(row) && api_.own_model_chosen) api_.own_model_chosen(config, row);
+        return test;
     }
 
     // What the row says it uses: the built-in model's short name or the plugin's label.
@@ -346,6 +359,9 @@ private:
         bool separated = false;
         for (const PluginInfo& plugin : facts_.plugins) {
             if (!plugin.valid || !(plugin.*(kRows[row].capability))) continue;
+            // 高级选词 / 高级联想 beside the same plugin would change nothing.
+            if (row == models::kAdvancedRankRow && plugin.id == row_value(config, 0) && !same_as_models_page(config, row)) continue;
+            if (row == models::kAdvancedNextRow && plugin.id == row_value(config, 2) && !same_as_models_page(config, row)) continue;
             if (!separated && !items.empty()) items.push_back({{"sep", true}});
             separated = true;
             // Section 3: a voice plugin of a mode this host does not run is listed, not choosable.
@@ -384,22 +400,12 @@ private:
     }
 
     // ------------------------------------------------------------ texts of the rows and the list
-    std::string context_note(int index, int number, bool plugin) {
-        const int builtin = approx_builtin_chars(kContexts[index].role);
-        switch (models::context_note(plugin, number, builtin)) {
-        case models::ContextNote::kBuiltinCap: return fill(tr("models.context_builtin_cap"), {std::to_string(builtin)});
-        case models::ContextNote::kPlugin: return fill(tr("models.context_plugin"), {std::to_string(number)});
-        case models::ContextNote::kPluginNone: return tr("models.context_plugin_none");
-        case models::ContextNote::kNone: break;
-        }
-        return {};
-    }
-
     std::string row_desc(const Config& config, int row) {
         std::string text = tr(kRows[row].hint);
-        if (row >= 4) return text;
-        const std::string note = context_note(row, config.context.*(kContexts[row].member), !row_plugin(config, row).empty());
-        if (note.empty()) return text;
+        if (row >= kModelsPageContexts || row_plugin(config, row).empty()) return text;
+        const int number = context_value(config, kContexts[row]);
+        const std::string note =
+            number > 0 ? fill(tr("models.context_plugin"), {std::to_string(number)}) : tr("models.context_plugin_none");
         if (!text.empty() && static_cast<unsigned char>(text.back()) < 0x80) text += ' ';
         return text + note;
     }
@@ -419,7 +425,8 @@ private:
     // off say so ("Translation (off)").
     json used_for(const Config& config, const std::string& id) {
         json keys = json::array();
-        for (int i = 0; i < models::kScenarioRows; ++i) {
+        // The built-in models of this page; a plugin's functions of 高级模型 too.
+        for (int i = 0; i < (id.empty() ? models::kScenarioRows : models::kAllRows); ++i) {
             const std::string value = row_value(config, i);
             bool uses = false;
             if (two_part(i)) {
@@ -464,9 +471,17 @@ private:
                           std::to_string(static_cast<long long>(number("p50_ms") + 0.5)),
                           std::to_string(static_cast<long long>(number("p95_ms") + 0.5))});
         }
+        // Answers that came but could not be used (混输, 改错, 自动记忆).
+        std::int64_t unused = 0;
+        if (entry && entry->contains("unused") && (*entry)["unused"].is_object()) {
+            for (const json& one : (*entry)["unused"]) {
+                if (one.is_object() && one.contains("count") && one["count"].is_number_integer()) unused += one["count"].get<std::int64_t>();
+            }
+        }
+        if (unused > 0) calls += fill(tr("plugins.status_unused"), {std::to_string(unused)});
         std::string state;
         std::string detail;
-        switch (models::plugin_line_state(plugin->valid, checked, checked && consent->second, chosen,
+        switch (models::plugin_line_state(plugin->valid, checked, checked && consent->second.covers, chosen,
                                           flag("consent_withdrawn"), name, flag("needs_voice_ack"))) {
         case models::PluginLineState::kInvalid:
             state = tr("plugins.state_invalid");
@@ -484,13 +499,60 @@ private:
                     if (name == known) state = tr(("plugins.state_" + name).c_str());
                 }
                 state += calls;
-                detail = one_line(text("last_error"), 120);
+                detail = troubles(*entry);
+                const std::string error = one_line(text("last_error"), 120);
+                if (!error.empty()) detail += (detail.empty() ? "" : ": ") + error;
             }
             break;
         }
         std::string line = fill(tr("plugins.status_line"), {id, state});
         if (!detail.empty()) line += " (" + detail + ")";
         return line;
+    }
+
+    // Why an advanced row's plugin does not work, for its function's row; "" when nothing is known against it.
+    std::string own_problem(const Config& config, int row) {
+        const std::string id = row_value(config, row);
+        if (id.empty() || !facts_read_) return {};
+        if (!value_usable(row, id)) return tr("playground.uni.own_unusable");
+        const auto consent = consents_.find(id);
+        const bool sends_after = row == models::kAdvancedRankRow || row == models::kAdvancedNextRow;
+        if (consent != consents_.end() && (!consent->second.covers || (sends_after && !consent->second.after))) {
+            return tr("playground.uni.own_unconfirmed");
+        }
+        const auto entry = status_.find(id);
+        if (entry == status_.end() || !entry->is_object()) return {};
+        const auto text = [&](const char* key) {
+            const auto found = entry->find(key);
+            return found != entry->end() && found->is_string() ? found->get<std::string>() : std::string();
+        };
+        if (text("state") == "disabled") return tr("playground.uni.own_stopped");
+        const std::string reason = trouble_of(*entry, kRows[row].name);
+        return reason.empty() ? std::string() : tr(("plugins.error_" + reason).c_str());
+    }
+
+    // What is wrong with a plugin in the words of the candidate window, each once.
+    std::string troubles(const json& entry) {
+        std::string all;
+        std::vector<std::string> told;
+        for (const RowDef& row : kRows) {
+            const std::string reason = trouble_of(entry, row.name);
+            if (reason.empty() || std::find(told.begin(), told.end(), reason) != told.end()) continue;
+            told.push_back(reason);
+            all += (all.empty() ? "" : ", ") + tr(("plugins.error_" + reason).c_str());
+        }
+        return all;
+    }
+
+    // An advanced row for 高级模型's page: shown when there is something to choose, or something was chosen.
+    json own_row(const Config& config, int row) {
+        const std::string value = row_value(config, row);
+        const json items = row_items(config, row);
+        return {{"value", value},
+                {"items", items},
+                {"shown", items.size() > 1},
+                {"note", same_as_models_page(config, row) ? tr("playground.uni.same_model") : ""},
+                {"problem", own_problem(config, row)}};
     }
 
     // The built-in word model runs: one of the three General page switches is on for a row it serves (no plugin
@@ -738,6 +800,8 @@ private:
             rows[kRows[i].name] = std::move(row);
             using_now[kRows[i].name] = choice_label(i, value);
         }
+        json own = json::object();
+        for (int i = models::kScenarioRows; i < models::kAllRows; ++i) own[kRows[i].name] = own_row(config, i);
         json installed = json::array();
         installed.push_back({{"id", kBuiltinId},
                              {"name", tr("models.builtin")},
@@ -749,8 +813,8 @@ private:
         for (const PluginInfo& plugin : facts_.plugins) {
             json caps = json::array();
             if (plugin.valid) {
-                for (const RowDef& row : kRows) {
-                    if (plugin.*(row.capability)) caps.push_back(tr(row.label));
+                for (int i = 0; i < models::kAdvancedRankRow; ++i) {  // the last two are "rank" and "next" again
+                    if (plugin.*(kRows[i].capability)) caps.push_back(tr(kRows[i].label));
                 }
             }
             const auto host = status_.find(plugin.id);
@@ -771,6 +835,7 @@ private:
         const bool plugin_selected = !selected_.empty() && selected_ != kBuiltinId && find_plugin(selected_);
         json part = {
             {"rows", rows},
+            {"own", own},
             {"restart", models::context_needs_restart(loaded(), config)},
             {"fallback", fallback_text(config)},
             {"translator", translator_view(config)},
@@ -798,11 +863,17 @@ private:
         json cards = json::array();
         for (const auto& item : voice_devices()) cards.push_back({{"v", item.first}, {"text", item.second}});
         view["options"]["voice.device"] = cards;
+        json steps = json::array();
+        for (const int step : kContextSteps) {
+            steps.push_back({{"v", step}, {"text", step > 0 ? fill(tr("models.context_chars"), {std::to_string(step)}) : tr("models.context_none")}});
+        }
+        for (const ContextDef& context : kContexts) view["options"][context.path] = steps;
     }
 
     // ------------------------------------------------------------ refresh
     void refresh() {
         facts_.plugins = sv().plugins();
+        facts_read_ = true;
         status_ = sv().plugin_status();
         consents_.clear();
         ++consent_serial_;
@@ -841,14 +912,14 @@ private:
         const unsigned serial = consent_serial_;
         off_thread(
             [this, todo] {
-                std::vector<std::pair<std::string, bool>> granted;
-                for (const std::string& id : todo) granted.emplace_back(id, sv().consent_covers(id));
+                std::vector<std::pair<std::string, ConsentOnRecord>> granted;
+                for (const std::string& id : todo) granted.emplace_back(id, sv().consent_on_record(id));
                 return granted;
             },
-            [this, serial](std::vector<std::pair<std::string, bool>> granted) {
+            [this, serial](std::vector<std::pair<std::string, ConsentOnRecord>> granted) {
                 consent_running_ = false;
                 if (serial == consent_serial_) {
-                    for (const auto& [id, yes] : granted) consents_[id] = yes;
+                    for (const auto& [id, consent] : granted) consents_[id] = consent;
                 }
                 check_consents();  // plugins chosen meanwhile
                 emit_change();
@@ -865,25 +936,31 @@ private:
 
     // models::confirm_package in three steps: the package and plugin.json on a worker, the native dialog on
     // the window thread, the package again and the record on a worker.
+    // `after`: it is to get the text after the caret, which a consent of an earlier version did not say.
     void confirm_plugin(const std::string& id, std::function<void(Confirmed)> done) {
-        off_thread([this, id] { return sv().check_consent(id); },
+        const Config& config = draft();
+        const bool after = row_value(config, models::kAdvancedRankRow) == id || row_value(config, models::kAdvancedNextRow) == id;
+        confirm_plugin(id, after, std::move(done));
+    }
+    void confirm_plugin(const std::string& id, bool after, std::function<void(Confirmed)> done) {
+        off_thread([this, id, after] { return sv().check_consent(id, after); },
                    [this, id, done = std::move(done)](ConsentCheck check) mutable {
                        Confirmed result;
                        if (check.step == ConsentCheck::Step::kOnRecord) {
-                           consents_[id] = true;
+                           consents_[id] = check.on_record;
                            result.ok = true;
                            result.record = check.record;
                            return done(result);
                        }
                        if (check.step == ConsentCheck::Step::kUnusable) {
-                           if (check.unreadable) consents_[id] = false;
+                           if (check.unreadable) consents_[id] = {};
                            const std::string why = check.too_long ? tr("models.consent_too_long")
                                                    : check.unreadable ? tr("models.package_unreadable") + ": " + check.error
                                                                       : check.error;
                            result.error = fill(tr("plugins.unusable"), {one_line(id, 64), one_line(why, 400)});
                            return done(result);
                        }
-                       consents_[id] = false;
+                       consents_[id] = check.on_record;
                        std::string environment;
                        for (const auto& entry : check.env) {
                            environment += "\n    " + one_line(entry.first, kMostShown) + "=" +
@@ -914,7 +991,7 @@ private:
                                       } else if (saved.step == ConsentSave::Step::kNotSaved) {
                                           result.error = tr("plugins.consent_failed");
                                       } else {
-                                          consents_[id] = true;
+                                          consents_[id] = {true, true};
                                           result.ok = true;
                                           result.granted = true;
                                           result.record = saved.record;
@@ -962,6 +1039,7 @@ private:
         if (row < 0 || !args.contains("value") || !args["value"].is_string()) return reply.fail("bad_request");
         const std::string value = args["value"].get<std::string>();
         Config& config = draft();
+        if (models::advanced_row(row) && !config.uni.enable) return reply.fail("disabled");
         if (value == row_value(config, row)) return reply.ok({{"view", api_.view()}});
         bool disabled = false;
         if (!choosable(config, row, value, &disabled)) {
@@ -980,7 +1058,8 @@ private:
         // The consent belongs to the plugin, not to the scenario; then the voice confirmation.
         choosing_ = true;
         emit_change();
-        confirm_plugin(plugin, [this, row, value, plugin, reply](Confirmed confirmed) {
+        const bool after = row == models::kAdvancedRankRow || row == models::kAdvancedNextRow;
+        confirm_plugin(plugin, after, [this, row, value, plugin, reply](Confirmed confirmed) {
             models::VoiceAck voice = models::VoiceAck::kNotNeeded;
             std::string error = confirmed.error;
             if (confirmed.ok) {
@@ -1011,7 +1090,7 @@ private:
     int row_index(const json& args) const {
         if (!args.contains("row") || !args["row"].is_string()) return -1;
         const std::string name = args["row"].get<std::string>();
-        for (int i = 0; i < models::kScenarioRows; ++i) {
+        for (int i = 0; i < models::kAllRows; ++i) {
             if (name == kRows[i].name) return i;
         }
         return -1;
@@ -1248,6 +1327,7 @@ private:
                         models::clear_plugin(&draft().plugins, id);
                         models::clear_plugin(&loaded().plugins, id);
                         draft().plugins.enable = models::derived_enable(draft().plugins);
+                        if (api_.own_model_gone) api_.own_model_gone();
                         if (failed) {
                             result["error"] = fill(tr("models.delete_failed"), {id, outcome.deleted.folder_left_at});
                         } else {
@@ -1490,6 +1570,7 @@ private:
                         draft().plugins.generation = after_clear;
                         loaded().plugins.generation = after_clear;
                     }
+                    if (api_.own_model_gone) api_.own_model_gone();
                     note_ = fill(tr("models.replaced_declined"), {id});
                     result["note"] = note_;
                     if (!error.empty()) result["error"] = error;
@@ -1872,6 +1953,18 @@ private:
         };
         api_.add_table(std::move(rows));
 
+        // 高级模型's rows, for the window only.
+        SettingsTable own;
+        for (int row = models::kScenarioRows; row < models::kAllRows; ++row) own.paths.push_back(kRows[row].path);
+        own.value = [](const Config& config, const std::string& path) -> json { return row_value(config, row_of(path)); };
+        own.enabled = [self](const Config& config, const std::string&) { return config.uni.enable && !self->choosing_; };
+        own.set = [self, enabled = own.enabled](Config& config, const std::string& path, const json& value) {
+            if (!value.is_string()) return general::SetError::kWrongType;
+            if (!enabled(config, path)) return general::SetError::kDisabled;
+            return self->set_row(config, row_of(path), value.get<std::string>());
+        };
+        api_.add_table(std::move(own));
+
         api_.add_table(context_table());
 
         SettingsTable options = model_options_table(facts);
@@ -1918,8 +2011,9 @@ private:
 
     WebApi& api_;
     ModelFacts facts_;
+    bool facts_read_ = false;  // the plugins
     json status_ = json::object();
-    std::map<std::string, bool> consents_;
+    std::map<std::string, ConsentOnRecord> consents_;
     unsigned consent_serial_ = 0;
     bool consent_running_ = false;
     // What a check found about the releases (translator, SenseVoice, Qwen3-ASR).

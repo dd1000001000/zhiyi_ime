@@ -62,16 +62,33 @@ std::wstring said_twice(const std::string& context) {
     return {};
 }
 
+// Leaves out the words that would begin the sentence the text ends with twice a third time.
+class NoThirdTime {
+public:
+    explicit NoThirdTime(const std::string& context) : said_(cxxime::plugin::utf8(said_twice(context))) {}
+    void clean(std::vector<std::string>* words) const {
+        words->erase(std::remove_if(words->begin(), words->end(), [&](const std::string& word) { return again(word); }),
+                     words->end());
+    }
+    void clean(std::vector<cxxime::ProposedWord>* pool) const {
+        pool->erase(std::remove_if(pool->begin(), pool->end(),
+                                   [&](const cxxime::ProposedWord& word) { return again(word.text); }),
+                    pool->end());
+    }
+
+private:
+    bool again(const std::string& word) const {
+        return !said_.empty() && (said_.compare(0, word.size(), word) == 0 || word.compare(0, said_.size(), said_) == 0);
+    }
+    const std::string said_;
+};
+
 }  // namespace
 
 std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsProvider*>& chain, cxxime::NextWordsAsk ask,
                                            UniScorer& scorer, const cxxime::PluginRankQuery* second,
                                            UniScorer::Clock::time_point until, long long* source_ms) {
     std::vector<cxxime::ProposedWord> pool;
-    const std::string said = second ? cxxime::plugin::utf8(said_twice(ask.context)) : std::string();
-    const auto again = [&](const std::string& word) {  // it would begin that sentence a third time
-        return !said.empty() && (said.compare(0, word.size(), word) == 0 || word.compare(0, said.size(), said) == 0);
-    };
     const bool loaded = second && scorer.ready();
     if (second) {
         ask.pool = &pool;
@@ -82,13 +99,9 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
     std::vector<std::string> now = cxxime::next_words_from_chain(chain, ask).value_or(std::vector<std::string>());
     *source_ms = std::chrono::duration_cast<std::chrono::milliseconds>(UniScorer::Clock::now() - started).count();
     if (!second) return now;
-    const auto without_again = [&](std::vector<std::string> words) {
-        words.erase(std::remove_if(words.begin(), words.end(), again), words.end());
-        return words;
-    };
-    now = without_again(std::move(now));
-    pool.erase(std::remove_if(pool.begin(), pool.end(), [&](const cxxime::ProposedWord& word) { return again(word.text); }),
-               pool.end());
+    const NoThirdTime third_time(ask.context);
+    third_time.clean(&now);
+    third_time.clean(&pool);
 
     cxxime::PluginRankQuery query = *second;
     for (const cxxime::ProposedWord& word : pool) {
@@ -96,7 +109,7 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
     }
     std::vector<std::string> rests;  // 智能 after 具身
     for (const std::string& word : second->user_words) rests.push_back(cxxime::rest_of_word(word, second->context));
-    rests = without_again(std::move(rests));
+    third_time.clean(&rests);
     join_words(rests, static_cast<int>(rests.size()), *ask.config, &pool, &query);
     if (query.candidates.size() < 2) return now;
     if (!loaded) {
@@ -104,8 +117,90 @@ std::vector<std::string> scored_next_words(const std::vector<cxxime::NextWordsPr
         return now;
     }
     const UniScorer::Reading reading = scorer.read(*second);
-    join_words(without_again(scorer.note_words(*second, reading)), ask.config->uni.predict.note_words, *ask.config, &pool, &query);
+    std::vector<std::string> noted = scorer.note_words(*second, reading);
+    third_time.clean(&noted);
+    join_words(noted, ask.config->uni.predict.note_words, *ask.config, &pool, &query);
     const std::optional<cxxime::PluginRankAnswer> answer = scorer.ask(query, until, &reading);
     if (!answer || answer->scores.size() != query.candidates.size()) return now;
     return cxxime::next_words_page(*ask.config, pool, answer->scores, ask.count);
+}
+
+NextWordsOfTwo::NextWordsOfTwo(std::shared_ptr<const cxxime::Config> config, cxxime::NextWordsAsk ask, Later later)
+    : config_(std::move(config)), ask_(std::move(ask)), later_(std::move(later)) {}
+
+void NextWordsOfTwo::start(cxxime::plugin::Host& host, const cxxime::plugin::NextRequest& own,
+                           cxxime::NextWordsProvider* builtin, long long* source_ms) {
+    using cxxime::plugin::Capability;
+    ask_plugin(host, own, Capability::kAdvancedNext, &NextWordsOfTwo::own_);
+    if (!builtin) {
+        ask_plugin(host, cxxime::plugin::next_request(ask_.context, ask_.lang, ask_.count, config_->laya.next_min_probability),
+                   Capability::kNext, &NextWordsOfTwo::source_);
+        return;
+    }
+    std::vector<cxxime::ProposedWord> pool;
+    cxxime::NextWordsAsk ask = ask_;
+    ask.pool = &pool;
+    ask.propose = config_->uni.predict.pool;
+    const auto started = UniScorer::Clock::now();
+    std::vector<std::string> words = builtin->words(ask).value_or(std::vector<std::string>());
+    *source_ms = std::chrono::duration_cast<std::chrono::milliseconds>(UniScorer::Clock::now() - started).count();
+    answered(&NextWordsOfTwo::source_, std::move(words), std::move(pool));
+}
+
+void NextWordsOfTwo::ask_plugin(cxxime::plugin::Host& host, cxxime::plugin::NextRequest request,
+                                cxxime::plugin::Capability capability, Side NextWordsOfTwo::*side) {
+    const auto done = [self = shared_from_this(), side](cxxime::plugin::NextResult result) {
+        std::vector<cxxime::ProposedWord> pool = cxxime::plugin::proposed_words(result);
+        self->answered(side, std::move(result.words), std::move(pool));
+    };
+    if (host.ready(capability) && host.next(std::move(request), done, capability)) return;
+    host.start(capability);  // nothing when it cannot run
+    answered(side, {}, {});
+}
+
+void NextWordsOfTwo::answered(Side NextWordsOfTwo::*side, std::vector<std::string> words,
+                              std::vector<cxxime::ProposedWord> pool) {
+    const NoThirdTime third_time(ask_.context);
+    third_time.clean(&words);
+    third_time.clean(&pool);
+    bool late = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        late = waited_ && !words.empty();
+        this->*side = Side{true, std::move(words), std::move(pool)};
+    }
+    changed_.notify_all();
+    if (late && later_) later_(shared_from_this());
+}
+
+std::vector<std::string> NextWordsOfTwo::wait(UniScorer::Clock::time_point until) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait_until(lock, until, [this] { return source_.answered && own_.answered; });
+    waited_ = true;
+    return page_locked();
+}
+
+std::vector<std::string> NextWordsOfTwo::page() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return page_locked();
+}
+
+std::vector<std::string> NextWordsOfTwo::page_locked() const {
+    const auto words_in = [](const std::vector<cxxime::ProposedWord>& pool) {
+        return std::count_if(pool.begin(), pool.end(), [](const cxxime::ProposedWord& word) { return !word.mark; });
+    };
+    const auto from_source = words_in(source_.pool), from_own = words_in(own_.pool);
+    if (from_source < 2 || from_own < 2) {
+        const bool own_first = from_own > from_source;
+        std::vector<std::string> page = own_first ? cxxime::next_words_page(*config_, own_.pool, {}, ask_.count) : source_.words;
+        const std::vector<cxxime::ProposedWord>& other = own_first ? source_.pool : own_.pool;
+        for (const cxxime::ProposedWord& word : other) {
+            if (word.mark || page.size() >= ask_.count || std::find(page.begin(), page.end(), word.text) != page.end()) continue;
+            page.push_back(word.text);
+        }
+        return page;
+    }
+    std::vector<cxxime::ProposedWord> pool = source_.pool;
+    const std::vector<cxxime::Score> second = cxxime::join_proposed(&pool, own_.pool);
+    return cxxime::next_words_page(*config_, pool, second, ask_.count);
 }

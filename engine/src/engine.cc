@@ -472,16 +472,14 @@ void append_bounded(std::string& history, const std::string& text) {
 }
 
 // F4: how much of the history laya_context(state), and so continuation_key, carries: the most the built-in
-// models read (word choice and English 512, composition 640: approx_builtin_cap) and the number of a chosen
-// rank / compose plugin (up to 1024). 640 by default. What lies further back reaches nobody, so the key
+// models can read (word choice and English 512, composition 640: approx_builtin_cap) and the number of a chosen
+// rank / compose plugin, 高级选词's too (up to 1024). 640 by default. What lies further back reaches nobody, so the key
 // need not copy it on every key.
 std::size_t composition_context_chars(const Config& config) {
     int chars = (std::max)({approx_builtin_cap(ContextRole::kRank), approx_builtin_cap(ContextRole::kRank, true),
                             approx_builtin_cap(ContextRole::kCompose)});
-    if (plugin_chosen(config, ModelScenario::kRank)) chars = (std::max)(chars, role_chars(config, ContextRole::kRank));
-    if (plugin_chosen(config, ModelScenario::kCompose)) {
-        chars = (std::max)(chars, role_chars(config, ContextRole::kCompose));
-    }
+    chars = (std::max)({chars, role_chars(config, ContextRole::kRank), role_chars(config, ContextRole::kCompose),
+                        advanced_chars(config, AdvancedFunction::kRank).before});
     return static_cast<std::size_t>((std::min)(chars, kMaxContextChars));
 }
 
@@ -929,6 +927,8 @@ bool Engine::refresh_continuation(const std::string& key) {
     // first page would close the panel under the user (the next Space would pick from row 0).
     // The late answer is dropped; the next key composes again.
     if (expanded_panel_current()) return false;
+    // Nor over the words zhuyin's window lists: shut, it reads the sentences again.
+    if (zhuyin_ && context_.zhuyin.window_open && zhuyin_picks_shown_) return false;
     if (english_composing_ && context_.composition().active().scheme == CompositionScheme::kInlineAscii) {
         // English word completion: a rank plugin's answer for the typed word came in
         // (rank_english_with_plugin); the list is built again with it.
@@ -1669,6 +1669,8 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
         result = symbol_processor_.process_key(event, context_, symbol_trigger_enabled);
     } else if (UvModeProcessor::is_active(context_) || table_pinyin) {
         result = uv_processor_.process_key(event, normalized, context_);
+    } else if (zhuyin_ && is_modifier_key(event.keycode)) {
+        result = ProcessResult::REJECTED;  // alone it leaves zhuyin's open window as it is (Shift, then a mark)
     } else {
         // Z6 逐字式: the next syllable's key commits the character highlighted (or the first) first.
         const char typed = plain_key_char(event);
@@ -1891,22 +1893,12 @@ void Engine::commit_with_punctuation(Context& context, const std::string& output
     // F1 error state: no candidate to commit (the key is eaten before it gets here).
     if (context.aux_error()) return;
     // Zhuyin (issue #62 Z4): the sentence as shown, symbols still typed included, then the mark.
-    if (zhuyin_ && context.is_composing() && !context.zhuyin.empty()) {
-        // 逐字式 (Z6): the character highlighted (or the first), learned as a pick, then the mark.
-        if (context.zhuyin.by_char && context.zhuyin.typing.empty()) {
-            const CandidateEntry* entry = context.candidate_entry(std::max(context.highlighted(), 0));
-            const auto* action = entry ? std::get_if<TextSelectionAction>(&entry->selection) : nullptr;
-            if (action && action->consumed_input_bytes == context.active_input().size() && context.commit_entry(*entry)) {
-                context.committed_text += output;
-                context.set_commit_source(CommitSource::kCandidate);
-                return;
-            }
-        }
-        std::string text = context.composition().converted_text(WordSpacing{context.word_spacing().on, {}}) +
-                           zhuyin_sentence_text(context) + output;
-        context.reset();
-        context.committed_text = std::move(text);
-        context.set_commit_source(CommitSource::kRawCodePretransformed);
+    // 逐字式 (Z6): the character highlighted. After a sentence and a mark come no next words, after a character they do.
+    if (context.composing_zhuyin()) {
+        const bool by_char = context.zhuyin.by_char;
+        context.commit_zhuyin();
+        context.committed_text += output;
+        if (!by_char) context.set_commit_source(CommitSource::kRawCodePretransformed);
         return;
     }
     const int selectable_count = context.selectable_candidate_count();
@@ -2181,9 +2173,6 @@ bool Engine::select_candidate(int index) {
     ZhuyinComposition& zhuyin = context_.zhuyin;
     if (zhuyin_ && zhuyin.window_open && zhuyin_picks_shown_) {
         if (!zhuyin_pick(zhuyin, zhuyin.pick_first + static_cast<std::size_t>(index))) return false;
-        zhuyin.window_open = false;
-        zhuyin.picks.clear();
-        zhuyin.pick_first = 0;
         refresh_zhuyin(false, QueryDeadline::from_now(query_deadline_ms_));
         return true;
     }
@@ -2290,6 +2279,7 @@ void Engine::reset_composition_state() {
     compose_plugin_ = {};
     choice_page_ = {};
     context_.reset();
+    kept_.reset();
     ascii_composer_.finish_temporary_ascii();
 }
 
@@ -3028,7 +3018,9 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             align_finished_part(request.input, sentence_limits.tail_letters, result);
         }
         if (plugin_on) rank_with_plugin(state, result, spells_exactly, options.second_scores);
-        if (choice_alone && options.second_scores) rank_with_choice(state, result, options.second_scores);
+        if (options.second_scores && (choice_alone || (builtin_rank && choice_replaces_model()))) {
+            rank_with_choice(state, result, options.second_scores, spells_exactly);
+        }
         result.plugin_ordered =
             (compose_on && !compose_plugin_.shown_key.empty()) || (plugin_on && !rank_plugin_.shown_key.empty());
         shuangpin_bridge_learning_keys(bridge_codes, result);
@@ -3324,8 +3316,7 @@ std::shared_ptr<PluginRankQuery> Engine::make_plugin_query(const CompositionStat
     if (method.model_reading != ModelReading::kNothing) {
         query->pinyin = model_pinyin(input, result, ModelReading::kSyllables);
     }
-    // F4 (U-a): exactly the role's number, context.rank or context.compose (0-1024), even past what the
-    // built-in model reads (min(number, 512 / 640)).
+    // F4 (U-a): the role's number, context.rank or context.compose (0-1024).
     const int chars = role_chars(config, role);
     query->context = tail_chars(laya_context(state), static_cast<std::size_t>(chars));
     for (const std::size_t i : compared) {
@@ -3750,6 +3741,9 @@ void Engine::refresh_english_candidates() {
                        runtime_->config(), laya_context(context_.composition()), typed, words, may_record(),
                        choice_for_english(context_.composition(), typed))) {
             by = RecommendedBy::kLayaWord;
+        } else if (runtime_->config().laya.rank && choice_replaces_model() &&
+                   rank_english_with_choice(context_.composition(), typed, words)) {
+            by = RecommendedBy::kRule;
         }
         bool recommended = by != RecommendedBy::kNone;
         bool plugin_ranked = by == RecommendedBy::kPluginRank;
@@ -5102,11 +5096,9 @@ std::size_t utf8_chars(const std::string& text) {
 TranslationResult Engine::translate_zhuyin_span(std::size_t first, std::size_t count, const std::string& before,
                                                 const QueryDeadline& deadline, int paging) {
     const ZhuyinComposition& zhuyin = context_.zhuyin;
-    std::string keys;
+    const std::string keys = zhuyin_keys(zhuyin, first, count);
     std::vector<uint8_t> tones;
     for (std::size_t i = first; i < first + count && i < zhuyin.syllables.size(); ++i) {
-        if (!keys.empty()) keys += '\'';
-        keys += zhuyin.syllables[i].pinyin;
         tones.push_back(zhuyin.syllables[i].tone);
     }
     if (std::all_of(tones.begin(), tones.end(), [](uint8_t tone) { return tone == 0; })) tones.clear();
@@ -5142,8 +5134,7 @@ std::vector<ZhuyinComposition::Piece> Engine::compose_zhuyin_run(std::size_t fir
     for (std::size_t at = first; at < last;) {
         const TranslationResult translated =
             at == first && head != nullptr ? *head : translate_zhuyin_span(at, last - at, before, deadline);
-        std::string keys;  // the keys the translation read
-        for (std::size_t i = at; i < last; ++i) keys += (i == at ? "" : "'") + zhuyin.syllables[i].pinyin;
+        const std::string keys = zhuyin_keys(zhuyin, at, last - at);  // the keys the translation read
         ZhuyinComposition::Piece piece{at, 1, zhuyin.syllables[at].shown};  // nothing reads it: its symbols
         for (const CandidateEntry& entry : translated.entries) {
             const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
@@ -5168,15 +5159,21 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
     const Config& config = runtime_->config();
     const std::size_t size = zhuyin.syllables.size();
     const std::size_t caret = std::min(zhuyin.caret, size);
-    // 选字从: the words ending at the caret, or starting there; the other side at either end.
+    // The words of the marked word, from its first syllable; without one 选字从: the words ending at the caret, or
+    // starting there; the other side at either end.
+    const ZhuyinComposition::Piece* word = zhuyin_marked_word(zhuyin);
     bool before = config.input_methods.zhuyin.select_from != "after";
     if (before && caret == 0) before = false;
     if (!before && caret == size) before = true;
-    const std::size_t room = before ? caret : size - caret;
+    if (word != nullptr) before = false;
+    const std::size_t start = word != nullptr ? word->first : caret;
+    const std::size_t room = word != nullptr ? word->count : before ? caret : size - caret;
+    const std::size_t most = static_cast<std::size_t>(config.zhuyin_pick_max_syllables);
     const std::vector<std::string> cells = zhuyin_cells(zhuyin);
     std::unordered_set<std::string> listed;
-    for (std::size_t length = std::min<std::size_t>(room, config.zhuyin_pick_max_syllables); length > 0; --length) {
-        const std::size_t first = before ? caret - length : caret;
+    for (std::size_t length = word != nullptr ? room : std::min(room, most); length > 0; --length) {
+        if (length > most && length != room) continue;
+        const std::size_t first = before ? caret - length : start;
         // A word never reads across a break (Tab).
         if (std::any_of(zhuyin.breaks.begin(), zhuyin.breaks.end(),
                         [&](std::size_t cut) { return first < cut && cut < first + length; })) {
@@ -5184,8 +5181,7 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
         }
         std::string left;
         for (std::size_t i = 0; i < first; ++i) left += cells[i];
-        std::string keys;
-        for (std::size_t i = first; i < first + length; ++i) keys += (i == first ? "" : "'") + zhuyin.syllables[i].pinyin;
+        const std::string keys = zhuyin_keys(zhuyin, first, length);
         std::vector<CandidateEntry> entries = translate_zhuyin_span(first, length, left, deadline).entries;
         if (length == 1) {  // one syllable: its characters past the first page too
             TranslationResult more =
@@ -5194,13 +5190,15 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
         }
         for (CandidateEntry& entry : entries) {
             const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-            // Words of the dictionary and the user's, not sentences composed over several syllables.
+            // Words of the dictionary and the user's, not sentences composed over several syllables; the marked word
+            // itself may be composed.
             const bool composed = length > 1 && entry.candidate.origin == CandidateOrigin::kComposed;
-            if (action == nullptr || composed || action->consumed_input_bytes != keys.size() ||
+            if (action == nullptr || (composed && (word == nullptr || action->text != word->text)) ||
+                action->consumed_input_bytes != keys.size() ||
                 utf8_chars(action->text) != length || !listed.insert(action->text).second) {
                 continue;
             }
-            zhuyin.picks.push_back({first, length, action->text});
+            zhuyin.picks.push_back({first, length, action->text, *action});
             zhuyin_pick_entries_.push_back(std::move(entry));
         }
     }
@@ -5209,6 +5207,16 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
 void Engine::refresh_zhuyin(bool input_changed, const QueryDeadline& deadline) {
     ZhuyinComposition& zhuyin = context_.zhuyin;
     if (input_changed) zhuyin_picks_shown_ = false;  // the key translated the whole input again
+    if (!zhuyin.window_open && zhuyin_picks_shown_) {
+        // Shut: the whole input's candidates again (Enter commits the first, learned, when it is the sentence).
+        zhuyin_picks_shown_ = false;
+        TranslationResult translated = translate_current_composition(deadline);
+        if (translated.usable()) {
+            context_.update_translation(std::move(translated));
+        } else {
+            context_.clear_translation();
+        }
+    }
     const std::size_t size = zhuyin.syllables.size();
     if (zhuyin.by_char || zhuyin.keys_are_typing || zhuyin_active_count(zhuyin, context_.composition()) != size) {
         zhuyin.sentence.clear();
@@ -5223,7 +5231,8 @@ void Engine::refresh_zhuyin(bool input_changed, const QueryDeadline& deadline) {
             key += '|' + std::to_string(lock.first) + ',' + std::to_string(lock.count) + ',' + lock.text;
         }
         for (std::size_t cut : zhuyin.breaks) key += '/' + std::to_string(cut);
-        if (plain && !zhuyin_picks_shown_) {
+        const bool out_of_time = key == zhuyin.sentence_key && context_.translation().entries.empty();
+        if (plain && !zhuyin_picks_shown_ && !out_of_time) {
             zhuyin.sentence = compose_zhuyin_run(0, size, {}, deadline, &context_.translation());
             zhuyin.sentence_key = key;
         } else if (key != zhuyin.sentence_key) {
@@ -5241,6 +5250,12 @@ void Engine::refresh_zhuyin(bool input_changed, const QueryDeadline& deadline) {
             zhuyin.sentence_key = key;
         }
     }
+    if (!zhuyin.by_word) {
+        zhuyin.words.clear();
+        zhuyin.word_ends.clear();
+    } else if (zhuyin.picks.empty()) {
+        cut_zhuyin_words();
+    }
     // The window's words at the caret (整句式), a page of them shown.
     if (zhuyin.window_open && !zhuyin.by_char) {
         if (zhuyin.picks.empty()) {
@@ -5255,16 +5270,6 @@ void Engine::refresh_zhuyin(bool input_changed, const QueryDeadline& deadline) {
             context_.update_translation(std::move(page));
             zhuyin_picks_shown_ = true;
             zhuyin_shown_first_ = zhuyin.pick_first;
-        }
-    }
-    if (!zhuyin.window_open && zhuyin_picks_shown_) {
-        // Shut: the whole input's candidates again (Enter commits the first, learned, when it is the sentence).
-        zhuyin_picks_shown_ = false;
-        TranslationResult translated = translate_current_composition(deadline);
-        if (translated.usable()) {
-            context_.update_translation(std::move(translated));
-        } else {
-            context_.clear_translation();
         }
     }
 }

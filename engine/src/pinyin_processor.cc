@@ -177,14 +177,15 @@ ProcessResult PinyinProcessor::process_key(const KeyEvent& event, Context& conte
         return ProcessResult::ACCEPTED;
     }
 
-    // Tab locks; the keys that move in a list have none to move in after a locked part, and the program must not
-    // get them with the composition open.
-    if (context.tab_locks && context.is_composing() && context.composition_scheme() == CompositionScheme::kPinyin) {
-        if (is_cycle_key(event) && !event.is_shift()) return process_lock_key(context);
-        if (context.only_converted() && (is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR ||
-                                         vk == VK_NEXT)) {
-            return ProcessResult::ACCEPTED;
-        }
+    if (context.tab_locks && context.is_composing() && context.composition_scheme() == CompositionScheme::kPinyin &&
+        is_cycle_key(event) && !event.is_shift()) {
+        return process_lock_key(context);
+    }
+    // The keys that move in a list have none to move in after a locked part, and the program must not get them with
+    // the composition open.
+    if (context.only_converted() && (is_cycle_key(event) || vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR ||
+                                     vk == VK_NEXT)) {
+        return ProcessResult::ACCEPTED;
     }
 
     // Space: the highlighted candidate; with none, what was typed stays, as in the error state of aux codes

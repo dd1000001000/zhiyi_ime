@@ -43,19 +43,20 @@ struct RowDef {
     const char* name;      // the page's name of the row
     const char* path;      // its config.set path
     const char* label;     // ui key
-    const char* hint;
-    const char* fallback;  // what the scenario shows when its plugin cannot answer
+    const char* hint;      // nullptr: an advanced row (models::advanced_row)
+    const char* fallback;  // what the scenario shows when its plugin cannot answer; nullptr: an advanced row
     std::string Config::PluginsConfig::*member;
     bool (PluginInfo::*capability);
 };
-extern const RowDef kRows[models::kScenarioRows];
+extern const RowDef kRows[models::kAllRows];
 
 struct ContextDef {
     const char* path;
-    int Config::ContextConfig::*member;
-    ContextRole role;
+    int& (*number)(Config& config);
+    int row;  // of kRows: used, and shown, while a plugin is chosen there
 };
-extern const ContextDef kContexts[4];
+extern const ContextDef kContexts[7];  // the Models page's four, 高级模型's three
+constexpr int kModelsPageContexts = 4;
 
 inline bool two_part(int row) { return row == models::kTranslateRow || row == models::kVoiceRow; }
 inline models::Feature feature_of(int row) {
@@ -65,9 +66,14 @@ inline models::Feature feature_of(int row) {
 // ------------------------------------------------------------ rows
 
 int row_of(const std::string& path);  // of kRows; -1: none
-// The choice (the translation and voice rows: the plugin or the built-in model, the switch aside).
+// The choice (the translation and voice rows: the plugin or the built-in model, the switch aside; an advanced row:
+// "" is the downloaded model).
 std::string row_value(const Config& config, int row);
 std::string row_plugin(const Config& config, int row);
+// An advanced row: the function works in `config`: its switch, 高级模型 and what it builds on are on.
+bool advanced_row_on(const Config& config, int row);
+// An advanced row: the Models page uses the same plugin for the same, so this one is not asked.
+bool same_as_models_page(const Config& config, int row);
 
 const PluginInfo* find_plugin(const ModelFacts& facts, const std::string& id);
 // A plugin the row can use: valid, offering the row's capability, a voice mode this host runs.
@@ -112,7 +118,7 @@ bool option_enabled(const ModelFacts& facts, const Config& config, const std::st
 general::SetError set_option(const ModelFacts& facts, Config& config, const std::string& path,
                              const nlohmann::json& value);
 
-// ------------------------------------------------------------ the two switches, the context numbers
+// ------------------------------------------------------------ the two switches, the numbers of characters before the caret
 
 // 2026-12-10: learning.translator (Learning page) and voice.enable (Voice page). On = what the engine does
 // (feature_on); a switch that is off and has no usable choice is grayed (R3: "download a model first");
@@ -124,7 +130,9 @@ general::SetError set_switch(const ModelFacts& facts, Config& config, const std:
                              const nlohmann::json& value);
 
 const ContextDef* find_context(const std::string& path);
-// A number 0-1024, or the box's text: digits (full-width too), spaces around; blank keeps the number.
+int context_value(const Config& config, const ContextDef& context);
+bool context_enabled(const Config& config, const std::string& path);
+// One of kContextSteps (context_budget.h).
 general::SetError set_context(Config& config, const std::string& path, const nlohmann::json& value);
 
 }  // namespace models_page

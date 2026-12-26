@@ -91,6 +91,7 @@ struct VoiceDeadline {
 struct VoiceOutcome {
     std::optional<std::string> text;
     std::optional<VoiceUi::Message> message;
+    bool shortened = false;  // `text` is only the beginning
     // Issue #78: the built-in model's time for the text (its loading not included); a plugin's is timed by the
     // plugin host.
     std::optional<std::uint32_t> model_ms;
@@ -222,7 +223,10 @@ private:
     // the backstop, and a "stream" plugin's text while speaking.
     void watch_plugin();
     void show_plugin_partial(uint64_t generation);
-    std::string tidy(std::string text, uint32_t owner);
+    // *shortened: set when the end did not fit.
+    std::string tidy(std::string text, uint32_t owner, bool* shortened = nullptr);
+    // Shows it, or for a plugin that does not work what is wrong with it.
+    void show_message(VoiceUi::Message message);
     VoiceSession session_locked() const;
 
     Sessions sessions_;

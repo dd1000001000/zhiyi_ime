@@ -14,6 +14,7 @@
 
 #include <cxxime/english_lexicon.h>
 #include <cxxime/logging.h>
+#include <cxxime/model_provider.h>
 #include <cxxime/text_correction.h>
 
 namespace {
@@ -49,6 +50,23 @@ Notice notice_of(CorrectionRead read) {
     case CorrectionRead::kBusy: return Notice::kBusy;
     default: return Notice::kNone;
     }
+}
+
+std::string own_model_of(const cxxime::Config& config) {
+    return cxxime::own_model(config.plugins, cxxime::AdvancedFunction::kCorrect);
+}
+
+// '\n' as `text` writes its line breaks; as the engine's commits ("\r\n") when it has none.
+std::wstring with_line_breaks_of(std::wstring_view text, const std::wstring& change) {
+    std::wstring line_break = L"\r\n";
+    const std::size_t at = text.find_first_of(L"\r\n");
+    if (at != std::wstring_view::npos && text.substr(at, 2) != line_break) line_break = text[at];
+    std::wstring out;
+    for (const wchar_t c : change) {
+        if (c == L'\n') out += line_break;
+        else out += c;
+    }
+    return out;
 }
 
 const char* tag_of(bool tidy, bool traditional) {
@@ -167,19 +185,25 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         const bool nothing = view.changes.empty();
         CXXIME_LOG(L"correct pieces=%zu failed=%d changes=%zu ms=%lld", pieces.size(), failed, view.changes.size(),
                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count()));
+        std::wstring trouble;
+        if (failed && model.own_trouble && !own_model_of(*config).empty()) trouble = wide(model.own_trouble(*config));
         if (nothing) {
             state = State::kMessage;
-            say(failed ? when_nothing_worked : Notice::kNoChanges);
+            view = {};
+            view.notice = failed ? when_nothing_worked : Notice::kNoChanges;
+            view.trouble = trouble;
+            ui->show(view);
             return;
         }
         state = State::kReady;
         view.done = view.text.size();
         view.notice = failed ? Notice::kSomeFailed : Notice::kNone;
         view.count = failed;
+        view.trouble = trouble;
         show();
     }
 
-    // Both answers are looked at: takes the piece's changes and goes on. False: another answer has to come first.
+    // Of the built-in model. Both answers are looked at. False: another answer has to come first.
     bool settle(const cxxime::CorrectionRules& rules) {
         const std::optional<Answer>& correct = answers[0];
         const std::optional<Answer>& tidy = answers[1];
@@ -190,7 +214,13 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         // The model is still being loaded, which can take longer than a piece may: this piece is asked again. That ends,
         // since a model that does not start is kUnavailable.
         if (!tidied && !correct->usable && (tidy->status == uni::Status::kLoading || correct->status == uni::Status::kLoading)) return true;
-        const Answer& taken = tidied ? *tidy : *correct;
+        take(tidied ? *tidy : *correct);
+        return true;
+    }
+
+    // Takes the piece's changes and goes on.
+    void take(const Answer& taken) {
+        const cxxime::CorrectionPiece at = pieces[piece];
         for (const CorrectionChange& change : taken.changes) view.changes.push_back({at.start + change.start, change.length, change.text});
         failed += !taken.usable;
         failed_running = taken.usable ? 0 : failed_running + 1;
@@ -206,7 +236,6 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
             view.done = pieces[piece].start;
             show();
         }
-        return true;
     }
 
     // ---- without the lock ----
@@ -225,7 +254,7 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         return rules;
     }
 
-    // The current piece of text `asked`, once with each tag.
+    // The current piece of text `asked`: the built-in model once with each tag, the user's own model once.
     void ask(std::uint64_t asked) {
         std::shared_ptr<const cxxime::Config> settings;
         UniQueue::Options with;
@@ -257,6 +286,33 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         prompt.after = utf8(follows);
         if (model.add_notes) model.add_notes(prompt.input, &prompt);
         if (model.add_words) model.add_words(prompt.input, &prompt);
+        // False: closed or settled meanwhile, so nobody else cancels it.
+        const auto keep = [&](UniQueue::Ticket ticket) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (number == asked && state == State::kRunning && piece == index) {
+                    tickets.push_back(ticket);
+                    return true;
+                }
+            }
+            model.cancel(ticket);
+            return false;
+        };
+        if (!own_model_of(*settings).empty()) {
+            prompt.before = utf8(precedes);
+            const UniQueue::Ticket ticket =
+                model.write_own(*settings, prompt, [weak = weak_from_this(), asked, index, text](uni::Written written) {
+                    if (const std::shared_ptr<Impl> self = weak.lock()) self->own_answered(asked, index, text, written);
+                });
+            if (ticket != 0) {
+                keep(ticket);
+                return;
+            }
+            uni::Written refused;
+            refused.status = uni::Status::kUnavailable;
+            own_answered(asked, index, text, refused);
+            return;
+        }
         for (const bool tidy : {true, false}) {
             prompt.tag = tag_of(tidy, hant);
             prompt.before = tidy ? std::string() : utf8(precedes);  // 整理 was trained without it
@@ -265,17 +321,26 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
                 [weak = weak_from_this(), settings, asked, index, tidy, text, follows](uni::Written written) {
                     if (const std::shared_ptr<Impl> self = weak.lock()) self->answered(*settings, asked, index, tidy, text, follows, written);
                 });
-            bool late = false;  // closed or settled meanwhile, so nobody else cancels it
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                late = number != asked || state != State::kRunning || piece != index;
-                if (!late) tickets.push_back(ticket);
-            }
-            if (late) {
-                model.cancel(ticket);
-                return;
-            }
+            if (!keep(ticket)) return;
         }
+    }
+
+    // The answer of the user's own model, shown as it is: the plugin host has looked at its form.
+    void own_answered(std::uint64_t asked, std::size_t index, const std::wstring& text, const uni::Written& written) {
+        Answer answer;
+        answer.status = written.status;
+        answer.usable = written.status == uni::Status::kOk;
+        if (answer.usable) answer.changes = cxxime::all_changes(text, wide(written.text));
+        bool go_on = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (number != asked || state != State::kRunning || piece != index) return;
+            for (CorrectionChange& change : answer.changes) change.text = with_line_breaks_of(view.text, change.text);
+            tickets.clear();
+            take(answer);
+            go_on = state == State::kRunning;
+        }
+        if (go_on) ask(asked);
     }
 
     void answered(const cxxime::Config& settings, std::uint64_t asked, std::size_t index, bool tidy, const std::wstring& text,
@@ -387,9 +452,13 @@ void CorrectionService::update_config(const std::shared_ptr<const cxxime::Config
     Tickets old;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
+        // Another model is chosen: the rest of the text is not for it.
+        const bool other_model = impl_->state == Impl::State::kRunning && own_model_of(*impl_->config) != own_model_of(*config);
         impl_->config = config;
         impl_->ui->update_config(config);
-        if (impl_->state != Impl::State::kClosed && !(config->uni.enable && config->uni.correct.enable)) old = impl_->end(Impl::State::kClosed);
+        if (impl_->state != Impl::State::kClosed && (other_model || !(config->uni.enable && config->uni.correct.enable))) {
+            old = impl_->end(Impl::State::kClosed);
+        }
     }
     impl_->cancel(old);
 }
@@ -445,7 +514,9 @@ void CorrectionService::begin(std::uint32_t session, const cxxime::CorrectionSta
     std::vector<cxxime::CorrectionPiece> pieces;
     Notice notice = notice_of(start.read);
     if (notice == Notice::kNone && !(known && may_use_model)) notice = Notice::kPrivate;
-    if (notice == Notice::kNone && !impl_->model.usable(*config, &options)) notice = Notice::kNoModel;
+    // Whether the user's own model can run is known once it is asked.
+    const bool own = config->uni.enable && config->uni.correct.enable && !own_model_of(*config).empty();
+    if (notice == Notice::kNone && !own && !impl_->model.usable(*config, &options)) notice = Notice::kNoModel;
     if (notice == Notice::kNone) {
         text = wide(start.text);
         pieces = cxxime::correction_pieces(text, config->uni.correct.piece_chars);
@@ -454,7 +525,7 @@ void CorrectionService::begin(std::uint32_t session, const cxxime::CorrectionSta
     const bool message = notice != Notice::kNone;
     if (!message) {
         traditional = cxxime::reads_traditional(start.text, traditional);
-        notice = impl_->model.loaded() ? Notice::kWorking : Notice::kLoading;
+        notice = (own ? impl_->model.own_ready(*config) : impl_->model.loaded()) ? Notice::kWorking : Notice::kLoading;
     }
     CXXIME_LOG(L"correct chars=%zu pieces=%zu notice=%d", text.size(), pieces.size(), static_cast<int>(notice));
     {

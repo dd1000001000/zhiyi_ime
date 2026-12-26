@@ -286,6 +286,11 @@ AsciiModeSwitchStyle AsciiComposer::get_binding(uint32_t key_code) const {
 
 void AsciiComposer::toggle_mode(uint32_t key_code, Context& ctx) {
     auto style = get_binding(key_code);
+    // Zhuyin has no letters to go on with as English: what it shows goes in, as with CODE.
+    if (ctx.composing_zhuyin() &&
+        (style == AsciiModeSwitchStyle::INLINE_ASCII || style == AsciiModeSwitchStyle::SET_ASCII_MODE)) {
+        commit_raw_composition(ctx);
+    }
     bool composing = ctx.is_composing();
 
     CXXIME_LOG(L"AsciiComposer::toggle_mode: vk=%u, style=%d, composing=%d, input='%S'",

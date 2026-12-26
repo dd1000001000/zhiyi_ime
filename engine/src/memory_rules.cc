@@ -137,7 +137,7 @@ bool asks_to_forget(View text) {
 
 // 除了猫的事，别的都忘掉 / 别忘了我叫周航: what the sentence names is to stay.
 bool says_what_stays(View text) {
-    return has_any(text, {U"除了", U"只留", U"只保留", U"全部", U"其他", U"其它", U"其余", U"其餘", U"剩下", U"别的", U"別的", U"别忘", U"別忘", U"不要忘", U"别把",
+    return has_any(text, {U"除了", U"留着", U"留著", U"只留", U"只保留", U"全部", U"其他", U"其它", U"其余", U"其餘", U"剩下", U"别的", U"別的", U"别忘", U"別忘", U"不要忘", U"别把",
                           U"別把"});
 }
 
@@ -230,9 +230,19 @@ bool fits(View old, View text, const UnitSet& typed) {
     return fresh > 0 && static_cast<double>(known) >= 0.7 * static_cast<double>(fresh);
 }
 
-// The sentences `test` is true of, each with the one before it.
-template <typename Test>
-Text sentences_around(View typed, Test test) {
+// 删掉我喜欢吃辣那条，其他的留着: the clauses before the first that names what is to stay.
+View before_what_stays(View sentence) {
+    for (std::size_t from = 0; from < sentence.size();) {
+        const std::size_t end = (std::min)(sentence.find_first_of(U"，,、", from), sentence.size());
+        if (says_what_stays(sentence.substr(from, end - from))) return sentence.substr(0, from);
+        from = end + 1;
+    }
+    return sentence;
+}
+
+// What `part` takes from the start of each sentence (nothing: not this one), with the whole sentence before it.
+template <typename Part>
+Text sentences_around(View typed, Part part) {
     std::vector<View> sentences;
     for (std::size_t from = 0; from < typed.size();) {
         const std::size_t end = typed.find_first_of(U"。！？!?\n；;", from);
@@ -242,24 +252,30 @@ Text sentences_around(View typed, Test test) {
     }
     Text near;
     for (std::size_t i = 0; i < sentences.size(); ++i) {
-        if (!test(lowered(sentences[i]))) continue;
+        const Text sentence = lowered(sentences[i]);
+        const View taken = part(View(sentence));
+        if (taken.empty()) continue;
         if (i > 0) near += sentences[i - 1];
-        near += sentences[i];
+        near += taken;
     }
     return near;
 }
 
 // How much of the note stands in the sentences that ask to forget.
 double asked_to_forget(View note, View typed) {
-    const Text near = sentences_around(typed, [](View sentence) { return asks_to_forget(sentence) && !says_what_stays(sentence); });
+    const Text near = sentences_around(typed, [](View sentence) {
+        const View part = before_what_stays(sentence);
+        return asks_to_forget(part) ? part : View();
+    });
     return near.empty() ? 0.0 : share(note, unit_set(near));
 }
 
 // 我叫钱多多，开玩笑的: what the note says was no more than a joke.
 bool is_joke(View note, View typed) {
     const Text near = sentences_around(typed, [](View sentence) {
-        return has_any(sentence, {U"开玩笑", U"開玩笑", U"开个玩笑", U"開個玩笑", U"骗你的", U"騙你的", U"逗你", U"瞎说的", U"瞎說的", U"才怪"}) &&
+        const bool joke = has_any(sentence, {U"开玩笑", U"開玩笑", U"开个玩笑", U"開個玩笑", U"骗你的", U"騙你的", U"逗你", U"瞎说的", U"瞎說的", U"才怪"}) &&
                !has_any(sentence, {U"不是开玩笑", U"不是開玩笑", U"没开玩笑", U"沒開玩笑", U"没有开玩笑", U"沒有開玩笑", U"不开玩笑", U"不開玩笑"});
+        return joke ? sentence : View();
     });
     return !near.empty() && share(note, unit_set(near)) >= 0.7;
 }
@@ -519,17 +535,10 @@ std::vector<std::size_t> notes_to_show(const std::vector<std::string>& notes, st
     return order;
 }
 
-std::vector<MemoryEdit> accepted_edits(const uni::Written& answer, const std::vector<std::string>& shown,
-                                       const std::vector<std::string>& all, std::string_view typed, const MemoryRules& rules) {
+std::vector<MemoryEdit> sure_edits(const uni::Written& answer, std::size_t shown, const MemoryRules& rules) {
     std::size_t bytes = 0;
     for (const uni::Token& token : answer.tokens) bytes += token.text.size();
     if (bytes != answer.text.size()) return {};  // nothing is known about how sure it was
-
-    const Text typed_text = decoded(typed);
-    std::vector<Text> notes;
-    for (const std::string& note : shown) notes.push_back(decoded(note));
-    std::vector<Text> others;  // a new text must not be one of them again
-    for (const std::string& note : all) others.push_back(decoded(note));
 
     std::vector<MemoryEdit> edits;
     const std::string_view text = answer.text;
@@ -539,20 +548,35 @@ std::vector<MemoryEdit> accepted_edits(const uni::Written& answer, const std::ve
         const std::size_t begin = std::exchange(from, end + 1);
         // Cut off by the limit of tokens: the last line may say half of something.
         if (line_break == std::string_view::npos && !answer.ended) break;
-        const std::optional<MemoryEdit> edit = read_line(trimmed(text.substr(begin, end - begin)), shown.size());
+        const std::optional<MemoryEdit> edit = read_line(trimmed(text.substr(begin, end - begin)), shown);
         if (!edit) continue;
         const double limit = edit->kind == MemoryEdit::Kind::kAdd      ? rules.sure_add
                              : edit->kind == MemoryEdit::Kind::kChange ? rules.sure_change
                                                                        : rules.sure_delete;
-        if (least_sure(answer, begin, end) < limit || !passes(*edit, notes, typed_text)) continue;
-        if (edit->kind != MemoryEdit::Kind::kDelete) {
-            const Text fresh = decoded(edit->text);
+        if (least_sure(answer, begin, end) >= limit) edits.push_back(*edit);
+    }
+    return edits;
+}
+
+std::vector<MemoryEdit> checked_edits(const std::vector<MemoryEdit>& edits, const std::vector<std::string>& shown,
+                                      const std::vector<std::string>& all, std::string_view typed, const MemoryRules& rules) {
+    const Text typed_text = decoded(typed);
+    std::vector<Text> notes;
+    for (const std::string& note : shown) notes.push_back(decoded(note));
+    std::vector<Text> others;  // a new text must not be one of them again
+    for (const std::string& note : all) others.push_back(decoded(note));
+
+    std::vector<MemoryEdit> passed;
+    for (const MemoryEdit& edit : edits) {
+        if (!passes(edit, notes, typed_text)) continue;
+        if (edit.kind != MemoryEdit::Kind::kDelete) {
+            const Text fresh = decoded(edit.text);
             if (fresh.size() < 4 || fresh.size() > static_cast<std::size_t>(rules.note_chars)) continue;
             constexpr double kTwice = 0.8;
             Text fresh_sorted = fresh;
             std::sort(fresh_sorted.begin(), fresh_sorted.end());
             const bool twice = std::any_of(others.begin(), others.end(), [&](const Text& other) {
-                const bool itself = edit->kind == MemoryEdit::Kind::kChange && other == notes[edit->note];
+                const bool itself = edit.kind == MemoryEdit::Kind::kChange && other == notes[edit.note];
                 Text sorted = other;
                 std::sort(sorted.begin(), sorted.end());
                 return !itself && can_be_like(fresh_sorted, sorted, kTwice) && likeness(fresh, other) >= kTwice;
@@ -560,9 +584,9 @@ std::vector<MemoryEdit> accepted_edits(const uni::Written& answer, const std::ve
             if (twice) continue;
             others.push_back(fresh);
         }
-        edits.push_back(*edit);
+        passed.push_back(edit);
     }
-    return edits;
+    return passed;
 }
 
 double text_likeness(std::string_view a, std::string_view b) { return likeness(decoded(a), decoded(b)); }

@@ -549,6 +549,12 @@ void TextService::_report_input_target() {
     }
 }
 
+// The context alone does not tell input boxes apart where the IMM layer serves several edit windows of a thread with one
+// context: the focused window does.
+uintptr_t TextService::input_box_of(ITfContext* context) {
+    return reinterpret_cast<uintptr_t>(context) ^ (reinterpret_cast<uintptr_t>(GetFocus()) << 1);
+}
+
 TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* asked, std::wstring* read_text,
                                                      size_t after_units) {
     if (asked) *asked = false;
@@ -560,7 +566,9 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
     // 高级模型 also gets the text after the caret; 混输 has numbers of its own.
     after_units = (std::max)(after_units, static_cast<size_t>(cxxime::uni_after_units(_config)));
     if (_mixed_typing()) {
-        max_units = (std::max)(max_units, static_cast<size_t>(_config.mixed.before_chars));
+        // The engine's own words read the text too, however little the user's own model gets.
+        max_units = (std::max)({max_units, static_cast<size_t>(cxxime::convert_chars(_config)),
+                                static_cast<size_t>((std::max)(_config.mixed.before_chars, 0))});
         after_units = (std::max)(after_units, static_cast<size_t>(_config.mixed.after_chars));
     }
     std::wstring text;
@@ -570,10 +578,7 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
         read_text_before_caret(context, _clientId, max_units, &text, &box_asked, after_units, &after);
     if (asked) *asked = box_asked;
     uint32_t flags = 0;
-    // The context alone does not tell input boxes apart where the IMM layer serves several
-    // edit windows of a thread with one context: the focused window does.
-    const uintptr_t target = reinterpret_cast<uintptr_t>(context) ^
-                             (reinterpret_cast<uintptr_t>(GetFocus()) << 1);
+    const uintptr_t target = input_box_of(context);
     if (target != _contextReadTarget) {
         flags |= cxxime::kContextNewInputBox;
         _contextReadTarget = target;

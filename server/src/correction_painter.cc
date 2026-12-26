@@ -179,7 +179,7 @@ bool CorrectionPainter::draw(const CorrectionView& view, const CorrectionStyle& 
     const CorrectionPanelText& words = correction_panel_text(style.table);
     const bool working = view.notice == Notice::kWorking || view.notice == Notice::kLoading;
     std::vector<Part> row;
-    if (view.notice != Notice::kNone) row.push_back({L"", correction_notice(words, view.notice, view.count)});
+    if (view.notice != Notice::kNone) row.push_back({L"", correction_notice(words, view)});
     if (!view.text.empty()) {
         if (view.can_apply) row.push_back({L"Enter", words.apply, Target::kApply});
         if (view.can_copy) row.push_back({words.copy, L"", Target::kCopy});  // no key for it

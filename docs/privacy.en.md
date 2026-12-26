@@ -162,7 +162,7 @@ commit are counted all the same; when another plugin takes over a plugin id, the
 "Correct text" (Playground > Advanced model, off by default) reads only when you press its shortcut, once: the selected text, or
 without a selection the sentence before the caret, and by default the 128 characters before that text and the 64 after it. The advanced model running on
 your computer gets them; they are only used in memory, **not sent over the network and not written to a file**. Boxes marked as
-password or private are not read.
+password or private are not read. If you chose a plugin for it, the plugin gets the text; see "Model plugins" below.
 
 ## Text read by advanced word choice and next words (off by default; not part of this program)
 
@@ -170,14 +170,14 @@ With "Advanced word choice" or "Advanced next words" on (Playground > Advanced m
 word choice also which of them are your own words, 5 at most) and the text before the caret (256 characters by default for word choice, 512
 for next words) and after it (16 characters by default) are given to the advanced model running on your computer. They are only
 used in memory, **not sent over the network and not written to a file**. Neither works in boxes marked as password or private.
+If you chose a plugin for them, the plugin gets all this; see "Model plugins" below.
 
 ## Context read by the recommendation model (not part of this program)
 
 To recommend by context, Zhiyi reads the text before the caret when you start typing and gives it to the recommendation model
 running on your computer.
 
-- How much is read depends on the "Context" of the Models page's rows; the largest one in use counts. It is 256 characters at most by
-  default and can be set up to 1024.
+- At most 256 characters are read. For a row with a plugin, the number picked under "Context" counts; the largest one is read, 1024 at most.
 - The text is only used in memory: it is **not sent over the network and not written to a file**. Only tier 2 writes it to
   `laya_context`, as listed above.
 - The recommendation model runs on the CPU only.
@@ -191,13 +191,13 @@ it does not go through Zhiyi and does not contain what you type.
 
 ## Model plugins (off by default; not part of this program)
 
-A plugin is a program you install yourself. It can do word choice, sentences, next words, translation or speech recognition; see
+A plugin is a program you install yourself. It can do word choice, sentences, next words, translation, speech recognition or the functions of the advanced model; see
 [Model plugins](model-plugins.en.md).
 
 **A plugin runs with your account's rights**: it may use the network, read and write your files and keep what it receives. Zhiyi does
 not review third-party plugins and cannot promise anything for them. Only run plugins you trust.
 
-A plugin runs only after you choose it for something in Settings > Models and confirm it; a voice plugin needs a second
+A plugin runs only after you choose it for something in Settings > Models or Settings > Playground > Advanced model and confirm it; a voice plugin needs a second
 confirmation. While translation or voice input is switched off, its plugin does not run and receives nothing; Zhiyi only remembers
 its name.
 
@@ -208,19 +208,35 @@ its name.
 | Next words | after each commit, the text before the caret, and whether it is Chinese or English |
 | Translation | the candidates in learning mode that the language pack has no translation for (one page at a time at most, words you added included), their language and the target language, and the text before the caret |
 | Voice | the microphone recording: the whole of it when you finish, or while you speak, depending on the plugin. **Not** the text before the caret |
+| Mixed typing | the line you type in it, the text before the caret and at most 128 characters after it, and those of your own words that match its readings (10 at most). With "Memory" on, also your notes (10 at most) |
+| Correct text | the text to correct, at most 128 characters before it and 64 after it, and your own words that sound the same (5 at most). With "Memory" on, also your notes (10 at most) |
+| Automatic notes | at most 512 characters you typed lately with Mixed typing, and at most 8 of the notes there are |
+| Advanced word choice | the same as word choice, **and the text after the caret** (16 characters by default, up to 128 in the configuration) |
+| Advanced next words | the same as next words, for Chinese only, **and the text after the caret** (16 characters by default, up to 128 in the configuration) |
 
-The text before the caret is at most as long as the "Context" of that row on the Models page, 0 sends none; the defaults are 128 for
-word choice, 128 for sentences, 256 for next words and 32 for translation. It is read from the input box, so it may contain text not
+If the dialog in which you confirmed a plugin did not mention the text after the caret (an earlier version), advanced word choice and advanced
+next words do not send it until you confirm the plugin again.
+
+The text before the caret is at most as long as the "Context" picked for that row, which can also be to send none. The defaults are 128 for
+word choice, 128 for sentences, 256 for next words and 32 for translation. Those of the advanced model are picked on its own page: 256 for
+advanced word choice, 512 for advanced next words and 512 for mixed typing by default. For correction the number is fixed. The text is read from the input box, so it may contain text not
 typed with Zhiyi, and it **includes what you have just committed** (picked candidates, the text of custom phrases).
 
 A plugin does **not** receive program names, window titles, your settings, lexicon files or records, and it is not told which
 candidate you picked. Nothing is sent from a box the program marks as password or private.
 
+With a plugin for automatic notes, know this too:
+
+- About 30 seconds after you stop typing, Zhiyi gives the text to the plugin in the background, and starts the plugin if it is not running. The text
+  may come from several programs, and the notes given with it may have nothing to do with it.
+- **Not noted does not mean not sent.** What looks like a password, an ID number or a health condition is not noted, but that is checked after the
+  plugin has answered: it has received the text by then.
+
 The files Zhiyi writes for plugins stay in the local data folder and hold nothing you typed:
 
 - `plugin_consent.json`: the plugins, commands and times you confirmed. Its hash includes a digest of the whole plugin folder and
   Windows' machine identifier, so a confirmation holds on this computer only.
-- `plugin_status.json`: state, request counts and timings.
+- `plugin_status.json`: state, request counts and timings, error codes, and why an answer was not used.
 
 `plugin-data\<id>\` is the plugin's own data folder. The `plugin.log` in it (about 1 MB at most) is written by the plugin; what is in
 it is up to the plugin.
@@ -271,7 +287,8 @@ With "Mixed typing" on in Settings > Playground > Advanced model, the line you t
 before and 128 after by default) and those of your own words that match its readings (10 at most) are given to the advanced
 model running on this computer. It is llama.cpp's `llama-server.exe` too, listening on 127.0.0.1 only, with a random key.
 
-- The text is only processed in this computer's memory and video memory, **never sent over the network**, and written to no file or log.
+- The text is only processed in this computer's memory and video memory, **never sent over the network**, and written to no file or log. If you
+  chose a plugin for mixed typing, the plugin gets it; see "Model plugins" above.
 - What you commit with it counts in the profile statistics and is learned as in Chinese input, also when you picked no word yourself.
 - In boxes marked as password or private, the advanced model is not used and the text around the caret is not read.
 
@@ -280,11 +297,13 @@ model running on this computer. It is llama.cpp's `llama-server.exe` too, listen
 What you write in Settings > Playground > Advanced model > Memory is kept in `notes.json` in the user data folder, not encrypted. With
 "Memory" on, the global notes and the notes whose reading matches what you type (10 at most in all) are given, together with what you
 type, the text to correct or the text before the caret, to the advanced model running on this computer, and **never sent over the network**.
+**With a plugin chosen for mixed typing, correction or automatic notes, the plugin receives the notes that matter while "Memory" is on**; see "Model
+plugins" above. Plugins for advanced word choice and next words do not get notes.
 
 - "Automatic notes" is a choice of its own, "Read only" by default: the model uses the notes and changes none. With "Add" it can only
   add new ones; with "Add, change, delete" it can also change and delete the other notes, never the global ones. With either of
   these, Zhiyi keeps the last 512 characters you typed with Mixed typing in memory; after a pause of 30 seconds, if the advanced model is
-  running, it turns them into notes on this computer. They are then dropped and written to no file or log. It does not look at ordinary
+  running, it turns them into notes on this computer; with a plugin chosen, the plugin gets them. They are then dropped and written to no file or log. It does not look at ordinary
   typing, voice input, the text around the caret, quick phrases or translations. Going back to "Read only" drops them at once.
 - What it changes takes effect directly. The page lists the last 50 changes, with the text before and after.
 - In boxes marked as password or private, nothing is collected and no notes are used. Password boxes without the mark cannot be
@@ -311,7 +330,8 @@ Zhiyi goes online only at these times. The Settings program downloads plain file
   available" in Settings > Updates (on by default, `update.notify`) and it no longer does;
 - when you click "Check now", "Check", "Check for updates" or "Update now";
 - when you click "Download" or "Update" for a language pack, the translation model, a voice model or the advanced model;
-- when you turn on "Advanced model" in Settings > Playground and it is not downloaded yet.
+- when you turn on a function in Settings > Playground > Advanced model that uses the built-in model, and the model is not downloaded yet. The main
+  switch "Advanced model" downloads nothing.
 
 The shape-code data for aux codes comes with the installer and is not downloaded; picking by aux code happens on this computer only.
 

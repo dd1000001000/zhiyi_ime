@@ -30,6 +30,7 @@ constexpr const char* kKeys[kVoiceMessageCount] = {
     "voice.bar_plugin_private",
     "voice.bar_plugin_settings_changed",
     "voice.bar_plugin_language",
+    "voice.bar_shortened",
 };
 
 // Only when a table lacks a key (a damaged install): the message's subject in plain English.
@@ -50,6 +51,7 @@ constexpr const wchar_t* kFallback[kVoiceMessageCount] = {
     L"No voice plugin here",
     L"Voice plugin settings changed",
     L"Language not supported by the plugin",
+    L"Too long, only the beginning was typed",
 };
 
 std::wstring wide(const std::string& text) {

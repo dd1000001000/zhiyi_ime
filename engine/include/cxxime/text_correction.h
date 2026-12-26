@@ -59,6 +59,8 @@ struct CorrectionChange {
 // loses all changes when they are too much of the piece.
 std::vector<CorrectionChange> checked_changes(std::wstring_view piece, std::wstring_view answer, bool tidy,
                                               const CorrectionRules& rules);
+// Every difference, without any of these checks: for the user's own model, whose answer is taken as it stands.
+std::vector<CorrectionChange> all_changes(std::wstring_view piece, std::wstring_view answer);
 // The piece gets at least tidy_shorter characters shorter, and a filler, something said twice or a correction phrase is
 // among what goes: 整理 is used, and 改错 need not run on.
 bool tidy_wins(std::wstring_view piece, const std::vector<CorrectionChange>& changes, const CorrectionRules& rules);

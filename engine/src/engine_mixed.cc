@@ -18,29 +18,13 @@
 #include <cxxime/english_candidates.h>
 #include <cxxime/english_learning.h>
 #include <cxxime/told_words.h>
-#include <cxxime/word_gap.h>
 
+#include "chinese_candidate.h"
 #include "later_pages.h"
 #include "reading_match.h"
 
 namespace cxxime {
 namespace {
-
-// The characters of a text that is all Chinese; 0 for any other.
-std::size_t han_characters(const std::string& text) {
-    std::size_t count = 0;
-    for (std::size_t at = 0; at < text.size(); ++count) {
-        if (!is_han(utf8_code_point_at(text, &at))) return 0;
-    }
-    return count;
-}
-
-// Pinyin's Chinese candidates: no phrases, emoji or English.
-const TextSelectionAction* chinese(const CandidateEntry& entry) {
-    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-    const bool pinyin = action != nullptr && entry.candidate.source == CandidateSource::kPinyin;
-    return pinyin && han_characters(action->text) > 0 ? action : nullptr;
-}
 
 // 注音: empty when none was typed.
 std::vector<std::uint8_t> tones_of(const MixedRun& run) {
@@ -134,6 +118,7 @@ std::vector<CandidateEntry> Engine::mixed_words(const MixedRun& run, const std::
     // A composition of the keys, for as long as its pages are read.
     Context composed;
     std::swap(context_, composed);
+    if (kept_) context_.set_word_spacing(composed.word_spacing());  // word editing: a sentence with English is spaced
     if (context_.start_composition(CompositionScheme::kPinyin, run.keys, run.keys.size())) {
         read_mixed(before, [&] {
             zhuyin_span_tones_ = &tones;
@@ -262,8 +247,9 @@ std::optional<ConvertedSegment> Engine::mixed_segment(const MixedPart& part) {
     for (const int words : {0, kPagingPoolAll}) {  // mostly one of the first page
         if (syllables > kLongestWord) break;
         for (const CandidateEntry& entry : translate_mixed(part.run, {}, words).entries) {
-            const TextSelectionAction* action = chinese(entry);
-            if (action != nullptr && action->text == part.text && action->consumed_input_bytes == part.run.keys.size()) {
+            const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+            if (action != nullptr && entry.candidate.source == CandidateSource::kPinyin && action->text == part.text &&
+                action->consumed_input_bytes == part.run.keys.size()) {
                 return segment(*action);
             }
         }
@@ -277,6 +263,24 @@ std::optional<ConvertedSegment> Engine::mixed_segment(const MixedPart& part) {
     return segment(std::get<TextSelectionAction>(composed.selection));
 }
 
+bool Engine::mixed_segments(const MixedPart& part, std::vector<ConvertedSegment>* segments) {
+    for (const CandidateEntry& entry : part.picked) {
+        const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+        if (action == nullptr) continue;
+        ConvertedSegment segment;
+        segment.text = action->text;
+        segment.variants = action->variants;
+        segment.primary_variant = action->primary_variant;
+        segment.english_start = action->english_start;
+        segment.english_end = action->english_end;
+        segments->push_back(std::move(segment));
+    }
+    if (!part.picked.empty()) return true;
+    std::optional<ConvertedSegment> read = mixed_segment(part);
+    if (read) segments->push_back(std::move(*read));
+    return read.has_value();
+}
+
 void Engine::learn_mixed(const std::vector<std::vector<MixedPart>>& runs) {
     last_learning_ = {};  // of the commit before this one: Backspace no longer takes it back
     if (!may_learn()) return;
@@ -284,21 +288,7 @@ void Engine::learn_mixed(const std::vector<std::vector<MixedPart>>& runs) {
     for (const std::vector<MixedPart>& run : runs) {
         std::vector<ConvertedSegment> segments;
         bool whole = true;
-        for (const MixedPart& part : run) {
-            for (const CandidateEntry& entry : part.picked) {
-                const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
-                if (action == nullptr) continue;
-                ConvertedSegment segment;
-                segment.text = action->text;
-                segment.variants = action->variants;
-                segment.primary_variant = action->primary_variant;
-                segments.push_back(std::move(segment));
-            }
-            if (!part.picked.empty()) continue;
-            std::optional<ConvertedSegment> read = mixed_segment(part);
-            whole = whole && read;
-            if (read) segments.push_back(std::move(*read));
-        }
+        for (const MixedPart& part : run) whole = mixed_segments(part, &segments) && whole;
         last_learning_ = {};
         learn(make_segments_learning_plan(segments, whole));
         // The last one first: a word learned twice is taken back twice.

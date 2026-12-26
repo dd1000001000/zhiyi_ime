@@ -93,9 +93,11 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
         cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
     constexpr std::uint32_t kCompositionOnlyFlag =
         cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::CompositionOnly);
+    constexpr std::uint32_t kSentenceFlag =
+        cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::Sentence);
     if ((response.preedit_presentation_flags &
          ~(kSyllableBoundaryFlag | kLetterLabelsFlag | kAuxSuffixFlag | kAuxErrorFlag | kNoHighlightFlag |
-           kCompositionOnlyFlag)) != 0) {
+           kCompositionOnlyFlag | kSentenceFlag)) != 0) {
         return false;
     }
     // The aux suffix: flag and length together (AuxError only with them), after the converted
@@ -115,6 +117,7 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
         (response.preedit_presentation_flags & kSyllableBoundaryFlag) != 0;
     presentation->letter_labels = (response.preedit_presentation_flags & kLetterLabelsFlag) != 0;
     presentation->composition_only = (response.preedit_presentation_flags & kCompositionOnlyFlag) != 0;
+    presentation->sentence = (response.preedit_presentation_flags & kSentenceFlag) != 0;
     std::size_t focused_start = response.focused_preedit_start_bytes;
     std::size_t focused_end = response.focused_preedit_end_bytes;
     if (focused_start == 0 && focused_end == 0) {

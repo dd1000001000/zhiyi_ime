@@ -40,7 +40,7 @@ bool operator==(const InstalledModel& a, const InstalledModel& b);
 inline bool operator!=(const InstalledModel& a, const InstalledModel& b) { return !(a == b); }
 // False without a base and a runtime. A LoRA whose file is missing or that names another base is left out.
 bool find_installed(InstalledModel* installed);
-// 混输 can be used: 高级模型 is on and its compose LoRA is installed. Reads files, so it is asked when a config is
+// 混输 can be used: 高级模型 is on, and its compose LoRA is installed or the user's own model is chosen for it. Reads files, so it is asked when a config is
 // applied and when a session gets the focus, never on a key.
 bool mixed_ready(const Config& config);
 

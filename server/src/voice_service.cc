@@ -13,6 +13,7 @@
 #include <cxxime/punctuation.h>
 #include <cxxime/voice_recognizer.h>
 
+#include "plugin_trouble.h"
 #include "voice_plugin_backend.h"
 
 namespace plugin = cxxime::plugin;
@@ -278,7 +279,7 @@ void VoiceService::toggle(uint32_t id) {
     }
     if (refused) {
         if (hold) host_->release(hold);
-        ui_->show_message(*refused);
+        show_message(*refused);
         return;
     }
     if (!sessions_.set_capture || !sessions_.set_capture(id, true)) {
@@ -517,8 +518,26 @@ void VoiceService::end_with(uint64_t generation, Message message) {
         if (generation != generation_) return;
         dropped = drop_locked();
     }
-    ui_->show_message(message);
+    show_message(message);
     let_go(dropped);
+}
+
+void VoiceService::show_message(Message message) {
+    std::string trouble;
+    std::shared_ptr<const cxxime::Config> config;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        config = config_;
+    }
+    const bool broken = message == Message::kPluginNotReady || message == Message::kPluginFailed || message == Message::kPluginTimeout;
+    if (broken && config) {
+        trouble = plugin::trouble_text(host_, plugin::Capability::kVoice, *config);
+    }
+    if (trouble.empty()) {
+        ui_->show_message(message);
+    } else {
+        ui_->show_trouble(message, wide(trouble));
+    }
 }
 
 void VoiceService::finish_recording(uint64_t generation) {
@@ -586,7 +605,7 @@ void VoiceService::complete(uint64_t generation, VoiceOutcome outcome) {
         let_go(dropped);
         return;
     }
-    std::string text = tidy(std::move(*outcome.text), owner);
+    std::string text = tidy(std::move(*outcome.text), owner, &outcome.shortened);
     if (text.empty()) {
         end_with(generation, Message::kNoText);
         return;
@@ -606,7 +625,11 @@ void VoiceService::complete(uint64_t generation, VoiceOutcome outcome) {
         give_up_at_ = Clock::time_point::max();
     }
     if (hold && host_) host_->release(hold);
-    ui_->hide();
+    if (outcome.shortened) {
+        ui_->show_message(Message::kShortened);
+    } else {
+        ui_->hide();
+    }
 }
 
 void VoiceService::watch_plugin() {
@@ -698,7 +721,7 @@ void VoiceService::show_plugin_partial(uint64_t generation) {
     ui_->show_partial(shown);
 }
 
-std::string VoiceService::tidy(std::string text, uint32_t owner) {
+std::string VoiceService::tidy(std::string text, uint32_t owner, bool* shortened) {
     const Sessions::Punctuation punctuation =
         sessions_.punctuation ? sessions_.punctuation(owner) : Sessions::Punctuation{};
     if ((punctuation.chinese || punctuation.english) && punctuation.table) {
@@ -722,6 +745,7 @@ std::string VoiceService::tidy(std::string text, uint32_t owner) {
         std::size_t cut = cxxime::kVoiceTextCapacity - 1;
         while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
         text.resize(cut);
+        if (shortened) *shortened = true;
     }
     return text;
 }

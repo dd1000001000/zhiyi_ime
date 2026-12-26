@@ -38,6 +38,12 @@ namespace models_page {
 // update::Status without update.h (the handlers do not link the update library).
 enum class Status { kOk, kNotFound, kNetwork, kInvalid, kDisk, kCancelled };
 
+// What the consent on record says.
+struct ConsentOnRecord {
+    bool covers = false;  // the package as it is now
+    bool after = false;   // that 高级选词 and 高级联想 send the text after the caret too
+};
+
 // What the first reading of a package found (models::confirm_package's "take" + "read and ask" without
 // the asking, which the page does with ask_native).
 struct ConsentCheck {
@@ -47,6 +53,7 @@ struct ConsentCheck {
     bool unreadable = false;    // kUnusable: the package could not be read (error says why)
     bool too_long = false;      // kUnusable: the command and environment are too long to show whole
     std::string record;         // kOnRecord: the consent record (plugin::consent_hash) the voice step needs
+    ConsentOnRecord on_record;  // kAsk with covers: but not for the text after the caret
     // kAsk: what the dialog shows and what the consent is saved for.
     std::string digest;         // the package digest the dialog is built on
     std::string program;        // the resolved program
@@ -157,11 +164,13 @@ public:
     // ---- Plugins
     virtual std::vector<PluginInfo> plugins() { return {}; }
     virtual nlohmann::json plugin_status() { return nlohmann::json::object(); }  // plugin_status.json
-    // Worker: whether the consent on record covers the package as it is now (reads every file).
-    virtual bool consent_covers(const std::string& id) { (void)id; return false; }
-    // Worker: the first digest and plugin.json for the consent dialog.
-    virtual ConsentCheck check_consent(const std::string& id) {
+    // Worker: reads every file of the package.
+    virtual ConsentOnRecord consent_on_record(const std::string& id) { (void)id; return {}; }
+    // Worker: the first digest and plugin.json for the consent dialog. `after`: the consent must say that the text after
+    // the caret goes out too.
+    virtual ConsentCheck check_consent(const std::string& id, bool after) {
         (void)id;
+        (void)after;
         ConsentCheck check;
         check.error = "no plugins here";
         return check;
@@ -278,7 +287,8 @@ public:
         return Status::kNetwork;
     }
     virtual bool remove_uni() { return true; }  // worker
-    // Worker: Model::time_conversion on `device` and on the processor; on "cpu" only cpu_ms is filled.
+    // Worker: Model::time_conversion on `device` and on the processor; on "cpu" only cpu_ms is filled. Without 混输's LoRA:
+    // only whether the model starts there.
     virtual TranslatorTest test_uni(const std::string& device, int cpu_threads) {
         (void)device;
         (void)cpu_threads;

@@ -40,6 +40,7 @@ struct CorrectionView {
     std::vector<Change> changes;            // in order; the first nine have a number
     Notice notice = Notice::kNone;
     int count = 0;
+    std::wstring trouble;                   // of the user's own model (plugin_trouble.h): says more than kUnavailable and kFailed
     std::size_t done = 0;                   // the text up to here has been looked at, the rest is drawn grey
     bool can_apply = false, can_copy = false;
     int current = -1;                       // index into `changes`: the one the arrow keys are at; -1: none yet

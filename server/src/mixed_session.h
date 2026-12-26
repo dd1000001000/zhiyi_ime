@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// One session's 混输: the line (mixed_input.h), what the model is asked for it and what its answers do. Used under the
+// One session's 混输, or the word editing of ordinary pinyin (issue #103, Setup::ordinary): the line (mixed_input.h),
+// what the model is asked for it and what its answers do. Used under the
 // session's lock. It talks to no queue itself: SessionManager takes its questions (take_ask) to the model.
 #ifndef CXXIME_SERVER_MIXED_SESSION_H_
 #define CXXIME_SERVER_MIXED_SESSION_H_
@@ -40,13 +41,17 @@ public:
         SharedResourceSnapshot resources;
         bool use_model = false;     // SessionEntry::may_use_model() and uni_options()
         bool model_loaded = false;  // UniQueue::ready(), asked now: never remembered (unloaded after idle_seconds, a crash)
+        bool own_model = false;     // the user's own model (plugins.convert) writes, not the 0.5B: always behind the engine's
+                                    // sentence, for it may take seconds, and asked once, for it gives no probabilities
         bool can_refresh = false;   // kClientCapabilityCandidateRefresh; without it nothing may wait for the model
         bool long_text = false;     // kClientCapabilityLongText; without it a line stays short enough for 255 bytes
+        bool ordinary = false;      // word editing of ordinary pinyin: no model, the engine reads all letters as Chinese
     };
     // The request to put into the queue now. SessionManager does it at once, still under the session's lock, and keeps
     // the ticket.
     struct Ask {
         std::uint64_t request = 0;  // its number: answered()
+        bool own = false;           // for the user's own model, and in its form (mixed_plugin_input)
         cxxime::uni::Prompt prompt;
         int max_tokens = 0;
         int timeout_ms = 0;
@@ -69,12 +74,18 @@ public:
     };
     Letters take_letters();
     void read_anew(Letters letters);
+    // Word editing: the engine's sentence, its last word marked. After prepare().
+    void open(cxxime::WordEditing words) { input_.open(std::move(words.line), std::move(words.sentence)); }
+    bool ordinary() const { return setup_.ordinary; }
+    // Word editing: a key-down does something to the line, is used up by it, or belongs to ordinary typing.
+    enum class WordKey { kOwn, kEaten, kOther };
+    WordKey word_key(const cxxime::KeyEvent& event) const;
     bool composing() const { return input_.state() != cxxime::MixedInput::State::kEmpty; }
     const cxxime::MixedInput& input() const { return input_; }
     cxxime::Language script() const { return setup_.script; }
     // The character before the line, for the space between Chinese and English at its left edge.
     cxxime::TextEdge left_edge() const { return left_; }
-    bool spaced() const { return space_; }  // methods.mixed.space
+    bool spaced() const { return space_; }  // methods.mixed.space; word editing: the engine knows
 
     // A key-down without Ctrl or Alt. `handled` false: not a key of the line. kCommit: `commit` is what the program gets.
     Outcome key(const cxxime::KeyEvent& event, const cxxime::OutputOptions& opts);
@@ -106,6 +117,8 @@ public:
     std::optional<cxxime::uni::Prompt> take_read_ahead();
     // The answer; true: something changed and the client is to be told. May leave a next Ask (the tie-break).
     bool answered(std::uint64_t request, const cxxime::uni::Written& written);
+    // The last answer was the user's own model's and did not fit the keys: OwnModel::answer_unused. Once.
+    bool take_unfit() { return std::exchange(unfit_, false); }
 
     Shown shown() const;
     cxxime::CandidatePresentationPage page() const;  // the words of the open list, else none
@@ -146,8 +159,9 @@ private:
     struct Work {
         std::uint64_t request = 0;
         std::uint64_t generation = 0;
+        bool own = false;                   // Setup::own_model when it was begun
         bool due = true;                    // to be asked (take_ask)
-        bool late = false;                  // the model was not loaded: the engine's sentence stands there meanwhile
+        bool late = false;                  // own, or the model was not loaded: the engine's sentence stands there meanwhile
         Clock::time_point deadline;
         Task task;
         Part part;                          // the first of its parts
@@ -179,22 +193,30 @@ private:
     Part first_part(const Task& task) const;
     std::optional<Work> work_on(Task task);  // its first part; none: the model cannot be asked for it
     void use_engine_sentence(Task task, cxxime::MixedInput::Notice notice);
+    void use_sentence(cxxime::MixedSentence sentence, cxxime::MixedInput::Notice notice);
     void open_list();
+    std::vector<std::string> spellings(const cxxime::MixedGroup& group) const;  // word editing: of an English word
     void add_words();
     // The words of `typed` and where each ends in the line; `more`: there are `limit` of them.
     void read_words(const Typed& typed, std::size_t limit, cxxime::MixedInput::List* list) const;
+    cxxime::MixedReading read(const std::string& keys, const std::vector<bool>& number_pad = {},
+                              const std::vector<std::size_t>& flipped = {}) const;
     cxxime::MixedReading read_keys(std::size_t begin, std::size_t end, const std::vector<std::size_t>& flipped) const;
     Rest read_rest(const Part& part, const std::vector<std::size_t>& flipped) const;
     cxxime::MixedReading asked(const Part& part, const Rest& rest) const;  // what the model reads
     // 英文 when what the model reads holds no Chinese, whatever the rest of the line is: so it was trained.
     const char* tag(bool chinese) const;
-    void set_input(const cxxime::MixedReading& asked, cxxime::uni::Prompt* prompt) const;  // tag and input
+    void set_input(const cxxime::MixedReading& asked, bool own, cxxime::uni::Prompt* prompt) const;  // tag and input
     cxxime::uni::Prompt prompt_around() const;  // before, after
     std::optional<cxxime::MixedSentence> sentence_of(const Work& work, const cxxime::uni::Written& written) const;
+    // Whether a space stands before units[i], written `text`, behind `left`, where no model wrote one.
+    bool space_between(const std::string& left, const std::string& text, const std::vector<cxxime::MixedUnit>& units,
+                       std::size_t i) const;
     // `*text`: what the engine wrote for the part.
     cxxime::MixedSentence engine_sentence(const Part& part, const Rest& rest, std::string* text) const;
     std::optional<cxxime::MixedSentence> aligned(const Part& part, const Rest& rest, const cxxime::MixedWritten& written,
                                                  const cxxime::MixedMarks& marks) const;
+    cxxime::MixedSentence converted_words(const Part& part) const;  // word editing: by the engine alone
     cxxime::MixedSentence placed(const Part& part, cxxime::MixedSentence sentence) const;  // between front and behind
     cxxime::MixedWords words() const { return {words_, config().candidate_learning}; }
     void cut(cxxime::MixedSentence* sentence, const std::string& line) const;  // into groups anew
@@ -204,9 +226,11 @@ private:
     // The first Chinese in them; 英文: the first word.
     Typed typed(const cxxime::MixedReading& reading, const std::string& line, std::size_t begin, std::size_t end) const;
     cxxime::MixedRun run_of(const std::vector<cxxime::MixedUnit>& units, std::size_t begin, std::size_t end) const;
-    std::string before_caret() const;
+    std::string before_caret() const;            // for the engine
+    std::string before_caret_for_model() const;  // as much as the user lets his own model have
     std::string joined(std::size_t groups) const;  // the text of the first groups as shown
     cxxime::MixedView::Span span_of(std::size_t group) const;  // in the text shown
+    std::string shown_keys(std::vector<std::size_t>* map) const;  // the line; where each of its bytes is in that
     const cxxime::Config& config() const { return setup_.resources.runtime->config(); }
 
     Setup setup_;
@@ -214,7 +238,7 @@ private:
     std::shared_ptr<const cxxime::ZhuyinTones> tones_;
     const cxxime::ZhuyinLayout* layout_ = nullptr;  // 注音
     cxxime::MixedScheme scheme_ = cxxime::MixedScheme::kPinyin;
-    std::unique_ptr<cxxime::MixedKeyReader> reader_;
+    std::unique_ptr<cxxime::MixedKeyReader> reader_;   // none for word editing: the engine reads its letters
     std::unique_ptr<cxxime::MixedFuzzy> fuzzy_;        // 模糊音 is on, 全拼 or 双拼
     std::shared_ptr<const cxxime::WordCounts> words_;  // of the script
     bool space_ = true;
@@ -225,10 +249,12 @@ private:
     bool read_ahead_due_ = false;
     std::string read_ahead_tag_;
     SteadyNotes notes_;  // of this line's prompts
+    mutable std::string text_start_;  // steady_text.h
     // With so much text before the caret the model did not answer in time when found notes stood before it.
     std::size_t too_long_for_notes_ = std::numeric_limits<std::size_t>::max();
     std::uint64_t last_request_ = 0;
     std::optional<Work> work_;
+    bool unfit_ = false;
 };
 
 #endif  // CXXIME_SERVER_MIXED_SESSION_H_

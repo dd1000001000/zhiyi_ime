@@ -19,7 +19,7 @@ struct CorrectionPanelText {
 CorrectionPanelText correction_panel_text_from(const std::string& json_text);
 // The words of the table `code` ("zh-CN", "zh-TW", "en-US"), read from the data folder once.
 const CorrectionPanelText& correction_panel_text(const std::string& code);
-// The notice as shown: {0} is `count`.
-std::wstring correction_notice(const CorrectionPanelText& text, CorrectionView::Notice notice, int count);
+// The notice as shown: {0} is view.count.
+std::wstring correction_notice(const CorrectionPanelText& text, const CorrectionView& view);
 
 #endif  // CXXIME_SERVER_CORRECTION_PANEL_TEXT_H_

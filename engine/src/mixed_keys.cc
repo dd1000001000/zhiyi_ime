@@ -1040,7 +1040,11 @@ bool has_chinese(const MixedReading& reading) {
     });
 }
 
-std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme) {
+namespace {
+
+// The units as `written` gives them, joined as in the model's training.
+template <typename Written>
+std::string join_units(const MixedReading& reading, MixedScheme scheme, Written written) {
     const bool apart = scheme == MixedScheme::kPinyin || scheme == MixedScheme::kShuangpin || !has_chinese(reading);
     const auto syllable = [](const MixedUnit& unit) { return unit.kind == MixedUnit::Kind::kSyllable; };
     // It parts two syllables (xi'an): they are parted already, and the model takes it for an r (儿). Not in you're.
@@ -1058,9 +1062,23 @@ std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme) {
             const bool wide = unit.chunk != last.chunk && (apart || (!syllable(last) && !syllable(unit)));
             input += wide ? "  " : " ";
         }
-        input += unit.model;
+        input += written(unit);
     }
     return input;
+}
+
+}  // namespace
+
+std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme) {
+    return join_units(reading, scheme, [](const MixedUnit& unit) { return unit.model; });
+}
+
+std::string mixed_plugin_input(const MixedReading& reading, MixedScheme scheme) {
+    return join_units(reading, scheme, [](const MixedUnit& unit) {
+        const bool chinese = unit.kind == MixedUnit::Kind::kSyllable || unit.kind == MixedUnit::Kind::kInitial;
+        if (!chinese || unit.tone == 0) return unit.reading;
+        return unit.reading + std::to_string(unit.tone == kSpaceTone ? 1 : static_cast<int>(unit.tone));
+    });
 }
 
 std::string mixed_punctuation_key(const std::string& character) {

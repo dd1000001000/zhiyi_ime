@@ -17,9 +17,7 @@ constexpr std::size_t kMaxAnswers = 1024;
 Ranking::Ranking(Host& host, Capability capability) : host_(host), capability_(capability) {}
 
 void Ranking::follow(const Config::PluginsConfig& settings) {
-    const std::string& id = capability_ == Capability::kCompose ? settings.compose : settings.rank;
-    const std::string wanted =
-        settings.enable && valid_plugin_id(id) ? id + '#' + std::to_string(settings.generation) : std::string();
+    const std::string wanted = identity_of(settings, capability_);
     std::lock_guard<std::mutex> lock(mutex_);
     follows_ = true;
     wanted_ = wanted;
@@ -44,10 +42,26 @@ bool Ranking::active() const {
     return host_.identity(capability_) == wanted;
 }
 
+PluginRankQuery documented_question(const PluginRankQuery& query) {
+    PluginRankQuery asked;
+    const bool pinyin = query.scheme == "pinyin" || query.scheme == "hant_pinyin" || query.scheme == "zhuyin";
+    asked.scheme = query.scheme == kSchemeEnglish ? kSchemeEnglish : pinyin ? "pinyin" : "wubi";  // every table is "wubi"
+    asked.input = query.keys;
+    asked.pinyin = query.syllables;
+    asked.context = query.context;
+    asked.after = query.after;
+    asked.candidates = query.candidates;
+    return asked;
+}
+
+PluginRankQuery Ranking::question(const PluginRankQuery& query) const {
+    return capability_ == Capability::kAdvancedRank ? documented_question(query) : query;
+}
+
 std::string Ranking::key_of(const PluginRankQuery& query, std::uint64_t epoch,
                             const std::string& identity) {
     std::string key = std::to_string(epoch) + '\x1f' + identity + '\x1f' + query.scheme + '\x1f' + query.input + '\x1f' +
-                      query.pinyin + '\x1f' + query.context;
+                      query.pinyin + '\x1f' + query.context + '\x1f' + query.after;
     for (const PluginRankCandidate& candidate : query.candidates) {
         key += candidate.sentence ? '\x1e' : '\x1f';
         key += candidate.text;
@@ -56,14 +70,35 @@ std::string Ranking::key_of(const PluginRankQuery& query, std::uint64_t epoch,
 }
 
 std::optional<PluginRankAnswer> Ranking::cached(const PluginRankQuery& query) {
-    const std::string key = key_of(query, host_.epoch(), identity());
+    const std::string key = key_of(question(query), host_.epoch(), identity());
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = answers_.find(key);
     if (found == answers_.end()) return std::nullopt;
     return found->second;
 }
 
-bool Ranking::ask(const PluginRankQuery& query) {
+std::string Ranking::failure_key(const PluginRankQuery& asked) const {
+    PluginRankQuery query = question(asked);
+    query.candidates.clear();  // another model's answer may have moved them
+    return key_of(query, host_.epoch(), identity());
+}
+
+bool Ranking::failed(const PluginRankQuery& query) const {
+    const std::string key = failure_key(query);
+    std::lock_guard<std::mutex> lock(mutex_);
+    return failed_ == key;
+}
+
+// A plugin that does not work is news for the page too (plugin_trouble.h).
+bool Ranking::ask(const PluginRankQuery& asked) {
+    const std::optional<Trouble> before = host_.trouble(capability_);
+    const bool answered = ask_plugin(asked);
+    const std::optional<Trouble> now = host_.trouble(capability_);
+    return answered || (now && (!before || before->outage != now->outage || before->reason != now->reason));
+}
+
+bool Ranking::ask_plugin(const PluginRankQuery& asked) {
+    const PluginRankQuery query = question(asked);
     const std::uint64_t epoch = host_.epoch();
     const std::string identity = this->identity();
     const std::string key = key_of(query, epoch, identity);
@@ -82,8 +117,18 @@ bool Ranking::ask(const PluginRankQuery& query) {
     for (const PluginRankCandidate& candidate : query.candidates) {
         request.candidates.push_back({candidate.text, candidate.sentence});
     }
+    if (capability_ == Capability::kAdvancedRank) {
+        request.after = query.after;
+        request.plugin = identity;
+    }
     RankResult result = capability_ == Capability::kCompose ? host_.compose_blocking(std::move(request))
-                                                            : host_.rank_blocking(std::move(request));
+                                                            : host_.rank_blocking(std::move(request), capability_);
+    const bool failed = result.status == Status::kFailed || result.status == Status::kTimeout;
+    const std::string failure = failed ? failure_key(asked) : std::string();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        failed_ = failure;
+    }
     PluginRankAnswer answer;
     if (result.status == Status::kOk) {
         const bool any = std::any_of(result.scores.begin(), result.scores.end(),
@@ -93,7 +138,7 @@ bool Ranking::ask(const PluginRankQuery& query) {
             answer.sentences.push_back({std::move(sentence.text), sentence.score});
         }
     } else if (result.status != Status::kAbstain) {
-        return false;  // not answered: asked again the next time
+        return false;  // not answered: the next key asks again
     }
     if (host_.epoch() != epoch) return false;  // the settings changed meanwhile
     const bool scored = !answer.scores.empty() || !answer.sentences.empty();
@@ -101,6 +146,25 @@ bool Ranking::ask(const PluginRankQuery& query) {
     if (answers_.size() >= kMaxAnswers) answers_.clear();
     answers_[key] = std::move(answer);
     return scored;
+}
+
+std::vector<ProposedWord> proposed_words(const NextResult& result) {
+    const bool all = std::all_of(result.p.begin(), result.p.end(),
+                                 [](const std::optional<double>& p) { return p && *p > 0.0; });
+    std::vector<ProposedWord> words;
+    for (std::size_t i = 0; i < result.words.size(); ++i) {
+        words.push_back({result.words[i], all ? std::log(*result.p[i]) : -std::log(static_cast<double>(i + 1))});
+    }
+    return words;
+}
+
+NextRequest next_request(const std::string& context, const std::string& lang, std::size_t count, double min_probability) {
+    NextRequest request;
+    request.lang = lang;
+    request.context = context;
+    request.count = static_cast<int>(count);
+    request.min_probability = min_probability;
+    return request;
 }
 
 std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const std::string& context,
@@ -111,20 +175,9 @@ std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const
         host.start(Capability::kNext);
         return std::nullopt;
     }
-    NextRequest request;
-    request.lang = lang;
-    request.context = context;
-    request.count = static_cast<int>(count);
-    request.min_probability = min_probability;
-    NextResult result = host.next_blocking(std::move(request));
+    NextResult result = host.next_blocking(next_request(context, lang, count, min_probability));
     if (result.status != Status::kOk) return std::nullopt;
-    if (pool) {
-        const bool all = std::all_of(result.p.begin(), result.p.end(),
-                                     [](const std::optional<double>& p) { return p && *p > 0.0; });
-        for (std::size_t i = 0; i < result.words.size(); ++i) {
-            pool->push_back({result.words[i], all ? std::log(*result.p[i]) : -std::log(static_cast<double>(i + 1))});
-        }
-    }
+    if (pool) *pool = proposed_words(result);
     return std::move(result.words);
 }
 

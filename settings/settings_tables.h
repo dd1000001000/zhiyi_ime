@@ -60,7 +60,7 @@ SettingsTable dictionary_table();                             // dictionary::pat
 SettingsTable input_table(const SettingsFacts& facts);        // input::paths()
 SettingsTable switch_keys_table();                            // keys::paths()
 SettingsTable learning_table(const SettingsFacts& facts);     // learning::paths()
-SettingsTable model_rows_table(const SettingsFacts& facts);   // models_page::kRows
+SettingsTable model_rows_table(const SettingsFacts& facts);   // models_page::kRows, the Models page's
 SettingsTable context_table();                                // models_page::kContexts
 SettingsTable model_options_table(const SettingsFacts& facts);  // models_page::option_paths()
 SettingsTable model_switches_table(const SettingsFacts& facts);  // models_page::switch_paths()

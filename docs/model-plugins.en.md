@@ -179,7 +179,7 @@ Called after a word is committed.
 ```
 
 - `lang` is `"zh"` or `"en"`; Traditional Chinese is `"zh"` too. `context` is the text before the caret, with `\n` for line breaks. It may
-  have several lines: continue only the end of the last one. It is no longer than the number the user picked (256 by default). `count` is how many words at most (1–10, the candidates per page).
+  have several lines: continue only the end of the last one. It is no longer than the number the user picked (256 by default). `count` is how many words at most (1–10: the candidates per page for next words, 10 for advanced next words).
 - `words` are best first. `p` is the probability (0 to 1), left out when unknown; words under `laya.next_min_probability` are dropped.
 - Also dropped: words over 32 UTF-16 units, with control characters or bidirectional controls, with nothing but blanks or invisible
   characters, and repeated ones.

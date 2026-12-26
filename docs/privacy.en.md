@@ -275,7 +275,7 @@ usually send it to their own provider:
 ## Offline translation (not part of this program)
 
 With "Translation" on in learning mode and Zhiyi's built-in translation model in use, candidates the language pack lacks and the text
-before the caret (32 characters by default, 120 at most) are given to the translation model running on this computer. It is
+before the caret (32 characters at most) are given to the translation model running on this computer. It is
 llama.cpp's `llama-server.exe`, listening on 127.0.0.1 only, with a random key. The text is only processed in this computer's memory
 and video memory, **never sent over the network**; translations are kept in memory only, not in a file.
 

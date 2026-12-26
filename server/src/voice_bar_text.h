@@ -17,6 +17,7 @@ struct VoiceBarText {
     std::wstring recognizing;                  // "正在识别"
     std::wstring messages[kVoiceMessageCount];  // VoiceUi::Message order
     std::wstring plugin_wait;                  // while a plugin recognizes: {0} seconds waited, {1} its name
+    std::wstring time_left;                    // the recording ends by itself in {0} seconds
 };
 
 // "voice.bar_no_speech", ...: the table key of `message`.
@@ -29,7 +30,7 @@ VoiceBarText voice_bar_text_from(const std::string& json_text);
 // from the data folder once per table.
 const VoiceBarText& voice_bar_text(const std::string& code);
 
-// `pattern` with {0} the seconds and {1} the plugin's name, in one pass (a name with braces stays as it is).
-std::wstring voice_bar_wait(const std::wstring& pattern, int seconds, const std::wstring& plugin);
+// `pattern` with {0} the seconds and {1} the plugin's name (if it has one), in one pass (a name with braces stays as it is).
+std::wstring voice_bar_wait(const std::wstring& pattern, int seconds, const std::wstring& plugin = {});
 
 #endif  // CXXIME_SERVER_VOICE_BAR_TEXT_H_

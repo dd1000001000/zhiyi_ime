@@ -154,6 +154,7 @@ struct CandidateEntry {
     Candidate candidate;
     std::string hint;
     CandidateSelection selection;
+    bool before_usual_first = false;  // issue #116: an aux reading put before the usual first candidate
 };
 
 inline bool same_candidate_entry_identity(const CandidateEntry& left, const CandidateEntry& right) {

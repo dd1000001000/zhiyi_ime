@@ -337,7 +337,9 @@ struct Config {
     std::string voice_device;             // voice.device: "" the CPU, else a card key (gpu_adapters.h)
     std::string voice_language = "auto";  // voice.language: auto, zh, en or yue
     bool voice_itn = true;                // voice.itn: numbers and dates as digits ("3点")
-    int voice_max_seconds = 60;           // voice.max_seconds: recording stops by itself after this
+    // voice.text_in_box (issue #117): the text while speaking is shown in the input box, not on the voice bar.
+    bool voice_text_in_box = false;
+    int voice_max_seconds = 120;          // voice.max_seconds: recording stops by itself after this
     // voice.key_mode: "tap" (press to start, press again to stop) or "hold" (speak while the key
     // is held, docs/key-gestures.md).
     std::string voice_key_mode = "tap";
@@ -509,7 +511,7 @@ struct Config {
     };
     PluginsConfig plugins;
     // F4 (docs/settings-guide.md, dev/skin_model_plugin_design/v4/F4_context_per_role_design.md): how many
-    // characters (code points) before the caret a plugin gets for each role: one of kContextSteps, 0 = none.
+    // characters (code points) before the caret a plugin gets at most for each role: one of kContextSteps, 0 = none.
     // The built-in models always get the defaults here. The "context" section; read through role_chars
     // (context_budget.h).
     struct ContextConfig {
@@ -564,6 +566,10 @@ struct Config {
     // none. A user file that says "" keeps none (no migration).
     char page_up_key = '-';
     char page_down_key = '=';
+    // shortcuts.select_second_third (issue #98): the keys that pick the second and the third candidate as 2
+    // and 3 do, "semicolon_quote" (; and '), "shift" or "ctrl" (left and right, tapped); "" is none, and so
+    // is anything else found there.
+    std::string select_second_third;
     // shortcuts.hold_ms: how long a shortcut is held before it is a long press (the voice key:
     // speak while holding it), 100-2000 ms (docs/key-gestures.md).
     int shortcut_hold_ms = 400;
@@ -839,6 +845,9 @@ struct Config {
         // aux letter after any syllable, not only the last (vfjxm = vf + j, xm); its best candidates take
         // the same places after the first. Off by default.
         bool aux_direct_sentence = false;
+        // Issue #116, only with aux_direct_sentence on too: the best of those readings goes before the usual first
+        // candidate, which follows it, when its one letter is inside the input. Off by default.
+        bool aux_direct_first = false;
         // Up to how many keys (not in Settings): with one such letter (an odd number of keys, 3-64); with
         // two, each after another syllable (an even number, 0-64; 0: two are never read). Two have many
         // more places to stand, so they stop earlier.

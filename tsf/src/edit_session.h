@@ -40,6 +40,8 @@ public:
     };
     void set_action(Action action, const std::wstring& text = L"");
     void set_end_composition_action(ITfComposition* composition);
+    // END_COMPOSITION then leaves this text in place of the composition's.
+    void set_kept_text(const std::wstring& text) { _keptText = text; }
     void set_composition_action(Action action,
                                 const std::wstring& text,
                                 size_t selection_offset,
@@ -98,6 +100,7 @@ private:
     bool _registeredWrite = false;
     std::wstring _text;
     std::wstring _commitBeforePreedit;
+    std::optional<std::wstring> _keptText;
     size_t _selectionOffset = 0;
     bool _hasSelectionOffset = false;
     size_t _convertedPrefixUtf16 = 0;

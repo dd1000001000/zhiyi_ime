@@ -32,6 +32,8 @@ struct OutputOptions {
     // client read with this key. Pairing needs both.
     bool auto_pair = false;
     CaretText caret;
+    // The key ended word editing (issue #103): a mark goes behind the sentence, whatever else it does.
+    bool ends_word_editing = false;
 
     static OutputOptions from(const ImeStatus& status) {
         OutputOptions opts;

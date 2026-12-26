@@ -947,7 +947,7 @@ public:
         return true;
     }
 
-    const std::string& context() const { return context_; }
+    const std::string& context() const override { return context_; }
     // The head's own sentences of the paths it read this translation, in reading order.
     const std::vector<PathSentences>& model_sentences() const { return sentences_; }
 
@@ -1322,7 +1322,7 @@ public:
         return units;
     }
 
-    const std::string& context() const { return context_; }
+    const std::string& context() const override { return context_; }
     // The decoder's sentences of the paths read, in reading order.
     const std::vector<PathSentences>& model_sentences() const { return sentences_; }
 
@@ -1872,6 +1872,7 @@ bool LayaRerank::apply(const Config& config, const std::string& context, const s
             return false;
         }
     }
+    if (options.context_read) *options.context_read = ctx;
     // 高级选词, before the penalties: those are rules, not a model's opinion.
     if (options.second_scores && lead.origin != CandidateOrigin::kComposed && !sentences) {
         raw = averaged(raw, options.second_scores(texts), config.uni.choice.weight);
@@ -2078,7 +2079,7 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
 
 bool LayaRerank::apply_english(const Config& config, const std::string& context,
                                const std::string& typed, std::vector<EnglishWord>& words, bool profile,
-                               const SecondScores& second_scores) {
+                               const SecondScores& second_scores, std::string* context_read) {
     const auto& lc = config.laya;
     if (!lc.english || words.size() < 2 || typed.empty() || !has_context(context) ||
         !laya_needs(config).words) {
@@ -2144,6 +2145,7 @@ bool LayaRerank::apply_english(const Config& config, const std::string& context,
         }
     }
     if (profile && model_ms >= 0.0) count_model_time(ProfileStats::Scene::kWord, model_ms);
+    if (context_read) *context_read = ctx;
 
     if (second_scores) scores = averaged(scores, second_scores(texts), config.uni.choice.weight);
 

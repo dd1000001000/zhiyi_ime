@@ -182,8 +182,9 @@ public:
         std::optional<std::uint32_t> model_ms;  // VoiceOutcome::model_ms
     };
     // VOICE_STATUS: as state(), and when done the text, once (the session's keys are then free), and who
-    // recognized it when `recognizer` is given.
-    uint32_t take_status(uint32_t id, std::string* text, Recognizer* recognizer = nullptr);
+    // recognized it when `recognizer` is given. text_in_box (kVoiceStatusTextInBox, issue #117): the client
+    // shows the text while speaking in the input box: it is given here, and the bar does not show it.
+    uint32_t take_status(uint32_t id, std::string* text, Recognizer* recognizer = nullptr, bool text_in_box = false);
 
 private:
     enum class Phase { kIdle, kListening, kRecognizing, kDone };
@@ -223,6 +224,9 @@ private:
     // the backstop, and a "stream" plugin's text while speaking.
     void watch_plugin();
     void show_plugin_partial(uint64_t generation);
+    // The client of the owner shows the text while speaking, or no longer does: the bar's text goes or
+    // comes back (mutex_ held).
+    void set_text_in_box_locked(bool text_in_box);
     // *shortened: set when the end did not fit.
     std::string tidy(std::string text, uint32_t owner, bool* shortened = nullptr);
     // Shows it, or for a plugin that does not work what is wrong with it.
@@ -243,6 +247,8 @@ private:
     uint64_t generation_ = 0;
     std::string text_;
     std::optional<std::uint32_t> model_ms_;  // text_'s (VoiceOutcome::model_ms)
+    std::string live_text_;     // the text so far while speaking
+    bool text_in_box_ = false;  // the client shows live_text_ (else the bar does)
     bool commit_ = false;  // the text goes in at once (ended by a pause)
     std::string reason_ = "user";  // how recording ended ("user", "pause", "max")
     std::chrono::steady_clock::time_point done_at_{};

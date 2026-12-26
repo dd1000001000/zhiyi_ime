@@ -28,7 +28,7 @@ It is off by default. On the "Languages & input" page of Settings, click full pi
 
 | Key | What it does |
 |---|---|
-| Space, number keys | Commit a candidate |
+| Space, number keys | Commit a candidate. Left and right Shift or Ctrl also do when set as the keys for the 2nd and 3rd candidate; `;` and `'` do not here |
 | Letters | Go on with the shape code; after a full code the next letter starts the next syllable |
 | The lead key again | Ends the code, so you can go on with the pinyin; does nothing before the first code letter |
 | Backspace | Deletes a code letter; when none is left, the next one deletes the lead key and you are back in plain pinyin |
@@ -103,10 +103,24 @@ wosmf      wo + code s, mf: 我们(s)
 wosmfr     one letter for each of the two characters: 我们(sr)
 ```
 
-- **The first candidate never changes.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code.
+- **The first candidate does not change.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code. With one such letter typed, the reading can come first: see [the next section](#words-with-an-aux-code-first).
 - A sentence can have two such letters at most, each after a different syllable. With one letter the input can have up to 25 keys, with two up to 16.
 - An even number of keys is also what plain full syllables have, so in short sentences places 2 and 3 may show a word you did not mean.
 - With a letter inside the sentence only common characters are offered, besides words you picked or added yourself. For a rare character, or two code letters for one character, use the lead key or the gather key.
+
+### Words with an aux code first
+
+A switch below "Direct aux codes", off by default; it needs "Direct aux codes in sentences". With it on, the best reading with a shape code comes first, the usual first candidate second, and another such reading after them:
+
+```
+vfjxm      1 针线(j)   2 the usual first candidate
+```
+
+- This applies only when **the number of keys is odd and one code letter is typed inside the sentence**. With the letter at the end (it may be the next syllable half typed) or with two letters (the keys also read as full syllables), the usual first candidate stays first.
+- Once both keys of every syllable are typed, the first candidate does not change. While the last syllable has only one key, a reading with a shape code may come first until that syllable is typed in full. It may also come first when a syllable inside the sentence has only its initial. The usual first candidate is then second.
+- Space and punctuation commit the word shown first. It also stays first when the model finishes its sentence and the list is refreshed.
+- A word you fixed in first place yourself, and a custom phrase whose code is exactly these keys, still come before it.
+- `↑` on such a word does not let you [change one word of the sentence](settings-guide.md#只改句子里的一个词) (in Chinese).
 
 ## Uppercase letters
 
@@ -192,6 +206,7 @@ In each pinyin method's panel on the "Languages & input" page:
 | Show the code after single-character candidates | shows a character's first code after it, also when no shape code is typed | off |
 | Direct aux codes (shuangpin only) | see [Shuangpin direct aux codes](#shuangpin-direct-aux-codes) | off |
 | Direct aux codes in sentences (shuangpin only) | needs direct aux codes | off |
+| Words with an aux code first (shuangpin only) | needs direct aux codes in sentences; see [Words with an aux code first](#words-with-an-aux-code-first) | off |
 | Gather key (shuangpin only) | `/`, `` ` ``, `,`; not the same as the lead key | `/` |
 
 The lead key and the gather key go by their place on the keyboard: on German, French, Japanese and other keyboards it is the key where the US keyboard has that character. Settings shows what the key types on the current keyboard.

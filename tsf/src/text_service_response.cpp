@@ -114,8 +114,21 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         _sync_ime_status(response.ime_status);
     }
 
-    const bool starts_composition = !_composing && !_composition;
     const bool has_commit = response.commit_text[0] != '\0';
+    if (_voiceLiveShown && (has_commit || response.composing)) {
+        // Typing goes on: the recording may have ended just now, then its text comes first.
+        _poll_voice();
+        _commit_voice_text(context);
+        _drop_live_text();
+    } else if (_voiceLiveShown && (response.status == cxxime::IPCStatus::OK ||
+                                   response.status == cxxime::IPCStatus::ERR_STALE_CANDIDATE)) {
+        // A key while the user speaks: the live text is no word of the engine's, no answer ends it.
+        *eaten = response.key_handled ? TRUE : FALSE;
+        if (trace) trace->result = response.key_handled ? TsfResult::HANDLED : TsfResult::REJECTED;
+        if (response.voice_state == cxxime::kVoiceIdle) _poll_voice();  // Esc: gone at once
+        return true;
+    }
+    const bool starts_composition = !_composing && !_composition;
     const bool commit_continues = has_commit && response.composing && response.preedit[0] != '\0';
     std::wstring commit_text;
     if (has_commit) {

@@ -290,6 +290,8 @@ private:
         const bool notice = view.notice != MixedView::Notice::kNone || !view.trouble.empty();
         if (view.notice == MixedView::Notice::kLoading) {
             add(L"", texts.loading);
+        } else if (view.notice == MixedView::Notice::kStarting) {
+            add(L"", texts.starting);
         } else if (notice) {
             add(L"", view.trouble.empty() ? texts.not_used : wide(view.trouble.data(), view.trouble.size()));
         }

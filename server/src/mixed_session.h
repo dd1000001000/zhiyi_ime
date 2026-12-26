@@ -188,7 +188,7 @@ private:
     bool ask_standard(Work& work);
     bool notes_can_be_dropped(const Work& work) const;
     bool ask_without_notes(Work& work, int waited_ms);
-    void finish(Work work);
+    void finish(Work work, cxxime::MixedInput::Notice not_used);
     Task task() const;
     Part first_part(const Task& task) const;
     std::optional<Work> work_on(Task task);  // its first part; none: the model cannot be asked for it

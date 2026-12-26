@@ -26,6 +26,7 @@ struct MixedTexts {
     std::wstring cancel = L"Cancel";
     std::wstring loading = L"Waiting for the advanced model";
     std::wstring not_used = L"Advanced model not used this time";
+    std::wstring starting = L"The plugin is still starting";
 };
 
 struct MixedLayoutRequest {

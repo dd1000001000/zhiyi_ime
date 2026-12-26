@@ -96,6 +96,7 @@ VoiceBarText voice_bar_text_from(const std::string& json_text) {
     text.recognizing = string_or(table, "voice.bar_recognizing", L"Recognizing");
     for (int i = 0; i < kVoiceMessageCount; ++i) text.messages[i] = string_or(table, kKeys[i], kFallback[i]);
     text.plugin_wait = string_or(table, "voice.bar_plugin_wait", L" {0} s · {1} · Esc cancels");
+    text.time_left = string_or(table, "voice.bar_time_left", L"{0} s left");
     return text;
 }
 

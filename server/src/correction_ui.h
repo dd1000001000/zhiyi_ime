@@ -26,6 +26,7 @@ struct CorrectionView {
         kBusy,        // typing or recording goes on
         kNoModel,     // not downloaded
         kUnavailable,
+        kStarting,    // the user's own model did not finish starting in time
         kFailed,
         kSomeFailed,  // `count` pieces
         kLost,        // the program's text is another one now

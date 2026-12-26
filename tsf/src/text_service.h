@@ -358,14 +358,20 @@ private:
     void _process_alt_key(UINT vk, LPARAM event);
     bool _alt_tap_switches(uint32_t vk) const;  // VK_LMENU / VK_RMENU tapped does something
     void _note_sink_alt(WPARAM vk, bool up);
+    // Issue #98: 1 or 2 when the side key vk picks the second or the third candidate, else 0.
+    int _select_key_position(uint32_t vk) const;
     // Voice input (text_service_voice.cpp): asking the server where the recording is while it
     // records and recognizes, and the text it gives, shown underlined until a key decides.
     void _start_voice_poll();
-    void _stop_voice_poll(bool cancel);
+    void _stop_voice_poll(bool cancel, bool keep_live = false);
     void _poll_voice();
     // Underlined until a key decides; `commit`: in at once (recording ended by a pause).
     void _show_voice_text(const std::wstring& text, bool commit);
+    // voice.text_in_box (issue #117): the text so far while the user speaks. Never kept as it is.
+    void _show_live_text(const std::wstring& text);
+    void _drop_live_text();
     void _commit_voice_text(ITfContext* context);
+    void _leave_voice_text();
     void _delete_voice_text(ITfContext* context);
     // A key while the voice text is shown: true when the key was used up (Backspace, Esc,
     // Enter); otherwise the text is kept and the key goes on as usual. Also true for the
@@ -407,7 +413,9 @@ private:
     void _register_conversion_compartment_sink();
     void _unregister_conversion_compartment_sink();
     bool _register_display_attribute_atom();
-    HRESULT _end_composition(ITfContext* pic, bool sync = false);
+    // With its text, or with `kept_text` left in its place.
+    HRESULT _end_composition(ITfContext* pic, bool sync = false,
+                             const std::wstring* kept_text = nullptr);
     HRESULT _commit_text(ITfContext* pic, const std::wstring& text, bool sync = false,
                          uint64_t* request_generation = nullptr, LONG caret_shift = 0);
     // Issue #63: the caret over a closing symbol (nothing committed), and Backspace right after a
@@ -450,6 +458,8 @@ private:
     static LRESULT CALLBACK _translation_key_hook_proc(int code, WPARAM wp, LPARAM lp);
     bool _is_caps_lock_on() const;
     void _sync_ime_status(const cxxime::ImeStatus& status);
+    // The answer to a choice of method: what was being typed goes in first, as with another language.
+    void _apply_method_answer(const cxxime::IPCResponse& response);
     void _handle_ime_menu_command(cxxime::ImeMenuCommand command);
     void _sync_conversion_mode_compartment(const cxxime::ImeStatus& status);
     HRESULT _read_conversion_mode_compartment(DWORD* conversion_mode,
@@ -748,7 +758,10 @@ private:
     bool _voiceHoldArmed = false;  // the voice key's press started recording: a long press ends it
     std::uint64_t _voiceTargetGeneration = 0;  // the input box it is for (_uiTargetGeneration)
     bool _voiceComposition = false;           // the voice text is shown, underlined
-    std::wstring _voiceText;
+    std::wstring _voiceText;                  // the final text, or the live text, shown
+    bool _voiceLive = false;       // this recording's text may be shown while speaking, not on the bar
+    bool _voiceLiveShown = false;  // the composition is live text
+    int _voiceGapPolls = 0;        // polls since the focus went nowhere with live text shown
     // 改错: its text, and the input box it is for. The last voice text, until the next key: corrected as a whole.
     CorrectionTarget _correctionTarget;
     bool _correcting = false;  // the server's window may be open

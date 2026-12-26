@@ -328,7 +328,12 @@ STDMETHODIMP TextService::Deactivate() {
     _unregister_open_close_compartment_sink();
     _stop_voice_poll(true);
     _close_correction();
-    _commit_voice_text(nullptr);
+    if (_voiceComposition) {
+        _keptVoiceText = _voiceText;
+        _leave_voice_text();
+        _composing = false;
+        clear_applied_inline_composition_text();
+    }
 
     if (_composing) {
         cxxime::IPCResponse response = {};

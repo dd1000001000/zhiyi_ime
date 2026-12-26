@@ -44,6 +44,10 @@ TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id
 // document, a password / private box, with text selected, or when the app does not let us read.
 cxxime::CaretText read_caret_neighbors(ITfContext* context, TfClientId client_id, ITfComposition* composition);
 
+// Voice text may be shown at the caret while the user speaks: nothing is selected there and the box
+// is no private one. False when the app does not let us read.
+bool caret_takes_live_text(ITfContext* context, TfClientId client_id);
+
 // The last character of text read before the caret (a surrogate pair joined into one code point); 0 for none
 // (an empty text, a lone surrogate half).
 uint32_t last_code_point(const std::wstring& text);

@@ -49,7 +49,9 @@ The rows are independent: each uses either the built-in model or one plugin. Wor
   answer, mixed typing keeps the sentence Zhiyi composed itself, and nothing is corrected or noted.
 - **The switch of each feature still counts.** Those for word choice, sentences and next words are on the General page, for
   translation on the Learning page, for voice on the Voice input page. While it is off, the plugin is not called.
-- **"Context"** is how many characters before the caret go to the plugin at most; you can also send none. The built-in models always use the default
+- **"Context"** is how many characters before the caret go to the plugin at most; you can also send none. With 64 or more, and enough text there, the plugin
+  gets three quarters to all of that number, for the reason given under [Protocol 0](#protocol-0). An old number in the config file that is not one of
+  the choices goes down to the nearest one; 1–31 becomes 0. The built-in models always use the default
   numbers, which cannot be changed. Correction has a fixed number and automatic notes no context, see [Privacy](privacy.en.md#model-plugins-off-by-default-not-part-of-this-program).
 - **You see when a plugin has a problem**: typing goes on, and the candidate window shows a line "⚠ plugin name: reason", such as a wrong key, no
   connection or out of credit. It goes with the next proper answer. For automatic notes it is in Settings only.
@@ -168,6 +170,14 @@ A slow answer is not an error, it only shows later; if the user has typed on mea
 
 `capabilities` is what the user lets this plugin do: offered by the manifest and chosen in Settings. `data_dir` is a folder the plugin may
 write in; Zhiyi makes it. An `error`, or a `protocol` other than 0, is a failed start.
+
+`features` lists the further messages in use. It is there only when the plugin is chosen for translation, voice, mixed typing, correction or automatic
+notes:
+
+| Name | Sent with | Meaning |
+|---|---|---|
+| `cancel` | any of `translate`, `voice`, `convert`, `correct`, `remember` | Zhiyi sends a `cancel` notification for a request it no longer needs |
+| `voice.progress` | `translate` or `voice` | while a recording is recognized, the plugin may send `voice.progress` notifications to say it is still at work |
 
 ### next (next words)
 

@@ -379,10 +379,11 @@ bool IpcClient::refresh_candidates(uint32_t session_id, IPCResponse& response,
     return send_request(req, response) && response.status == IPCStatus::OK;
 }
 
-bool IpcClient::voice_status(uint32_t session_id, IPCResponse& response) {
+bool IpcClient::voice_status(uint32_t session_id, IPCResponse& response, bool text_in_box) {
     IPCRequest req = {};
     req.command = IPCCommand::VOICE_STATUS;
     req.session_id = session_id;
+    req.candidate_index = text_in_box ? kVoiceStatusTextInBox : 0;
     return send_request(req, response) && response.status == IPCStatus::OK;
 }
 

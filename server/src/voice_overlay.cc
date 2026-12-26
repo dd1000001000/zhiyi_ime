@@ -80,6 +80,7 @@ struct VoiceOverlay::Impl {
     std::wstring partial;      // the text while speaking
     std::wstring plugin;       // F3: the voice plugin's name ("" = the built-in model)
     int plugin_seconds = -1;   // F3: seconds waited for the plugin's text
+    int time_left = -1;        // seconds until the recording ends by itself; -1: not shown
     bool keep_text = false;    // F3 "stream": recognizing with `partial` still shown
     cxxime::Theme theme;
     std::string ui_table = "zh-CN";  // cxxime::ime_ui_table: "zh-CN", "zh-TW" or "en-US"
@@ -102,7 +103,7 @@ struct VoiceOverlay::Impl {
     D2D1_POINT_2F stop_center = {};  // DIPs, window coordinates
     bool stop_visible = false;
     std::wstring fitted_for, fitted;  // the text while speaking, and the part of it that fits
-    float fitted_scale = 0.0f;
+    float fitted_scale = 0.0f, fitted_room = 0.0f;
 
     void run();
     static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -150,6 +151,7 @@ void VoiceOverlay::show_listening(const std::wstring& plugin) {
         impl_->levels.assign(kBars, 0.0f);
         impl_->plugin = plugin;
         impl_->plugin_seconds = -1;
+        impl_->time_left = -1;
         impl_->keep_text = false;
         // The recording goes to a plugin: its name where the text while speaking would be.
         impl_->partial = plugin.empty() ? std::wstring() : L"→ " + plugin;
@@ -171,6 +173,11 @@ void VoiceOverlay::show_partial(const std::wstring& text) {
         impl_->partial = text;
     }
     if (impl_->hwnd) PostMessageW(impl_->hwnd, kUpdateMessage, 0, 0);
+}
+
+void VoiceOverlay::show_time_left(int seconds) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->time_left = seconds;
 }
 
 void VoiceOverlay::show_recognizing(const std::wstring& plugin, int seconds) {
@@ -431,7 +438,7 @@ void VoiceOverlay::Impl::render() {
     std::string table;
     std::wstring partial_text;
     std::wstring plugin_name;
-    int waited = -1;
+    int waited = -1, left_seconds = -1;
     bool kept = false;
     std::array<float, kBars> wanted = {};
     {
@@ -440,6 +447,7 @@ void VoiceOverlay::Impl::render() {
         partial_text = partial;
         plugin_name = plugin;
         waited = plugin_seconds;
+        left_seconds = time_left;
         kept = keep_text && !partial.empty();
         shown_message = message;
         shown_trouble = trouble;
@@ -571,12 +579,22 @@ void VoiceOverlay::Impl::render() {
         const cxxime::Color on_accent = colors.hilited_text;
         if (now == Mode::kListening) {
             draw_microphone(left, color(accent), color(on_accent));
-            // The waveform: newest on the right; a dot where nobody spoke. With text, the last
-            // kPartialBars of it, then the text.
+            // The seconds left before the stop button, all numbers as wide as the first.
+            const bool with_time = left_seconds >= 0;
+            const float time_to = stop_center.x - kButton / 2 - 12.0f;
+            const float time_width = with_time ? text_width(voice_bar_wait(strings.time_left, 10), format) + 2.0f : 0.0f;
+            if (with_time) {
+                const std::wstring time = voice_bar_wait(strings.time_left, left_seconds);
+                brush->SetColor(color(colors.text));
+                target->DrawText(time.c_str(), static_cast<UINT32>(time.size()), format,
+                                 D2D1::RectF(time_to - time_width, kShadow, time_to, kShadow + kBarHeight), brush);
+            }
+            // The waveform: newest on the right; a dot where nobody spoke. With text or the seconds,
+            // the last kPartialBars of it, then the text.
             const bool with_text = !partial_text.empty();
-            const int bars = with_text ? kPartialBars : kBars;
+            const int bars = with_text || with_time ? kPartialBars : kBars;
             const float from = left.x + kButton / 2 + 14.0f;
-            const float to = with_text ? from + 7.0f * bars : stop_center.x - kButton / 2 - 14.0f;
+            const float to = with_text || with_time ? from + 7.0f * bars : stop_center.x - kButton / 2 - 14.0f;
             const float step = (to - from) / bars;
             brush->SetColor(color(accent, 0.9f));
             for (int i = 0; i < bars; ++i) {
@@ -590,14 +608,15 @@ void VoiceOverlay::Impl::render() {
             if (with_text) {
                 // The end of the text when it does not fit.
                 const float text_from = to + 10.0f;
-                const float text_to = stop_center.x - kButton / 2 - 12.0f;
-                // Fitted once per text (and scale), not every frame: the fewest characters cut
+                const float text_to = time_to - (with_time ? time_width + 12.0f : 0.0f);
+                const float room = text_to - text_from;
+                // Fitted once per text (scale and room), not every frame: the fewest characters cut
                 // from the start, found by halving.
-                if (partial_text != fitted_for || scale != fitted_scale) {
+                if (partial_text != fitted_for || scale != fitted_scale || room != fitted_room) {
                     fitted_for = partial_text;
                     fitted_scale = scale;
+                    fitted_room = room;
                     fitted = partial_text;
-                    const float room = text_to - text_from;
                     if (text_width(fitted, format) > room) {
                         auto tail = [&](std::size_t cut) {
                             // Not inside a surrogate pair.

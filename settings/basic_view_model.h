@@ -30,7 +30,7 @@ namespace cxxime {
 namespace settings {
 namespace basic {
 
-// voice.key_mode, shortcuts.page_up, shortcuts.page_down, advanced.u_mode, advanced.v_mode,
+// voice.key_mode, voice.text_in_box, shortcuts.page_up, shortcuts.page_down, shortcuts.select_second_third, advanced.u_mode, advanced.v_mode,
 // privacy.experience_program, privacy.collect_input, profile.enabled, update.notify, punctuation.auto_pair, engine.fuzzy_presets,
 // ascii_composer.shift_action, ascii_composer.caps_action, diagnostics.trace_mode (punctuation.keys: punctuation_table.h; the five switch keys: keys:: below).
 // Issue #62: fuzzy pinyin and the aux-code options are each pinyin method's own (input_view_model.h

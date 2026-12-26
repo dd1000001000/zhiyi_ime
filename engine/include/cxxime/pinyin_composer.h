@@ -163,6 +163,11 @@ public:
     virtual size_t min_syllables() const { return 1; }
     // Whether the model scored anything (then the composed sentences are its).
     virtual bool scored() const = 0;
+    // The text before the caret the model reads.
+    virtual const std::string& context() const {
+        static const std::string none;
+        return none;
+    }
     // The translator composed without the model after all (nothing it scored made a sentence):
     // scored() is false from then on.
     virtual void discard() {}

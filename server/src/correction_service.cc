@@ -191,7 +191,7 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
             state = State::kMessage;
             view = {};
             view.notice = failed ? when_nothing_worked : Notice::kNoChanges;
-            view.trouble = trouble;
+            if (view.notice != Notice::kStarting) view.trouble = trouble;  // it may be of the run before
             ui->show(view);
             return;
         }
@@ -230,7 +230,8 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         const bool stop = unavailable || failed_running >= 2;
         if (stop) failed += static_cast<int>(pieces.size() - piece);
         if (stop || piece == pieces.size()) {
-            finish(unavailable ? Notice::kUnavailable : Notice::kFailed);
+            const bool starting = taken.status == uni::Status::kLoading;
+            finish(unavailable ? Notice::kUnavailable : starting ? Notice::kStarting : Notice::kFailed);
         } else {
             view.notice = Notice::kWorking;
             view.done = pieces[piece].start;

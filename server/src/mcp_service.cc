@@ -97,8 +97,8 @@ const Definition kDescriptions[] = {
      "order, and the Traditional Chinese character forms. To change only the input method in use, call change_typing. "
      "Cannot switch the language being typed right now."},
     {"change_voice",
-     "Zhiyi input method: change voice input: on or off, the voice key and how it is pressed, spoken language, number "
-     "formatting, device. Models must already be downloaded."},
+     "Zhiyi input method: change voice input: on or off, the voice key and how it is pressed, showing the text in "
+     "the input box while speaking, spoken language, number formatting, device. Models must already be downloaded."},
     {"change_translation",
      "Zhiyi input method: change the learning translations shown beside candidates: on or off, target language, typing "
      "them with number keys, device. The translator must already be downloaded."},

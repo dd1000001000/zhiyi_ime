@@ -253,6 +253,7 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
 
     if (action == cxxime_tsf::EffectiveEditTargetAction::kRebind && previous.valid() &&
         (context_changed || document_changed)) {
+        if (_voiceLive) _stop_voice_poll(true);  // while its box is still the target
         // A next-words page has no composition, yet the server keeps its words until told: they would
         // take a digit or Esc typed in the new box. Checked before _AbortComposition clears _predicting.
         if ((_composing || _predicting) && _sessionId && _client.is_connected()) {
@@ -341,9 +342,11 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
 // in _synchronize_effective_edit_target), as do a key with no input box and the thread losing
 // the focus (_clear_effective_edit_target).
 bool TextService::_suspend_composition_for_focus_gap() {
-    if (!_composing || _voiceComposition || _voicePolling || !_effectiveEditTarget.valid()) {
+    if (!_composing || _voiceComposition || (_voicePolling && !_voiceLiveShown) ||
+        !_effectiveEditTarget.valid()) {
         return false;
     }
+    _voiceGapPolls = 0;
     _focusGapTarget = _effectiveEditTarget;
     _inputFocused = false;
     ++_uiTargetGeneration;
@@ -364,6 +367,10 @@ void TextService::_resume_composition_after_focus_gap(
                   _composing ? 1 : 0,
                   suspended.view_window != _effectiveEditTarget.view_window ? 1 : 0);
     _enqueue_event_trace("focus_gap", detail);
+    if (_voiceLiveShown) {
+        _voiceTargetGeneration = _uiTargetGeneration;  // the recording is for this box still
+        return;
+    }
     if (_composing && _configWindow) {
         PostMessageW(_configWindow, cxxime_tsf::WM_CXXIME_RESUME_COMPOSITION, 0, 0);
     }

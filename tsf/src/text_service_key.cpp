@@ -675,6 +675,10 @@ bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
 
     BOOL eaten = FALSE;
     if (ok) {
+        const int tapped = _select_key_position(static_cast<uint32_t>(wParam));
+        if (tapped > 0 && word_open && _candidatePresentation.has_candidates()) {
+            _typedKeys.add_tapped_pick(static_cast<uint32_t>(tapped), cxxime_tsf::composition_answer(response));
+        }
         ITfContext* context = _current_edit_context_for_composition();
         _apply_engine_response(context, response, &eaten);
         if (context) {

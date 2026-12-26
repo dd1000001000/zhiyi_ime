@@ -29,6 +29,7 @@ constexpr Word kNotices[] = {
     {"correct.busy", L"Not available while typing or recording"},
     {"correct.no_model", L"Download the correction model in Settings first"},
     {"correct.unavailable", L"The advanced model can't run"},
+    {"correct.starting", L"The plugin is still starting, try again soon"},
     {"correct.failed", L"Didn't work, try again"},
     {"correct.some_failed", L"{0} parts failed"},
     {"correct.lost", L"The text has changed, nothing was replaced"},

@@ -70,6 +70,7 @@
         "activate_ime": "disabled",
         "page_up": "-",
         "page_down": "=",
+        "select_second_third": "",
         "hold_ms": 400,
         "correct": "Ctrl+Alt+G"
     },
@@ -229,7 +230,8 @@
         "device": "",
         "language": "auto",
         "itn": true,
-        "max_seconds": 60,
+        "text_in_box": false,
+        "max_seconds": 120,
         "min_gpu_memory_mb": 1000,
         "key_mode": "tap",
         "auto_stop_ms": 2000
@@ -246,6 +248,7 @@
         "aux_direct_budget_ms": 8,
         "aux_direct_max_keys": 15,
         "aux_direct_sentence": false,
+        "aux_direct_first": false,
         "aux_sentence_max_keys": 25,
         "aux_sentence_two_max_keys": 16,
         "later_page_segments": true,

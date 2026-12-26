@@ -47,6 +47,8 @@ public:
     virtual void add_level(float level, bool speaking) = 0;
     // The text recognized so far while recording ("" none); cleared by show_listening().
     virtual void show_partial(const std::wstring& text) = 0;
+    // The recording ends by itself in so many seconds (the last ones only); cleared by show_listening().
+    virtual void show_time_left(int /*seconds*/) {}
     // Turning the speech into text; with a plugin its name and the seconds waited so far (-1: none).
     virtual void show_recognizing(const std::wstring& plugin = {}, int seconds = -1) = 0;
     // F3 "stream" (8.1): the same, the last text while speaking kept on the bar (greyed) until the final one.

@@ -389,18 +389,24 @@ public:
     ProcessKeyResult set_language(uint32_t id, cxxime::LanguageCommand language);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> toggle_shape(uint32_t id);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> toggle_punct(uint32_t id);
-    std::pair<cxxime::IPCStatus, cxxime::ImeStatus> switch_input_mode(uint32_t id, cxxime::InputMode mode);
+    // `committed` (here, set_pinyin_style and set_traditional_method): when another method is chosen while something is typed, that goes in
+    // as typed, as when the language changes; it gets the text. Null, or a client without kClientCapabilityMethodCommit:
+    // the engine keeps what it can of the letters.
+    std::pair<cxxime::IPCStatus, cxxime::ImeStatus> switch_input_mode(uint32_t id, cxxime::InputMode mode,
+                                                                     ProcessKeyResult* committed = nullptr);
     // English style (true: word completion), shared by all sessions and saved like the style
     // shortcut.
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_english_style(uint32_t id, bool value);
     // Pinyin style (full pinyin or shuangpin), shared and saved as above.
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_pinyin_style(uint32_t id,
-                                                                    cxxime::PinyinStyle style);
+                                                                    cxxime::PinyinStyle style,
+                                                                    ProcessKeyResult* committed = nullptr);
     // Issue #62 Z7: Traditional's method ("full", "shuangpin", "zhuyin", "jyutping"; from the
     // taskbar menu), shared and saved (languages.zh_hant.input_style); one not ticked or not usable
     // gives way to the first ticked one. In Traditional set_pinyin_style comes here too.
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> set_traditional_method(uint32_t id,
-                                                                          const std::string& method);
+                                                                          const std::string& method,
+                                                                          ProcessKeyResult* committed = nullptr);
     std::pair<cxxime::IPCStatus, cxxime::ImeStatus> sync_caps_lock(uint32_t id, bool caps_lock);
 
     // caret: the text around the caret the client read with the key (issue #63, pairing symbols).
@@ -440,6 +446,8 @@ public:
     bool set_context(uint32_t id, const std::string& text, uint32_t flags);
     // SET_TEXT_AFTER_CARET, right after SET_CONTEXT: for 高级模型's functions. Dropped where may_use_model() is false.
     bool set_text_after_caret(uint32_t id, const std::string& text);
+    // A shortcut the client runs itself was pressed: the Shift or Ctrl held with it is no tapped one.
+    void note_shortcut(uint32_t id);
     // 混输's line as the session's window draws it (closed: none is open); false: no such session.
     bool mixed_view(uint32_t id, cxxime::MixedView* view);
     // 改错 (correction_service.h): SessionEntry::may_use_model(), whether Traditional is typed, and the text after the
@@ -736,6 +744,10 @@ private:
     // The sentence (word editing's, 注音's) ends as it stands: another language or method, voice input. Counted as
     // ordinary typing.
     std::string commit_words(SessionEntry& s, const cxxime::OutputOptions& opts);
+    // Another language or method follows: what is being typed goes in, a sentence as shown, letters as typed.
+    void commit_as_typed(SessionEntry& s, ProcessKeyResult& result);
+    // The same when `to` has another method that can be used, for a client that takes the text (switch_input_mode).
+    void commit_before_method(SessionEntry& s, const GlobalVisibleState& to, ProcessKeyResult* committed);
     // After a key, a click or an action of the panel (`key` 0): the line stays, or the engine has it again.
     ProcessKeyResult word_editing_answer(uint32_t id, SessionEntry& s, uint32_t key);
     void ask_mixed_model(uint32_t id, SessionEntry& s);

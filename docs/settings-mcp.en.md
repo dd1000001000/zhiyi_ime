@@ -51,9 +51,9 @@ six are on by default; turn on the other seven yourself when you want them.
 | `change_appearance` | Change the look | on | font size, layout, pinyin in candidates, the expanded list (↓), candidates per page; theme and language of the Settings window |
 | `use_skin` | Switch skins | on | only to an installed skin, also separately for light and dark mode; it cannot import or delete any |
 | `change_typing` | Change typing options | on | the input method in use, the options of each input method, emoji, symbols, built-in phrases, U/V modes, and the switches for word choice, sentences, next words and self-learning |
-| `change_keys` | Change keys | off | the keys that switch language, input method, punctuation and width, the page keys, what Shift and Caps Lock do |
+| `change_keys` | Change keys | off | the keys that switch language, input method, punctuation and width, the page keys, the keys for the 2nd and 3rd candidate, what Shift and Caps Lock do |
 | `change_languages` | Change languages and input methods | off | the languages in rotation and their order, the input methods of each language, Traditional character forms |
-| `change_voice` | Change voice input | off | on or off, the voice key and how it is pressed, the language spoken, number formatting, the device |
+| `change_voice` | Change voice input | off | on or off, the voice key and how it is pressed, showing the text in the input box while you speak, the language spoken, number formatting, the device |
 | `change_translation` | Change learning translations | off | on or off, the target language, typing translations with number keys, the device |
 | `change_models` | Change models and plugins | off | the built-in model or a plugin for word choice, sentences, next words, translation and voice, and how much text before the caret they get |
 | `change_privacy` | Change privacy and logs | off | typing statistics, the improvement program, collecting input, the diagnostic log |

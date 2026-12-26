@@ -58,6 +58,9 @@ private:
     void run();
     // Asks the model about `text` and applies what passes. False: it was ended, the text is to be asked again.
     bool ask(const std::string& text, const Asked& asked, std::uint64_t generation);
+    // Sends it and waits for the answer. A key pressed or a switch since `key_before` ends it: kCancelled.
+    OwnModel::Remembered answer_of(const Asked& asked, const std::string& typed, const std::vector<MemoryNote>& shown,
+                                   std::uint64_t generation, Clock::rep key_before);
     // 0: refused, no callback comes.
     UniQueue::Ticket send(const Asked& asked, const std::string& typed, const std::vector<MemoryNote>& shown, AnswerDone done);
     void cancel(UniQueue::Ticket ticket);

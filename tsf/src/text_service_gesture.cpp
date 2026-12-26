@@ -124,7 +124,7 @@ void TextService::_configure_key_gestures() {
 bool TextService::_feed_key_gesture(uint32_t vk, bool up) {
     const int owner_before = _keyGestures.owner(vk);
     _handle_key_gestures(
-        _keyGestures.key(vk, up, _get_modifiers(), _composing, GetTickCount64()));
+        _keyGestures.key(vk, up, _get_modifiers(), _composing && !_voiceLiveShown, GetTickCount64()));
     _update_key_gesture_timer();
     const int owner = up ? owner_before : _keyGestures.owner(vk);
     return owner == kGestureVoice || owner == kGestureCorrection;
@@ -136,6 +136,8 @@ void TextService::_end_key_gestures() {
 }
 
 void TextService::_tick_key_gestures() {
+    // The voice key is held through it: its release is seen after (_poll_voice ends a long gap).
+    if (_activated && _voiceLiveShown && _focusGapTarget.valid()) return;
     if (!_activated || !_inputFocused) {
         _end_key_gestures();
         return;
@@ -175,6 +177,12 @@ void TextService::_handle_key_gestures(const std::vector<cxxime::Gesture>& gestu
             continue;  // the other shortcuts: their keys go on to the engine as before
         }
         const bool combination = g.id == kGestureVoice;
+        // Issue #98: with candidates to pick the key is no voice key, neither tapped nor held (the engine picks).
+        const bool starts = g.type == GestureType::kTap || g.type == GestureType::kHoldStart;
+        if (!combination && starts && !_voicePolling && _composing && _chinese_mode && !_mixed_typing() &&
+            _candidatePresentation.has_candidates() && _select_key_position(g.key) > 0) {
+            continue;
+        }
         if (!hold) {
             if ((combination && g.type == GestureType::kPress) ||
                 (!combination && g.type == GestureType::kTap)) {
@@ -196,6 +204,13 @@ void TextService::_handle_key_gestures(const std::vector<cxxime::Gesture>& gestu
             _voiceHoldArmed = false;
         }
     }
+}
+
+int TextService::_select_key_position(uint32_t vk) const {
+    const std::string& keys = _config.select_second_third;
+    if (keys == "shift") return vk == VK_LSHIFT ? 1 : vk == VK_RSHIFT ? 2 : 0;
+    if (keys == "ctrl") return vk == VK_LCONTROL ? 1 : vk == VK_RCONTROL ? 2 : 0;
+    return 0;
 }
 
 uint32_t TextService::_send_voice_key(uint32_t code) {

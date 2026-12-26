@@ -52,6 +52,16 @@ PinyinResourceSet::create_from_bytes(std::string scheme_id, PinyinSchemeKind kin
     return std::shared_ptr<const PinyinResourceSet>(resources.release());
 }
 
+bool PinyinResourceSet::types_semicolon() const {
+    if (kind_ != PinyinSchemeKind::kShuangpin) return false;
+    for (char c = 'a'; c <= 'z'; ++c) {
+        for (const SpellingMatch& match : prefix_search(std::string{c, ';'}, false)) {
+            if (match.input_key_len == 2 && match.type == kNormalSpelling) return true;
+        }
+    }
+    return false;
+}
+
 SegmentResult PinyinResourceSet::segment(const std::string& input, const QueryDeadline* deadline,
                                          const SyllabifierOptions& options) const {
     return syllabifier_.segment(input, deadline, options);

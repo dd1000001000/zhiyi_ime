@@ -37,6 +37,7 @@ public:
     void show_listening(const std::wstring& plugin = {}) override;
     void add_level(float level, bool speaking) override;
     void show_partial(const std::wstring& text) override;
+    void show_time_left(int seconds) override;
     // With a plugin: its name and the seconds waited, and that Esc cancels.
     void show_recognizing(const std::wstring& plugin = {}, int seconds = -1) override;
     // F3 "stream": recognizing, the plugin's last text while speaking still shown (greyed).

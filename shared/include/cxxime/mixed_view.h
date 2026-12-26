@@ -17,7 +17,7 @@ struct MixedView {
         std::size_t begin = 0, end = 0;
     };
     enum class Hint { kNone, kConvert, kConverted, kCorrecting };
-    enum class Notice { kNone, kLoading, kNotUsed };
+    enum class Notice { kNone, kLoading, kNotUsed, kStarting };
 
     bool open = false;
     // The session's candidate revision when the view was made: the window draws it with the client's snapshot of that

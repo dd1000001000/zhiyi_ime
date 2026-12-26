@@ -285,6 +285,8 @@ enum class IPCCommand : uint32_t {
     // Voice input (docs/voice-input.md), after a key answered with voice_state kVoiceListening:
     // where the session's voice input is (voice_state), with the text once it is done
     // (voice_text; given once, then the session's keys reach the input box again).
+    // candidate_index: kVoiceStatusTextInBox = the client shows the text while speaking in the
+    // input box: voice_text then holds the text so far while listening and recognizing.
     VOICE_STATUS = 33,
     // The client drops the session's voice input (its input box lost the focus).
     VOICE_CANCEL = 34,
@@ -338,6 +340,8 @@ constexpr uint32_t kVoiceDone = 3;        // voice_text holds the text
 // (voice.auto_stop_ms). Only to clients with kClientCapabilityVoiceKey.
 constexpr uint32_t kVoiceDoneCommit = 4;
 constexpr std::size_t kVoiceTextCapacity = 2048;
+// VOICE_STATUS's candidate_index (issue #117, voice.text_in_box). Older clients send 0.
+constexpr uint32_t kVoiceStatusTextInBox = 1;
 
 constexpr uint32_t kContextTextRead = 1u << 0;
 constexpr uint32_t kContextNewInputBox = 1u << 1;
@@ -396,6 +400,9 @@ constexpr uint64_t kClientCapabilityLongText = 1ULL << 11;
 constexpr uint64_t kClientCapabilityCorrection = 1ULL << 12;
 // Issue #103: the client understands PreeditPresentationFlag::Sentence. Only its sessions get word editing.
 constexpr uint64_t kClientCapabilityWordEditing = 1ULL << 13;
+// Issue #115: the client puts in the commit text of SWITCH_INPUT_MODE and SET_INPUT_STYLE. An older DLL still loaded in
+// a running program would drop it, so its letters go on in the new method as before.
+constexpr uint64_t kClientCapabilityMethodCommit = 1ULL << 14;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,
@@ -603,7 +610,7 @@ struct IPCResponse {
     // Learning mode translation of candidates[i] (encoded senses, candidate_presentation.h).
     char candidate_glosses[kCandidateCapacity][kCandidateGlossCapacity] = {};
     // Voice input: kVoice* (after a key: kVoiceListening when it started recording), and the
-    // text (UTF-8) when kVoiceDone.
+    // text (UTF-8) when kVoiceDone; with kVoiceStatusTextInBox also the text so far before that.
     uint32_t voice_state = kVoiceIdle;
     char voice_text[kVoiceTextCapacity] = {};
     // Next words: 1 when the candidates are the words that may follow the last commit, with no

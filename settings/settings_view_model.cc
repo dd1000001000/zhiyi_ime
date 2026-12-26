@@ -63,6 +63,7 @@ void flat_from_input_methods(Config& config) {
     config.advanced.aux_code_show = p.aux_code_show;
     config.advanced.aux_direct = p.aux_direct;
     config.advanced.aux_direct_sentence = p.aux_direct_sentence;
+    config.advanced.aux_direct_first = p.aux_direct_first;
     config.advanced.aux_gather_key = p.aux_gather_key;
     config.english.mixed_in_chinese = p.mixed_in_chinese;
     config.english.mixed_in_sentence = p.mixed_in_sentence;
@@ -136,11 +137,13 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(fuzzy_presets);
     KEEP_PAGE_EDIT(page_up_key);
     KEEP_PAGE_EDIT(page_down_key);
+    KEEP_PAGE_EDIT(select_second_third);
     KEEP_PAGE_EDIT(voice_enable);
     KEEP_PAGE_EDIT(voice_device);
     KEEP_PAGE_EDIT(voice_model);
     KEEP_PAGE_EDIT(voice_language);
     KEEP_PAGE_EDIT(voice_itn);
+    KEEP_PAGE_EDIT(voice_text_in_box);
     KEEP_PAGE_EDIT(voice_key_mode);
     KEEP_PAGE_EDIT(phrases.enable);
     KEEP_PAGE_EDIT(phrases.builtin_date);
@@ -155,6 +158,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(advanced.aux_code_show);
     KEEP_PAGE_EDIT(advanced.aux_direct);
     KEEP_PAGE_EDIT(advanced.aux_direct_sentence);
+    KEEP_PAGE_EDIT(advanced.aux_direct_first);
     KEEP_PAGE_EDIT(advanced.aux_gather_key);
     KEEP_PAGE_EDIT(punctuation);
     KEEP_PAGE_EDIT(punctuation_hant);  // #62: each language its own table

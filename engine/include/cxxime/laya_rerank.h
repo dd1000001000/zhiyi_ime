@@ -114,6 +114,8 @@ struct LayaApplyOptions {
     // 高级选词 (word_scores.h): the 0.5B's score of each of these candidates, averaged with the model's before the
     // penalties; an empty list: none yet. Not asked on a page a composed sentence leads.
     SecondScores second_scores;
+    // When given, receives the text before the caret the model read, if it scored the candidates.
+    std::string* context_read = nullptr;
 };
 
 struct LayaRerankStats {
@@ -205,10 +207,11 @@ public:
     // English word mode: moves the model's pick among the completions of `typed` (dictionary
     // order: exact match first, then by frequency) to the front; the pick maximizes
     // log P_laya + config.laya.english_freq_weight * log P_freq. The others keep their order.
-    // Returns true when the model ran (words.front() is then its pick). `profile`, `second_scores`: as in
-    // LayaApplyOptions.
+    // Returns true when the model ran (words.front() is then its pick). `profile`, `second_scores`, `context_read`:
+    // as in LayaApplyOptions.
     bool apply_english(const Config& config, const std::string& context, const std::string& typed,
-                       std::vector<EnglishWord>& words, bool profile = false, const SecondScores& second_scores = {});
+                       std::vector<EnglishWord>& words, bool profile = false, const SecondScores& second_scores = {},
+                       std::string* context_read = nullptr);
 
     // Tools: called with what the model would compare (context, input, candidate texts in
     // order) before it runs; returning false skips the model (the order stays). Not for the IME.

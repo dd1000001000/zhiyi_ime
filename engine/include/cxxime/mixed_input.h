@@ -24,7 +24,7 @@ public:
     enum class State { kEmpty, kLetters, kConverting, kConverted, kList, kCorrecting };
     enum class Key { kText, kNumberPad, kSpace, kTab, kShiftTab, kEnter, kShiftEnter, kBackspace, kShiftBackspace, kDelete,
                      kEscape, kLeft, kRight, kHome, kEnd, kUp, kDown, kPageUp, kPageDown };
-    enum class Notice { kNone, kLoading, kNotUsed };  // 等高级模型答复 / 这次没用高级模型
+    enum class Notice { kNone, kLoading, kNotUsed, kStarting };  // 等高级模型答复 / 这次没用高级模型 / 插件还在启动
     // kMoreWords: the key goes past the words listed so far; nothing happened yet. add_words(), then the same key again.
     // kNoWait: a letter for behind the sentence came while corrected ones wait for the model; nothing happened yet.
     // converted() with the engine's words, then the same key again.

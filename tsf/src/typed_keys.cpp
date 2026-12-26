@@ -126,6 +126,12 @@ void TypedKeys::add(const TypedKey& key, const CompositionAnswer& answer) {
     answered_.push_back(key);
 }
 
+void TypedKeys::add_tapped_pick(uint32_t index, const CompositionAnswer& answer) {
+    const bool changed = answer.text != shown_ || answer.cursor != cursor_ || answer.converted_prefix != converted_prefix_;
+    const std::optional<TypedKey> key = pick_key(index);
+    if (changed && key) add(*key, answer);
+}
+
 void TypedKeys::follow(const CompositionAnswer& answer) {
     if (!answer.composing) {
         // Letters still held (replay) are the next word's, in the same input box.

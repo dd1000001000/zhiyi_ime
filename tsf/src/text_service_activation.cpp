@@ -23,6 +23,17 @@
 #include "tsf_imm_mode.h"
 #include "tsf_ui_element_observer.h"
 
+void TextService::_apply_method_answer(const cxxime::IPCResponse& response) {
+    if (response.commit_text[0] == '\0') {
+        _sync_ime_status(response.ime_status);
+        return;
+    }
+    ITfContext* context = _current_edit_context_for_composition();
+    BOOL eaten = FALSE;
+    _apply_engine_response(context, response, &eaten);
+    if (context) context->Release();
+}
+
 // The taskbar indicator's menu (cxxime::ime_menu_items).
 void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     cxxime::ImeStatus status;
@@ -32,9 +43,7 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     }
     cxxime::IPCResponse response = {};
     auto apply_status = [&](bool sent) {
-        if (sent && response.status == cxxime::IPCStatus::OK) {
-            _sync_ime_status(response.ime_status);
-        }
+        if (sent && response.status == cxxime::IPCStatus::OK) _apply_method_answer(response);
     };
     // The state is shared by every program and may have changed in another one: the server's
     // current state decides what a choice changes.

@@ -34,6 +34,7 @@
     var pages = U.card(
       row({ anchor: "page-up", title: esc(label("keys.page_up")), ctl: U.sel("shortcuts.page_up") }) +
       row({ anchor: "page-down", title: esc(label("keys.page_down")), ctl: U.sel("shortcuts.page_down") }) +
+      row({ anchor: "select-keys", title: esc(label("keys.select")), desc: esc(t("keys.select_hint")), ctl: U.sel("shortcuts.select_second_third") }) +
       '<div class="card-foot">' + esc(t("keys.page_hint")) + "</div>");
     // Issue #62 (settings DESIGN §5.2): what the language switch key, tapped, does with the letters
     // typed so far, and what Caps Lock does.
@@ -48,6 +49,7 @@
     var items = {
       "shortcuts.page_up": [["", "keys.page_none"], ["-", "keys.page_minus"], [",", "keys.page_comma"], ["[", "keys.page_left_bracket"]],
       "shortcuts.page_down": [["", "keys.page_none"], ["=", "keys.page_equal"], [".", "keys.page_period"], ["]", "keys.page_right_bracket"]],
+      "shortcuts.select_second_third": [["", "keys.select_off"], ["semicolon_quote", "keys.select_marks"], ["shift", "keys.select_shift"], ["ctrl", "keys.select_ctrl"]],
       "ascii_composer.shift_action": [["code", "keys.shift_code"], ["clear", "keys.shift_clear"], ["candidate", "keys.shift_candidate"]],
       "ascii_composer.caps_action": [["clear", "keys.caps_clear"], ["noop", "keys.caps_noop"]],
     }[path] || [];
@@ -87,6 +89,7 @@
     { id: "keys-restore", title: "keys.restore", desc: "keys.capture_hint", keywords: "恢复默认 重置 快捷键 reset default" },
     { id: "page-up", title: "keys.page_up", desc: "keys.page_hint", path: "shortcuts.page_up", options: ["keys.page_minus", "keys.page_comma", "keys.page_left_bracket", "keys.page_none"], keywords: "翻页 上翻 page up" },
     { id: "page-down", title: "keys.page_down", path: "shortcuts.page_down", options: ["keys.page_equal", "keys.page_period", "keys.page_right_bracket", "keys.page_none"], keywords: "翻页 下翻 page down" },
+    { id: "select-keys", title: "keys.select", desc: "keys.select_hint", path: "shortcuts.select_second_third", options: ["keys.select_off", "keys.select_marks", "keys.select_shift", "keys.select_ctrl"], keywords: "二三候选 次选 三选 选词键 分号 引号 shift ctrl second third candidate semicolon quote" },
   ];
 
   window.ZhiyiPages.register({ id: "keys", render: render, options: options, update: update, mount: mount, unmount: unmount, search: search });

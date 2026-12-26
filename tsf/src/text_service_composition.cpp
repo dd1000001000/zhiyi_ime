@@ -116,15 +116,26 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ecWrite,
                     normalization_result =
                         replace_composition_text_if_unchanged(range, ecWrite, L" ", L"");
                 } else {
-                    normalization_result = replace_composition_text_if_unchanged(
-                        range, ecWrite, _lastInlineCompositionText,
-                        *_hostTerminationCompositionText);
+                    // Live voice text goes, unless the final text waits to take its place: then
+                    // that is left (_voiceComposition; its own edit does nothing any more).
+                    const std::wstring& left =
+                        _voiceComposition ? _voiceText : *_hostTerminationCompositionText;
+                    normalization_result =
+                        left == _lastInlineCompositionText
+                            ? S_OK
+                            : replace_composition_text_if_unchanged(
+                                  range, ecWrite, _lastInlineCompositionText, left);
                 }
                 range->Release();
             }
         }
-        if (_sessionId) {
+        if (_sessionId && !_voiceLiveShown) {  // (the server has no word while recording)
             clear_succeeded = _client.clear_composition(_sessionId);
+        }
+        if (_voiceLiveShown) {
+            clear_succeeded = true;
+            _voiceLiveShown = false;
+            _voiceLive = false;  // the recording goes on, its text on the voice bar
         }
         _hide_candidate_window("hide:composition_terminated");
         _reset_trace_composition("host_terminated");
@@ -579,7 +590,7 @@ bool TextService::apply_composition_display_attributes(ITfContext* context,
     return true;
 }
 
-HRESULT TextService::_end_composition(ITfContext* context, bool sync) {
+HRESULT TextService::_end_composition(ITfContext* context, bool sync, const std::wstring* kept_text) {
     if (!_composition) {
         return S_OK;
     }
@@ -594,6 +605,7 @@ HRESULT TextService::_end_composition(ITfContext* context, bool sync) {
 
     ITfComposition* composition = _composition;
     edit_session->set_end_composition_action(composition);
+    if (kept_text) edit_session->set_kept_text(*kept_text);
 
     HRESULT edit_hr = E_FAIL;
     const DWORD mode = ordered_composition_edit_mode(sync ? TF_ES_SYNC : TF_ES_ASYNC);
@@ -621,16 +633,20 @@ HRESULT TextService::_end_composition(ITfContext* context, bool sync) {
 void TextService::_AbortComposition() {
     _typedKeys.clear();
     invalidate_composition_edit_requests();
-    _voiceComposition = false;  // ending the composition leaves the voice text in place
-    _voiceText.clear();
+    const bool live_voice = _voiceLiveShown;
+    _voiceLiveShown = false;
+    _voiceLive = false;  // of a recording that goes on: its text on the voice bar
     ITfComposition* aborted_composition = _composition;
     _hide_candidate_window("hide:abort_composition");
     _end_reading_ui_element("hide:abort_composition_reading");
     clear_applied_inline_composition_text();
+    // The final voice text stays in the box it is in (as a key keeps it); live text goes.
+    _leave_voice_text();
+    _voiceText.clear();
     if (_composition) {
         ITfContext* pContext = _current_edit_context_for_composition();
         if (pContext) {
-            _end_composition(pContext);
+            _end_composition(pContext, live_voice);
             pContext->Release();
         }
     }

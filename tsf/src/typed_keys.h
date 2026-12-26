@@ -61,6 +61,9 @@ public:
     // switch a setting again (Ctrl+Space), unless it picked a candidate or, Ctrl+Left / Ctrl+Right, moved
     // in the word. Before follow().
     void add(const TypedKey& key, const CompositionAnswer& answer);
+    // The same for a tapped Shift or Ctrl that picks candidate `index` (issue #98), remembered as its number;
+    // nothing when the answer shows that nothing was picked. Before follow().
+    void add_tapped_pick(uint32_t index, const CompositionAnswer& answer);
     // The candidates moved in a way no key can repeat (the expanded panel's button and wheel): in a new
     // session it is not known what a key would pick.
     void moved_by_mouse() { moved_by_mouse_ = true; }

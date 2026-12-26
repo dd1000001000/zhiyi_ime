@@ -15,6 +15,7 @@ namespace {
 // The page keys in the Win32 combo's order; "" is none (editor_general_panel.cc kPageUpKeys).
 constexpr const char* kPageUpValues[] = {"", "-", ",", "["};
 constexpr const char* kPageDownValues[] = {"", "=", ".", "]"};
+constexpr const char* kSelectKeys[] = {"", "semicolon_quote", "shift", "ctrl"};
 constexpr std::uint16_t kFuzzyMask = (1u << kFuzzyGroupCount) - 1;
 
 template <std::size_t N>
@@ -39,6 +40,7 @@ auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.a
     if (path == "privacy.experience_program") return &config.experience_program;
     if (path == "profile.enabled") return &config.profile.enabled;
     if (path == "update.notify") return &config.update_notify;
+    if (path == "voice.text_in_box") return &config.voice_text_in_box;
     return nullptr;
 }
 
@@ -111,7 +113,8 @@ const std::vector<std::string>& paths() {
         "advanced.u_mode",         "advanced.v_mode",            "privacy.experience_program",
         "privacy.collect_input",   "update.notify",              "punctuation.auto_pair",
         "engine.fuzzy_presets",    "ascii_composer.shift_action", "ascii_composer.caps_action",
-        "profile.enabled",         "diagnostics.trace_mode",
+        "profile.enabled",         "diagnostics.trace_mode",     "shortcuts.select_second_third",
+        "voice.text_in_box",
     };
     return list;
 }
@@ -128,6 +131,7 @@ nlohmann::json value(const Config& config, const std::string& path) {
     if (path == "voice.key_mode") return config.voice_key_mode == "hold" ? "hold" : "tap";
     if (path == "shortcuts.page_up") return page_key_value(config.page_up_key, kPageUpValues);
     if (path == "shortcuts.page_down") return page_key_value(config.page_down_key, kPageDownValues);
+    if (path == "shortcuts.select_second_third") return config.select_second_third;
     if (path == "ascii_composer.shift_action") return tap_action(config);
     if (path == "ascii_composer.caps_action") return caps_action(config);
     // Shown off while the program is off (the Win32 page: experience_program && collect_input).
@@ -178,6 +182,9 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
         const bool up = path == "shortcuts.page_up";
         if (!(up ? one_of(kPageUpValues, text) : one_of(kPageDownValues, text))) return general::SetError::kBadValue;
         (up ? config.page_up_key : config.page_down_key) = text.empty() ? 0 : text[0];
+    } else if (path == "shortcuts.select_second_third") {
+        if (!one_of(kSelectKeys, text)) return general::SetError::kBadValue;
+        config.select_second_third = text;
     } else if (path == "ascii_composer.shift_action") {
         // "custom" is not chosen here: the page shows it, the file keeps it.
         if (!one_of(kTapActions, text)) return general::SetError::kBadValue;

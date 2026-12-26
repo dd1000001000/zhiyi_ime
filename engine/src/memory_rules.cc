@@ -130,15 +130,98 @@ bool is_third_person(View text) {
 }
 
 bool asks_to_forget(View text) {
-    return has_any(text, {U"忘掉", U"忘了", U"忘记我", U"忘记那", U"忘记这", U"忘记之前", U"别记", U"別記", U"不要记", U"不要記",
-                          U"不用记", U"不用記", U"别再记", U"別再記", U"不要再记", U"不要再記", U"删掉", U"刪掉", U"删了", U"刪了", U"don't remember"}) ||
+    return has_any(text, {U"忘掉", U"忘了", U"忘记我", U"忘记那", U"忘记这", U"忘记之前", U"忘记吧", U"忘記我", U"忘記那", U"忘記這",
+                          U"忘記之前", U"忘記吧", U"别记", U"別記", U"不要记", U"不要記", U"不用记", U"不用記", U"别再记", U"別再記",
+                          U"不要再记", U"不要再記", U"不用再记", U"不用再記", U"删掉", U"刪掉", U"删了", U"刪了", U"删除", U"刪除",
+                          U"don't remember"}) ||
            has_word(text, {U"delete", U"forget"});
 }
 
-// 除了猫的事，别的都忘掉 / 别忘了我叫周航: what the sentence names is to stay.
-bool says_what_stays(View text) {
-    return has_any(text, {U"除了", U"留着", U"留著", U"只留", U"只保留", U"全部", U"其他", U"其它", U"其余", U"其餘", U"剩下", U"别的", U"別的", U"别忘", U"別忘", U"不要忘", U"别把",
-                          U"別把"});
+// The end of another word (特别保留, 分别保留, but not 那部分别删) or of a question (要不删了吧, 能不能删, 可不可以删).
+bool negates(View before, char32_t first) {
+    const auto ends_with = [&](View word) { return before.size() >= word.size() && before.substr(before.size() - word.size()) == word; };
+    if (first == U'别' || first == U'別') return !ends_with(U"特") && (!ends_with(U"分") || ends_with(U"部分"));
+    return first != U'不' || (!ends_with(U"要") && !ends_with(U"能") && !ends_with(U"可"));
+}
+
+// One of `first`, perhaps 再, and one of `second`: 别删, 别再删.
+bool has_pair(View text, std::initializer_list<View> first, std::initializer_list<View> second) {
+    const auto follows = [&](View rest) {
+        return std::any_of(second.begin(), second.end(), [&](View word) { return rest.substr(0, word.size()) == word; });
+    };
+    return std::any_of(first.begin(), first.end(), [&](View word) {
+        for (std::size_t at = text.find(word); at != View::npos; at = text.find(word, at + 1)) {
+            if (!negates(text.substr(0, at), word[0])) continue;
+            const View rest = text.substr(at + word.size());
+            if (follows(rest) || (rest.substr(0, 1) == U"再" && follows(rest.substr(1)))) return true;
+        }
+        return false;
+    });
+}
+
+// 除了爬山、跑步，都删了 / 别把爬山、跑步删了: what follows stays too, up to the clause with the verb.
+bool begins_what_stays(View clause) {
+    return has_any(clause, {U"除了", U"别把", U"別把", U"不要把"}) || has_word(clause, {U"except"});
+}
+
+// Names what stays, or the others, which names no note at all: 别的都忘掉.
+bool says_the_others(View clause) {
+    return begins_what_stays(clause) || has_any(clause, {U"只留", U"只保留", U"全部", U"其他", U"其它", U"其余", U"其餘", U"剩下", U"别的", U"別的"});
+}
+
+// 不用留着了
+bool says_not_to_keep(View clause) {
+    return has_pair(clause, {U"别", U"別", U"不想", U"不要", U"不用", U"不必", U"不需要", U"不再", U"不值得", U"不打算", U"没必要", U"沒必要"},
+                    {U"记着", U"記著", U"記着", U"留着", U"留著", U"保留", U"留下", U"继续记", U"繼續記"}) ||
+           has_any(clause, {U"留着没用", U"留着也没用", U"留著沒用", U"留著也沒用"}) ||
+           has_word(clause, {U"don't keep", U"do not keep", U"stop keeping", U"no need to keep", U"don't need to keep", U"don't want to keep",
+                             U"no longer want to keep", U"no longer need to keep", U"don't have to keep", U"no reason to keep"});
+}
+
+// 别删, 不能忘
+bool says_not_to_drop(View clause) {
+    return has_pair(clause, {U"别", U"別", U"不用", U"不要", U"不必", U"无需", U"無需", U"先不"}, {U"删", U"刪", U"动", U"動", U"忘"}) ||
+           has_pair(clause, {U"不", U"不能", U"不想", U"不许", U"不許", U"不准", U"不準", U"不可以", U"不需要", U"别给我", U"別給我"},
+                    {U"删", U"刪", U"忘"}) ||
+           has_word(clause, {U"don't delete", U"do not delete", U"don't remove", U"do not remove", U"don't touch", U"don't move", U"don't forget",
+                             U"never delete", U"never remove", U"never forget", U"can't delete", U"cannot delete", U"must not delete"});
+}
+
+// An order to drop. 忘了 is none here: 我忘了还要买奶.
+bool orders_to_drop(View clause) {
+    return has_any(clause, {U"忘掉", U"删掉", U"刪掉", U"删了", U"刪了", U"删除", U"刪除"}) ||
+           (has_word(clause, {U"delete", U"forget"}) && !has_word(clause, {U"i forget", U"always forget"}));
+}
+
+bool says_to_keep(View clause) {
+    if (says_not_to_drop(clause) ||
+        has_any(clause, {U"保留", U"留着", U"留著", U"留住", U"留下", U"得留", U"照旧", U"照舊", U"继续记", U"繼續記", U"接着记", U"接著記",
+                         U"还需要", U"還需要", U"还记得", U"還記得"}) ||
+        has_word(clause, {U"as usual"})) {
+        return true;
+    }
+    // Beside an order to drop, these words are the note's: 把我要留学那条删了, forget that I leave at six.
+    const bool order = orders_to_drop(clause);
+    if (!order && has_any(clause, {U"要留", U"记着", U"記著", U"記着"})) return true;
+    if (has_word(clause, {U"keep", U"still need", U"leave"}) &&
+        !(order && has_word(clause, {U"i keep", U"we keep", U"i still need", U"we still need", U"i leave", U"we leave"}))) {
+        return true;
+    }
+    // 还要, but not 还要删.
+    for (const View still : {View(U"还要"), View(U"還要")}) {
+        for (std::size_t at = clause.find(still); !order && at != View::npos; at = clause.find(still, at + 1)) {
+            const View next = clause.substr(at + still.size(), 1);
+            if (next != U"删" && next != U"刪") return true;
+        }
+    }
+    return false;
+}
+
+// Says that something goes, once the text asks to forget: too common to be such a request alone (我老忘带伞).
+bool says_to_drop(View clause) {
+    return asks_to_forget(clause) || says_not_to_keep(clause) ||
+           has_any(clause, {U"删", U"刪", U"忘", U"不用管", U"不要记", U"不要記"}) ||
+           has_word(clause, {U"remove", U"drop", U"erase", U"no need to remember", U"don't need to remember"});
 }
 
 // ---------------------------------------------------------------- what a text is about
@@ -184,15 +267,15 @@ double share(View text, const UnitSet& have) {
 }
 
 // The texts between quotation marks, of 1 to 20 characters.
-std::vector<Text> quoted_in(View text) {
+std::vector<View> quoted_in(View text) {
     constexpr View kOpen = U"“\"‘'「『", kClose = U"”\"’'」』";
     constexpr std::size_t kLongest = 20;
-    std::vector<Text> quotes;
+    std::vector<View> quotes;
     for (std::size_t open = 0; open < text.size(); ++open) {
         if (kOpen.find(text[open]) == View::npos) continue;
         for (std::size_t end = open + 2; end < text.size() && end <= open + 1 + kLongest && text[end - 1] != '\n'; ++end) {
             if (kClose.find(text[end]) == View::npos) continue;
-            quotes.emplace_back(text.substr(open + 1, end - open - 1));
+            quotes.push_back(text.substr(open + 1, end - open - 1));
             open = end;
             break;
         }
@@ -214,8 +297,8 @@ bool grounded(View note, View typed) {
         from = end + 1;
     }
     const Text all = lowered(typed);
-    const std::vector<Text> quotes = quoted_in(note);
-    return std::all_of(quotes.begin(), quotes.end(), [&](const Text& quote) { return all.find(lowered(quote)) != Text::npos; });
+    const std::vector<View> quotes = quoted_in(note);
+    return std::all_of(quotes.begin(), quotes.end(), [&](View quote) { return all.find(lowered(quote)) != Text::npos; });
 }
 
 // What the changed note adds was typed just now.
@@ -230,19 +313,9 @@ bool fits(View old, View text, const UnitSet& typed) {
     return fresh > 0 && static_cast<double>(known) >= 0.7 * static_cast<double>(fresh);
 }
 
-// 删掉我喜欢吃辣那条，其他的留着: the clauses before the first that names what is to stay.
-View before_what_stays(View sentence) {
-    for (std::size_t from = 0; from < sentence.size();) {
-        const std::size_t end = (std::min)(sentence.find_first_of(U"，,、", from), sentence.size());
-        if (says_what_stays(sentence.substr(from, end - from))) return sentence.substr(0, from);
-        from = end + 1;
-    }
-    return sentence;
-}
-
-// What `part` takes from the start of each sentence (nothing: not this one), with the whole sentence before it.
-template <typename Part>
-Text sentences_around(View typed, Part part) {
+// The sentences `test` is true of, each with the one before it.
+template <typename Test>
+Text sentences_around(View typed, Test test) {
     std::vector<View> sentences;
     for (std::size_t from = 0; from < typed.size();) {
         const std::size_t end = typed.find_first_of(U"。！？!?\n；;", from);
@@ -252,22 +325,133 @@ Text sentences_around(View typed, Part part) {
     }
     Text near;
     for (std::size_t i = 0; i < sentences.size(); ++i) {
-        const Text sentence = lowered(sentences[i]);
-        const View taken = part(View(sentence));
-        if (taken.empty()) continue;
+        if (!test(View(lowered(sentences[i])))) continue;
         if (i > 0) near += sentences[i - 1];
-        near += taken;
+        near += sentences[i];
     }
     return near;
 }
 
-// How much of the note stands in the sentences that ask to forget.
-double asked_to_forget(View note, View typed) {
-    const Text near = sentences_around(typed, [](View sentence) {
-        const View part = before_what_stays(sentence);
-        return asks_to_forget(part) ? part : View();
-    });
-    return near.empty() ? 0.0 : share(note, unit_set(near));
+// ---------------------------------------------------------------- what is to be forgotten
+
+enum class Says { kNothing, kStays, kGoes };
+
+struct Clause {
+    View words;
+    Says says = Says::kNothing;
+    bool asks = false;  // to forget, in so many words
+};
+
+// The text to judge by, as long as `typed`: small, ’ as ', and nothing in quotes, which is what a note says and not what
+// is asked (删掉“别忘了浇花”那条).
+Text to_judge(View typed) {
+    Text text = lowered(typed);
+    std::replace(text.begin(), text.end(), U'’', U'\'');
+    for (const View quote : quoted_in(typed)) {
+        const std::size_t from = static_cast<std::size_t>(quote.data() - typed.data());
+        if (from > 1 && is_latin(typed[from - 2])) continue;  // don't
+        std::fill_n(text.begin() + static_cast<std::ptrdiff_t>(from), quote.size(), U'_');
+    }
+    return text;
+}
+
+bool is_english(View sentence) {
+    return std::none_of(sentence.begin(), sentence.end(), [](char32_t c) { return c >= 0x4E00 && c <= 0x9FFF; });
+}
+
+// The clauses of one sentence. `judged`: the same sentence from to_judge.
+std::vector<Clause> clauses_of(View sentence, View judged) {
+    std::vector<Clause> clauses;
+    bool goes_on = false;  // 别把爬山、[跑步删了]
+    bool listed = false;   // 只留爬山、[游泳]，跑步删了: with the clause before it
+    for (std::size_t from = 0; from < sentence.size();) {
+        std::size_t end = (std::min)(judged.find_first_of(U"，,、：:", from), judged.size()), next = end + 1;
+        bool list_goes_on = end < judged.size() && (judged[end] == U'、' || (judged[end] == ',' && is_english(judged)));
+        for (const View word : {View(U" but "), View(U" and ")}) {
+            if (const std::size_t at = judged.find(word, from); at < end) {
+                end = at;
+                next = at + word.size();
+                list_goes_on = word == U" and ";
+            }
+        }
+        const View clause = judged.substr(from, end - from);
+        Clause one{sentence.substr(from, end - from)};
+        const bool in_list = std::exchange(listed, list_goes_on);
+        from = next;
+        if (clause.find_first_not_of(U" \t\r\n") == View::npos) continue;
+        const bool drops = says_to_drop(clause);
+        if (says_the_others(clause) || (says_to_keep(clause) && !says_not_to_keep(clause))) one.says = Says::kStays;
+        else if (drops) one.says = Says::kGoes;
+        one.asks = one.says == Says::kGoes && asks_to_forget(clause);
+        if (goes_on) {
+            goes_on = one.says == Says::kNothing;
+            one.says = Says::kStays;
+            one.asks = false;
+        } else {
+            goes_on = begins_what_stays(clause) && !drops;
+            if (in_list && one.says == Says::kNothing && !clauses.empty() && clauses.back().says == Says::kStays) one.says = Says::kStays;
+        }
+        clauses.push_back(one);
+    }
+    return clauses;
+}
+
+// 麻烦你把那条记录删了吧 names nothing, it only points: it means the sentence before.
+bool names_nothing(View words) {
+    static const UnitSet pointing = [] {
+        UnitSet units = {U"that", U"this", U"it", U"one", U"those", U"these", U"them", U"note", U"notes", U"record", U"memory", U"please", U"can",
+                         U"could", U"you", U"your", U"from", U"for", U"me", U"just", U"now", U"so", U"any", U"anymore", U"more", U"longer",
+                         U"delete", U"forget", U"remove", U"drop", U"erase", U"remember", U"keep", U"do", U"don", U"t", U"not", U"no", U"need",
+                         U"want", U"have", U"s", U"about"};
+        for (const char32_t c : View(U"忘掉删刪除记記录錄留着著保别別要再必需没沒条條件事吧啊啦呀你它這個把给給请請帮幫麻烦煩谢謝可以后後之前刚剛才说說直接还還继续繼續早已去过過算")) {
+            units.insert(Text(1, c));
+        }
+        return units;
+    }();
+    const Units units = units_of(words);
+    return std::all_of(units.begin(), units.end(), [](const Text& unit) { return pointing.count(unit) != 0; });
+}
+
+// 爬山那条删了，跑步的留着: the words of the clauses that say what goes. A clause that says neither goes with the next one of
+// its sentence that does, else with the one before. Nothing if the text does not ask to forget.
+Text words_to_forget(View typed) {
+    const Text judged = to_judge(typed);
+    const auto ends_sentence = [&](std::size_t at) {
+        if (judged[at] == '.') return at + 1 == judged.size() || !is_latin(judged[at + 1]);  // not in 98.4
+        return View(U"。！？!?\n；;").find(judged[at]) != View::npos;
+    };
+    Text out;
+    View before;  // the sentence before, if it says neither
+    bool asked = false;
+    for (std::size_t from = 0; from < typed.size();) {
+        std::size_t end = from;
+        while (end < typed.size() && !ends_sentence(end)) ++end;
+        const View sentence = typed.substr(from, end - from), to_read = View(judged).substr(from, end - from);
+        from = end + 1;
+        std::vector<Clause> clauses = clauses_of(sentence, to_read);
+        const auto says_it = [](const Clause& clause) { return clause.says != Says::kNothing; };
+        if (std::none_of(clauses.begin(), clauses.end(), says_it)) {
+            if (!units_of(sentence).empty()) before = sentence;
+            continue;
+        }
+        Text mine;
+        for (auto clause = clauses.begin(); clause != clauses.end(); ++clause) {
+            if (!says_it(*clause)) {
+                const auto next = std::find_if(clause, clauses.end(), says_it);
+                clause->says = next != clauses.end() ? next->says : std::prev(clause)->says;
+            }
+            if (clause->says != Says::kGoes) continue;
+            asked = asked || clause->asks;
+            mine += clause->words;
+            mine += ' ';
+        }
+        if (!mine.empty()) {
+            if (names_nothing(mine)) out += before;
+            out += mine;
+        }
+        before = {};
+    }
+    return asked ? out : Text();
 }
 
 // 我叫钱多多，开玩笑的: what the note says was no more than a joke.
@@ -275,7 +459,7 @@ bool is_joke(View note, View typed) {
     const Text near = sentences_around(typed, [](View sentence) {
         const bool joke = has_any(sentence, {U"开玩笑", U"開玩笑", U"开个玩笑", U"開個玩笑", U"骗你的", U"騙你的", U"逗你", U"瞎说的", U"瞎說的", U"才怪"}) &&
                !has_any(sentence, {U"不是开玩笑", U"不是開玩笑", U"没开玩笑", U"沒開玩笑", U"没有开玩笑", U"沒有開玩笑", U"不开玩笑", U"不開玩笑"});
-        return joke ? sentence : View();
+        return joke;
     });
     return !near.empty() && share(note, unit_set(near)) >= 0.7;
 }
@@ -438,9 +622,9 @@ bool about_another(View text, const std::vector<Text>& fresh, View typed) {
 
 bool passes(const MemoryEdit& edit, const std::vector<Text>& notes, View typed) {
     if (edit.kind == MemoryEdit::Kind::kDelete) {
-        const double score = asked_to_forget(notes[edit.note], typed);
-        return score > 0 && std::all_of(notes.begin(), notes.end(),
-                                        [&](const Text& note) { return asked_to_forget(note, typed) <= score; });
+        const UnitSet gone = unit_set(words_to_forget(typed));
+        const double score = gone.empty() ? 0.0 : share(notes[edit.note], gone);
+        return score > 0 && std::all_of(notes.begin(), notes.end(), [&](const Text& note) { return share(note, gone) <= score; });
     }
     const Text text = decoded(edit.text);
     const Text small = lowered(text);

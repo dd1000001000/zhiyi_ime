@@ -193,29 +193,10 @@ UniQueue::Ticket MemoryWorker::send(const Asked& asked, const std::string& typed
                         });
 }
 
-bool MemoryWorker::ask(const std::string& text, const Asked& asked, std::uint64_t generation) {
-    const Settings& settings = asked.settings;
-    const Clock::rep key_before = last_key_;
-    const std::vector<MemoryNote> notes = store_.notes();
-    std::vector<MemoryNote> fitting;
-    std::vector<std::string> all, fitting_texts;
-    for (const MemoryNote& note : notes) {
-        all.push_back(note.text);
-        if (characters(note.text) > kLongestShown) continue;
-        fitting.push_back(note);
-        fitting_texts.push_back(note.text);
-    }
-    const std::string typed = trimmed(text);
-    std::vector<MemoryNote> shown;
-    std::vector<std::string> shown_texts;
-    const cxxime::MemoryIndex::Options likeness{settings.k1, settings.b, settings.min_count};
-    for (const std::size_t i : cxxime::notes_to_show(fitting_texts, typed, static_cast<std::size_t>(settings.auto_shown), likeness)) {
-        shown.push_back(fitting[i]);
-        shown_texts.push_back(fitting_texts[i]);
-    }
-
+OwnModel::Remembered MemoryWorker::answer_of(const Asked& asked, const std::string& typed,
+                                             const std::vector<MemoryNote>& shown, std::uint64_t generation,
+                                             Clock::rep key_before) {
     const auto answer = std::make_shared<Answer>();
-    asking_ = true;
     const UniQueue::Ticket ticket = send(asked, typed, shown, [answer](OwnModel::Remembered given) {
         std::lock_guard<std::mutex> lock(answer->mutex);
         answer->given = std::move(given);
@@ -237,10 +218,42 @@ bool MemoryWorker::ask(const std::string& text, const Asked& asked, std::uint64_
         answer->came.wait(lock, [&] { return answer->given.has_value(); });
         given = std::move(*answer->given);
     }
+    std::lock_guard<std::mutex> lock(mutex_);
+    ticket_ = 0;
+    return given;
+}
+
+bool MemoryWorker::ask(const std::string& text, const Asked& asked, std::uint64_t generation) {
+    const Settings& settings = asked.settings;
+    const Clock::rep key_before = last_key_;
+    const std::vector<MemoryNote> notes = store_.notes();
+    std::vector<MemoryNote> fitting;
+    std::vector<std::string> all, fitting_texts;
+    for (const MemoryNote& note : notes) {
+        all.push_back(note.text);
+        if (characters(note.text) > kLongestShown) continue;
+        fitting.push_back(note);
+        fitting_texts.push_back(note.text);
+    }
+    const std::string typed = trimmed(text);
+    std::vector<MemoryNote> shown;
+    std::vector<std::string> shown_texts;
+    const cxxime::MemoryIndex::Options likeness{settings.k1, settings.b, settings.min_count};
+    for (const std::size_t i : cxxime::notes_to_show(fitting_texts, typed, static_cast<std::size_t>(settings.auto_shown), likeness)) {
+        shown.push_back(fitting[i]);
+        shown_texts.push_back(fitting_texts[i]);
+    }
+
+    asking_ = true;
+    OwnModel::Remembered given = answer_of(asked, typed, shown, generation, key_before);
+    // The plugin was still starting when the time limit passed: it did not get the question, which goes on waiting.
+    // That ends, since a plugin that does not start is kUnavailable.
+    while (asked.own && given.status == uni::Status::kLoading) {
+        given = answer_of(asked, typed, shown, generation, key_before);
+    }
     asking_ = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ticket_ = 0;
         if (generation != generation_) return true;
     }
     if (given.status == uni::Status::kCancelled) return false;

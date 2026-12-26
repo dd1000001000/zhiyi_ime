@@ -530,7 +530,7 @@ bool QwenRecognizer::transcribe(const float* samples, std::size_t count, Languag
     ids.insert(ids.end(), tail.begin(), tail.end());
     const std::size_t max_new = 16 + 8 * (count / kSampleRate + 1);
     std::vector<int64_t> out;
-    if (!m.decode(ids, audio.data(), rows, nullptr, 0, (std::min<std::size_t>)(max_new, 512), &out, error)) return false;
+    if (!m.decode(ids, audio.data(), rows, nullptr, 0, (std::min<std::size_t>)(max_new, 1024), &out, error)) return false;
     *text = m.text_of(out, forced != nullptr);
     return true;
 }
@@ -596,7 +596,7 @@ bool QwenRecognizer::step(const float* samples, std::size_t count, bool final, s
                              : 0;
     const std::size_t max_new = 16 + 8 * (count / kSampleRate + 1);
     std::vector<int64_t> out;
-    if (!m.decode(ids, audio.data(), rows, &m.kv, keep, (std::min<std::size_t>)(max_new, 512), &out, error)) {
+    if (!m.decode(ids, audio.data(), rows, &m.kv, keep, (std::min<std::size_t>)(max_new, 1024), &out, error)) {
         m.kv = Impl::KvCache();
         return false;
     }

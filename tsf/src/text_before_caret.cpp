@@ -210,6 +210,30 @@ private:
     ITfComposition* _composition;
 };
 
+class LiveTextSession : public ReadSessionBase {
+public:
+    explicit LiveTextSession(ITfContext* context) : _context(context) {}
+
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+        TF_SELECTION selection = {};
+        ULONG fetched = 0;
+        if (FAILED(_context->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) ||
+            fetched == 0 || !selection.range) {
+            return E_FAIL;
+        }
+        com_ptr<ITfRange> range;
+        range.Attach(selection.range);
+        BOOL empty = FALSE;
+        takes = SUCCEEDED(range->IsEmpty(ec, &empty)) && empty && !range_is_private(_context, ec, range.Get());
+        return S_OK;
+    }
+
+    bool takes = false;
+
+private:
+    ITfContext* _context;
+};
+
 }  // namespace
 
 bool context_is_imm_document(ITfContext* context) {
@@ -229,6 +253,17 @@ cxxime::CaretText read_caret_neighbors(ITfContext* context, TfClientId client_id
     if (SUCCEEDED(hr) && SUCCEEDED(session_hr)) caret = session->caret;
     session->Release();
     return caret;
+}
+
+bool caret_takes_live_text(ITfContext* context, TfClientId client_id) {
+    if (!context) return false;
+    LiveTextSession* session = new (std::nothrow) LiveTextSession(context);
+    if (!session) return false;
+    HRESULT session_hr = E_FAIL;
+    const HRESULT hr = context->RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READ, &session_hr);
+    const bool takes = SUCCEEDED(hr) && SUCCEEDED(session_hr) && session->takes;
+    session->Release();
+    return takes;
 }
 
 uint32_t last_code_point(const std::wstring& text) {

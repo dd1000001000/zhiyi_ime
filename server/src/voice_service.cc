@@ -184,6 +184,8 @@ VoiceService::Dropped VoiceService::drop_locked() {
     phase_ = Phase::kIdle;
     owner_ = 0;
     text_.clear();
+    live_text_.clear();
+    text_in_box_ = false;
     model_ms_.reset();
     commit_ = false;
     hold_ = 0;
@@ -291,6 +293,8 @@ void VoiceService::toggle(uint32_t id) {
         phase_ = Phase::kListening;
         owner_ = id;
         text_.clear();
+        live_text_.clear();
+        text_in_box_ = false;
         commit_ = false;
         reason_ = "user";
         // D12: the manifest's mode, strictly.
@@ -348,13 +352,25 @@ uint32_t VoiceService::state(uint32_t id) {
     }
 }
 
-uint32_t VoiceService::take_status(uint32_t id, std::string* text, Recognizer* recognizer) {
+void VoiceService::set_text_in_box_locked(bool text_in_box) {
+    if (text_in_box_ == text_in_box) return;
+    text_in_box_ = text_in_box;
+    if (phase_ != Phase::kListening || live_text_.empty()) return;
+    ui_->show_partial(text_in_box ? std::wstring() : wide(live_text_));
+    partial_shown_ = live_ && !text_in_box;
+}
+
+uint32_t VoiceService::take_status(uint32_t id, std::string* text, Recognizer* recognizer, bool text_in_box) {
     text->clear();
     Dropped done;
     bool commit = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (owner_ != id || phase_ != Phase::kDone) {
+            if (owner_ == id) {
+                set_text_in_box_locked(text_in_box);
+                if (text_in_box) *text = live_text_;
+            }
             return owner_ != id                      ? cxxime::kVoiceIdle
                    : phase_ == Phase::kListening     ? cxxime::kVoiceListening
                    : phase_ == Phase::kRecognizing   ? cxxime::kVoiceRecognizing
@@ -427,15 +443,22 @@ void VoiceService::begin_recording(uint64_t generation) {
     // voice.auto_stop_ms without speech ends it (before any speech, at least kQuietBeforeSpeech:
     // time to begin).
     static constexpr std::chrono::milliseconds kQuietBeforeSpeech{5000};
+    // The bar counts the last seconds before the limit (issue #122).
+    static constexpr int kTimeLeftFrom = 10;
     // The text while speaking: a step once someone has spoken, the next as soon as the last is
     // done and kStepWindows more windows (0.5 s) were recorded.
     static constexpr int kStepWindows = cxxime::voice::kSampleRate / 2 / static_cast<int>(cxxime::voice::kVadWindow);
-    listener.level = [this, generation, auto_stop_ms, streaming, started = Clock::now(),
-                      last_speech = Clock::time_point{}, ended = false, windows = 0, stepped = 0,
+    listener.level = [this, generation, auto_stop_ms, streaming, max_seconds, started = Clock::now(),
+                      last_speech = Clock::time_point{}, ended = false, windows = 0, stepped = 0, shown_left = kTimeLeftFrom + 1,
                       spoke = false](float level, bool speaking) mutable {
         ui_->add_level(level, speaking);
         spoke = spoke || speaking;
         ++windows;
+        const int recorded = static_cast<int>(static_cast<int64_t>(windows) * cxxime::voice::kVadWindow / cxxime::voice::kSampleRate);
+        if (max_seconds - recorded < shown_left && max_seconds > recorded) {
+            shown_left = max_seconds - recorded;
+            ui_->show_time_left(shown_left);
+        }
         if (streaming && spoke && windows - stepped >= kStepWindows && !step_pending_.exchange(true)) {
             stepped = windows;
             post([this, generation] { stream_step(generation); });
@@ -491,11 +514,11 @@ void VoiceService::stream_step(uint64_t generation) {
     const bool ok = backend->step(session, input_->snapshot(), &text);
     step_pending_ = false;
     if (!ok) return;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (generation != generation_ || phase_ != Phase::kListening) return;
-    }
-    ui_->show_partial(wide(tidy(std::move(text), owner)));
+    text = tidy(std::move(text), owner);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (generation != generation_ || phase_ != Phase::kListening) return;
+    live_text_ = std::move(text);
+    if (!text_in_box_) ui_->show_partial(wide(live_text_));
 }
 
 void VoiceService::recording_failed(uint64_t generation, VoiceRecorder::Error error) {
@@ -711,14 +734,14 @@ void VoiceService::show_plugin_partial(uint64_t generation) {
     // 7.3: a snapshot of the whole sentence so far; it replaces what the bar showed.
     std::optional<std::string> text = backend->partial(generation);
     if (!text) return;
-    std::wstring shown = wide(tidy(std::move(*text), owner));
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (generation != generation_ || phase_ != Phase::kListening) return;
-        if (shown.empty() && !partial_shown_) return;  // the plugin's name stays until it says something
-        partial_shown_ = !shown.empty();
-    }
-    ui_->show_partial(shown);
+    std::string so_far = tidy(std::move(*text), owner);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (generation != generation_ || phase_ != Phase::kListening) return;
+    live_text_ = std::move(so_far);
+    if (text_in_box_) return;  // the plugin's name stays on the bar
+    if (live_text_.empty() && !partial_shown_) return;  // the plugin's name stays until it says something
+    partial_shown_ = !live_text_.empty();
+    ui_->show_partial(wide(live_text_));
 }
 
 std::string VoiceService::tidy(std::string text, uint32_t owner, bool* shortened) {

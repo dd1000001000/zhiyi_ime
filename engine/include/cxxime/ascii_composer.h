@@ -3,6 +3,7 @@
 #ifndef CXXIME_ASCII_COMPOSER_H_
 #define CXXIME_ASCII_COMPOSER_H_
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -39,6 +40,13 @@ enum class InlineAsciiResult {
     kCommitted,
 };
 
+// How a modifier key let go now was pressed (AsciiComposer::release_of).
+enum class ModifierRelease {
+    kNone,   // not alone: another key was typed while it was down
+    kTap,
+    kOther,  // held for long, or with a shortcut that is no key of process_key
+};
+
 class AsciiComposer {
 public:
     void load_config(const Config& config);
@@ -47,6 +55,12 @@ public:
     // Returns true when a configured modifier binding is applied on key-up.
     // caps_lock is accepted for existing call sites; mode switching is based on key events.
     bool process_key(uint32_t key_code, bool is_key_up, Context& ctx, bool caps_lock = false);
+    // Issue #98: a tapped Shift or Ctrl may pick a candidate instead of what it is bound to. Asked at its
+    // key-up, before process_key; end_tap then takes the key-up from process_key. Held for hold_ms it is no tap.
+    ModifierRelease release_of(uint32_t key_code, int hold_ms) const;
+    void end_tap();
+    // A shortcut was run while a modifier may be down, without its key in process_key.
+    void note_shortcut() { shortcut_since_tap_ = true; }
     // Shift+letter with nothing typed in Chinese mode (PR #88, Config::shift_letter): starts the
     // English composition (Context::mark_shift_english), or with type_capital commits the letter.
     InlineAsciiResult process_inline_ascii_composition(const KeyEvent& event, Context& ctx,
@@ -105,6 +119,8 @@ private:
     bool alt_pressed_ = false;
     bool win_pressed_ = false;
     uint32_t tap_key_ = 0;  // the modifier that set the flag above; only its key-up is a tap
+    std::chrono::steady_clock::time_point tap_start_;
+    bool shortcut_since_tap_ = false;
     AsciiModeSwitchStyle tap_toggle_ = AsciiModeSwitchStyle::NOOP;
     bool language_switch_ = true;
     bool language_step_ = false;

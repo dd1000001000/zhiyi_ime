@@ -896,6 +896,7 @@ cxxime::MixedTexts mixed_texts_from(const std::string& json_text) {
     read("mixed.hint_cancel", &texts.cancel);
     read("mixed.notice_loading", &texts.loading);
     read("mixed.notice_not_used", &texts.not_used);
+    read("mixed.notice_starting", &texts.starting);
     return texts;
 }
 

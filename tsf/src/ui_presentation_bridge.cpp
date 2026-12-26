@@ -469,7 +469,7 @@ void TextService::_handle_ui_command(const cxxime::UiCommand& command) {
             _client.switch_input_mode(_sessionId, static_cast<cxxime::InputMode>(command.value),
                                       response) &&
             response.status == cxxime::IPCStatus::OK) {
-            _sync_ime_status(response.ime_status);
+            _apply_method_answer(response);
         }
         break;
     case cxxime::UiCommandType::kOpenDictionary:

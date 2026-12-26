@@ -679,6 +679,7 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_int(adv, "aux_direct_budget_ms", config.advanced.aux_direct_budget_ms);
         load_int(adv, "aux_direct_max_keys", config.advanced.aux_direct_max_keys);
         load_bool(adv, "aux_direct_sentence", config.advanced.aux_direct_sentence);
+        load_bool(adv, "aux_direct_first", config.advanced.aux_direct_first);
         load_int(adv, "aux_sentence_max_keys", config.advanced.aux_sentence_max_keys);
         load_int(adv, "aux_sentence_two_max_keys", config.advanced.aux_sentence_two_max_keys);
         load_bool(adv, "later_page_segments", config.advanced.later_page_segments);
@@ -1105,7 +1106,11 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         load_string(voice, "device", config.voice_device);
         load_string(voice, "language", config.voice_language);
         load_bool(voice, "itn", config.voice_itn);
+        load_bool(voice, "text_in_box", config.voice_text_in_box);
         load_int(voice, "max_seconds", config.voice_max_seconds);
+        // Schema 1.5 (issue #122): 60 was the default, written into every saved file without a control for it.
+        if (config_schema_before(j, 1, 5) && config.voice_max_seconds == 60)
+            config.voice_max_seconds = Config().voice_max_seconds;
         load_string(voice, "key_mode", config.voice_key_mode);
         if (config.voice_key_mode != "hold") config.voice_key_mode = "tap";
         load_int(voice, "auto_stop_ms", config.voice_auto_stop_ms);
@@ -1140,6 +1145,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
                                is_valid_activate_ime_shortcut);
         load_page_key(shortcuts, "page_up", "-,[", config.page_up_key);
         load_page_key(shortcuts, "page_down", "=.]", config.page_down_key);
+        load_string(shortcuts, "select_second_third", config.select_second_third);
+        const std::string& select = config.select_second_third;
+        if (select != "semicolon_quote" && select != "shift" && select != "ctrl") config.select_second_third.clear();
         load_int(shortcuts, "hold_ms", config.shortcut_hold_ms);
         config.shortcut_hold_ms = std::clamp(config.shortcut_hold_ms, 100, 2000);
         for (const auto& [key, value] :
@@ -1369,7 +1377,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     // 1.2: laya.model_sentence_ngram_weight / model_sentence_margin 3.0 / 12.0 -> 1.0 / 2.0 (zhen-feather-1206).
     // 1.3: laya.next_min_probability 0.01 -> 0.001 (Chinese 联想 in any mode, 2026-12-08).
     // 1.4: a voice plugin kept while voice input was off is no longer chosen (the Models page's voice row, 2026-12-08).
-    j["schema"]["version"] = "1.4";
+    j["schema"]["version"] = "1.5";
     j["schema"]["description"] = "Zhiyi IME default configuration";
 
     j["engine"]["page_size"] = config.page_size;
@@ -1472,6 +1480,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["advanced"]["aux_direct_budget_ms"] = config.advanced.aux_direct_budget_ms;
     j["advanced"]["aux_direct_max_keys"] = config.advanced.aux_direct_max_keys;
     j["advanced"]["aux_direct_sentence"] = config.advanced.aux_direct_sentence;
+    j["advanced"]["aux_direct_first"] = config.advanced.aux_direct_first;
     j["advanced"]["aux_sentence_max_keys"] = config.advanced.aux_sentence_max_keys;
     j["advanced"]["aux_sentence_two_max_keys"] = config.advanced.aux_sentence_two_max_keys;
     j["advanced"]["later_page_segments"] = config.advanced.later_page_segments;
@@ -1583,6 +1592,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["shortcuts"]["correct"] = keyboard_shortcut_string(config.correct_shortcut);
     j["shortcuts"]["page_up"] = std::string(config.page_up_key ? 1 : 0, config.page_up_key);
     j["shortcuts"]["page_down"] = std::string(config.page_down_key ? 1 : 0, config.page_down_key);
+    j["shortcuts"]["select_second_third"] = config.select_second_third;
     j["shortcuts"]["hold_ms"] = config.shortcut_hold_ms;
     j["privacy"]["experience_program"] = config.experience_program;
     j["privacy"]["collect_input"] = config.collect_input && config.experience_program;
@@ -1710,6 +1720,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["voice"]["device"] = config.voice_device;
     j["voice"]["language"] = config.voice_language;
     j["voice"]["itn"] = config.voice_itn;
+    j["voice"]["text_in_box"] = config.voice_text_in_box;
     j["voice"]["max_seconds"] = config.voice_max_seconds;
     j["voice"]["key_mode"] = config.voice_key_mode;
     j["voice"]["auto_stop_ms"] = config.voice_auto_stop_ms;

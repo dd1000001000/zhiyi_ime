@@ -1,6 +1,6 @@
 // The Voice page (2026-12-10: dev/settings_models_pages/DESIGN.md 2.3; the Win32 window has no such page, its
 // voice settings stay on its Models page): the voice.enable switch and what recognizes now, the voice key (the
-// box moved here from the Keys page, with its mode), the two built-in voice models (download, update, cancel,
+// box moved here from the Keys page, with its mode), where the text while speaking is shown, the two built-in voice models (download, update, cancel,
 // remove, "use this"; one download at a time) and the recognition settings shared by both models and the
 // plugins (device, language, numbers). Everything is decided in C++ (settings/web_api_models.cc): the switch
 // never changes the choice and a download never chooses (user decision, DESIGN section 8).
@@ -30,6 +30,7 @@
       '<div class="sub-note vp-using" data-anchor="voice-using">' + C.using("voice") + "</div>" +
       row({ anchor: "voice-key", cls: "kbox-row", attrs: ' data-paths="shortcuts.voice_input voice.key_mode"', title: esc(label("voice.key")),
         desc: esc(t("voice.usage")) + boxes.note(4) + '<span class="vp-key-empty warn-text" id="vp-key-empty" hidden>' + esc(t("voice.key_empty")) + "</span>", ctl: keyCtl }) +
+      row({ anchor: "voice-text-in-box", title: esc(t("voice.text_in_box")), desc: esc(t("voice.text_in_box_hint")), ctl: U.sw("voice.text_in_box") }) +
       U.block({ anchor: "voice-restore", cls: "toolbar" }, U.btn(t("keys.restore"), "voice-key-restore"))
     );
     var lineOf = function (i) {
@@ -175,6 +176,7 @@
   var search = [
     { id: "voice-enable", title: "voice.enable", desc: "voice.enable_desc", path: "voice.enable", keywords: "语音输入 开关 打开 关闭 麦克风 voice input on off microphone" },
     { id: "voice-key", title: "voice.key", desc: "voice.usage", path: "voice.key_mode", options: ["keys.voice_tap", "keys.voice_hold"], keywords: "语音 快捷键 按键 说话 按住说话 voice key hotkey shortcut shortcuts.voice_input" },
+    { id: "voice-text-in-box", title: "voice.text_in_box", desc: "voice.text_in_box_hint", path: "voice.text_in_box", keywords: "语音 实时 上屏 边说边出字 输入框 光标 语音条 voice live text streaming caret input box" },
     { id: "voice-models", title: "voice.card_builtin", desc: "voice.card_builtin_hint", options: ["models.row_sensevoice", "models.row_qwen", "learning.download", "voice.use_this"], keywords: "语音模型 下载 识别 SenseVoice Qwen ASR voice model download" },
     { id: "voice-offline", title: "offline.link", options: ["offline.import"], keywords: "离线包 离线 导入 语音 offline package import" },
     { id: "voice-device", title: "voice.device", desc: "voice.device_hint", path: "voice.device", keywords: "语音 显卡 GPU DirectML 设备 device" },

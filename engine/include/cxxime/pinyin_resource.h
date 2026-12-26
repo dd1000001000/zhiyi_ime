@@ -56,6 +56,8 @@ public:
     // The key that types a final 儿 after a syllable (F8 §6.5): the scheme's r key, 'r' for full
     // pinyin and a table read from a file; 0: the scheme has no erhua.
     char erhua_key() const { return syllabifier_.erhua_key_; }
+    // Whether ; is a final (Microsoft and Sogou shuangpin type ing with it).
+    bool types_semicolon() const;
     // Letter units (U盘's u, letter_units.h): Mandarin pinyin's; jyutping's m (唔) is a syllable.
     bool letter_units() const { return kind_ != PinyinSchemeKind::kJyutping; }
 

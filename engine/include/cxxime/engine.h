@@ -102,6 +102,11 @@ public:
     ProcessResult process_key(const KeyEvent& event);
     ProcessResult process_key(const KeyEvent& event, const OutputOptions& opts,
                               int visible_candidate_count = 0);
+    // Issue #98, a Shift or Ctrl let go that shortcuts.select_second_third names: 1 for the second candidate, 2
+    // for the third, kNoCandidate when it was held for long or a shortcut was run meanwhile. Nothing: not such a
+    // key, or no tap. For the engine and word editing, which has the keys while no composition is here.
+    static constexpr int kNoCandidate = -1;
+    std::optional<int> tapped_candidate(const KeyEvent& event) const;
     const Context& context() const;
     Context& context();
     // F1 aux codes: the aux letters of the current composition as the user typed them, for the
@@ -158,6 +163,9 @@ public:
     // The trailing text the Laya model gets as context (at most `max_chars` characters). F4: the engine
     // keeps the last 1024 characters (code points; cut back once past 1280), so any role's number fits.
     std::string laya_context(std::size_t max_chars) const;
+    // The text the built-in model read before the input to order the page shown, the words already picked in this input
+    // included; empty when it read none.
+    const std::string& context_read() const { return context_read_; }
     // The text before the caret, read from the input box when a composition starts: it
     // replaces the context remembered from earlier commits.
     void set_text_before_caret(const std::string& text);
@@ -407,6 +415,11 @@ private:
     // the panel's (*result set); false: the processors take it as before. Called from
     // process_key_event before the processors.
     bool handle_expanded_key(const KeyEvent& event, ProcessResult* result);
+    // Issue #98: which candidate of the page the key picks now, as tapped_candidate says; nothing: the key is
+    // what it always is.
+    std::optional<int> picked_by_key(const KeyEvent& event, const OutputOptions& opts) const;
+    // Does what the number of that candidate does. Without such a candidate nothing.
+    ProcessResult pick_by_position(int position, const OutputOptions& opts);
     void init_per_session(const Config& config);
     void reset_composition_state();
     void rebuild_pipeline(InputMode mode, bool force = false);
@@ -500,21 +513,23 @@ private:
     // also reads as the code and one aux letter at the end (vfj = vf + j); issue #96
     // (advanced.aux_direct_sentence): also with one letter, or two, after other syllables (vfjxm).
     // Whether such readings are made for this first page, and the page: the usual one with their best
-    // candidates (advanced.aux_direct_slots) right after its first. Called by translate_composition.
+    // candidates (advanced.aux_direct_slots) right after its first, or the best of them before it (issue #116,
+    // advanced.aux_direct_first). Called by translate_composition.
     bool direct_aux_due(const CompositionState& state) const;
     TranslationResult translate_direct_aux(const CompositionState& state, const QueryDeadline& deadline,
                                            uint32_t paging_effort, bool later_pages);
-    // Their candidates for those places, best first, never the text `first`, each taking all the keys and
+    // Their candidates for those places, best first, never the text `first` (empty: any), each taking all the keys and
     // showing the letters; none when `deadline` cut them. The letter at the end:
     std::vector<CandidateEntry> end_letter_candidates(const CompositionState& state, const std::string& first,
                                                       const QueryDeadline& deadline, uint32_t paging_effort,
                                                       bool later_pages);
     // Each of `readings` (direct_aux.h): all of theirs by the composer's score, then the first of them ordered
     // by the built-in model in one pass. The readings `deadline` leaves no time for are left out, and it stops
-    // the model.
+    // the model. `end_letter`: the best one's letter is the last key.
     std::vector<CandidateEntry> letter_reading_candidates(const CompositionState& state,
                                                           const std::vector<DirectAuxReading>& readings,
-                                                          const std::string& first, const QueryDeadline& deadline);
+                                                          const std::string& first, const QueryDeadline& deadline,
+                                                          bool* end_letter);
     void order_letter_candidates(const CompositionState& state, const QueryDeadline& deadline,
                                  std::vector<CandidateEntry>& candidates);
     // Appends the literal sentence of `text` to `sentence` (lowercase parts converted by the
@@ -939,6 +954,15 @@ private:
     // (their state is the usual reading's) and no continuation work.
     bool direct_aux_inner_ = false;
     bool direct_aux_pass_ = false;
+    std::string context_read_;  // context_read()
+    // Issue #116: the direct aux candidates last found for a page they may lead, and the page's continuation_key.
+    struct DirectAuxCandidates {
+        std::string key;
+        std::vector<CandidateEntry> entries;
+        bool end_letter = false;  // the best one's letter is the last key
+    };
+    DirectAuxCandidates direct_aux_shown_;
+    bool refreshing_page_ = false;  // refresh_continuation is making the page of the last key again
     bool paging_deadline_passed_ = false;
     bool trace_enabled_ = true;
     static std::atomic<uint64_t> next_query_id_;

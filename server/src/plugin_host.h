@@ -461,7 +461,8 @@ public:
     std::uint64_t epoch() const;
     // The text of plugin_status.json:
     // {id: {state, last_error, calls, p50_ms, p95_ms, time}}, "unused": {"convert": {"count": 3, "reason":
-    // "did not match the keys"}} once there are some (answer_unused), and "consent_withdrawn": true while a
+    // "did not match the keys"}} once there are some (answer_unused), "trouble": {"translate": "key"} (reason_name) while
+    // it does not work for what it is chosen for, and "consent_withdrawn": true while a
     // plugin whose consent was withdrawn still runs (it stops at the next reload; not started again).
     std::string status_json() const;
 

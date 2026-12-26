@@ -78,7 +78,7 @@ From the first key Zhiyi handles for an input (the first pinyin letter, say) to 
 | `candidates` | the page of candidates shown before the commit, and which one was recommended |
 | `picked` | the position picked (from 0; -1 when not picked from the candidates) |
 | `committed` | the committed text (empty when cancelled) |
-| `laya_context` | the context given to the recommendation model: the text before the caret when this input started (up to 128 Chinese / 192 English characters, and never more than the "Context" of the Word choice row). It is read from the input box, so it may contain text not typed with Zhiyi, such as pasted text; where the program does not allow reading it, the text committed with Zhiyi before |
+| `laya_context` | the context the built-in recommendation model read to order the candidates shown last: the text before the caret, followed by the words already picked in this input. When the model read none, the end of the text before the caret. Up to 128 Chinese / 192 English characters, and never more than the "Context" of the Word choice row. It is read from the input box, so it may contain text not typed with Zhiyi, such as pasted text; where the program does not allow reading it, the text committed with Zhiyi before |
 | `plugin_ranked` | only present when a model plugin ranked that page |
 | `duration_ms` | how long the input took, in milliseconds |
 

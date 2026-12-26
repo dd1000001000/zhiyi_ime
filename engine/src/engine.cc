@@ -760,21 +760,22 @@ void make_room_for_one(TranslationResult& result, int page_size) {
     result.entries.pop_back();
 }
 
-// The direct aux codes (issues #93, #96): `candidates` go in right after the page's first; the same texts further
-// down go.
-void place_after_first(std::vector<CandidateEntry> candidates, int page_size, TranslationResult& result) {
+// The direct aux codes (issues #93, #96): `candidates` go in at `at` (at most the page's end); the same texts from
+// there on go.
+void place_candidates(std::vector<CandidateEntry> candidates, std::size_t at, int page_size, TranslationResult& result) {
+    at = (std::min)(at, result.entries.size());
+    const std::size_t room = page_size > static_cast<int>(at) ? static_cast<std::size_t>(page_size) - at : 0;
+    if (candidates.size() > room) candidates.resize(room);
     if (candidates.empty()) return;
     const auto same_text = [&](const CandidateEntry& entry) {
         return std::any_of(candidates.begin(), candidates.end(),
                            [&](const CandidateEntry& c) { return c.candidate.text == entry.candidate.text; });
     };
-    if (!result.entries.empty()) {
-        result.entries.erase(std::remove_if(result.entries.begin() + 1, result.entries.end(), same_text),
-                             result.entries.end());
-    }
+    result.entries.erase(std::remove_if(result.entries.begin() + static_cast<std::ptrdiff_t>(at), result.entries.end(),
+                                        same_text),
+                         result.entries.end());
     result.set_aside.erase(std::remove_if(result.set_aside.begin(), result.set_aside.end(), same_text),
                            result.set_aside.end());
-    std::size_t at = result.entries.empty() ? 0 : 1;
     for (CandidateEntry& entry : candidates) {
         make_room_for_one(result, page_size);
         result.entries.insert(result.entries.begin() + static_cast<std::ptrdiff_t>(at++), std::move(entry));
@@ -785,6 +786,29 @@ void place_after_first(std::vector<CandidateEntry> candidates, int page_size, Tr
         result.set_aside.erase(result.set_aside.begin());
     }
     if (result.highlighted < 0) result.highlighted = 0;
+}
+
+// Issue #116 (advanced.aux_direct_first): the best of `candidates` goes first, the page's first right behind it, then
+// the others.
+void place_before_first(std::vector<CandidateEntry> candidates, int page_size, TranslationResult& result) {
+    for (CandidateEntry& entry : candidates) {
+        // One star a page: that of the usual reading.
+        entry.candidate.recommended = false;
+        entry.candidate.recommended_by = RecommendedBy::kNone;
+        entry.candidate.promoted = false;
+    }
+    std::vector<CandidateEntry> best;
+    best.push_back(std::move(candidates.front()));
+    best.front().before_usual_first = true;
+    best.front().candidate.typed_ends.clear();  // without the letter: no word of it can be marked (word_editing.cc)
+    candidates.erase(candidates.begin());
+    place_candidates(std::move(candidates), 1, page_size, result);
+    place_candidates(std::move(best), 0, page_size, result);
+}
+
+// What the user put first for these very keys, a word or a custom phrase: nothing goes above it.
+bool is_users_first(const Candidate& candidate) {
+    return candidate.pinned || (candidate.source == CandidateSource::kPhrase && !candidate.literal_letters);
 }
 
 // Whether `text` is in the matching block of `aux` (an empty code: every text).
@@ -808,6 +832,13 @@ CandidateEntry typed_text_entry(const std::string& input) {
     raw.input_code = input;
     return make_text_candidate_entry(std::move(raw), input.size(), input);
 }
+
+struct FlagGuard {
+    bool& flag;
+    bool saved;
+    explicit FlagGuard(bool& f) : flag(f), saved(f) { flag = true; }
+    ~FlagGuard() { flag = saved; }
+};
 
 }  // namespace
 
@@ -935,6 +966,7 @@ bool Engine::refresh_continuation(const std::string& key) {
         refresh_english_candidates();
         return true;
     }
+    FlagGuard refreshing(refreshing_page_);
     TranslationResult translated =
         translate_current_composition(QueryDeadline::from_now(query_deadline_ms_));
     // Paths still missing are not asked for again: the keys start the background work.
@@ -1077,6 +1109,7 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     // The voice key as the client read it (docs/key-gestures.md).
     if (event.keycode == kVoiceKeyPress || event.keycode == kVoiceKeyRelease ||
         event.keycode == kVoiceKeyCancel) {
+        ascii_composer_.note_shortcut();
         if (event.is_key_up) return ProcessResult::INPUT_MODE_SHORTCUT_HANDLED;
         if (event.keycode == kVoiceKeyPress) {
             if (!voice_capture_) return request_voice_input();
@@ -1109,6 +1142,14 @@ ProcessResult Engine::process_key_event(const KeyEvent& event, const OutputOptio
     if (!event.is_key_up) {
         paging_stats_.key_builds = 0;
         paging_stats_.key_cuts = 0;
+    }
+
+    // Issue #98: before the modifiers do what they are bound to.
+    if (const std::optional<int> position = picked_by_key(event, opts)) {
+        ascii_composer_.end_tap();
+        const ProcessResult picked = pick_by_position(*position, opts);
+        record_total_us(trace_, total_start, trace_enabled_);
+        return picked;
     }
 
     // Let AsciiComposer track modifier key state and update ascii_mode when needed.
@@ -2522,13 +2563,6 @@ TranslationResult Engine::translate_literal_letters(const CompositionState& stat
 
 namespace {
 
-struct FlagGuard {
-    bool& flag;
-    bool saved;
-    explicit FlagGuard(bool& f) : flag(f), saved(f) { flag = true; }
-    ~FlagGuard() { flag = saved; }
-};
-
 // Issue #93: whether the last key also reads as an aux letter: an odd number of keys, a letter (never ';', a
 // final in some schemes) after two keys at least, up to the switch's number of keys (0: any).
 bool end_letter_due(const Config::AdvancedConfig& advanced, const std::string& input) {
@@ -2546,6 +2580,13 @@ int sentence_letters(const Config::AdvancedConfig& advanced, const std::string& 
     const int letters = input.size() % 2 == 1 ? 1 : 2;
     const int max_keys = letters == 1 ? advanced.aux_sentence_max_keys : advanced.aux_sentence_two_max_keys;
     return static_cast<int>(input.size()) <= max_keys ? letters : 0;
+}
+
+// Issue #116 (advanced.aux_direct_first): whether the best aux reading of these keys goes before the usual first
+// candidate: one letter inside the input. A letter at the end (`end_letter`) may be the next syllable half typed, and
+// with two letters the keys are whole syllables too.
+bool aux_reading_leads(const Config::AdvancedConfig& advanced, const std::string& input, bool end_letter) {
+    return advanced.aux_direct_first && input.size() % 2 != 0 && !end_letter;
 }
 
 // The words the user put first stay so, in the user's order (Candidate::pinned: nothing goes above them), then the
@@ -2607,13 +2648,36 @@ TranslationResult Engine::translate_direct_aux(const CompositionState& state, co
     const std::vector<DirectAuxReading> readings =
         direct_aux_reader_.readings(input, sentence_letters(config.advanced, input), slot_aux_table(config));
     const bool only_at_end = std::all_of(readings.begin(), readings.end(), is_end_letter);
-    std::vector<CandidateEntry> candidates;
-    if (!only_at_end) {
-        candidates = letter_reading_candidates(state, readings, first, aux_deadline);
+    // Issue #116: they may go first. Then the usual first may be one of them, and a refresh of the page (the model's
+    // sentence came in) takes those the key showed: their time may cut them this time, and the first would change.
+    const bool may_lead = aux_reading_leads(config.advanced, input, only_at_end);
+    const std::string not_listed = may_lead ? std::string() : first;
+    const std::string key = may_lead ? continuation_key(state) : std::string();
+    DirectAuxCandidates found;
+    if (may_lead && refreshing_page_ && direct_aux_shown_.key == key) {
+        found = direct_aux_shown_;
+    } else if (!only_at_end) {
+        found.entries = letter_reading_candidates(state, readings, not_listed, aux_deadline, &found.end_letter);
     } else if (end_letter_due(config.advanced, input)) {
-        candidates = end_letter_candidates(state, first, aux_deadline, paging_effort, later_pages);
+        found.entries = end_letter_candidates(state, not_listed, aux_deadline, paging_effort, later_pages);
+        found.end_letter = true;
     }
-    place_after_first(std::move(candidates), config.page_size, result);
+    if (may_lead) {
+        found.key = key;
+        direct_aux_shown_ = found;
+    }
+    std::vector<CandidateEntry> candidates = std::move(found.entries);
+    const bool leads = !candidates.empty() && aux_reading_leads(config.advanced, input, found.end_letter) &&
+                       (result.entries.empty() || !is_users_first(result.entries.front().candidate));
+    // The usual first keeps its own place, unless the best of them is the same text.
+    candidates.erase(std::remove_if(candidates.begin() + (leads ? 1 : 0), candidates.end(),
+                                    [&](const CandidateEntry& entry) { return entry.candidate.text == first; }),
+                     candidates.end());
+    if (leads) {
+        place_before_first(std::move(candidates), config.page_size, result);
+    } else {
+        place_candidates(std::move(candidates), 1, config.page_size, result);
+    }
     return result;
 }
 
@@ -2647,9 +2711,10 @@ std::vector<CandidateEntry> Engine::end_letter_candidates(const CompositionState
 std::vector<CandidateEntry> Engine::letter_reading_candidates(const CompositionState& state,
                                                               const std::vector<DirectAuxReading>& readings,
                                                               const std::string& first,
-                                                              const QueryDeadline& deadline) {
+                                                              const QueryDeadline& deadline, bool* end_letter) {
     const Config& config = runtime_->config();
     const std::string& input = state.active().input;
+    std::unordered_set<std::string> end_letter_texts;
     const std::size_t slots = static_cast<std::size_t>(config.advanced.aux_direct_slots);
     std::vector<CandidateEntry> candidates;
     for (const DirectAuxReading& reading : readings) {
@@ -2691,6 +2756,7 @@ std::vector<CandidateEntry> Engine::letter_reading_candidates(const CompositionS
             if (!whole || listed || (rare && !rare_too)) continue;
             take_letters(input, letters, entry);
             entry.candidate.typed_ends.clear();  // of the reading's input, not of the keys typed
+            if (rare_too) end_letter_texts.insert(entry.candidate.text);
             candidates.push_back(std::move(entry));
         }
     }
@@ -2699,6 +2765,7 @@ std::vector<CandidateEntry> Engine::letter_reading_candidates(const CompositionS
     sort_letter_candidates(candidates, score);
     if (candidates.size() > 1 && !deadline.expired()) order_letter_candidates(state, deadline, candidates);
     if (candidates.size() > slots) candidates.resize(slots);
+    *end_letter = !candidates.empty() && end_letter_texts.count(candidates.front().candidate.text) != 0;
     return candidates;
 }
 
@@ -2737,6 +2804,8 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                                 uint32_t paging_effort,
                                                 bool later_pages) {
     ++paging_stats_.queries;
+    const bool is_page = page_index == 0 && page_offset == 0 && paging == 0 && !direct_aux_pass_;
+    if (is_page) context_read_.clear();
     if (state.active().scheme == CompositionScheme::kUvMode) {
         return translate_uv_mode(state.active().input, page_index, page_offset);
     }
@@ -2992,6 +3061,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
         // Issue #93's own pass keeps its page as it was: the model once started runs to its end there.
         if (direct_aux_pass_ && runtime_->config().advanced.aux_direct_sentence) options.deadline = deadline;
         options.profile = may_record() && !direct_aux_pass_;  // issue #78
+        if (is_page) options.context_read = &context_read_;
         options.second_scores =
             choice_for_page(state, result, typed.text, model_pinyin(request.input, result, ModelReading::kSyllables));
         // Shuangpin, the full-pinyin bridge: what the stages add learns by its syllables (below).
@@ -3002,6 +3072,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
             LayaRerank::instance().apply(runtime_->config(), laya_context(state), request.input, result,
                                          model_pinyin(request.input, result, method.model_reading), options);
         }
+        if (is_page && context_read_.empty() && span_scorer) context_read_ = span_scorer->context();
         // 2. Long pinyin: the continuation head's own sentence first when it clearly beats the pick
         // (laya.model_sentences, only when the model composes): the lattice the model scored, or the
         // sentences a decoder-composing model wrote (prepare_sentences).
@@ -3685,6 +3756,7 @@ RecommendedBy Engine::rank_english_with_plugin(const CompositionState& state, co
 void Engine::refresh_english_candidates() {
     const std::string typed = context_.composition().active().input;
     const auto& ec = runtime_->config().english;
+    context_read_.clear();
     rank_plugin_.forget_work();  // a question of an earlier word is not asked
     choice_page_.forget_work();
     // Two pages at least, as many as the model compares in pinyin (laya_candidate_count).
@@ -3739,7 +3811,7 @@ void Engine::refresh_english_candidates() {
             by = rank_english_with_plugin(context_.composition(), typed, words);
         } else if (LayaRerank::instance().apply_english(
                        runtime_->config(), laya_context(context_.composition()), typed, words, may_record(),
-                       choice_for_english(context_.composition(), typed))) {
+                       choice_for_english(context_.composition(), typed), &context_read_)) {
             by = RecommendedBy::kLayaWord;
         } else if (runtime_->config().laya.rank && choice_replaces_model() &&
                    rank_english_with_choice(context_.composition(), typed, words)) {
@@ -5131,6 +5203,7 @@ std::vector<ZhuyinComposition::Piece> Engine::compose_zhuyin_run(std::size_t fir
                                                                  const TranslationResult* head) {
     const ZhuyinComposition& zhuyin = context_.zhuyin;
     std::vector<ZhuyinComposition::Piece> pieces;
+    const std::string page_read = context_read_;  // the candidates shown stay the page's, not these pieces'
     for (std::size_t at = first; at < last;) {
         const TranslationResult translated =
             at == first && head != nullptr ? *head : translate_zhuyin_span(at, last - at, before, deadline);
@@ -5148,6 +5221,7 @@ std::vector<ZhuyinComposition::Piece> Engine::compose_zhuyin_run(std::size_t fir
         before += piece.text;
         at += piece.count;
     }
+    context_read_ = page_read;
     return pieces;
 }
 
@@ -5170,6 +5244,8 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
     const std::size_t room = word != nullptr ? word->count : before ? caret : size - caret;
     const std::size_t most = static_cast<std::size_t>(config.zhuyin_pick_max_syllables);
     const std::vector<std::string> cells = zhuyin_cells(zhuyin);
+    const std::string page_read = context_read_;
+    std::string list_read;  // what the model read for the first words listed that it ordered
     std::unordered_set<std::string> listed;
     for (std::size_t length = word != nullptr ? room : std::min(room, most); length > 0; --length) {
         if (length > most && length != room) continue;
@@ -5182,6 +5258,7 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
         std::string left;
         for (std::size_t i = 0; i < first; ++i) left += cells[i];
         const std::string keys = zhuyin_keys(zhuyin, first, length);
+        const std::size_t picks_before = zhuyin.picks.size();
         std::vector<CandidateEntry> entries = translate_zhuyin_span(first, length, left, deadline).entries;
         if (length == 1) {  // one syllable: its characters past the first page too
             TranslationResult more =
@@ -5201,7 +5278,9 @@ void Engine::list_zhuyin_picks(const QueryDeadline& deadline) {
             zhuyin.picks.push_back({first, length, action->text, *action});
             zhuyin_pick_entries_.push_back(std::move(entry));
         }
+        if (list_read.empty() && zhuyin.picks.size() > picks_before) list_read = context_read_;
     }
+    context_read_ = zhuyin.picks.empty() ? page_read : list_read;
 }
 
 void Engine::refresh_zhuyin(bool input_changed, const QueryDeadline& deadline) {
@@ -5421,6 +5500,101 @@ std::vector<SlotRequest> Engine::user_phrase_requests(const std::string& code, s
                                           phrase.position, PlacementPriority::kUserPhrase));
     }
     return requests;
+}
+
+std::optional<int> Engine::tapped_candidate(const KeyEvent& event) const {
+    if (!event.is_key_up || !runtime_) return std::nullopt;
+    const Config& config = runtime_->config();
+    int position = 0;
+    switch (event.keycode) {
+    case VK_SHIFT:
+    case VK_LSHIFT:
+        if (config.select_second_third == "shift") position = 1;
+        break;
+    case VK_RSHIFT:
+        if (config.select_second_third == "shift") position = 2;
+        break;
+    case VK_CONTROL:
+    case VK_LCONTROL:
+        if (config.select_second_third == "ctrl") position = 1;
+        break;
+    case VK_RCONTROL:
+        if (config.select_second_third == "ctrl") position = 2;
+        break;
+    default:
+        break;
+    }
+    if (position == 0) return std::nullopt;
+    switch (ascii_composer_.release_of(event.keycode, config.shortcut_hold_ms)) {
+    case ModifierRelease::kTap: return position;
+    case ModifierRelease::kOther: return kNoCandidate;
+    default: return std::nullopt;
+    }
+}
+
+std::optional<int> Engine::picked_by_key(const KeyEvent& event, const OutputOptions& opts) const {
+    const CompositionScheme scheme = context_.composition_scheme();
+    // English being typed, in English mode or among Chinese, has no use for these keys.
+    if (!runtime_ || !context_.is_composing() || english_composing_ || voice_capture_ ||
+        scheme == CompositionScheme::kInlineAscii) {
+        return std::nullopt;
+    }
+    // Nothing to pick from: the key is as always. Zhuyin shows its candidates only in the open window.
+    if (context_.selectable_candidate_count() == 0 || (context_.composing_zhuyin() && !context_.zhuyin.window_open)) {
+        return std::nullopt;
+    }
+    if (event.is_key_up) return tapped_candidate(event);
+    if (runtime_->config().select_second_third != "semicolon_quote" || opts.ends_word_editing) return std::nullopt;
+    const char key = plain_key_char(event);
+    if (key != ';' && key != '\'') return std::nullopt;
+    // The input method's own use of the key goes first. U and V mode read marks, zhuyin's layouts too.
+    bool own_key = false;
+    if (zhuyin_ || scheme == CompositionScheme::kUvMode) {
+        own_key = true;
+    } else if (scheme == CompositionScheme::kTablePinyin) {
+        own_key = key == '\'';  // between two syllables
+    } else if (scheme == CompositionScheme::kWubi) {
+        own_key = table_keys_.is_code(key) || table_keys_.select_index(key) >= 0;
+    } else if (scheme == CompositionScheme::kPinyin) {
+        // Shuangpin takes ; in every scheme; one without a final on it has no use for it.
+        const bool aux_open = context_.aux_active() || context_.correcting();
+        const bool unused = key == ';' && shuangpin_input() && !aux_open &&
+                            !active_pinyin_resources()->types_semicolon();
+        own_key = !unused && processor_->accepts_code_key(event, context_);
+    }
+    if (own_key) return std::nullopt;
+    return key == ';' ? 1 : 2;
+}
+
+ProcessResult Engine::pick_by_position(int position, const OutputOptions& opts) {
+    if (position == kNoCandidate) return ProcessResult::ACCEPTED;
+    if (context_.composing_zhuyin()) {
+        // The number itself.
+        KeyEvent number;
+        number.keycode = static_cast<uint32_t>('1' + position);
+        const ProcessResult result = process_key_event(number, opts, context_.visible_candidate_count);
+        handled_shortcut_key_ = 0;  // no key-up of the number will come
+        return result;
+    }
+    drop_stale_expanded_panel();
+    const ExpandedPanelState& panel = context_.expanded_panel();
+    int index = -1;  // global
+    if (panel.open) {
+        const int row = expanded_row_of(panel, panel.highlighted);
+        if (position < expanded_row_size(panel, row)) {
+            index = panel.row_first[static_cast<std::size_t>(row)] + position;
+        }
+    } else if (position < context_.selectable_candidate_count() &&
+               (!context_.aux_error() || position == context_.aux_error_literal_index())) {
+        index = context_.page_offset() + position;
+    }
+    if (index < 0) return ProcessResult::ACCEPTED;
+    if (learning_number_keys_swapped()) {
+        translation_request_ = index;  // the server types it (commit_translation)
+        return ProcessResult::COMMIT_TRANSLATION;
+    }
+    const bool picked = select_global(index);
+    return picked && !context_.is_composing() ? ProcessResult::COMMITTED : ProcessResult::ACCEPTED;
 }
 
 bool Engine::has_gather_phrase(const std::string& input) const {
@@ -5924,6 +6098,7 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
     table_keys_ = table_keys(config);
     lookup_translator_.reset();
     direct_aux_reader_ = {};
+    direct_aux_shown_ = {};
     table_pinyin_input_.clear();
     table_pinyin_entries_.clear();
     phrase_gather_vk_ = VK_OEM_2;  // "/": a method without a gather key

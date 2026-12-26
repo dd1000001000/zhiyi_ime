@@ -817,6 +817,9 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::CORRECTION:
+        if (request.candidate_index == static_cast<std::uint32_t>(cxxime::CorrectionAction::kStart)) {
+            session_mgr_.note_shortcut(request.session_id);
+        }
         correction_.handle(request, tail, response);
         break;
 
@@ -875,11 +878,13 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
 
     case cxxime::IPCCommand::SWITCH_INPUT_MODE: {
         const auto mode = static_cast<cxxime::InputMode>(request.candidate_index);
-        auto [status, ime_status] = session_mgr_.switch_input_mode(request.session_id, mode);
+        ProcessKeyResult committed;
+        auto [status, ime_status] = session_mgr_.switch_input_mode(request.session_id, mode, &committed);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
         }
+        if (!committed.commit_text.empty()) fill_process_response(committed, &response);
         response.ime_status = ime_status;
         break;
     }
@@ -894,19 +899,22 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
             response.status = cxxime::IPCStatus::ERR_UNKNOWN_COMMAND;  // a table this server does not know
             break;
         }
+        ProcessKeyResult committed;
         auto [status, ime_status] =
             (bits & 1u) != 0  ? session_mgr_.set_english_style(request.session_id, (bits & 2u) != 0)
             : (bits & 32u) != 0 ? session_mgr_.set_traditional_method(request.session_id,
-                                                                      cxxime::kStatusTableMethods[table])
-            : (bits & 8u) != 0  ? session_mgr_.set_traditional_method(request.session_id, "zhuyin")
-            : (bits & 16u) != 0 ? session_mgr_.set_traditional_method(request.session_id, "jyutping")
+                                                                      cxxime::kStatusTableMethods[table], &committed)
+            : (bits & 8u) != 0  ? session_mgr_.set_traditional_method(request.session_id, "zhuyin", &committed)
+            : (bits & 16u) != 0 ? session_mgr_.set_traditional_method(request.session_id, "jyutping", &committed)
                                 : session_mgr_.set_pinyin_style(request.session_id,
                                                                 (bits & 4u) != 0 ? cxxime::PinyinStyle::kShuangpin
-                                                                                 : cxxime::PinyinStyle::kFull);
+                                                                                 : cxxime::PinyinStyle::kFull,
+                                                                &committed);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
         }
+        if (!committed.commit_text.empty()) fill_process_response(committed, &response);
         response.ime_status = ime_status;
         break;
     }
@@ -920,10 +928,12 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     case cxxime::IPCCommand::VOICE_STATUS: {
         std::string text;
         VoiceService::Recognizer recognizer;
-        response.voice_state = voice_.take_status(request.session_id, &text, &recognizer);
-        if ((response.voice_state == cxxime::kVoiceDone ||
-             response.voice_state == cxxime::kVoiceDoneCommit) &&
-            !response_copy_field(response.voice_text, sizeof(response.voice_text), text)) {
+        const bool text_in_box = request.candidate_index == cxxime::kVoiceStatusTextInBox;
+        response.voice_state = voice_.take_status(request.session_id, &text, &recognizer, text_in_box);
+        // Before it is done, `text` is the text so far (issue #117; empty without text_in_box).
+        const bool copied = response_copy_field(response.voice_text, sizeof(response.voice_text), text);
+        if (!copied && (response.voice_state == cxxime::kVoiceDone ||
+                        response.voice_state == cxxime::kVoiceDoneCommit)) {
             response.voice_state = cxxime::kVoiceIdle;
         }
         if (response.voice_state == cxxime::kVoiceDone || response.voice_state == cxxime::kVoiceDoneCommit) {

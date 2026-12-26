@@ -138,6 +138,7 @@ cxxime::MixedView::Notice view_notice(MixedInput::Notice notice) {
     switch (notice) {
     case MixedInput::Notice::kLoading: return cxxime::MixedView::Notice::kLoading;
     case MixedInput::Notice::kNotUsed: return cxxime::MixedView::Notice::kNotUsed;
+    case MixedInput::Notice::kStarting: return cxxime::MixedView::Notice::kStarting;
     case MixedInput::Notice::kNone:
     default: return cxxime::MixedView::Notice::kNone;
     }
@@ -819,7 +820,8 @@ bool MixedSession::answered(std::uint64_t request, const cxxime::uni::Written& w
     if (written.status == cxxime::uni::Status::kTimeout && !work.best && ask_without_notes(work, written.waited_ms)) return false;
     Work done = std::move(work);
     work_.reset();
-    finish(std::move(done));
+    const bool starting = done.own && written.status == cxxime::uni::Status::kLoading;
+    finish(std::move(done), starting ? MixedInput::Notice::kStarting : MixedInput::Notice::kNotUsed);
     return !work_;
 }
 
@@ -884,7 +886,8 @@ bool MixedSession::ask_without_notes(Work& work, int waited_ms) {
     return true;
 }
 
-void MixedSession::finish(Work work) {
+// `not_used`: what is said when the engine's sentence stays.
+void MixedSession::finish(Work work, MixedInput::Notice not_used) {
     Task& task = work.task;
     if (work.best) {
         task.sentence = std::move(*work.best);
@@ -897,22 +900,24 @@ void MixedSession::finish(Work work) {
         if (work_) return;
     }
     if (input_.state() == MixedInput::State::kConverting) {
-        use_engine_sentence(std::move(task), MixedInput::Notice::kNotUsed);
+        use_engine_sentence(std::move(task), not_used);
     } else if (input_.notice() == MixedInput::Notice::kLoading) {  // the engine's sentence stays
-        input_.converted(work.generation, {input_.groups(), input_.reading()}, MixedInput::Notice::kNotUsed);
+        input_.converted(work.generation, {input_.groups(), input_.reading()}, not_used);
     }
 }
 
 std::optional<MixedSentence> MixedSession::sentence_of(const Work& work, const cxxime::uni::Written& written) const {
     cxxime::MixedWritten text;
     text.text = written.text;
-    // A plugin may write Simplified whatever it is asked for; the built-in model was trained not to.
+    // A plugin may write the other script whatever it is asked for; the built-in model was trained not to.
     if (work.own && setup_.script == cxxime::Language::kHant) {
         const auto converter = cxxime::ScriptConverter::shared();
         if (converter->written_simplified(text.text)) {
             const std::string variant = cxxime::hant_variant_for(config().input_methods, setup_.method);
             text.text = converter->traditional_text(text.text, cxxime::parse_variant(variant).value_or(cxxime::Variant::kGeneric));
         }
+    } else if (work.own && setup_.script == cxxime::Language::kHans) {  // leaves Simplified text as it is
+        text.text = cxxime::ScriptConverter::shared()->convert(text.text, cxxime::ConvertDirection::kToSimplified);
     }
     const std::vector<MixedGroup>& front = work.part.front.groups;
     if (work.own && work.part.was.empty() && !front.empty()) {  // it need not write the space it begins with
@@ -1013,7 +1018,7 @@ void MixedSession::use_engine_sentence(Task task, MixedInput::Notice notice) {
         as_typed = as_typed && without_spaces(text) == without_spaces(input_.line().substr(part.begin, part.end - part.begin));
     }
     // Nothing was converted (3.5, a name): that the model is missing is no news.
-    if ((as_typed || setup_.ordinary) && notice == MixedInput::Notice::kNotUsed) notice = MixedInput::Notice::kNone;
+    if ((as_typed || setup_.ordinary) && notice != MixedInput::Notice::kLoading) notice = MixedInput::Notice::kNone;
     use_sentence(std::move(task.sentence), notice);
 }
 

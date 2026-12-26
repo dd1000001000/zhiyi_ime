@@ -733,6 +733,25 @@ HRESULT clear_and_end_composition(TextService* service,
     return action_result;
 }
 
+// Ends the composition with `text` left in it. Written only when the composition shows something
+// else (its last update never ran): the caret, maybe elsewhere by now, is not touched otherwise.
+HRESULT end_composition_keeping(TextService* service, ITfContext* context, TfEditCookie ec,
+                                ITfComposition* composition, const std::wstring& text) {
+    bool shown = false;
+    ITfRange* range = nullptr;
+    if (SUCCEEDED(composition->GetRange(&range)) && range) {
+        std::wstring current(text.size() + 1, L'\0');
+        ULONG length = 0;
+        shown = SUCCEEDED(range->GetText(ec, 0, current.data(), static_cast<ULONG>(current.size()),
+                                         &length)) &&
+                current.compare(0, length, text) == 0;
+        if (shown) clear_display_attribute(context, ec, range);
+        range->Release();
+    }
+    return clear_and_end_composition(service, context, ec, shown ? nullptr : &text, composition,
+                                     shown);
+}
+
 HRESULT apply_composition_text(TextService* service, ITfContext* context, TfEditCookie ec,
                                ITfRange* range, const std::wstring& text, size_t selection_offset,
                                bool has_selection_offset, size_t converted_prefix_utf16,
@@ -947,8 +966,9 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
                 _compositionEditGeneration, _compositionEditContextIdentity);
         }
 } else if (_action == Action::END_COMPOSITION) {
-        _actionResult = clear_and_end_composition(
-            _service, _context, ec, nullptr, _expectedComposition);
+        _actionResult = _keptText
+            ? end_composition_keeping(_service, _context, ec, _expectedComposition, *_keptText)
+            : clear_and_end_composition(_service, _context, ec, nullptr, _expectedComposition);
 } else if (_action == Action::UPDATE_COMPOSITION) {
         if (!_service->composition_edit_request_is_current(
                 _compositionEditGeneration, _compositionEditContextIdentity)) {

@@ -248,12 +248,7 @@ public:
             for (std::uint32_t i = 0; i < store.entry_count; ++i) total += (std::max)(0, store.entries[i].frequency);
             if (total > 0.0) log_total_ = std::log10(total);
         }
-        // Microsoft and Sogou type ing with ;.
-        for (char c = 'a'; scheme_ == MixedScheme::kShuangpin && resources_ != nullptr && c <= 'z'; ++c) {
-            for (const SpellingMatch& match : resources_->prefix_search(std::string{c, ';'}, false)) {
-                semicolon_ = semicolon_ || (match.input_key_len == 2 && match.type == kNormalSpelling);
-            }
-        }
+        semicolon_ = scheme_ == MixedScheme::kShuangpin && resources_ != nullptr && resources_->types_semicolon();
     }
 
     MixedReading read(const std::string& typed, const std::vector<bool>& number_pad,

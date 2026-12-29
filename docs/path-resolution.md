@@ -41,6 +41,7 @@
 ├── msvcp140*.dll、vcruntime140*.dll           ONNX Runtime 要用的 VC++ 运行库
 ├── silero_vad.onnx                            语音断句
 ├── laya\                                      推荐模型
+├── npu\                                       可选的 Intel NPU 推理包，单独准备
 ├── ngram\                                     zh.ngram（简体）、zh-Hant.ngram（繁体）
 ├── data\                                      出厂数据，见下
 ├── licenses\、license.txt、THIRD_PARTY_NOTICES.txt
@@ -118,10 +119,10 @@
 
 #### 模型缓存
 
-`laya-cache\<键>\` 里是推荐模型优化后的图、按本机 CPU 排好的权重，以及分词器的紧凑版本。
-有了它，服务端启动时直接映射文件，加载更快，也少占内存。
+`laya-cache\<键>\` 里保存分词器的紧凑版本，服务端下次启动时可直接映射。
+部分旧模型还会缓存优化后的图和按本机 CPU 排好的权重。Feather 在内存里准备权重，[可选的 NPU 推理包](intel-npu.md)放在服务端程序旁的 `npu\` 目录。
 
-键由模型和分词器的文件信息、ONNX Runtime 版本、CPU 型号和指令集算出。换了模型或 CPU 就重建，并删掉旧的。
+键由模型和分词器的文件信息、ONNX Runtime 版本、CPU 型号和指令集算出。键变化时会重建缓存。
 缓存写不进去或损坏时，改为在内存里处理。`laya.cache` 设为 `false` 可以关掉它。
 
 #### 编译后的码表

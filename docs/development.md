@@ -79,7 +79,7 @@ Get-Process | ForEach-Object { $_.Modules } | Where-Object ModuleName -like 'zhi
 - 同一段上文只算一次。它在每一层的键和值留在内存里，之后每个键只算新打的部分（`laya.context_cache`）。
 - 长句在后台算（`server/src/continuation_worker.cc`）。按键时先给出词频组的句子，停顿 `laya.continuation_delay_ms` 后模型才开始算，
   算完再通知 TSF 模块来取。期间继续打字，旧的结果就作废。
-- 首次启动时把权重按本机 CPU 排好，写进本机缓存，以后直接映射，见 [路径解析](path-resolution.md#模型缓存)。
+- 后台加载 Feather 时在内存里准备权重。分词器首次加载后写入[本机缓存](path-resolution.md#模型缓存)，以后直接映射。
 
 选词的规则和它与词频、学习记录的先后见 [候选排序](candidate-ordering.md)。全部 `laya.*` 配置项见 [设置指南](settings-guide.md#配置文件)。
 

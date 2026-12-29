@@ -180,7 +180,8 @@ running on your computer.
 - At most 256 characters are read. For a row with a plugin, the number picked under "Context" counts; the largest one is read, 1024 at most.
 - The text is only used in memory: it is **not sent over the network and not written to a file**. Only tier 2 writes it to
   `laya_context`, as listed above.
-- The recommendation model runs on the CPU only.
+- The built-in recommendation model runs on the CPU by default. With [optional Intel NPU support](intel-npu.md),
+  the encoder runs on your computer's NPU. The same limits on context apply.
 - With "Pick words by context", "Compose long input by context" and "Show next words after a word" all off on the General page,
   nothing is read for recommendations. It is still read when a translation or voice plugin is chosen, or learning mode uses the
   built-in translation model.

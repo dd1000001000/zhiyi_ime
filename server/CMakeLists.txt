@@ -144,3 +144,22 @@ cxxime_add_version_resource(
     "zhiyi-server.exe"
     VFT_APP
 )
+
+# Keep this tool next to the server so both use the same model and optional npu/ directory.
+if(CXXIME_BUILD_TOOLS AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_executable(zhiyi-npu-bench EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/scripts/npu/benchmark.cpp)
+    target_include_directories(zhiyi-npu-bench PRIVATE ${CMAKE_SOURCE_DIR}/engine/src)
+    target_link_libraries(zhiyi-npu-bench PRIVATE cxxime-engine)
+    if(TARGET laya-model)
+        add_dependencies(zhiyi-npu-bench laya-model)
+        if(CMAKE_CONFIGURATION_TYPES)
+            add_custom_command(TARGET zhiyi-npu-bench POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    ${CMAKE_CURRENT_BINARY_DIR}/laya $<TARGET_FILE_DIR:zhiyi-npu-bench>/laya)
+        endif()
+    endif()
+    if(LAYA_ORT_RUNTIME_FILES)
+        add_custom_command(TARGET zhiyi-npu-bench POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LAYA_ORT_RUNTIME_FILES} $<TARGET_FILE_DIR:zhiyi-npu-bench>)
+    endif()
+endif()

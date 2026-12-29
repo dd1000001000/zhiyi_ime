@@ -36,4 +36,8 @@ Changes made to CxxIME (2026-10):
 - Fixed an out-of-bounds read in SpellingsIndex::load and the node count written by
   SpellingsIndex::create_test_trie.
 
+Changes made in 2026-12:
+- Optional Intel NPU inference for the zhen-feather-1222 encoder, with a local
+  conversion script, CPU fallback and CPU, NPU and GPU benchmarks.
+
 "CxxIME" is used here only to identify the original work.

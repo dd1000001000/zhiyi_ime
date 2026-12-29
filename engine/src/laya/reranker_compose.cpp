@@ -26,7 +26,7 @@ std::shared_ptr<const ComposeEncoded> Reranker::compose_encode(const std::vector
   // slot_states (1, n, slot width).
   const char* out_names[4] = {"cross_k_out", "cross_v_out", "cross_mask_out", "slot_states"};
   try {
-    auto out = session_->Run(Ort::RunOptions{nullptr}, in_names, in.data(), in.size(), out_names, 4);
+    auto out = run_encoder(ids.size(), 0, Ort::RunOptions{nullptr}, in_names, in, out_names, 4);
     const auto ks = out[0].GetTensorTypeAndShapeInfo().GetShape();
     const auto vs = out[1].GetTensorTypeAndShapeInfo().GetShape();
     const auto ss = out[3].GetTensorTypeAndShapeInfo().GetShape();

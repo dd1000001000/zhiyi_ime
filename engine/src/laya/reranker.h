@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
-// Laya 候选重排: 构造与训练时完全一致的输入序列, 用 ONNX Runtime 推理 (CPU, 或 DirectML 显卡)。
+// Laya 候选重排: 构造与训练时完全一致的输入序列, 用 ONNX Runtime 推理。Feather 的编码器可选用 Intel NPU。
 //
 // Two generations of model file share this class. The deployed choice model reads
 // input_ids / attention_mask / marker_pos / marker_mask / qtype and answers "logits". The
@@ -47,6 +47,7 @@ struct Env;
 struct Session;
 struct MemoryInfo;
 struct RunOptions;
+struct Value;
 }  // namespace Ort
 
 namespace laya {
@@ -157,6 +158,8 @@ struct RerankerOptions {
   // model_dir) instead of onnx_file. The card keeps the whole graph: DirectML is fast only
   // with fixed shapes, and the one graph's fused attention is wrong there.
   bool context_cache = true;
+  // Empty = CPU. The IME can request "NPU". The benchmark also tests specific OpenVINO GPUs.
+  std::string encoder_device;
   bool stop_spinning = true;  // false only for the benchmark's original CPU baseline
 };
 
@@ -248,6 +251,8 @@ class Reranker {
   // The graph's name in the ONNX file (zhiyi_feather_1222); empty when it has none.
   const std::string& graph_name() const { return graph_name_; }
   bool on_gpu() const { return gpu_; }
+  bool encoder_active() const;
+  uint64_t encoder_runs() const;  // completed OpenVINO runs (excludes CPU fallbacks)
   bool context_cached() const { return one_; }  // the one graph with the context's cache
   // The model has the next-word decoder: in the one graph (laya.one.next.*: inputs is_step,
   // need_cross), or beside a Lite one graph (kNextHeadFile, kNextStepFile).
@@ -279,6 +284,12 @@ class Reranker {
                                                       const std::vector<int64_t>& unit_ids) const;
 
  private:
+  // The three encoder calls share the same CPU session and optional OpenVINO encoder.
+  struct OpenVinoEncoder;
+  void load_encoder(const RerankerOptions& opt);
+  std::vector<Ort::Value> run_encoder(size_t tokens, size_t past, const Ort::RunOptions& options,
+                                      const char* const* names, const std::vector<Ort::Value>& inputs,
+                                      const char* const* outputs, size_t count) const;
   void append_slots(Sequence& seq, const std::vector<Unit>& units) const;
   // p2c_common.encode: [CLS] 已输入的上文: context [SEP] [MASK] x slots [SEP].
   Sequence continuation_sequence(const std::string& context, const std::vector<Unit>& units) const;
@@ -302,6 +313,7 @@ class Reranker {
   std::unique_ptr<UnifiedVocab> vocab_;
   std::unique_ptr<Ort::Env> env_;
   std::unique_ptr<Ort::Session> session_;
+  std::shared_ptr<OpenVinoEncoder> encoder_;
   std::unique_ptr<Ort::Session> decoder_;  // a decoder model's second graph (the CPU)
   std::unique_ptr<Ort::Session> decoder_memory_;  // ... and its KV cache graphs, when there
   std::unique_ptr<Ort::Session> decoder_step_;

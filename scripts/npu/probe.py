@@ -16,7 +16,6 @@ import prepare
 
 
 def probe_device(core):
-    print("OpenVINO", ov.__version__, "devices", core.available_devices)
     print("NPU", core.get_property("NPU", "FULL_DEVICE_NAME"), core.get_property("NPU", "DEVICE_ARCHITECTURE"))
     rng = np.random.default_rng(0)
     x = rng.standard_normal((32, 128), dtype=np.float32)
@@ -71,7 +70,7 @@ def probe_encoder(core, model, length, device):
     if isinstance(devices, str):
         devices = devices.split(",")
     print(f"{length} tokens, compiled in {1000 * (time.perf_counter() - start):.0f} ms on {devices}")
-    if devices != [device]:
+    if devices != [device] and not (device in ("GPU", "NPU") and devices == [device + ".0"]):
         raise RuntimeError(f"expected exclusive {device} execution")
     request = compiled.create_infer_request()
     rng = np.random.default_rng(17)
@@ -102,15 +101,21 @@ def main():
     parser.add_argument("--with-gpu", action="store_true", help="also check each OpenVINO GPU")
     args = parser.parse_args()
     core = ov.Core()
-    probe_device(core)
+    available = core.available_devices
+    print("OpenVINO", ov.__version__, "devices", available)
+    devices = []
+    if any(d.split(".")[0] == "NPU" for d in available):
+        probe_device(core)
+        devices.append("NPU")
+    if args.with_gpu:
+        devices.extend(d for d in available if d.split(".")[0] == "GPU")
+    if not devices:
+        parser.error("no requested accelerator found. Check the drivers or use --with-gpu to test a GPU.")
     if prepare.sha256(args.model) != prepare.FEATHER:
         parser.error("expected the zhen-feather-1222 model pinned in scripts/deps.lock.json")
     if args.inspect:
         inspect(core, args.model)
     model = onnx.load(args.model)
-    devices = ["NPU"]
-    if args.with_gpu:
-        devices.extend(d for d in core.available_devices if d.split(".")[0] == "GPU")
     for device in devices:
         print(device, core.get_property(device, "FULL_DEVICE_NAME"))
         for length in prepare.LENGTHS:

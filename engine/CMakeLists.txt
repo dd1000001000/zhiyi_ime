@@ -154,6 +154,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         src/next_words_page.cc
         src/laya/reranker.cpp
         src/laya/reranker_compose.cpp
+        src/laya/npu_encoder.cpp
         src/laya/decoder_composer.cpp
         src/machine_translation.cc
         src/llama_process.cc

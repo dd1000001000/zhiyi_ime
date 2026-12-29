@@ -16,8 +16,8 @@ import openvino as ov
 # The cut points below are specific to this export, including its quantized weights.
 FEATHER = "9a0cb12ffc61e00967f4add2563237c0d91cbebeb70d60743a5bccaeae9a6c3b"
 OPENVINO = "2026.4.1"
-# Keep in sync with npu_encoder.cpp. The second shape fits long composition and context blocks.
-LENGTHS = (48, 192)
+# Keep in sync with npu_encoder.cpp. Small candidate pages, medium contexts and long compositions.
+LENGTHS = (32, 96, 192)
 PAST = 144
 PAST_NAMES = ["past_enc_k", "past_enc_v"]
 DOMAIN = "org.zhiyi"

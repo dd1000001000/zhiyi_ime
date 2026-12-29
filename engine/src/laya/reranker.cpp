@@ -450,6 +450,12 @@ Reranker::Reranker(const RerankerOptions& opt) {
   } catch (const Ort::Exception&) {
     graph_name_.clear();
   }
+  if (!opt.encoder_device.empty()) {
+    if (one_ && one_file == "laya.feather.onnx" && compose_decoder_ && ctx_tail_)
+      load_encoder(opt);
+    else
+      load_note_ += "; CPU (unsupported encoder)";
+  }
 
   // A unified model reads the typed input as slots; its vocabulary (units, characters) comes
   // with it. A model without that input is the plain choice model.
@@ -823,8 +829,8 @@ std::shared_ptr<const ContextKV> Reranker::context_kv(const std::vector<int64_t>
   const size_t kv_outputs = out_names.size();
   if (cross_out && ctx_tail_) out_names.push_back("cross_mask_out");  // (1, block + the table's positions)
   if (next_head_) out_names.push_back("hidden");  // Lite: kept for the next-word head
-  auto out = session_->Run(stop ? *stop : usual_options(), in_names.data(), in.data(), in.size(), out_names.data(),
-                           out_names.size());
+  auto out = run_encoder(ids.size(), P0, stop ? *stop : usual_options(), in_names.data(), in, out_names.data(),
+                         out_names.size());
   auto kv = std::make_shared<ContextKV>();
   kv->ids = ids;
   std::vector<float>* dst[6] = {&kv->enc_k, &kv->enc_v, &kv->choice_k, &kv->choice_v, &kv->cross_k, &kv->cross_v};
@@ -1082,8 +1088,8 @@ bool Reranker::run_one(const Sequence& seq, std::vector<float>* logits, std::vec
   if (logits) out_names.push_back("logits");
   if (char_logits) out_names.push_back("char_logits");
   if (out_names.empty()) return false;
-  auto out = session_->Run(stop ? *stop : usual_options(), in_names.data(), in.data(), in.size(), out_names.data(),
-                           out_names.size());
+  auto out = run_encoder(R, n, stop ? *stop : usual_options(), in_names.data(), in, out_names.data(),
+                         out_names.size());
   size_t next = 0;
   if (logits) {
     const float* l = out[next++].GetTensorData<float>();
@@ -1111,6 +1117,8 @@ std::vector<float> Reranker::score(const Sequence& seq, Time until) const {
     const StopAt stop(until);
     try {
       if (!run(seq, &p, nullptr, nullptr, nullptr, &stop.options())) return {};
+      // A running device kernel can finish after the timer fires, even on the last node.
+      if (std::chrono::steady_clock::now() >= until) return {};
     } catch (const Ort::Exception&) {
       if (std::chrono::steady_clock::now() < until) throw;  // not stopped: it failed
       return {};

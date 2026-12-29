@@ -5,6 +5,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![macOS](https://img.shields.io/badge/macOS-Zhiyi_for_Mac-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/dd1000001000/zhiyi_ime_mac)
+[![Linux](https://img.shields.io/badge/Linux-community_port-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/xinwf/zhiyi-ime-linux)
 [![CMake](https://img.shields.io/badge/CMake-3.15%2B-064F8C?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org)
 [![Windows CI](https://img.shields.io/github/actions/workflow/status/dd1000001000/zhiyi_ime/windows-ci.yml?branch=main&label=Windows%20CI&style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/actions/workflows/windows-ci.yml)
 [![Release](https://img.shields.io/github/v/release/dd1000001000/zhiyi_ime?style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/releases/latest)
@@ -12,7 +13,10 @@
 [![Models](https://img.shields.io/badge/Models-Hugging_Face-6E40C9?style=flat-square&logo=huggingface)](https://huggingface.co/zhiyi-ime)
 
 > Lightweight · Open source · Context-aware — a Windows Chinese/English input method that picks
-> candidates by the text before the caret; for macOS see [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac)
+> candidates by the text before the caret; for macOS see [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac),
+> for Linux see [zhiyi-ime-linux](https://github.com/xinwf/zhiyi-ime-linux) (Fcitx 4 / 5), ported and maintained by [@xinwf](https://github.com/xinwf)
+>
+> **About the Linux version**: it is a third-party community port, developed, released and maintained independently by its author, and not an official Zhiyi release. We have not reviewed or tested its code or packages, give no warranty for its function or security, and accept no liability for its use. Use it at your own discretion and report problems in [its repository](https://github.com/xinwf/zhiyi-ime-linux/issues).
 
 <a href="docs/media/zhiyi-intro.mp4"><img src="docs/media/zhiyi-intro-preview.webp" alt="Zhiyi IME intro video" width="100%"></a>
 

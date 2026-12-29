@@ -5,13 +5,16 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![macOS](https://img.shields.io/badge/macOS-知意_Mac_版-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/dd1000001000/zhiyi_ime_mac)
+[![Linux](https://img.shields.io/badge/Linux-社区移植版-FCC624?style=flat-square&logo=linux&logoColor=black)](https://github.com/xinwf/zhiyi-ime-linux)
 [![CMake](https://img.shields.io/badge/CMake-3.15%2B-064F8C?style=flat-square&logo=cmake&logoColor=white)](https://cmake.org)
 [![Windows CI](https://img.shields.io/github/actions/workflow/status/dd1000001000/zhiyi_ime/windows-ci.yml?branch=main&label=Windows%20CI&style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/actions/workflows/windows-ci.yml)
 [![Release](https://img.shields.io/github/v/release/dd1000001000/zhiyi_ime?style=flat-square)](https://github.com/dd1000001000/zhiyi_ime/releases/latest)
 [![License](https://img.shields.io/github/license/dd1000001000/zhiyi_ime?style=flat-square)](LICENSE)
 [![Models](https://img.shields.io/badge/Models-Hugging_Face-6E40C9?style=flat-square&logo=huggingface)](https://huggingface.co/zhiyi-ime)
 
-> 轻量 · 开源 · 懂上文 —— 根据光标前的文字推荐候选的 Windows 中英文输入法；Mac 版见 [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac)
+> 轻量 · 开源 · 懂上文 —— 根据光标前的文字推荐候选的 Windows 中英文输入法；Mac 版见 [zhiyi_ime_mac](https://github.com/dd1000001000/zhiyi_ime_mac)，Linux 版见 [@xinwf](https://github.com/xinwf) 移植并维护的 [zhiyi-ime-linux](https://github.com/xinwf/zhiyi-ime-linux)（支持 Fcitx 4 / 5）
+>
+> **关于 Linux 版**：它是第三方的社区移植，由原作者独立开发、发布和维护，不是知意官方版本。我们没有审核或测试它的代码和安装包，不对其功能、安全性和使用后果作任何保证，也不承担责任；请自行判断后使用，问题请到[它的仓库](https://github.com/xinwf/zhiyi-ime-linux/issues)反馈。
 
 <a href="docs/media/zhiyi-intro.mp4"><img src="docs/media/zhiyi-intro-preview.webp" alt="知意输入法宣传视频" width="100%"></a>
 

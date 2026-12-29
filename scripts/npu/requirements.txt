@@ -1,0 +1,4 @@
+onnx==1.24.0
+openvino==2026.4.1
+numpy==2.5.5
+onnxruntime==1.24.4

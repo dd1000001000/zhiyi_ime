@@ -132,6 +132,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(laya.promote_position);
     KEEP_PAGE_EDIT(laya.exact_pinyin_first);
     KEEP_PAGE_EDIT(laya.next_words);
+    KEEP_PAGE_EDIT(laya.intel_npu);
     KEEP_PAGE_EDIT(fuzzy_pinyin);
     KEEP_PAGE_EDIT(fuzzy_groups);
     KEEP_PAGE_EDIT(fuzzy_presets);
@@ -258,6 +259,7 @@ const std::vector<Field>& fields() {
         {"laya.promote_position", Kind::kPosition, {}},  // 1 or 2 (issue #95)
         {"laya.exact_pinyin_first", Kind::kBool, {}},
         {"laya.next_words", Kind::kBool, {}},
+        {"laya.intel_npu", Kind::kBool, {}},
         {"ui.settings_theme", Kind::kEnum, {"system", "light", "dark"}},
         {"ui.language", Kind::kLanguage, {}},
         {"startup.autostart", Kind::kBool, {}},
@@ -281,6 +283,7 @@ auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.a
     if (path == "laya.compose") return &config.laya.compose;
     if (path == "laya.exact_pinyin_first") return &config.laya.exact_pinyin_first;
     if (path == "laya.next_words") return &config.laya.next_words;
+    if (path == "laya.intel_npu") return &config.laya.intel_npu;
     if (path == "startup.autostart") return &config.autostart;
     return nullptr;
 }
@@ -317,6 +320,7 @@ bool enabled(const Config& config, const std::string& path) {
     if (path == "laya.exact_pinyin_first") return config.laya.rank || config.laya.compose;
     // Where the picked word goes: word choice only, grayed with it off.
     if (path == "laya.promote_position") return config.laya.rank;
+    if (path == "laya.intel_npu") return config.laya.rank || config.laya.compose || config.laya.next_words;
     return find_field(path) != nullptr;
 }
 

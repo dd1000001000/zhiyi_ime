@@ -133,6 +133,8 @@
     "general.exact_pinyin_hint": "開了模糊音時，模糊讀法也算對上",
     "general.next_words": "打完一個詞後顯示聯想",
     "general.next_words_hint": "在游標處列出接下來最可能打的詞，主鍵盤數字鍵選詞，也可以用方向鍵反白後按空白鍵；數字鍵盤數字照常打數字",
+    "general.intel_npu": "用 Intel NPU 執行內建模型的編碼器（實驗性）",
+    "general.intel_npu_hint": "需另裝 OpenVINO 推論套件。裝置或套件無法使用時自動改用 CPU。候選順序可能略有變化",
     "general.device_cpu": "CPU（{0}）",
     "general.device_cpus": "CPU（{1} × {0}）",
     "general.device_gpu": "GPU（{0}）",

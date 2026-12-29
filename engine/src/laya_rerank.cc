@@ -171,10 +171,9 @@ laya::RerankerOptions model_options(const Config& config) {
     opt.model_dir = resolve_model_dir(config.laya.model_dir);
     opt.onnx_file = config.laya.onnx;
     opt.intra_threads = (std::max)(1, config.laya.threads);
+    if (config.laya.intel_npu) opt.encoder_device = "NPU";
     if (config.laya.cache) opt.cache_dir = laya_cache_dir();
-    // The installer ships only the one graph (1.6.5: the model runs on the CPU only, so the
-    // whole graph the graphics card took is left out): without the whole graph, the one graph
-    // runs whatever laya.context_cache says.
+    // Without a separate whole graph, the one graph runs whatever laya.context_cache says.
     opt.context_cache = config.laya.context_cache || !has_file(opt.model_dir, opt.onnx_file);
     return opt;
 }
@@ -287,7 +286,10 @@ std::shared_ptr<laya::Reranker> get_model(const Config& config) {
     laya::RerankerOptions opt = model_options(config);
     const std::string ngram_file = ngram_path(config);
     const std::string key = opt.model_dir + "|" + opt.onnx_file + "|" + ngram_file + "|" +
-                            (opt.context_cache ? "one" : "whole");
+                            (opt.context_cache ? "one" : "whole") + "|" + opt.encoder_device + "|" +
+                            std::to_string(opt.intra_threads);
+    // Releasing compiled device models can take time. Do it after releasing the state lock.
+    std::shared_ptr<laya::Reranker> previous;
     State& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
     // Unloaded on purpose (no scenario needs the model): a straggler holding an old config cannot
@@ -295,14 +297,18 @@ std::shared_ptr<laya::Reranker> get_model(const Config& config) {
     if (s.unloaded) return nullptr;
     if (s.model_key != key) {  // first use, or the configured model changed
         s.model_key = key;
-        s.model.reset();
-        s.ngram.reset();
         s.next.reset();
         s.composer.reset();
+        previous = std::move(s.model);
+        s.ngram.reset();
+        s.stats.model_ready = false;
+        s.stats.model_failed = false;
+        s.stats.model_name.clear();
         s.stats.ngram_ready = false;
         s.failed = false;
         s.cache_scores.clear();
         s.continuation.clear();
+        s.encoded.clear();
         s.composed.clear();
         s.forced.clear();
         // A loader of the old key may still be running: it must not install its model, and the new key

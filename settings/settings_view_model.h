@@ -68,9 +68,9 @@ private:
 namespace general {
 
 // engine.emoji_candidates, engine.slash_symbols, laya.rank, laya.compose, laya.promote_position (1 / 2),
-// laya.exact_pinyin_first, laya.next_words, ui.settings_theme, ui.language, startup.autostart. (The input methods and their
-// settings -- shuangpin and aux-code schemes, English correction and spaces, mixed input -- are
-// input:: paths since #62, input_view_model.h.)
+// laya.exact_pinyin_first, laya.next_words, laya.intel_npu, ui.settings_theme, ui.language, startup.autostart.
+// Input methods and their settings (shuangpin and aux-code schemes, English correction and
+// spaces, mixed input) are input:: paths since #62, input_view_model.h.
 const std::vector<std::string>& paths();
 
 // The value of `path` (null for a path not on the page).

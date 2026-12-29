@@ -578,9 +578,8 @@ struct Config {
     // Users control only trace_mode; rotation and thresholds remain package settings.
     DiagnosticsConfig diagnostics;
 
-    // Laya context reranking of the first pinyin page (server side, ONNX model on the CPU; since
-    // 1.6.5 the CPU only: laya.device and laya.min_gpu_memory_mb are gone, the installer ships
-    // only the one graph below).
+    // Laya context reranking of the first pinyin page (server side). The installer ships
+    // the one graph below. CPU is always available with the model.
     struct LayaConfig {
         // Issue #95: three independent switches (Settings > General), each for the built-in model and the
         // plugin chosen for its scenario (model_provider.h): rank = pick words by the context (the star, the
@@ -635,6 +634,7 @@ struct Config {
         // forgotten after this many seconds without typing (0 = kept).
         int context_memory_seconds = 60;
         int threads = 4;          // ONNX Runtime intra-op threads
+        bool intel_npu = false;  // optional Feather encoder in npu/ beside the server
         // Keep a copy of the model with its weights packed for this CPU in the local app data
         // cache (built on first start, ~340 MB on disk). ONNX Runtime maps that file instead of
         // packing the weights onto the heap at every start: ~200 MB less private memory.

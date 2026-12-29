@@ -41,6 +41,7 @@
       row({ anchor: "laya-compose", title: esc(t("general.laya_compose")), desc: esc(t("general.laya_compose_hint")), ctl: U.sw("laya.compose") }) +
       row({ anchor: "exact-pinyin", cls: "child", attrs: ' data-on="laya.exact_pinyin_first"', title: esc(t("general.exact_pinyin")), desc: esc(t("general.exact_pinyin_hint")), ctl: U.sw("laya.exact_pinyin_first") }) +
       row({ anchor: "next-words", title: esc(t("general.next_words")), desc: esc(t("general.next_words_hint")), ctl: U.sw("laya.next_words") }) +
+      row({ anchor: "intel-npu", title: esc(t("general.intel_npu")), desc: esc(t("general.intel_npu_hint")), ctl: U.sw("laya.intel_npu") }) +
       // 2026-12-10 (dev/settings_models_pages/DESIGN.md 2.1): which model serves each, from the first view
       // (view.models; no models.state here: this is the start page).
       '<div class="card-foot gp-using" data-anchor="laya-using"><div class="mc-using"><span class="mc-using-text" id="gp-using"></span>' +
@@ -98,6 +99,7 @@
     { id: "laya-compose", title: "general.laya_compose", desc: "general.laya_compose_hint", path: "laya.compose", keywords: "上文 组句 整句 长句 长拼音 模型 智能 sentence compose long model context ai" },
     { id: "exact-pinyin", title: "general.exact_pinyin", desc: "general.exact_pinyin_hint", path: "laya.exact_pinyin_first", keywords: "首位 拼音 exact" },
     { id: "next-words", title: "general.next_words", desc: "general.next_words_hint", path: "laya.next_words", keywords: "联想 续写 预测 上文 模型 next word prediction" },
+    { id: "intel-npu", title: "general.intel_npu", desc: "general.intel_npu_hint", path: "laya.intel_npu", keywords: "Intel NPU OpenVINO 推理 模型" },
     { id: "settings-theme", title: "general.settings_theme", desc: "general.settings_theme_hint", path: "ui.settings_theme",
       options: ["general.follow_system", "general.light", "general.dark"], keywords: "主题 外观 深色 浅色 暗色 夜间 theme dark light appearance" },
     { id: "language", title: "general.language", path: "ui.language", options: ["general.follow_system"], keywords: "语言 界面 English 中文 language interface" },

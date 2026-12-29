@@ -114,6 +114,8 @@ Ort::SessionOptions session_options(const RerankerOptions& opt) {
   Ort::SessionOptions so;
   so.SetIntraOpNumThreads(opt.intra_threads);
   so.SetInterOpNumThreads(1);
+  // Stop idle workers between keystrokes and while the encoder runs on the NPU.
+  if (opt.stop_spinning) so.AddConfigEntry("session.force_spinning_stop", "1");
   so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
   // Errors only: laya.feather.onnx's inputs are overridable initializers (each with a small default), which
   // ONNX Runtime would otherwise warn about one line each at every load.

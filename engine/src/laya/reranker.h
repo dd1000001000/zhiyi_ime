@@ -157,6 +157,7 @@ struct RerankerOptions {
   // model_dir) instead of onnx_file. The card keeps the whole graph: DirectML is fast only
   // with fixed shapes, and the one graph's fused attention is wrong there.
   bool context_cache = true;
+  bool stop_spinning = true;  // false only for the benchmark's original CPU baseline
 };
 
 // The one graph's files, in order of preference: the one graph with the next-word decoder

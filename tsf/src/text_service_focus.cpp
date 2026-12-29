@@ -133,6 +133,7 @@ void TextService::_clear_effective_edit_target(const char* source, bool target_u
     _end_key_gestures();
     _stop_voice_poll(true);  // the recording was for the input box left
     _close_correction();
+    _hide_popups();
     _keptVoiceText.clear();
     invalidate_composition_edit_requests();
     const cxxime_tsf::EffectiveEditTargetSnapshot previous = _effectiveEditTarget;
@@ -253,7 +254,11 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
 
     if (action == cxxime_tsf::EffectiveEditTargetAction::kRebind && previous.valid() &&
         (context_changed || document_changed)) {
-        if (_voiceLive) _stop_voice_poll(true);  // while its box is still the target
+        if (_voiceLive || _draws_popups()) _stop_voice_poll(true);  // while its box is still the target
+        if (_draws_popups()) {
+            _close_correction();
+            _hide_popups();
+        }
         // A next-words page has no composition, yet the server keeps its words until told: they would
         // take a digit or Esc typed in the new box. Checked before _AbortComposition clears _predicting.
         if ((_composing || _predicting) && _sessionId && _client.is_connected()) {
@@ -318,6 +323,7 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
     }
     _update_state_poll_timer();
     _publish_ui_presentation();
+    _place_language_notice_later();
 
     if (action != cxxime_tsf::EffectiveEditTargetAction::kUnchanged) {
         const cxxime_tsf::EffectiveEditTargetBindings repaired_bindings =
@@ -374,6 +380,14 @@ void TextService::_resume_composition_after_focus_gap(
     if (_composing && _configWindow) {
         PostMessageW(_configWindow, cxxime_tsf::WM_CXXIME_RESUME_COMPOSITION, 0, 0);
     }
+}
+
+std::uintptr_t TextService::_focused_document() const {
+    ITfDocumentMgr* document_mgr = nullptr;
+    if (!_threadMgr || FAILED(_threadMgr->GetFocus(&document_mgr)) || !document_mgr) return 0;
+    const std::uintptr_t identity = com_identity(document_mgr);
+    document_mgr->Release();
+    return identity;
 }
 
 bool TextService::_synchronize_effective_edit_target_from_thread_mgr(const char* source) {

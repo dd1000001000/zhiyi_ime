@@ -17,7 +17,7 @@
 
 其余的由 `scripts\fetch_deps.py` 下载：
 
-- 推荐模型，简体和繁体的词语 n-gram
+- 推荐模型，简体、繁体和粤语的词语 n-gram
 - 倉頡、速成、行列码表的原文件
 - 两个内置语言包、Silero VAD
 - ONNX Runtime、DirectML、WebView2 SDK

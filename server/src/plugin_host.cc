@@ -83,7 +83,6 @@ constexpr char kNotOffered[] = "the plugin does not offer ";  // a capability it
 constexpr char kNeedsUpdate[] = "a newer Zhiyi is needed to use this plugin for ";
 // F3 (10.2 rule 3): chosen for voice, consented to, but the second confirmation for voice is missing.
 constexpr char kNeedsVoiceAck[] = "confirm voice in Settings to use this plugin for ";
-constexpr std::size_t kMaxVoiceText = 2047;  // bytes, as VOICE_STATUS carries it (kVoiceTextCapacity - 1)
 // An answer that is not valid UTF-8 fails at once and the request is sent again, kMaxSends times in all.
 constexpr int kMaxSends = 3;
 constexpr char kNotUtf8[] = "the answer was not valid UTF-8 (an invalid byte or a lone surrogate)";
@@ -636,6 +635,7 @@ struct Job {
     std::chrono::milliseconds timeout{0};
     std::function<bool(const Json& result)> check;
     std::optional<std::string> plugin;  // the only one it may go to (identity_of)
+    bool profile = true;                // NextRequest::profile
     // F3 voice "final": the line after the head (voice_recognize_body), handed to the writer as it is;
     // the session's hold; when recording ended, the latest it may be sent and the budget from then (8.5).
     std::string body;
@@ -854,15 +854,11 @@ std::string base64(const unsigned char* data, std::size_t size) {
     return out;
 }
 
-// A voice answer's text: folded (7.6), then cut to kMaxVoiceText bytes on a character boundary.
+// A voice answer's text: folded (7.6), then cut to kMaxVoiceTextBytes on a character boundary.
 std::string voice_text(const std::string& text, bool* shortened = nullptr) {
     std::string folded = fold_plugin_text(text);
-    if (shortened) *shortened = folded.size() > kMaxVoiceText;
-    if (folded.size() > kMaxVoiceText) {
-        std::size_t cut = kMaxVoiceText;
-        while (cut > 0 && (static_cast<unsigned char>(folded[cut]) & 0xC0) == 0x80) --cut;
-        folded.resize(cut);
-    }
+    if (shortened) *shortened = folded.size() > kMaxVoiceTextBytes;
+    folded.resize(whole_characters(folded, kMaxVoiceTextBytes));
     return folded;
 }
 
@@ -1084,6 +1080,7 @@ public:
         const int count = (std::min)(request.count, kMaxWords);
         const double minimum = request.min_probability;
         Job job;
+        job.profile = request.profile;
         job.params = {{"lang", request.lang}, {"count", count}};
         if (request.after) job.params["after"] = first_characters(*request.after, kAdvancedAfter);
         job.done = [done = std::move(done), count, minimum](const Outcome& outcome, const Json* result) {
@@ -1112,6 +1109,7 @@ public:
                                   {"kind", candidate.sentence ? "sentence" : "word"}});
         }
         Job job;
+        job.profile = request.profile;
         job.params = {{"scheme", request.scheme},
                       {"input", request.input},
                       {"candidates", std::move(candidates)}};
@@ -1150,6 +1148,7 @@ public:
                              {"target", std::move(item.target)}});
         }
         Job job;
+        job.profile = request.profile;
         job.params = {{"items", std::move(items)}};
         // 0 (or less): the manifest's translate.timeout_ms, known when it is sent.
         job.timeout = timeout.count() <= 0 ? std::chrono::milliseconds(0) : (std::min)(timeout, kMaxTranslateTimeout);
@@ -1270,6 +1269,7 @@ public:
         Job job;
         job.body = std::move(request.body);
         job.hold = request.hold;
+        job.profile = request.profile;
         job.ended = request.ended;
         job.ready_by = request.ready_by;
         job.timeout = (std::max)(request.budget, std::chrono::milliseconds(0));
@@ -1319,6 +1319,7 @@ public:
         if (!done || request.hold == 0) return false;
         Job job;
         job.hold = request.hold;
+        job.profile = request.profile;
         job.ready_by = request.begin_by;
         job.check = voice_result_shape;
         job.done = voice_job_done(std::move(done));
@@ -1346,7 +1347,8 @@ public:
         Inbox inbox;
         inbox.ticket = job.ticket;
         inbox.name = name;
-        inbox.max_samples = static_cast<std::uint64_t>(max_seconds) * 16000;
+        // A second more: "only my own voice" may put silence in front (voice.own_voice_lead_ms).
+        inbox.max_samples = static_cast<std::uint64_t>(max_seconds + 1) * 16000;
         inbox_ = std::move(inbox);  // a session before it takes no more audio
         if (stream_submitted_) dropped_.push_back(std::move(*stream_submitted_));
         stream_submitted_ = std::move(job);
@@ -2215,7 +2217,7 @@ private:
     void take_notification(const std::string& id, std::uint64_t instance, Signals& signals, const Json& message,
                            std::size_t bytes) {
         const auto now = Clock::now();
-        const std::string method = message.value("method", std::string());
+        const Json& method = message["method"];  // any JSON: value() would throw on what is not a string
         if (method != "voice.progress" && method != "voice.partial") return;
         bool dropped = bytes > options_.max_notification;
         bool flood = false;
@@ -2341,7 +2343,7 @@ private:
         }
         finish(flight.job, status);
         if (!timed_out) return;
-        count_profile_timeout(flight.plugin, c);
+        if (flight.job.profile) count_profile_timeout(flight.plugin, c);
         const char* method = capability_name(static_cast<Capability>(c));
         plugin.set_request_error(c, std::string(method) + ": no answer within " +
                                         seconds_text(std::chrono::duration_cast<std::chrono::milliseconds>(flight.job.timeout)));
@@ -2571,7 +2573,7 @@ private:
             return;
         }
         plugin.consecutive_timeouts[c] = 0;
-        count_profile_time(flight.plugin, c, now - flight.sent);
+        if (flight.job.profile) count_profile_time(flight.plugin, c, now - flight.sent);
         const auto result = message.find("result");
         if (flight.job.check && (result == message.end() || !flight.job.check(*result))) {
             // F3 (5.2 rule 4): a translate answer of the wrong shape fails the page.
@@ -2716,7 +2718,7 @@ private:
                 bool hung[kCapabilityCount] = {};
                 for (std::size_t c = 0; c < kCapabilityCount; ++c) {
                     const bool owed = flight_[c] && flight_[c]->plugin == id && !flight_[c]->has_deadline();
-                    if (owed) count_profile_timeout(id, c);
+                    if (owed && flight_[c]->job.profile) count_profile_timeout(id, c);
                     hung[c] = owed;
                     busy = busy || owed;
                     wanted = wanted || (queued_[c] && id_for(c) == id);
@@ -2794,6 +2796,7 @@ private:
         }
         if (plugin.state == State::kIdle || plugin.state == State::kRestarting) {
             start_for(c);
+            if (!queued_[c]) return;  // it could not be started, and the request has heard so (failed)
             if (plugin.state == State::kRestarting && queued_[c]->outlives_restart) return;
             // Still not on its way: it may not run, or it is too soon after a failure.
             if (plugin.state != State::kStarting) finish(queued_[c], Status::kUnavailable, Cause::kCannotRun);
@@ -2890,9 +2893,10 @@ private:
         }
         const bool was_end = s.phase == Stream::Phase::kEnding || s.phase == Stream::Phase::kOpen;
         const std::string id = s.plugin;
+        const bool profile = s.job.profile;
         end_stream(outcome);
         if (!timed_out) return;
-        count_profile_timeout(id, c);
+        if (profile) count_profile_timeout(id, c);
         plugin.set_request_error(c, std::string(was_end ? "voice.end" : "voice.begin") + ": no answer in time");
         // 8.7 rule 2: several in a row restart a ready process (a worker deadlocked).
         if (++plugin.consecutive_timeouts[c] >= (std::max)(options_.max_consecutive_timeouts, 1) &&
@@ -2952,7 +2956,7 @@ private:
             return pump_stream();
         }
         ++plugin.calls;
-        count_profile_time(s.plugin, c, now - s.end_sent);
+        if (s.job.profile) count_profile_time(s.plugin, c, now - s.end_sent);
         plugin.latencies.push_back(std::chrono::duration<double, std::milli>(now - s.end_sent).count());
         if (plugin.latencies.size() > kMaxLatencies) plugin.latencies.pop_front();
         if (result != message.end() && !voice_result_shape(*result)) {

@@ -243,6 +243,8 @@
     requestAnimationFrame(function () {
       var el = $('#page [data-anchor="' + CSS.escape(anchor) + '"]');
       if (!el) return;  // not ported yet: the page alone
+      // A row hidden because another switch includes it shows that switch.
+      if (el.hidden && el.dataset.instead) el = $('#page [data-anchor="' + CSS.escape(el.dataset.instead) + '"]');
       // A row folded away (its switch is off) shows its card instead.
       var target = el.closest(".collapsible.closed") ? (el.closest(".card") || el) : el;
       var still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -343,13 +345,14 @@
   document.addEventListener("keydown", function (e) {
     if (U.sortableKey(e)) { e.preventDefault(); return; }  // Esc puts a dragged row back
     if (U.sheetKey(e) || U.menuKey(e) || U.drawerKey(e)) { e.preventDefault(); return; }
+    // Before the drawers' return: theirs open on ↓ too.
+    var sel = e.target.closest && e.target.closest("[data-kind=select]");
+    if (sel && e.key === "ArrowDown") { sel.click(); e.preventDefault(); return; }
     if (U.sheetIsOpen() || U.drawerIsOpen()) return;
     if (e.key === "Escape" && closeOverlay(true)) { e.preventDefault(); return; }
     // The page's own keys (Languages & input: Esc / Alt+← leave a sub-page), not from the sidebar.
     if (mounted && mounted.key && !(e.target.closest && e.target.closest("#sidebar")) && mounted.key(e)) { e.preventDefault(); return; }
     if ((e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "f" || e.key === "F")) || e.key === "F3") { focusSearch(); e.preventDefault(); return; }
-    var sel = e.target.closest && e.target.closest("[data-kind=select]");
-    if (sel && e.key === "ArrowDown") { sel.click(); e.preventDefault(); return; }
     // A radio group: the arrows (both ways, round), Home and End choose (DESIGN §8).
     var segb = e.target.closest && e.target.closest("[data-kind=seg] button");
     var MOVE = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: "first", End: "last" };

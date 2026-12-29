@@ -15,20 +15,6 @@
 
 namespace cxxime {
 
-// The words of the hint row in the UI language (data/ui.*.json, "mixed.*"); English when a table lacks one.
-struct MixedTexts {
-    std::wstring convert = L"Convert";
-    std::wstring commit = L"Insert";
-    std::wstring change = L"Change word";
-    std::wstring correct = L"Fix letters";
-    std::wstring letters = L"Back to letters";
-    std::wstring done = L"Done";
-    std::wstring cancel = L"Cancel";
-    std::wstring loading = L"Waiting for the advanced model";
-    std::wstring not_used = L"Advanced model not used this time";
-    std::wstring starting = L"The plugin is still starting";
-};
-
 struct MixedLayoutRequest {
     const MixedView* view = nullptr;
     const MixedTexts* texts = nullptr;

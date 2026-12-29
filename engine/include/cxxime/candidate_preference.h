@@ -13,6 +13,10 @@
 // word and syllables, whatever letters were typed when it was picked, as Rime's user
 // dictionary keys by syllables. A word matched through initials or an unfinished syllable
 // carries that spelling's credibility into its score.
+// An English word picked among Chinese candidates (AI for "ai") is an entry without syllables whose
+// code is "english" + the letters typed: it shares the clock and the weights of the Chinese words, and
+// it is never a pinyin candidate. A version that does not know these entries keeps them and does not
+// find them for the letters. The engine puts such a word at its place (Engine::picked_english_slot).
 #ifndef CXXIME_CANDIDATE_PREFERENCE_H_
 #define CXXIME_CANDIDATE_PREFERENCE_H_
 
@@ -63,6 +67,12 @@ struct CandidatePreferenceReceipt {
     bool previous_sentence = false;
 };
 
+// How much a word was used lately.
+struct RecentUse {
+    double weight = 0.0;     // the decaying weight now; 0: never picked, or forgotten
+    bool confirmed = false;  // picked twice or more, and not long unused: what pins a pinyin word
+};
+
 class CandidatePreference {
 public:
     explicit CandidatePreference(UserDictKind kind) : kind_(kind) {}
@@ -87,14 +97,30 @@ public:
     // dictionary results). Expired words are left out.
     std::vector<Candidate> preferred_candidates(const std::string& code,
                                                 CandidateSource source) const;
-    // Every learned word's text, and its syllables or else its code (Dict::visit_user_words); expired ones too.
+    // The use of `candidate` picked for `code` (as given to record()).
+    RecentUse recent_use(const Candidate& candidate, const std::string& code) const;
+    // Every learned word's text, and its syllables or else its code (Dict::visit_user_words); expired ones too,
+    // the picked English words not.
     void visit(const std::function<void(std::string_view, std::string_view)>& visit) const;
+    // The learned words whose reading begins with one of `first_letters`, and how each was used (Dict::begun_own_word).
+    struct Use {
+        const std::string& text;
+        const std::string& syllables;
+        int commits;
+        std::uint64_t sequence;  // of the last commit: the higher, the later
+        bool sentence;
+        double weight;  // now, as RecentUse
+    };
+    void visit_uses(std::string_view first_letters, const std::function<void(const Use&)>& visit) const;
+    // Every word but the picked English ones, those saved without syllables too: `syllables` are then the letters typed.
+    void visit_all_uses(const std::function<void(const Use&)>& visit) const;
     std::vector<UserDictEntryInfo> query(const std::string& query, std::size_t offset,
                                          std::size_t limit,
                                          std::size_t* match_total = nullptr) const;
     bool erase(const std::vector<LexiconEntryKey>& entries);
     bool clear();
     bool erase_and_save(const std::vector<LexiconEntryKey>& entries);
+    // What was learned for `code`, the English words picked for these letters too.
     bool erase_code_and_save(const std::string& code);
     bool clear_and_save();
     bool contains(const std::string& text, const std::string& code) const;
@@ -119,6 +145,8 @@ private:
         bool deleted = false;
     };
 
+    static bool is_english_pick(const Entry& entry);
+    Use use_of(const Entry& entry, const std::string& syllables) const;  // mutex_ held
     static std::string entry_key(const std::string& text, const std::string& code);
     static std::string serialize_entries(const std::vector<Entry>& entries,
                                          std::uint64_t current_sequence);
@@ -133,6 +161,8 @@ private:
     // is matched against.
     std::unordered_map<char, std::vector<EntryId>> initial_index_;
     EntryId find_by_syllables_locked(const std::string& text, const std::string& syllables) const;
+    // The entry of a word picked for `code` (as stored), or for other letters of the same syllables.
+    EntryId find_entry_locked(const std::string& text, const std::string& code, const std::string& syllables) const;
     std::atomic<std::uint64_t> version_{0};
     std::uint64_t sequence_ = 0;
     std::atomic<std::uint64_t> last_update_ms_{0};

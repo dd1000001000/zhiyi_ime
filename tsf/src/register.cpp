@@ -579,7 +579,13 @@ HRESULT unregister_profiles() {
         const HRESULT profile_hr =
             pProfileMgr->UnregisterProfile(c_clsidTextService, langid, c_guidProfile, 0);
         if (langid == TEXTSERVICE_LANGID_HANS) {
-            hr = profile_hr;
+            // UnregisterProfile fails (E_FAIL) on a profile that is not there, for example after
+            // a registration that failed halfway. Gone is what was asked for.
+            TF_INPUTPROCESSORPROFILE left = {};
+            const bool gone = FAILED(pProfileMgr->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, langid,
+                                                             c_clsidTextService, c_guidProfile,
+                                                             nullptr, &left));
+            hr = gone ? S_OK : profile_hr;
         }
         unregister_legacy_ime_hkl(langid);
     }

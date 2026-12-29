@@ -54,8 +54,7 @@ bool CompositionPresentation::fits_transport() const {
            focused_preedit_start_bytes <= focused_preedit_end_bytes &&
            focused_preedit_end_bytes <= display_preedit.size() &&
            aux_suffix_bytes <= logical_preedit.size() - converted_prefix_bytes &&
-           corrected_start_bytes <= corrected_end_bytes &&
-           corrected_end_bytes <= display_preedit.size();
+           key_ranges_within(corrected_keys, 0, display_preedit.size()).size() == corrected_keys.size();
 }
 
 CompositionPresentation derive_composition_presentation(const CompositionState& state) {
@@ -267,11 +266,18 @@ CompositionPresentation derive_composition_presentation(const CompositionState& 
     presentation.focused_preedit_start_bytes = presentation.display_converted_prefix_bytes;
     presentation.focused_preedit_end_bytes = mapped_active_offset(
         focused_input_bytes, focused_input_bytes == state.active().input.size());
-    // Issue #64: the keys read as other letters (one, or two swapped: always one run), in the
-    // display text.
+    // Issue #64: the keys read as other letters, in the display text; two swapped are one range.
     if (corrected_keys && !corrected_keys->empty() && corrected_keys->back() < aux_begin) {
-        presentation.corrected_start_bytes = mapped_active_offset(corrected_keys->front(), true);
-        presentation.corrected_end_bytes = mapped_active_offset(corrected_keys->back(), true) + 1;
+        std::size_t before = 0;
+        for (const std::size_t key : *corrected_keys) {
+            const std::size_t end = mapped_active_offset(key, true) + 1;
+            if (!presentation.corrected_keys.empty() && key == before + 1) {
+                presentation.corrected_keys.back().end = end;
+            } else {
+                presentation.corrected_keys.push_back({end - 1, end});
+            }
+            before = key;
+        }
     }
     if (!aux_suffix.empty()) {
         presentation.logical_preedit += aux_suffix;

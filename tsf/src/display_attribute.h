@@ -28,6 +28,9 @@ private:
     TF_DA_ATTR_INFO _attribute = TF_ATTR_INPUT;
 };
 
+// The one of `guid`; null when it is none of ours (or without memory).
+DisplayAttributeInfo* create_display_attribute_info(REFGUID guid);
+
 class EnumDisplayAttributeInfo : public IEnumTfDisplayAttributeInfo {
 public:
     EnumDisplayAttributeInfo();

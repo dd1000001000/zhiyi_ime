@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
-#include "correction_layout.h"
+#include <cxxime/popups/correction_layout.h>
 
 #include <algorithm>
 #include <string_view>
+
+namespace cxxime {
 
 namespace {
 
@@ -53,3 +55,5 @@ POINT place_correction(const RECT& text, SIZE size, const RECT& work, int gap) {
     return {(std::max)(work.left, (std::min)(text.left, work.right - size.cx)),
             (std::max)(work.top, (std::min)(y, work.bottom - size.cy))};
 }
+
+}  // namespace cxxime

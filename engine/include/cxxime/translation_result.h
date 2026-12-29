@@ -154,7 +154,10 @@ struct CandidateEntry {
     Candidate candidate;
     std::string hint;
     CandidateSelection selection;
-    bool before_usual_first = false;  // issue #116: an aux reading put before the usual first candidate
+    bool aux_reading = false;  // issues #93, #96: of a direct aux reading, its letters among the keys
+    // Issue #126, with aux_reading: has more characters than were typed (我想 for wom: the m is 想's code, of which no
+    // key was typed). Never the page's first.
+    bool aux_longer = false;
 };
 
 inline bool same_candidate_entry_identity(const CandidateEntry& left, const CandidateEntry& right) {
@@ -167,9 +170,10 @@ inline bool same_candidate_entry_identity(const CandidateEntry& left, const Cand
 enum class PlacementPriority : int {
     kTypoCorrection = 0,   // issue #64 step 2 (pinyin_typo.h): a reading with one key changed, below all
     kEnglishSentence = 1,  // F2 中英混输: the English lane's sentence (english_sentence_lane.h)
-    kEnglish = 2,
-    kBuiltinPhrase = 3,  // rq / sj / xq
-    kUserPhrase = 4,     // phrases.ini
+    kOwnWord = 2,          // issue #119: the user's own long word, not typed to the end yet
+    kEnglish = 3,
+    kBuiltinPhrase = 4,  // rq / sj / xq
+    kUserPhrase = 5,     // phrases.ini
 };
 
 struct SlotRequest {
@@ -180,6 +184,12 @@ struct SlotRequest {
     // where it is: such a request is left out when the ranked list is empty or already has its text
     // (it never changes the first choice).
     bool yields_to_ranked = false;
+    // A ranked candidate with the same text comes up to the slot, but the ranked list's first one stays first:
+    // such a request is left out when it is that one, or when nothing is ranked.
+    bool never_first = false;
+    // The place the user's picks give it (Engine::picked_english_slot; 0: never picked), taken when it is before
+    // `slot`, but behind the ranked candidates the user pinned by hand.
+    int learned_slot = 0;
 };
 
 struct TranslationResult {

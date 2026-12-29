@@ -29,7 +29,7 @@
     if (path === "learning.translator_device") return list.map(function (o) { return { v: o.v, text: o.text }; });
     return list.map(function (o) {
       if (o.off) return { v: "", text: label("learning.off") };
-      var text = langName(o.v) + (o.byPlugin ? t("learning.by_plugin") + (o.translateOff ? t("learning.target_translate_off") : "") : !o.offered ? t("learning.not_downloaded") : "");
+      var text = langName(o.v) + (o.byPlugin ? t("learning.by_plugin") + (o.translateOff ? t("learning.target_translate_off") : "") : o.translateOff ? t("learning.target_translate_off") : !o.offered ? t("learning.not_downloaded") : "");
       return { v: o.v, text: text, disabled: !o.offered };
     });
   }
@@ -43,6 +43,8 @@
       '<div class="sub-note lp-target-hint warn-text" id="lp-target-hint" hidden></div>' +
       row({ anchor: "translator-switch", title: esc(t("learning.translator_switch")), desc: esc(t("learning.translator_switch_desc")), ctl: U.sw("learning.translator") }) +
       '<div class="sub-note lp-using" data-anchor="translator-using">' + C.using("translate") + "</div>" +
+      row({ anchor: "translator-only", attrs: ' data-on="learning.translator_only"', title: esc(t("learning.translator_only")), desc: esc(t("learning.translator_only_desc")),
+        descAttrs: ' id="lp-only-desc"', ctl: U.sw("learning.translator_only") }) +
       '<div class="lp-preview" id="lp-preview" aria-live="polite"></div>' +
       row({ anchor: "digits-translation", attrs: ' data-on="learning.digits_type_translation"', title: esc(t("learning.digits_translation")),
         desc: esc(t("learning.digits_translation_hint")), ctl: U.sw("learning.digits_type_translation") })
@@ -179,12 +181,17 @@
     if (hint) { hint.textContent = p.hint || t("learning.translator_hint"); hint.classList.toggle("warn-text", !!p.hintWarn); }
     var imp = root.querySelector('[data-act="mt-import"]');
     if (imp) imp.disabled = !p.importEnabled;
-    // Translation shows only with a target language, and a target needs its language pack (target_offered).
     var v = view.values || {};
+    // Why learning.translator_only cannot be switched on.
+    var only = root.querySelector("#lp-only-desc");
+    if (only) only.textContent = t(view.enabled && view.enabled["learning.translator_only"] !== false ? "learning.translator_only_desc"
+      : m.rows.translate && m.rows.translate.usable ? "learning.translator_only_needs_on" : "learning.translator_only_needs_model");
+    // Translation shows only with a target language, and a target needs its language pack, a plugin that has
+    // it, or learning.translator_only.
     var packs = (view.learning && view.learning.packs) || [];
     var target = root.querySelector("#lp-target-hint");
     if (target) {
-      var text = !packs.some(function (x) { return x.installed; }) && !(m.rows.translate && m.rows.translate.plugin) ? t("learning.need_lang_pack")
+      var text = !packs.some(function (x) { return x.installed; }) && !(m.rows.translate && m.rows.translate.plugin) && !v["learning.translator_only"] ? t("learning.need_lang_pack")
         : !v["learning.chinese_target"] && !v["learning.english_target"] && v["learning.translator"] ? t("learning.need_target") : "";
       if (target.textContent !== text) target.textContent = text;
       target.hidden = !text;
@@ -339,6 +346,7 @@
     { id: "english-target", title: "learning.english", path: "learning.english_target", keywords: "学习模式 翻译 释义 translation" },
     { id: "digits-translation", title: "learning.digits_translation", desc: "learning.digits_translation_hint", path: "learning.digits_type_translation", keywords: "数字键 翻译 上屏 ctrl" },
     { id: "translator-switch", title: "learning.translator_switch", desc: "learning.translator_switch_desc", path: "learning.translator", keywords: "翻译 翻译模型 开关 打开 关闭 释义 translator translation on off" },
+    { id: "translator-only", title: "learning.translator_only", desc: "learning.translator_only_desc", path: "learning.translator_only", keywords: "语言包 不用语言包 只用模型 全部翻译 翻译模型 translator only language pack model" },
     { id: "translator-builtin", title: "learning.card_translator_builtin", desc: "learning.card_translator_builtin_hint", options: ["learning.download", "learning.check", "learning.remove"], keywords: "翻译模型 离线翻译 下载 卸载 V5 translator download" },
     { id: "translator-device", title: "learning.translator_device", desc: "learning.translator_hint", path: "learning.translator_device", keywords: "显卡 GPU CPU 设备 翻译 device" },
     { id: "translator-offline", title: "offline.link", options: ["offline.import"], keywords: "离线包 离线 导入 下载 魔搭 翻译模型 offline package import modelscope" },

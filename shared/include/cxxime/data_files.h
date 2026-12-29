@@ -27,7 +27,8 @@ constexpr const wchar_t* kDataFolders[] = {
     L".backup-staging", L"auxcode", L"glossary", L"logs", L"phrases", L"plugins", L"schemes", L"skins",
     L"tables", L"updates", L"wordlists",
     // local_data_dir(), which has a "tables" too
-    L"laya-cache", L"plugin-data", L"translator", L"uni", L"voice", L"voice-qwen3-asr", L"webview2",
+    L"laya-cache", L"plugin-data", L"translator", L"uni", L"uni-1.7b", L"voice", L"voice-own",
+    L"voice-qwen3-asr", L"webview2",
 };
 
 constexpr const wchar_t* kDataFiles[] = {
@@ -46,7 +47,7 @@ constexpr const wchar_t* kDataFiles[] = {
     L"user_wubi_hant.tsv",
     L"words_wubi.tsv", L"words_wubi_hant.tsv",
     // local_data_dir()
-    L"plugin_consent.json", L"plugin_status.json", L"settings-window.json", L"skin_loading",
+    L"own-voice-sample.wav", L"plugin_consent.json", L"plugin_status.json", L"settings-window.json", L"skin_loading",
     L"skin_status.json", L"translator-gpu.json", L"voice-gpu.json",
     // Versions before 1.4
     L"learning_composition.tsv", L"user_pinyin.tsv.noncanonical",

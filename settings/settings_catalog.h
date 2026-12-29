@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// data/settings_catalog.json: the settings an AI app may list and change through zhiyi-mcp, with
+// data/settings_catalog.json: the settings an AI app may list, and mostly change, through zhiyi-mcp, with
 // their page, texts and possible values. It says what can be asked for; whether a value is good is
 // decided by the settings tables (settings_tables.h), as in the Settings window. Every value is text
 // here: "true", "7", "horizontal", "n_l,z_zh".
@@ -39,7 +39,8 @@ struct CatalogEntry {
     std::string custom;    // ui.*.json key of the value "custom"; empty: it has none or it is a choice
     std::string needs;     // what must be so before it can be changed; "{m}": methods.<language>.<method>
     std::string language;  // "zh_hans", "en", "zh_hant": the language it is about when the path does not say
-    std::string method;    // the mcp method that changes it
+    std::string method;    // the mcp method that changes it; empty: listed, but only the user changes it
+    std::string note;      // for the AI: when it may change it
     std::string keywords;
 };
 

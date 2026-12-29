@@ -109,13 +109,14 @@ struct RemoteCheck {
 // An offline package (update::open_offline_package).
 struct OfflinePackageInfo {
     Status status = Status::kInvalid;
-    enum class Kind { kNone, kTranslator, kVoice, kQwenVoice, kGlossary, kUni } kind = Kind::kNone;
+    enum class Kind { kNone, kTranslator, kVoice, kQwenVoice, kOwnVoice, kGlossary, kUni } kind = Kind::kNone;
     std::uint32_t version = 0;
     std::string name;
     std::string min_app;     // the oldest program that runs it ("" = any)
     bool needs_app = false;  // min_app is newer than this program
     std::uint64_t total_mb = 0;
     std::vector<std::string> loras;  // kUni: the ids in it
+    bool large = false;              // kUni: the 1.7B
 };
 
 // The texts of "offline.wrong_kind" for a package that another page takes: what it is, where it goes ("{0}" is
@@ -131,6 +132,7 @@ inline OfflinePlace offline_place(OfflinePackageInfo::Kind kind) {
         return {"offline.kind_translator", "offline.place_translator_web", "nav.learning"};
     case OfflinePackageInfo::Kind::kVoice:
     case OfflinePackageInfo::Kind::kQwenVoice: return {"offline.kind_voice", "offline.place_voice_web", "nav.voice"};
+    case OfflinePackageInfo::Kind::kOwnVoice: return {"offline.kind_own_voice", "offline.place_own_voice_web", "nav.voice"};
     case OfflinePackageInfo::Kind::kGlossary: return {"offline.kind_glossary", "offline.place_glossary", "nav.learning"};
     case OfflinePackageInfo::Kind::kUni: return {"offline.kind_uni", "offline.place_uni_web", "nav.playground"};
     case OfflinePackageInfo::Kind::kNone: break;
@@ -142,6 +144,16 @@ struct TranslatorTest {
     bool works = false;
     int device_ms = 0;  // the chosen card; 0: not timed (the CPU was chosen)
     int cpu_ms = 0;     // 0: not timed or it failed
+};
+
+// Why the voice sample (own_voice.h) could not be recorded.
+enum class SampleError {
+    kNone,
+    kNoMicrophone,
+    kDenied,      // by Windows' privacy settings
+    kMicrophone,  // it cannot be used
+    kTooShort,    // too little speech in it
+    kNotSaved,
 };
 
 // 高级模型 on disk (uni_files.h).
@@ -273,25 +285,54 @@ public:
     virtual bool remove_translator() { return true; }
     virtual bool remove_voice(bool qwen) { (void)qwen; return true; }
 
-    // ---- 高级模型 (uni_model.h). Its offline package: open_offline and install_offline; the cards:
-    // translator_gpus(playground.uni.min_gpu_memory_mb).
-    virtual UniInstalled uni() { return {}; }
-    virtual RemoteCheck check_uni() { return {}; }  // worker
+    // ---- 只输入我的声音 (own_voice.h): the speaker model, as the voice models (its offline package: open_offline and
+    // install_offline), and the user's voice sample.
+    virtual Installed own_voice_model() { return {}; }
+    virtual RemoteCheck check_own_voice() { return {}; }  // worker
+    virtual Status install_own_voice(const std::atomic<bool>* cancel, const ProgressMb& progress, std::string* needs_app) {
+        (void)cancel;
+        (void)progress;
+        (void)needs_app;
+        return Status::kNetwork;
+    }
+    virtual bool remove_own_voice() { return true; }
+    virtual bool has_voice_sample() { return false; }
+    virtual bool delete_voice_sample() { return true; }  // false: it is still there
+    // Worker: records from the microphone until finish_sample or cancel_sample. `heard`: the level (0-1) and the seconds
+    // so far, about 8 times a second; `ended`: recording has stopped, at max_seconds (kNone) or because the microphone
+    // failed; one of the two must still be called. Both come from another thread. Test mode: kNoMicrophone.
+    virtual SampleError start_sample(const Config& config, std::function<void(float level, int seconds)> heard,
+                                     std::function<void(SampleError)> ended) {
+        (void)config;
+        (void)heard;
+        (void)ended;
+        return SampleError::kNoMicrophone;
+    }
+    // Worker: checks what was recorded (own_voice_sample_min_ms of speech) and saves it in place of the old sample, which
+    // stays when this fails.
+    virtual SampleError finish_sample(const Config& config) { (void)config; return SampleError::kNotSaved; }
+    virtual void cancel_sample() {}  // worker
+
+    // ---- 高级模型 (uni_model.h). `large`: the 1.7B, not the 0.5B. Its offline package: open_offline and install_offline;
+    // the cards: translator_gpus(playground.uni.min_gpu_memory_mb).
+    virtual UniInstalled uni(bool large) { (void)large; return {}; }
+    virtual RemoteCheck check_uni(bool large) { (void)large; return {}; }  // worker
     // Worker: as install_translator. `loras`: ids wanted besides those already installed.
-    virtual Status install_uni(const std::vector<std::string>& loras, const std::atomic<bool>* cancel,
+    virtual Status install_uni(bool large, const std::vector<std::string>& loras, const std::atomic<bool>* cancel,
                                const ProgressMb& progress, std::string* needs_app) {
+        (void)large;
         (void)loras;
         (void)cancel;
         (void)progress;
         (void)needs_app;
         return Status::kNetwork;
     }
-    virtual bool remove_uni() { return true; }  // worker
+    virtual bool remove_uni(bool large) { (void)large; return true; }  // worker
     // Worker: Model::time_conversion on `device` and on the processor; on "cpu" only cpu_ms is filled. Without 混输's LoRA:
-    // only whether the model starts there.
-    virtual TranslatorTest test_uni(const std::string& device, int cpu_threads) {
+    // only whether the model starts there. `config`: which model, its context and the processor's threads.
+    virtual TranslatorTest test_uni(const std::string& device, const Config& config) {
         (void)device;
-        (void)cpu_threads;
+        (void)config;
         return {};
     }
 

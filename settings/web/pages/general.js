@@ -51,12 +51,17 @@
       row({ anchor: "settings-theme", title: esc(label("general.settings_theme")), desc: esc(t("general.settings_theme_hint")),
         ctl: U.seg("ui.settings_theme", [["system", "general.follow_system"], ["light", "general.light"], ["dark", "general.dark"]]) }) +
       row({ anchor: "language", title: esc(label("general.language")), ctl: U.sel("ui.language") }) +
+      row({ anchor: "language-notice", title: esc(t("general.language_notice")), desc: esc(t("general.language_notice_hint")), ctl: U.sw("style.language_notice") }) +
       row({ anchor: "autostart", title: esc(t("general.autostart")), desc: esc(t("general.autostart_hint")), ctl: U.sw("startup.autostart") })
+    );
+    var plugins = U.card(
+      row({ anchor: "private-plugins", title: esc(t("general.private_plugins")), desc: esc(t("general.private_plugins_hint")), ctl: U.sw("plugins.in_private_boxes") })
     );
     return U.pageHead(p) +
       U.section(t("general.card_symbols"), symbols) +
       U.section(t("general.card_recommend"), recommend) +
-      U.section(t("general.card_interface"), ui);
+      U.section(t("general.card_interface"), ui) +
+      U.section(t("general.card_plugins"), plugins);
   }
 
   // After each view: the models line.
@@ -101,7 +106,9 @@
     { id: "settings-theme", title: "general.settings_theme", desc: "general.settings_theme_hint", path: "ui.settings_theme",
       options: ["general.follow_system", "general.light", "general.dark"], keywords: "主题 外观 深色 浅色 暗色 夜间 theme dark light appearance" },
     { id: "language", title: "general.language", path: "ui.language", options: ["general.follow_system"], keywords: "语言 界面 English 中文 language interface" },
+    { id: "language-notice", title: "general.language_notice", desc: "general.language_notice_hint", path: "style.language_notice", keywords: "切换语言 当前语言 光标 提示 中英 语言状态 language switch caret notice indicator" },
     { id: "autostart", title: "general.autostart", desc: "general.autostart_hint", path: "startup.autostart", keywords: "开机 启动 自启 startup boot" },
+    { id: "private-plugins", title: "general.private_plugins", desc: "general.private_plugins_hint", path: "plugins.in_private_boxes", keywords: "插件 外掛 密码框 密碼框 无痕 無痕 隐私 隱私 私密 语音 語音 plugin password private incognito voice" },
   ];
 
   window.ZhiyiPages.register({ id: "general", render: render, options: options, update: update, mount: mount, unmount: unmount, search: search });

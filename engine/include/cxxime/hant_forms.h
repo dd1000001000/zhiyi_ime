@@ -45,6 +45,9 @@ public:
     bool weights_syllables(std::string_view syllables) const;
     // The text as shown in the region's forms.
     std::string shown(std::string_view text) const;
+    // The text in Taiwan's forms whatever the region: Traditional's n-gram holds no others, and texts shown in different
+    // regions (裡, 裏) are the same word when these are equal.
+    std::string taiwan(std::string_view text) const;
     // A word just read from the dictionary (text in standard forms, frequency `frequency_boost`
     // over source_frequency): its weight when the region has a higher one, then the shown forms.
     // Marks it traditional.

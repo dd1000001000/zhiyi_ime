@@ -30,20 +30,28 @@ bool parse_line(const std::string& raw, std::string* kind, std::string* text) {
     return std::all_of(kind->begin(), kind->end(), [](char c) { return c >= 'a' && c <= 'z'; });
 }
 
-// An "s" line's input: 1 to kMaxInputLetters lowercase letters.
-bool valid_input(const std::string& text) {
-    return !text.empty() && text.size() <= kMaxInputLetters &&
-           std::all_of(text.begin(), text.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+using Kind = TypoSuppressions::Kind;
+
+std::string line_of(Kind kind, const std::string& input) { return std::string{static_cast<char>(kind), ' '} + input; }
+
+bool known_kind(const std::string& kind) { return kind == "s" || kind == "a" || kind == "u"; }
+
+// The keys of a line of a known kind: 1 to kMaxInputLetters lowercase letters; ';' is a final in some shuangpin schemes.
+bool valid_input(char kind, const std::string& text) {
+    const bool shuangpin = kind != static_cast<char>(Kind::kAsTyped);
+    return !text.empty() && text.size() <= kMaxInputLetters && std::all_of(text.begin(), text.end(), [&](char c) {
+        return (c >= 'a' && c <= 'z') || (shuangpin && c == ';');
+    });
 }
 
-// The inputs of the "s" lines of `contents`, in order; other kinds skipped.
+// The lines of `contents` of a known kind, in order; others skipped.
 template <typename Fn>
-void for_each_input(const std::string& contents, Fn&& fn) {
+void for_each_line(const std::string& contents, Fn&& fn) {
     std::istringstream in(contents);
     for (std::string line; std::getline(in, line);) {
         std::string kind;
         std::string text;
-        if (parse_line(line, &kind, &text) && kind == "s" && valid_input(text)) fn(text);
+        if (parse_line(line, &kind, &text) && known_kind(kind) && valid_input(kind[0], text)) fn(kind + ' ' + text);
     }
 }
 
@@ -54,9 +62,9 @@ bool TypoSuppressions::load(const std::string& path) {
     const bool read = read_user_data_file(path, &contents);
     std::lock_guard<std::mutex> lock(mu_);
     path_ = path;
-    inputs_.clear();
+    lines_.clear();
     listed_.clear();
-    for_each_input(contents, [&](const std::string& input) { add_locked(input); });
+    for_each_line(contents, [&](const std::string& line) { add_locked(line); });
     dirty_ = false;
     return read;
 }
@@ -69,7 +77,7 @@ bool TypoSuppressions::save() {
         std::lock_guard<std::mutex> lock(mu_);
         if (!dirty_ || path_.empty()) return true;
         path = path_;
-        for (const std::string& input : inputs_) contents += "s " + input + '\n';
+        for (const std::string& line : lines_) contents += line + '\n';
         dirty_ = false;  // a change from now on is written by the next save
     }
     // Written without holding mu_: commits and queries go on meanwhile.
@@ -85,7 +93,7 @@ bool TypoSuppressions::validate_contents(const std::string& contents) {
         if (blank_line(line)) continue;
         std::string kind;
         std::string text;
-        if (!parse_line(line, &kind, &text) || (kind == "s" && !valid_input(text))) return false;
+        if (!parse_line(line, &kind, &text) || (known_kind(kind) && !valid_input(kind[0], text))) return false;
     }
     return true;
 }
@@ -95,10 +103,10 @@ bool TypoSuppressions::merge_contents_and_save(const std::string& contents, std:
     std::size_t imported = 0;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        for_each_input(contents, [&](const std::string& input) {
+        for_each_line(contents, [&](const std::string& line) {
             ++imported;
-            if (listed_.count(input) != 0) return;
-            add_locked(input);
+            if (listed_.count(line) != 0) return;
+            add_locked(line);
             dirty_ = true;
         });
     }
@@ -109,40 +117,39 @@ bool TypoSuppressions::merge_contents_and_save(const std::string& contents, std:
 bool TypoSuppressions::clear_and_save() {
     {
         std::lock_guard<std::mutex> lock(mu_);
-        inputs_.clear();
+        lines_.clear();
         listed_.clear();
         dirty_ = true;
     }
     return save();
 }
 
-bool TypoSuppressions::add(const std::string& input) {
-    if (!valid_input(input)) return false;
+bool TypoSuppressions::set(const std::string& input, Kind kind, bool listed) {
+    if (!valid_input(static_cast<char>(kind), input)) return false;
+    const std::string line = line_of(kind, input);
     std::lock_guard<std::mutex> lock(mu_);
-    if (listed_.count(input) != 0) return false;
-    add_locked(input);
+    if ((listed_.count(line) != 0) == listed) return false;
+    if (listed) {
+        add_locked(line);
+    } else {
+        listed_.erase(line);
+        lines_.erase(std::find(lines_.begin(), lines_.end(), line));
+    }
     dirty_ = true;
     return true;
 }
 
-void TypoSuppressions::remove(const std::string& input) {
+bool TypoSuppressions::contains(const std::string& input, Kind kind) const {
     std::lock_guard<std::mutex> lock(mu_);
-    if (listed_.erase(input) == 0) return;
-    inputs_.erase(std::find(inputs_.begin(), inputs_.end(), input));
-    dirty_ = true;
+    return listed_.count(line_of(kind, input)) != 0;
 }
 
-bool TypoSuppressions::contains(const std::string& input) const {
-    std::lock_guard<std::mutex> lock(mu_);
-    return listed_.count(input) != 0;
-}
-
-void TypoSuppressions::add_locked(const std::string& input) {
-    if (!listed_.insert(input).second) return;
-    inputs_.push_back(input);
-    if (inputs_.size() > kTypoSuppressionLines) {
-        listed_.erase(inputs_.front());
-        inputs_.pop_front();
+void TypoSuppressions::add_locked(const std::string& line) {
+    if (!listed_.insert(line).second) return;
+    lines_.push_back(line);
+    if (lines_.size() > kTypoSuppressionLines) {
+        listed_.erase(lines_.front());
+        lines_.pop_front();
     }
 }
 

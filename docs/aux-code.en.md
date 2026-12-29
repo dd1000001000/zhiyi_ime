@@ -103,21 +103,31 @@ wosmf      wo + code s, mf: 我们(s)
 wosmfr     one letter for each of the two characters: 我们(sr)
 ```
 
-- **The first candidate does not change.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code. With one such letter typed, the reading can come first: see [the next section](#words-with-an-aux-code-first).
+- **The first candidate does not change.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code. To have the reading come first, see [the next section](#words-with-an-aux-code-first).
 - A sentence can have two such letters at most, each after a different syllable. With one letter the input can have up to 25 keys, with two up to 16.
 - An even number of keys is also what plain full syllables have, so in short sentences places 2 and 3 may show a word you did not mean.
-- With a letter inside the sentence only common characters are offered, besides words you picked or added yourself. For a rare character, or two code letters for one character, use the lead key or the gather key.
+- With a letter inside the sentence only common characters are offered, besides words you picked or added yourself. With "Words with an aux code first" on, dictionary words with a rare character are offered too, such as 深圳 and 草莓. For a rare character, or two code letters for one character, use the lead key or the gather key.
 
 ### Words with an aux code first
 
-A switch below "Direct aux codes", off by default; it needs "Direct aux codes in sentences". With it on, the best reading with a shape code comes first, the usual first candidate second, and another such reading after them:
+A switch below "Direct aux codes", off by default, for people who are used to typing shape codes: an extra letter is read as a shape code first, the word it gives comes first, and the usual first candidate is always second. It also allows letters inside a sentence; "Direct aux codes in sentences" need not be on. The examples are Xiaohe shuangpin with the Xiaohe shape table (事 = al, 实 = bd, 针 = ju, 线 = sj):
 
 ```
-vfjxm      1 针线(j)   2 the usual first candidate
+uia        事(a)
+vfxms      针线(s)       one letter, after any character
+vfjxm      针线(j)
+uiauib     事实(ab)      one after each character
 ```
 
-- This applies only when **the number of keys is odd and one code letter is typed inside the sentence**. With the letter at the end (it may be the next syllable half typed) or with two letters (the keys also read as full syllables), the usual first candidate stays first.
-- Once both keys of every syllable are typed, the first candidate does not change. While the last syllable has only one key, a reading with a shape code may come first until that syllable is typed in full. It may also come first when a syllable inside the sentence has only its initial. The usual first candidate is then second.
+- **One letter**: the word with the code comes first. When the best one is a rare character by itself, or was put together for these keys and has a rare character, the usual first candidate stays first. A dictionary word of two or more characters is never rare: 深圳, 草莓 and 昵称 come first too.
+- **The letter has to be the code of a character you typed.** A word longer than the syllables typed never comes first, only second or third: `wom` can be read as 我想(m), but m is the code of 想, which is not typed yet, so 我们 stays first.
+- **Two letters**, each after a different character, or, in a word of three or four characters, **one after every character**: the word with the codes comes first unless the keys also read as full syllables throughout.
+- When they do (`fadyre` is 法院(de), and also fa dy re), it depends on which one is a word. If the one with the codes is in the dictionary, or is a word of your own, and the usual first candidate is not, the one with the codes comes first (`fadyre` 法院, `bwljkw` 北京, `jksjid` 经济). Otherwise the usual first candidate stays first and the one with the codes is second.
+- **English words keep their place**: one that came first anyway, such as `forward` or `publish`, stays first, and the words with a code follow it, also after you picked one of them. The exception is a picked word that self-learning puts before the English word anyway, with this switch off too.
+- **Two code letters for one character are not read directly**: `uial` and `vfju` are read as plain pinyin. Add the gather key to use both letters: `uial/` gives 事, `vfju/` gives 针. The lead key works too.
+- **It follows your choice**, except for those English words: pick the reading that was not first, and it comes first the next time you type the same keys; pick the other one and it changes back. Backspace right after the pick undoes this. Nothing is remembered in private boxes or with "Self-learning" off.
+- Without shape codes, once both keys of every syllable are typed, the first candidate hardly ever changes: only when keys such as six or twelve also happen to spell a word with codes. With part initials, `yayyaa` (押韵啊) gives 压压 first.
+- **Not for you if you often type only an initial**: an initial for the last syllable or one inside is read as a shape code first. `vid` gives 之(d) first and 知道 second.
 - Space and punctuation commit the word shown first. It also stays first when the model finishes its sentence and the list is refreshed.
 - A word you fixed in first place yourself, and a custom phrase whose code is exactly these keys, still come before it.
 - `↑` on such a word does not let you [change one word of the sentence](settings-guide.md#只改句子里的一个词) (in Chinese).
@@ -205,8 +215,8 @@ In each pinyin method's panel on the "Languages & input" page:
 | Which character | the last character, any character of the word | the last character |
 | Show the code after single-character candidates | shows a character's first code after it, also when no shape code is typed | off |
 | Direct aux codes (shuangpin only) | see [Shuangpin direct aux codes](#shuangpin-direct-aux-codes) | off |
-| Direct aux codes in sentences (shuangpin only) | needs direct aux codes | off |
-| Words with an aux code first (shuangpin only) | needs direct aux codes in sentences; see [Words with an aux code first](#words-with-an-aux-code-first) | off |
+| Words with an aux code first (shuangpin only) | needs direct aux codes; see [Words with an aux code first](#words-with-an-aux-code-first) | off |
+| Direct aux codes in sentences (shuangpin only) | needs direct aux codes; included, and no longer shown, with "Words with an aux code first" on | off |
 | Gather key (shuangpin only) | `/`, `` ` ``, `,`; not the same as the lead key | `/` |
 
 The lead key and the gather key go by their place on the keyboard: on German, French, Japanese and other keyboards it is the key where the US keyboard has that character. Settings shows what the key types on the current keyboard.

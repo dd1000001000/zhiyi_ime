@@ -63,6 +63,7 @@ bool valid_command_type(UiCommandType type) {
     case UiCommandType::kSelectGlobalCandidate:
     case UiCommandType::kExpandedPanel:
     case UiCommandType::kApplyCorrection:
+    case UiCommandType::kPopupsChanged:
         return true;
     default:
         return false;  // also the removed status window commands (4 - 8, 14)
@@ -213,17 +214,24 @@ UiPacketParseResult decode_ui_snapshot_packet(const void* data, std::size_t size
     }
     constexpr std::size_t kCorrectedPayloadSize =
         offsetof(UiPresentationSnapshot, corrected_preedit_end_bytes) + sizeof(std::uint32_t);
-    const std::uint32_t corrected_start = parsed.corrected_preedit_start_bytes;
-    const std::uint32_t corrected_end = parsed.corrected_preedit_end_bytes;
-    if (header.payload_size < kCorrectedPayloadSize ||
-        corrected_start < parsed.converted_prefix_bytes || corrected_start >= corrected_end ||
-        parsed.preedit_length > kUiPreeditCapacity ||
-        parsed.aux_suffix_bytes > parsed.preedit_length ||
-        corrected_end > parsed.preedit_length - parsed.aux_suffix_bytes ||
-        !is_utf8_boundary(parsed.preedit, parsed.preedit_length, corrected_start) ||
-        !is_utf8_boundary(parsed.preedit, parsed.preedit_length, corrected_end)) {
-        parsed.corrected_preedit_start_bytes = 0;
-        parsed.corrected_preedit_end_bytes = 0;
+    KeyRanges corrected;
+    if (header.payload_size >= kCorrectedPayloadSize && parsed.preedit_length <= kUiPreeditCapacity &&
+        parsed.aux_suffix_bytes <= parsed.preedit_length) {
+        corrected = key_ranges_within(corrected_keys_of(parsed), parsed.converted_prefix_bytes,
+                                      parsed.preedit_length - parsed.aux_suffix_bytes);
+        corrected.erase(std::remove_if(corrected.begin(), corrected.end(), [&](const KeyRange& range) {
+            return !is_utf8_boundary(parsed.preedit, parsed.preedit_length, range.begin) ||
+                   !is_utf8_boundary(parsed.preedit, parsed.preedit_length, range.end);
+        }), corrected.end());
+    }
+    put_corrected_keys(corrected, &parsed);
+    constexpr std::size_t kLanguageNoticePayloadSize =
+        offsetof(UiPresentationSnapshot, language_notice_caret) + sizeof(RECT);
+    const RECT& notice = parsed.language_notice_caret;
+    if (header.payload_size < kLanguageNoticePayloadSize || notice.right <= notice.left ||
+        notice.bottom <= notice.top) {
+        parsed.language_notice_tick = 0;
+        parsed.language_notice_caret = {};
     }
     parsed.candidate_recommended_mask &=
         parsed.candidate_page.count >= 32 ? ~0u : ((1u << parsed.candidate_page.count) - 1u);
@@ -369,8 +377,7 @@ bool is_valid_ui_command(const UiCommand& command) {
         !valid_command_type(command.type)) {
         return false;
     }
-    if (command.type != UiCommandType::kRefreshInputIndicator &&
-        command.presentation_generation == 0) {
+    if (!is_session_command(command.type) && command.presentation_generation == 0) {
         return false;
     }
     if (command.type == UiCommandType::kSelectCandidate &&
@@ -390,7 +397,7 @@ bool is_valid_ui_command(const UiCommand& command) {
         command.value > static_cast<std::uint32_t>(InputMode::MIXED)) {
         return false;
     }
-    if (command.type == UiCommandType::kRefreshInputIndicator) {
+    if (is_session_command(command.type)) {
         return command.target_generation == 0 && command.composition_generation == 0 &&
                command.presentation_generation == 0 && command.candidate_index == 0 &&
                command.value == 0;

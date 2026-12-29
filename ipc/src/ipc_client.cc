@@ -6,6 +6,7 @@
 #include <cxxime/ipc_client.h>
 
 #include <cxxime/context_wire.h>
+#include <cxxime/popup_views.h>
 
 #include <algorithm>
 #include <chrono>
@@ -162,6 +163,7 @@ bool IpcClient::ensure_connected() {
 // ============================================================
 bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, std::string_view tail) {
     auto start = std::chrono::steady_clock::now();
+    response_view_.clear();
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (!is_connected()) {
@@ -197,8 +199,7 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
             continue;
         }
 
-        constexpr size_t kMaxResponseWire = 65536;
-        std::vector<uint8_t> response_wire(kMaxResponseWire);
+        std::vector<uint8_t> response_wire(kMaxIpcResponseWire);
         DWORD bytes_read = 0;
         const IoResult read = overlapped_io(pipe, false, response_wire.data(),
                                             static_cast<DWORD>(response_wire.size()),
@@ -224,9 +225,21 @@ bool IpcClient::send_request(const IPCRequest& request, IPCResponse& response, s
                 disconnect();
                 continue;
             }
-            const size_t response_size =
-                (std::min)(static_cast<size_t>(response_header.payload_size), sizeof(response));
-            memcpy(&response, response_wire.data() + response_header.header_size, response_size);
+            const uint8_t* payload = response_wire.data() + response_header.header_size;
+            size_t response_size = (std::min)(static_cast<size_t>(response_header.payload_size), sizeof(response));
+            memcpy(&response, payload, response_size);
+            // The payload's last bytes are the LocalView: an older server's struct is shorter than the one known here,
+            // a newer one's may be longer.
+            if (response.view_bytes != 0 && response_size >= kIpcResponseBeforeMoreCorrectedKeys &&
+                response.view_bytes <= response_header.payload_size - kIpcResponseBeforeMoreCorrectedKeys) {
+                const uint8_t* end = response_wire.data() + bytes_read;
+                response_view_.assign(end - response.view_bytes, end);
+                const size_t struct_size = response_header.payload_size - response.view_bytes;
+                if (struct_size < response_size) {
+                    memset(reinterpret_cast<uint8_t*>(&response) + struct_size, 0, response_size - struct_size);
+                    response_size = struct_size;
+                }
+            }
             constexpr size_t kCandidateExtentPayloadSize =
                 offsetof(IPCResponse, candidate_extent_complete) + sizeof(uint32_t);
             const uint64_t returned_end = static_cast<uint64_t>(response.candidate_offset) +
@@ -483,6 +496,16 @@ bool IpcClient::correction(uint32_t session_id, CorrectionAction action, uint32_
         req.context_head_bytes = static_cast<uint32_t>(tail.size());
     }
     return send_request(req, response, tail) && response.status == IPCStatus::OK;
+}
+
+bool IpcClient::popup(uint32_t session_id, PopupId id, const PopupHit& hit, IPCResponse& response) {
+    IPCRequest req = {};
+    req.command = IPCCommand::POPUP;
+    req.session_id = session_id;
+    req.candidate_index = static_cast<uint32_t>(id);
+    req.key_code = static_cast<uint32_t>(hit.target);
+    req.modifiers = hit.item;
+    return send_request(req, response) && response.status == IPCStatus::OK;
 }
 
 bool IpcClient::focus_out(uint32_t session_id) {

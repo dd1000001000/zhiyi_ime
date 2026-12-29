@@ -8,6 +8,8 @@
 
 #include <dwmapi.h>
 
+#include "high_contrast.h"
+
 namespace cxxime {
 namespace {
 
@@ -61,12 +63,6 @@ bool read_personalize_flag(const wchar_t* name, bool missing) {
         return missing;
     }
     return value != 0;
-}
-
-bool high_contrast_on() {
-    HIGHCONTRASTW high_contrast = {sizeof(high_contrast)};
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(high_contrast), &high_contrast, 0) &&
-           (high_contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
 }
 
 void set_accent(HWND hwnd, int state, DWORD gradient) {

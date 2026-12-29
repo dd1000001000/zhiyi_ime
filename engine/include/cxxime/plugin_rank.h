@@ -48,6 +48,7 @@ struct PluginRankQuery {
     // gets it, the typed code and the reading ("ni'hao"). For the user's own model in the 0.5B's place.
     std::string keys;
     std::string syllables;
+    bool profile = true;  // the plugin's time counts for the Profile page (not in a private box)
 };
 
 constexpr std::size_t kPluginMaxSentences = 16;        // sentences compared / proposed per page
@@ -79,6 +80,10 @@ public:
     virtual bool generates() const { return false; }
     // 高级选词: whether its model learned this scheme (PluginRankQuery::scheme).
     virtual bool reads(const std::string& /*scheme*/) const { return true; }
+    // 高级选词: full pinyin is cut for it where the dictionary's words are, and playground.uni.choice.weight is its share
+    // beside the built-in model (uni_files.h kUniCanWordUnits). False: an older LoRA, or a plugin, which gets the keys
+    // anyway: choice.other_weight.
+    virtual bool word_units() const { return false; }
     // The answer already in for exactly this query (under the current plugin settings); never
     // waits.
     virtual std::optional<PluginRankAnswer> cached(const PluginRankQuery& query) = 0;

@@ -16,6 +16,7 @@ struct PinyinQueryPolicy;
 
 // Issue #57: the first syllable's single characters a later pages' query lists
 // (TranslationRequest::first_syllable_chars), past the kMaxSegmentedPartialCandidateCount other parts.
+// The paging pool has no such limit for a syllable typed in full.
 inline constexpr std::size_t kMaxFirstSyllableCharCount = 64;
 
 void append_pinyin_partial_candidates(Dict& dict,

@@ -29,6 +29,7 @@ inline constexpr wchar_t kSettingsNavigateMessage[] = L"ZhiyiIME.Settings.Naviga
 inline constexpr wchar_t kSettingsInputStateMessage[] = L"Zhiyi.SettingsInputStateChanged";
 inline constexpr wchar_t kSettingsPanelArgument[] = L"--panel";
 inline constexpr wchar_t kSettingsDictionaryArgument[] = L"dictionary";
+inline constexpr wchar_t kSettingsAboutArgument[] = L"about";
 
 } // namespace cxxime
 

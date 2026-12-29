@@ -143,6 +143,14 @@ struct UiPresentationSnapshot {
     // the active text before the aux suffix (only a look: the snapshot stays).
     alignas(8) std::uint32_t corrected_preedit_start_bytes = 0;
     std::uint32_t corrected_preedit_end_bytes = 0;
+    // Issue #128: the user has just switched the language (ime_status) and it is shown by the caret for a moment.
+    // GetTickCount64() when it was first shown; 0: none, also when the payload ends before both fields. An appended
+    // field, no flag: a receiver from before drops a packet with a flag it does not know.
+    alignas(8) std::uint64_t language_notice_tick = 0;
+    RECT language_notice_caret = {};
+    // The other ranges of keys read as others, after the one in corrected_preedit_*_bytes (key_ranges.h); all 0 when
+    // the payload ends before them.
+    WireKeyRange more_corrected_keys[kMoreCorrectedKeys] = {};
 };
 
 enum class UiCommandType : std::uint32_t {
@@ -170,8 +178,16 @@ enum class UiCommandType : std::uint32_t {
     kExpandedPanel = 18,
     // 改错: "替换" was clicked in its window; the client does what Enter does there. Clients from before ignore it.
     kApplyCorrection = 19,
+    // The popups of a session that draws them itself (kClientCapabilityLocalPopups) changed without a request of its
+    // own: it asks for them (IPCCommand::POPUP). Everything but the session and its generation is 0.
+    kPopupsChanged = 20,
 };
-constexpr UiCommandType kLastUiCommandType = UiCommandType::kApplyCorrection;
+constexpr UiCommandType kLastUiCommandType = UiCommandType::kPopupsChanged;
+
+// About the session and no input box or candidate page of it.
+constexpr bool is_session_command(UiCommandType type) {
+    return type == UiCommandType::kRefreshInputIndicator || type == UiCommandType::kPopupsChanged;
+}
 
 struct UiCommand {
     std::uint64_t session_id = 0;
@@ -246,6 +262,12 @@ static_assert(offsetof(UiPresentationSnapshot, aux_suffix_bytes) ==
 static_assert(offsetof(UiPresentationSnapshot, corrected_preedit_start_bytes) ==
                   offsetof(UiPresentationSnapshot, aux_suffix_bytes) + 8,
               "UiPresentationSnapshot corrected keys must follow aux_suffix_bytes' padding");
+static_assert(offsetof(UiPresentationSnapshot, language_notice_tick) ==
+                  offsetof(UiPresentationSnapshot, corrected_preedit_start_bytes) + 8,
+              "UiPresentationSnapshot language notice must follow the corrected keys");
+static_assert(offsetof(UiPresentationSnapshot, more_corrected_keys) ==
+                  offsetof(UiPresentationSnapshot, language_notice_caret) + sizeof(RECT),
+              "UiPresentationSnapshot more corrected keys must follow the language notice");
 static_assert(alignof(UiCommand) == 8, "UiCommand alignment changed");
 static_assert(offsetof(UiCommand, type) == 40, "UiCommand::type offset changed");
 static_assert(offsetof(UiCommand, value) == 48, "UiCommand::value offset changed");

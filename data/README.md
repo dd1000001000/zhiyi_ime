@@ -56,7 +56,8 @@ rime-luna-pinyin、libchewing 的 tsi.csv）里出现过的写法，并补进这
 
 繁體数据全部进安装包（#62 P19，owner 2026-12-17 方案 A，不做任何下载）：`scripts/package.py` 在准备词库时一起调用
 `prepare_hant_data`（繁體拼音词库 + `pinyin-hant.regions.tsv`、五笔 86（繁體）、四张内置码表），把 zh-Hant n-gram
-`models/ngram/zh-Hant-free.ngram`（只认 `scripts/deps.lock.json` 固定的 SHA-256）装成程序目录的 `ngram\zh-Hant.ngram`；
+`models/ngram/zh-Hant-free.ngram`（只认 `scripts/deps.lock.json` 固定的 SHA-256）装成程序目录的 `ngram\zh-Hant.ngram`，
+粤拼的 `models/ngram/zh-yue.ngram` 同样固定，原名装进 `ngram\`；
 简繁转换表 `opencc/` 本来就在安装包里。词库清单里它们仍是可选角色（运行时有文件才开放繁體），正式打包时由
 `verify_dictionary_bundle.py --require-hant` 和 `verify_package.py`（`package_checks/preflight.py` 的
 `check_traditional_data`）要求全部都在；`--allow-missing` 的开发包缺来源时只警告、不带繁體数据。
@@ -115,6 +116,10 @@ words.hk 至少出现 3 次，繁體普通话词库里没有或权重低于 3000
 `build_pinyin_topn.py --scheme jyutping`：ng / gw / kw 声母、没有字母单元），清单里是可选角色 `jyutping_dict`、
 `jyutping_idx`、`jyutping_topn`、`jyutping_spellings`、`yue_colloquial`，注音字调表是 `zhuyin_tones`；都随繁體数据进安装包。
 
+粤拼候选搜索用的粤语词语 n-gram `zh-yue.ngram`（`laya.ngram_yue`，21 MB）不在仓库里：词只有粵拼词库的词，概率由 FineWeb-2 的
+粤语网页（yue_Hani，ODC-By 1.0）的计数、词库的权重和 zh-Hant n-gram 合成，不含原文。由训练目录的 `bench/yue_ngram.py` 生成，
+同样的来源得到同样的文件；评测用的句子不参加统计。
+
 `engine/src/common_characters_hant.inc` 是繁體的常用字表：Big5 一级常用字 5401 个（Unihan kBigFive A440～C67E），
 加上它们按 OpenCC TWVariants / HKVariants 对应的标准字形（爲、裏），共 5427 字；
 `python data\tools\generate_common_characters.py --unihan Unihan.zip --traditional --opencc <OpenCC 表所在目录>`。
@@ -129,6 +134,7 @@ words.hk 至少出现 3 次，繁體普通话词库里没有或权重低于 3000
 - 注音字调表派生自 libchewing-data 的 `tsi.csv`，按 LGPL-2.1-or-later 作为独立数据文件发布（`licenses/LGPL-2.1.txt`）。
 - 粵拼词库和粤语口语表派生自 [rime-cantonese](https://github.com/rime/rime-cantonese)（CC BY 4.0，已修改，
   `licenses/CC-BY-4.0.txt`）和 [words.hk](https://words.hk/faiman/analysis/) 的公有领域数据，署名见 `THIRD_PARTY_NOTICES.txt`。
+  粤语词语 n-gram 按 CC BY 4.0 发布，统计用的网页来自 FineWeb-2（ODC-By 1.0）。
 - 混输分词词表来自 [jieba](https://github.com/fxsjy/jieba)、[jieba-tw](https://github.com/APCLab/jieba-tw)（MIT，`licenses/jieba-MIT.txt`）
   和 rime-cantonese（CC BY 4.0，已修改），补了自己拼音词库里的词，整份按 GPL-3.0-only 发布。
 - 英文词表来自 rime-ice（GPL-3.0-only），词频来自 [wordfreq](https://github.com/rspeer/wordfreq)

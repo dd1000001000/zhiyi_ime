@@ -317,10 +317,11 @@ std::vector<CandidateEntry> arrange_later_pages(std::vector<CandidateEntry> list
     }
 
     // The first sentence of the first page: its first character's reading leads C, and without its
-    // last word it is the first entry of the second page. Not an aux reading put before it: that has a key more
-    // than its syllables.
+    // last word it is the first entry of the second page. Not an aux reading when one was put first: that has more
+    // keys than its syllables.
+    const bool aux_first = !first_page.empty() && first_page.front().aux_reading;
     const auto first_sentence = std::find_if(first_page.begin(), first_page.end(), [&](const CandidateEntry& entry) {
-        return entry.candidate.source == CandidateSource::kPinyin && !entry.before_usual_first &&
+        return entry.candidate.source == CandidateSource::kPinyin && !(aux_first && entry.aux_reading) &&
                entry.candidate.origin == CandidateOrigin::kComposed && consumed_of(entry, whole) >= whole;
     });
     std::optional<CandidateEntry> prefix;

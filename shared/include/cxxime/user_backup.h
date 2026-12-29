@@ -12,12 +12,14 @@ namespace cxxime {
 
 enum class UserBackupComponent : std::uint32_t {
     // With what the server keeps beside the settings: input_state.json, profile_stats.json,
-    // ai_changes.json and notes.json.
+    // ai_changes.json, notes.json and the voice sample (own_voice.h).
     kSettings = 1u << 0,
     kUserLexicon = 1u << 1,
     kCandidateOrder = 1u << 2,
     kLearning = 1u << 3,
     kDisabledSystemLexicon = 1u << 4,
+    // Only read: older backups may have it (config/device.json, the switches of the Privacy page).
+    // Those stay as they are on each computer, so it is neither exported nor imported.
     kDeviceSettings = 1u << 5,
     // The imported word lists (server/src/word_list_service.cc), one entry for all of them;
     // left out of a backup when there is none.
@@ -33,7 +35,9 @@ enum class UserBackupComponent : std::uint32_t {
     // user's own aux-code tables (auxcode\aux_user*.tsv):
     kSchemes = 1u << 9,
     kSkins = 1u << 10,    // the skins the user installed (skins\<id>)
-    kPlugins = 1u << 11,  // the model plugins the user installed (plugins\<id>)
+    // Only read: older backups may have the model plugins (plugins\<id>). They are no longer
+    // exported: a plugin may hold API keys, and a backup is not encrypted.
+    kPlugins = 1u << 11,
 };
 
 constexpr std::uint32_t user_backup_component_flag(UserBackupComponent component) {

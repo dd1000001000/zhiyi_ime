@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // 改错's window without drawing: the text with its changes as one string, and where the window goes.
-#ifndef CXXIME_SERVER_CORRECTION_LAYOUT_H_
-#define CXXIME_SERVER_CORRECTION_LAYOUT_H_
+#ifndef CXXIME_CORRECTION_LAYOUT_H_
+#define CXXIME_CORRECTION_LAYOUT_H_
 
 #include <windows.h>
 
@@ -10,7 +10,9 @@
 #include <string>
 #include <vector>
 
-#include "correction_ui.h"
+#include <cxxime/popup_views.h>
+
+namespace cxxime {
 
 struct CorrectionRun {
     enum class Kind {
@@ -37,4 +39,6 @@ CorrectionText correction_text(const CorrectionView& view);
 // more room; always inside `work`.
 POINT place_correction(const RECT& text, SIZE size, const RECT& work, int gap);
 
-#endif  // CXXIME_SERVER_CORRECTION_LAYOUT_H_
+}  // namespace cxxime
+
+#endif  // CXXIME_CORRECTION_LAYOUT_H_

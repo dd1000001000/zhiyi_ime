@@ -16,7 +16,7 @@
 //     data\zhuyin_layouts.json); {keys: {}} when it does not read
 // View: options["methods.<l>.<m>.shuangpin_scheme" | ".aux_code_scheme" | ".aux_code_key" | ".aux_gather_key"],
 //   auxStatusBy {<aux scheme>: line} for the schemes the methods use,
-//   input {hantReady, hantMissing, tableImport, now: {language, method, mixed}} (hantReady: Traditional's data
+//   input {hantReady, hantMissing, tableImport, mixedOn (混输 is in the switch key's cycle), now: {language, method, mixed}} (hantReady: Traditional's data
 //   installed, or the self-test / test mode; hantMissing: Traditional's built-in methods whose files
 //   are not installed, their rows not shown (impl_shape.md §2.8); now: input_state.json and the saved
 //   config; tableImport: input::kTableImportShown).
@@ -150,6 +150,7 @@ void register_input_handlers(WebApi& api) {
         view["input"] = {{"hantReady", hant},
                          {"hantMissing", hant_missing},
                          {"tableImport", input::kTableImportShown},
+                         {"mixedOn", uni::mixed_ready(self->draft().draft()) && input::mixed_ticked(self->draft().draft())},
                          {"now", input::now_json(self->draft().loaded(), read_input_state(), hant,
                                                   uni::mixed_ready(self->draft().loaded()))}};
     });

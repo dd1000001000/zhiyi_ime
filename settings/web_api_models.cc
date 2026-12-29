@@ -247,6 +247,8 @@ private:
     }
 
     const PluginInfo* find_plugin(const std::string& id) const { return models_page::find_plugin(facts_, id); }
+    // A chosen plugin that is not on this computer: the server uses the built-in model in its place.
+    bool gone(const std::string& id) const { return !id.empty() && facts_read_ && !find_plugin(id); }
 
     std::string plugin_label(const std::string& id) const {
         const PluginInfo* plugin = find_plugin(id);
@@ -310,7 +312,9 @@ private:
 
     void ensure_translator_device(Config& config) { models_page::ensure_translator_device(facts_, config); }
     bool write_row(Config& config, int row, const std::string& value) {
+        const std::string translator = models_page::translation_plugin(config);
         const bool test = models_page::write_row(facts_, config, row, value);
+        if (models_page::translation_plugin(config) != translator && api_.translator_chosen) api_.translator_chosen(config);
         if (models::advanced_row(row) && api_.own_model_chosen) api_.own_model_chosen(config, row);
         return test;
     }
@@ -413,7 +417,8 @@ private:
     std::string fallback_text(const Config& config) {
         std::string parts;
         for (int i = 0; i < models::kScenarioRows; ++i) {
-            if (serving_plugin(config, i).empty()) continue;
+            const std::string plugin = serving_plugin(config, i);
+            if (plugin.empty() || gone(plugin)) continue;
             if (!parts.empty()) parts += tr("models.fallback_sep");
             parts += tr(kRows[i].fallback);
         }
@@ -514,6 +519,7 @@ private:
     std::string own_problem(const Config& config, int row) {
         const std::string id = row_value(config, row);
         if (id.empty() || !facts_read_) return {};
+        if (gone(id)) return tr("playground.uni.own_missing");
         if (!value_usable(row, id)) return tr("playground.uni.own_unusable");
         const auto consent = consents_.find(id);
         const bool sends_after = row == models::kAdvancedRankRow || row == models::kAdvancedNextRow;
@@ -556,10 +562,11 @@ private:
     }
 
     // The built-in word model runs: one of the three General page switches is on for a row it serves (no plugin
-    // chosen there; issue #95), as the engine's laya_needs.
+    // chosen there, or one that is not here; issue #95), as the engine's laya_needs.
     bool builtin_running(const Config& config) const {
         for (int i = 0; i < models::kTranslateRow; ++i) {
-            if (row_plugin(config, i).empty() && word_row_on(config, i)) return true;
+            const std::string plugin = row_plugin(config, i);
+            if ((plugin.empty() || gone(plugin)) && word_row_on(config, i)) return true;
         }
         return false;
     }
@@ -646,7 +653,9 @@ private:
         view["remove"] = have && mt_.busy == Busy::kNone;
         view["removeEnabled"] = true;
         view["importEnabled"] = mt_.busy == Busy::kNone;
-        view["provided"] = plugin.empty() ? std::string() : fill(tr("models.plugin_provides_translate"), {plugin_label(plugin)});
+        view["provided"] = plugin.empty() ? std::string()
+                           : gone(plugin) ? tr("playground.uni.own_missing")
+                                          : fill(tr("models.plugin_provides_translate"), {plugin_label(plugin)});
         view["hint"] = !mt_hint_.empty() ? mt_hint_ : tr("learning.translator_hint");
         view["hintWarn"] = mt_hint_warn_;
         view["note"] = mt_.note;
@@ -723,7 +732,9 @@ private:
         // F3 11.2: a voice plugin recognizes instead: the device is grayed and the page says who (and its limit).
         const std::string plugin = row_plugin(config, models::kVoiceRow);
         std::string provided;
-        if (!plugin.empty()) {
+        if (gone(plugin)) {
+            provided = tr("playground.uni.own_missing");
+        } else if (!plugin.empty()) {
             const PluginInfo* info = find_plugin(plugin);
             const bool stream = info && info->valid && info->voice_stream;
             provided = fill(tr("models.plugin_provides_voice"),
@@ -1324,10 +1335,11 @@ private:
                             draft().plugins.generation = cleared;
                             loaded().plugins.generation = cleared;
                         }
+                        const Config had = draft();
                         models::clear_plugin(&draft().plugins, id);
                         models::clear_plugin(&loaded().plugins, id);
                         draft().plugins.enable = models::derived_enable(draft().plugins);
-                        if (api_.own_model_gone) api_.own_model_gone();
+                        if (api_.own_model_gone) api_.own_model_gone(had);
                         if (failed) {
                             result["error"] = fill(tr("models.delete_failed"), {id, outcome.deleted.folder_left_at});
                         } else {
@@ -1439,6 +1451,10 @@ private:
             note_ = fill(tr("models.imported_note"), {unpacked->id});
             note_error_ = false;
             refresh();
+            // Chosen already, its folder was missing: zhiyi-server looks again ("{}" changes no setting).
+            if (models::uses_plugin(loaded().plugins, unpacked->id)) {
+                off_thread([this] { return sv().patch_server("{}"); }, [](bool) {});
+            }
             api_.job_done(job, {{"imported", unpacked->id}, {"note", note_}});
         }
         emit_change();
@@ -1562,6 +1578,7 @@ private:
                         return;
                     }
                     // Not confirmed (or the new manifest is unusable): the scenarios use the built-in model.
+                    const Config had = draft();
                     models::clear_plugin(&draft().plugins, id);
                     models::clear_plugin(&loaded().plugins, id);
                     draft().plugins.enable = models::derived_enable(draft().plugins);
@@ -1570,7 +1587,7 @@ private:
                         draft().plugins.generation = after_clear;
                         loaded().plugins.generation = after_clear;
                     }
-                    if (api_.own_model_gone) api_.own_model_gone();
+                    if (api_.own_model_gone) api_.own_model_gone(had);
                     note_ = fill(tr("models.replaced_declined"), {id});
                     result["note"] = note_;
                     if (!error.empty()) result["error"] = error;
@@ -2088,6 +2105,7 @@ void ModelsPage::install() { register_all(); }
 void register_models_handlers(WebApi& api) {
     auto page = std::make_shared<ModelsPage>(api);
     page->install();  // the handlers and the view part hold it
+    register_own_voice_handlers(api);
 }
 
 }  // namespace settings

@@ -62,6 +62,10 @@ bool voice_plugin_chosen(const Config& config) {
     return config.plugins.enable && valid_plugin_id_syntax(config.plugins.voice);
 }
 
+bool plugins_allowed(const Config& config, bool ordinary_box) {
+    return ordinary_box || config.plugins.in_private_boxes;
+}
+
 std::string own_model(const Config::PluginsConfig& plugins, AdvancedFunction function) {
     const std::string& id = [&]() -> const std::string& {
         switch (function) {

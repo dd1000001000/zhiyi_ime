@@ -1,15 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 #include "voice_bar_text.h"
 
-#include <windows.h>
-
-#include <fstream>
-#include <mutex>
-#include <sstream>
-
-#include <json.hpp>
-
-#include <cxxime/data_path.h>
+#include "ui_table.h"
 
 namespace {
 
@@ -30,6 +22,7 @@ constexpr const char* kKeys[kVoiceMessageCount] = {
     "voice.bar_plugin_private",
     "voice.bar_plugin_settings_changed",
     "voice.bar_plugin_language",
+    "voice.bar_own_voice_not_found",
     "voice.bar_shortened",
 };
 
@@ -51,37 +44,9 @@ constexpr const wchar_t* kFallback[kVoiceMessageCount] = {
     L"No voice plugin here",
     L"Voice plugin settings changed",
     L"Language not supported by the plugin",
+    L"Your voice was not heard",
     L"Too long, only the beginning was typed",
 };
-
-std::wstring wide(const std::string& text) {
-    if (text.empty()) return std::wstring();
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring result(static_cast<std::size_t>(length > 0 ? length : 0), L'\0');
-    if (length > 0) {
-        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &result[0], length);
-    }
-    return result;
-}
-
-std::wstring string_or(const nlohmann::json& table, const char* key, const wchar_t* fallback) {
-    if (table.is_object()) {
-        const auto found = table.find(key);
-        if (found != table.end() && found->is_string()) {
-            const std::wstring text = wide(found->get<std::string>());
-            if (!text.empty()) return text;
-        }
-    }
-    return fallback;
-}
-
-std::string read_file(const std::string& path) {
-    std::ifstream file(wide(path), std::ios::binary);
-    if (!file) return std::string();
-    std::stringstream text;
-    text << file.rdbuf();
-    return text.str();
-}
 
 }  // namespace
 
@@ -91,29 +56,16 @@ const char* voice_bar_key(VoiceUi::Message message) {
 }
 
 VoiceBarText voice_bar_text_from(const std::string& json_text) {
-    const nlohmann::json table = nlohmann::json::parse(json_text, nullptr, false);
+    const UiTable table(json_text);
     VoiceBarText text;
-    text.recognizing = string_or(table, "voice.bar_recognizing", L"Recognizing");
-    for (int i = 0; i < kVoiceMessageCount; ++i) text.messages[i] = string_or(table, kKeys[i], kFallback[i]);
-    text.plugin_wait = string_or(table, "voice.bar_plugin_wait", L" {0} s · {1} · Esc cancels");
-    text.time_left = string_or(table, "voice.bar_time_left", L"{0} s left");
+    text.recognizing = table.word("voice.bar_recognizing", L"Recognizing");
+    for (int i = 0; i < kVoiceMessageCount; ++i) text.messages[i] = table.word(kKeys[i], kFallback[i]);
+    text.plugin_wait = table.word("voice.bar_plugin_wait", L" {0} s · {1} · Esc cancels");
+    text.time_left = table.word("voice.bar_time_left", L"{0} s left");
     return text;
 }
 
-const VoiceBarText& voice_bar_text(const std::string& code) {
-    static const char* const kCodes[] = {"zh-CN", "zh-TW", "en-US"};
-    static std::once_flag once[3];
-    static VoiceBarText texts[3];
-    int index = 2;  // English for an unknown code
-    for (int i = 0; i < 3; ++i) {
-        if (code == kCodes[i]) index = i;
-    }
-    std::call_once(once[index], [index] {
-        const std::string file = std::string("ui.") + kCodes[index] + ".json";
-        texts[index] = voice_bar_text_from(read_file(cxxime::data_path(file.c_str())));
-    });
-    return texts[index];
-}
+const VoiceBarText& voice_bar_text(const std::string& code) { return words_of_table(code, voice_bar_text_from); }
 
 std::wstring voice_bar_wait(const std::wstring& pattern, int seconds, const std::wstring& plugin) {
     std::wstring result;

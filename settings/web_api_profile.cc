@@ -89,7 +89,7 @@ Json sample_stats() {
         if (next(0, 9) < 2) typing["hant"]["zhuyin"] = {{"han", next(50, 900)}, {"commits", next(20, 200)}};
         typing["en"]["english"] = {{"latin", next(20, 400)}, {"commits", next(10, 200)}};
         Json models;
-        const char* model = day < today - 20 ? "builtin:zhiyi_feather_1212" : "builtin:zhiyi_feather_1222";
+        const char* model = day < today - 20 ? "builtin:zhiyi_feather_1222" : "builtin:zhiyi_feather_1225";
         const int words = volume / 4;
         const int sentences = volume / 25;
         const int shown = volume / 3;

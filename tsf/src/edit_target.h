@@ -128,6 +128,9 @@ RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start);
 // the line's real height cannot always be read, so for every answer `rect` becomes a usual line that ends at
 // the answer's top: the window does not move between them, and one below is right under the line.
 void clear_line_of_qt_program(HWND focus, RECT* rect);
+// The system caret of a classic program (context_is_imm_document) with the focus on `focus`, as a line that a window
+// can go below. A Qt program keeps an invisible caret of 2 pixels at the top of its line: it becomes a usual line.
+bool imm_program_caret_rect(HWND focus, RECT* rect);
 
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped);

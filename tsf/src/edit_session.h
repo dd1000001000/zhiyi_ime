@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "edit_target.h"
 #include "preedit_mode.h"
 
 class TextService;
@@ -84,6 +85,7 @@ public:
     bool caret_uses_viewport_fallback() const { return _resultUsesViewportFallback; }
     // The caret is the composition's first character the host has not laid out yet.
     bool caret_is_unlaid_composition_start() const { return _resultUnlaidCompositionStart; }
+    cxxime_tsf::CaretSource caret_source() const { return _resultSource; }  // QUERY_CARET only
     HRESULT action_result() const { return _actionResult; }
     bool composition_start_attempted() const { return _compositionStartAttempted; }
     HRESULT composition_start_result() const { return _compositionStartResult; }
@@ -116,6 +118,7 @@ private:
     bool _resultValid = false;
     bool _resultUsesViewportFallback = false;
     bool _resultUnlaidCompositionStart = false;
+    cxxime_tsf::CaretSource _resultSource = cxxime_tsf::CaretSource::kCount;
     bool _positionUpdateFromLayoutChange = false;
     uint64_t _candidatePresentationGeneration = 0;
     uintptr_t _candidatePresentationContextIdentity = 0;

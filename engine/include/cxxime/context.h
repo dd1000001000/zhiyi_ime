@@ -264,6 +264,8 @@ private:
     // learning's, and the typo suppression when the last page shown for these letters had a
     // correction.
     CommitLearningPlan raw_learning_plan() const;
+    // `entry` for the whole input.
+    CommitLearningPlan entry_learning_plan(const CandidateEntry& entry, const TextSelectionAction& action) const;
 
     CompositionState composition_;
     CompositionScheme ime_scheme_ = CompositionScheme::kPinyin;

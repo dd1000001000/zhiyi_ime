@@ -6,6 +6,7 @@
 #include <cxxime/skin_draw.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <list>
 #include <memory>
@@ -18,6 +19,7 @@
 
 #include <cxxime/config.h>
 #include <cxxime/skin_placement.h>
+#include <cxxime/window_module.h>
 
 #include "skin_images.h"
 #include "skin_layers.h"
@@ -57,6 +59,8 @@ public:
 
     void hide() {
         if (window_ && IsWindowVisible(window_)) ShowWindow(window_, SW_HIDE);
+        // Hidden, it is not tied to the program's window (as CandidateWindow::hide).
+        if (!above_) set_owner(nullptr);
     }
 
     void destroy() {
@@ -72,9 +76,13 @@ public:
     template <typename Render>
     void show(HWND box, const std::vector<long long>& key, const RECT& bounds,
               const Render& render) {
-        // The one above is owned by the box window, so it always stays above it.
-        if (window_ && above_ && GetWindow(window_, GW_OWNER) != box) destroy();
-        if (!window_ && !create(box)) return;
+        // The one above is owned by the box window, so it always stays above it. The one below has
+        // the box's own owner: Windows keeps it with the box where the program's window is above
+        // ordinary topmost ones (the search box).
+        const HWND owner = above_ ? box : GetWindow(box, GW_OWNER);
+        if (above_ && window_ && GetWindow(window_, GW_OWNER) != owner) destroy();
+        if (!window_ && !create(owner)) return;
+        set_owner(owner);
         if (IsIconic(window_)) ShowWindow(window_, SW_SHOWNOACTIVATE);
         const POINT position = {bounds.left, bounds.top};
         if (key != key_) {
@@ -119,21 +127,23 @@ public:
     }
 
 private:
-    bool create(HWND box) {
-        static const ATOM atom = [] {
-            WNDCLASSEXW window_class = {};
-            window_class.cbSize = sizeof(window_class);
-            window_class.lpfnWndProc = overlay_proc;
-            window_class.hInstance = GetModuleHandleW(nullptr);
-            window_class.lpszClassName = kOverlayClass;
-            return RegisterClassExW(&window_class);
-        }();
-        (void)atom;
+    void set_owner(HWND owner) {
+        if (window_ && GetWindow(window_, GW_OWNER) != owner) {
+            SetWindowLongPtrW(window_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
+        }
+    }
+
+    bool create(HWND owner) {
+        WNDCLASSEXW window_class = {};  // again for each window: it fails, harmlessly
+        window_class.cbSize = sizeof(window_class);
+        window_class.lpfnWndProc = overlay_proc;
+        window_class.hInstance = own_module();
+        window_class.lpszClassName = kOverlayClass;
+        RegisterClassExW(&window_class);
         window_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
                                       WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                                   kOverlayClass, L"", WS_POPUP, 0, 0, 1, 1,
-                                  above_ ? box : nullptr, nullptr, GetModuleHandleW(nullptr),
-                                  nullptr);
+                                  owner, nullptr, own_module(), nullptr);
         if (window_) {
             SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         }
@@ -169,6 +179,8 @@ LRESULT CALLBACK overlay_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 
 class Painter : public SkinPainter {
 public:
+    explicit Painter(std::size_t scaled_bytes) : scaled_(scaled_bytes) {}
+
     bool select(const Config& config, const std::string& layout) override {
         const std::shared_ptr<const SkinPackage> package = config.skin_package;
         const SkinCandidate* look = package ? &package->candidate(layout) : nullptr;
@@ -432,8 +444,17 @@ private:
 
 }  // namespace
 
-std::unique_ptr<SkinPainter> make_skin_painter() { return std::make_unique<Painter>(); }
+namespace {
+std::atomic<std::size_t> g_scaled_bytes{kDefaultScaledBytes};
+}
 
-void install_skin_painter() { set_skin_painter_factory(&make_skin_painter); }
+std::unique_ptr<SkinPainter> make_skin_painter() { return std::make_unique<Painter>(g_scaled_bytes.load()); }
+
+void install_skin_painter(std::size_t scaled_bytes) {
+    g_scaled_bytes = scaled_bytes;
+    set_skin_painter_factory(&make_skin_painter);
+}
+
+void unregister_skin_window_class() { UnregisterClassW(kOverlayClass, own_module()); }
 
 }  // namespace cxxime

@@ -24,7 +24,9 @@ public:
     // F4: also gets what the request carries after the struct (SET_CONTEXT's head, validated by
     // context_head_of; empty otherwise). `tail` points into the read buffer and is valid only during
     // the call: copy it before handing it to anything asynchronous.
-    using RequestHandlerEx = std::function<IPCResponse(const IPCRequest&, std::string_view tail)>;
+    // `view` (empty): the bytes to send after the answer (view_wire.h).
+    using RequestHandlerEx =
+        std::function<IPCResponse(const IPCRequest&, std::string_view tail, std::string* view)>;
     using DisconnectHandler = std::function<void(uint32_t)>;
 
     IpcServer() = default;
@@ -48,6 +50,7 @@ private:
         std::vector<uint8_t> write_buffer;
         IPCRequest request = {};
         IPCResponse response = {};
+        std::string view;
         std::vector<uint32_t> session_ids;
         bool read_pending = true;
     };

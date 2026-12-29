@@ -55,7 +55,8 @@ The steps: **new from a template → edit the files → `validate` → `preview`
 goes to `<folder>\.preview` by default:
 
 - `sheet.png`: all states in one picture; look at this first. One state per row, one scale per column;
-- `<state>@<scale>.png`: single pictures with transparency;
+- `<state>@<scale>.png`: single pictures with transparency; `no-preedit` is the box with the candidates alone, when the pinyin shows in the
+  program;
 - `document.png`: the box over a sample document; the yellow bar is the line being typed;
 - `layout.json`: positions of the box, the window, the caret and every decoration, and why a decoration is not shown.
 
@@ -217,9 +218,13 @@ error.
 ## How it behaves
 
 - With a background picture or a translucent background, text uses greyscale smoothing, not ClearType.
+- The box is as tall as its contents and has no minimum height; for a taller one use a larger `padding` `y`. In the horizontal layout,
+  learning mode keeps lines for translations; when they are not needed the candidates are centred in them and the highlight is not stretched.
 - In high contrast mode only the skin's sizes and font are used, with the system's colours and without pictures, shadow and decorations.
-- When graphics acceleration is not available, or the program's own process shows the candidate box, only the skin's colours and sizes are
-  used.
+- When graphics acceleration is not available, only the skin's colours and sizes are used.
+- In the Windows search box, programs run as administrator and the like, the program's own process draws the box, with the skin's files sent
+  by the server. A skin whose files add up to more than `style.local_skin_max_kb` (8192 KB by default) has only its colours and sizes there,
+  and so do programs opened before the update until they are opened again.
 - After you change the skin in use, save the settings once or run `zhiyi-skin apply` to read it again. If the files have errors, the version
   read last stays in use; after a restart it is the built-in look. A chosen skin that cannot be found also gives the built-in look.
 - Problems are shown on Settings > Skins and written to `skin_status.json` in the local data folder.

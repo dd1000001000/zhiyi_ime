@@ -496,6 +496,18 @@ void enqueue_server_trace_json(const char* json, int length) {
     g_queue.try_push(entry);  // Drop if queue full - never block input processing.
 }
 
+void trace_server_event(const char* event, uint32_t session_id, const char* members) {
+    const DiagnosticTraceMode mode = diagnostics_config().trace_mode;
+    if (mode != DiagnosticTraceMode::kNormal && mode != DiagnosticTraceMode::kVerbose) return;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    char json[256];
+    const int length = snprintf(json, sizeof(json),
+                                "{\"event\":\"%s\",\"time\":\"%04u-%02u-%02u %02u:%02u:%02u\",\"sid\":%u,%s}", event,
+                                now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, session_id, members);
+    if (length > 0 && length < static_cast<int>(sizeof(json))) enqueue_server_trace_json(json, length);
+}
+
 // ─── Shutdown (call at process exit) ─────────────────────────
 
 void QueryTrace::shutdown() {

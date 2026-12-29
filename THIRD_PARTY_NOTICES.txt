@@ -618,10 +618,23 @@ typed letters (Rime with rime-ice and luna_pinyin, libpinyin, libime, Qingjian a
 Pinyin), readings from pypinyin, OpenCC and librime with the Rime schemas. These only produced
 training rows; none of them is in the model.
 
-Zhiyi zhen-feather-1222 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 145ecda,
-the model in the installer since 1.9.3, its ONNX file) is zhen-feather-1212 below trained one more
-round as a whole (encoder, word-choice head, n-gram table and decoder), its weights then averaged
-with 1212's (0.7 / 0.3) and the table stored as product quantization again. The round used 1212's
+Zhiyi zhen-feather-1225 (https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 74b1a71,
+the model in the installer since 1.9.5, its ONNX file) is zhen-feather-1222 below trained two more
+rounds as a whole (encoder, word-choice head, n-gram table and decoder), its weights averaged after
+each round with those it started from (0.7 / 0.3) and the table stored as product quantization
+again. Only word-choice rows are new: long spans of Simplified (FineWeb-2, ODC-By 1.0; LCCC, MIT;
+C4, ODC-By 1.0), Traditional (FineWeb-2) and English text (C4, SODA, OpenWebText, Reddit TL;DR,
+Wikipedia and Tatoeba), and hard long Simplified rows from FineWeb-2, LCCC and C4. The candidates of
+the Simplified long spans came from the input-method engines named above. The new rows were scored by
+Qwen3.5-9B teachers (Apache-2.0) fine-tuned with LoRA; the replayed rows mostly by a frozen copy of
+the model each round started from. The other rows are those of 1222, 1212 and 1206 below. These only
+produced training rows; none of them is in the model.
+
+Zhiyi zhen-feather-1222 (the model in the installer of 1.9.3-1.9.4, its ONNX file; its files stay in
+the history of https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M at commit 145ecda) is
+zhen-feather-1212 below trained one more round as a whole (encoder, word-choice head, n-gram table
+and decoder), its weights then averaged with 1212's (0.7 / 0.3) and the table stored as product
+quantization again. The round used 1212's
 usual rows, part of the Simplified ones with the tones of their text added (from pypinyin), and new
 Traditional word-choice rows typed in Array 30 and Dayi, cut from FineWeb-2 web text (cmn_Hani,
 ODC-By 1.0). The candidates of the new rows came from the code tables of rime-array
@@ -689,6 +702,23 @@ https://github.com/fxsjy/jieba (MIT), and OpenCC, https://github.com/BYVoid/Open
 License 2.0).
 
 
+Cantonese word n-gram (ngram/zh-yue.ngram)
+------------------------------------------
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0), as its word list; the
+license text is in licenses/CC-BY-4.0.txt
+
+The word trigram model of Jyutping input, made by 知意输入法 (pinned by SHA-256 in
+scripts/deps.lock.json). It holds words and their probabilities, no text. Sources:
+- Counts of words, pairs and triples in the Cantonese pages (yue_Hani) of FineWeb-2 (Penedo et
+  al., 2025), without its Wikipedia pages, https://huggingface.co/datasets/HuggingFaceFW/fineweb-2, made available under the
+  Open Data Commons Attribution License (ODC-By) 1.0, https://opendatacommons.org/licenses/by/1-0/ ;
+  the pages come from Common Crawl, https://commoncrawl.org, whose terms of use apply to them.
+- The words of the Jyutping dictionary and their weights: rime-cantonese (CC BY 4.0, modified) and
+  words.hk (public domain), see "Jyutping dictionary" above.
+- The Traditional Chinese word n-gram above (Apache License 2.0), mixed in.
+
+
 Voice input models (downloaded separately, not in the installer)
 ----------------------------------------------------------------
 
@@ -708,6 +738,12 @@ https://github.com/dd1000001000/zhiyi_ime, each with its license file:
   8-bit and 4-bit blocks of 32), the tied input embedding read from the output layer's
   weight; the tokenizer, mel filters and prompt ids written out from the official
   processor (Qwen/Qwen3-ASR-0.6B-hf). No retraining.
+- Nemotron 3 Diarization (model_quantized.onnx, model_quantized.onnx_data), NVIDIA,
+  https://huggingface.co/nvidia/Nemotron-3-Diarization ; the int8 ONNX export of
+  https://huggingface.co/onnx-community/Nemotron-3-Diarization-ONNX . Tells speakers apart for
+  "Only my own voice". License: OpenMDW License Agreement, version 1.1,
+  https://openmdw.ai/license/1-1/ . The weights are unchanged; in the .onnx file
+  accuracy_level=4 was set on the MatMulNBits nodes.
 - Silero VAD v4 (silero_vad.onnx), Silero Team, https://github.com/snakers4/silero-vad .
   License: MIT License (licenses\silero-vad-MIT.txt). The ONNX file as published at
   https://huggingface.co/csukuangfj/vad , unchanged. The installer also puts a copy next to
@@ -720,9 +756,13 @@ Advanced model (downloaded separately, not in the installer)
 Settings > Playground downloads it from the release tagged "advanced" of
 https://github.com/dd1000001000/zhiyi_ime, with its license files:
 
-- The base model (base-Q8_0.gguf) and its LoRAs (lora-*.gguf): Qwen2.5-0.5B, Qwen Team, Alibaba
-  Group, https://huggingface.co/Qwen/Qwen2.5-0.5B . License: Apache License 2.0.
+- 0.5B, the base model (base-Q8_0.gguf) and its LoRAs (lora-*.gguf): Qwen2.5-0.5B, Qwen Team,
+  Alibaba Group, https://huggingface.co/Qwen/Qwen2.5-0.5B . License: Apache License 2.0.
   Modified by Zhiyi IME: trained further for typing, converted to GGUF and quantized to 8 bits.
+- 1.7B, the base model (base-1.7b-Q5_K_M.gguf) and its LoRAs (lora-1.7b-*.gguf): Qwen3-1.7B-Base,
+  Qwen Team, Alibaba Group, https://huggingface.co/Qwen/Qwen3-1.7B-Base . License: Apache License
+  2.0. Modified by Zhiyi IME: trained further for typing, converted to GGUF and quantized (the base
+  to Q5_K_M, the LoRAs to 8 bits).
 - llama.cpp (llama-server.exe and its libraries), https://github.com/ggml-org/llama.cpp .
   License: MIT License. Modified by Zhiyi IME: scripts/llama_server_pos.
 

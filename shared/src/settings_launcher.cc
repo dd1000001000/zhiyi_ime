@@ -166,9 +166,9 @@ bool open_settings(SettingsPanel panel) {
 
     std::wstring command_line;
     wchar_t* mutable_command_line = nullptr;
-    if (panel == SettingsPanel::kDictionary) {
-        command_line =
-            L"\"" + path + L"\" " + kSettingsPanelArgument + L" " + kSettingsDictionaryArgument;
+    if (panel == SettingsPanel::kDictionary || panel == SettingsPanel::kAbout) {
+        command_line = L"\"" + path + L"\" " + kSettingsPanelArgument + L" " +
+                       (panel == SettingsPanel::kAbout ? kSettingsAboutArgument : kSettingsDictionaryArgument);
         mutable_command_line = &command_line[0];
     }
 

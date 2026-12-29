@@ -36,6 +36,7 @@ constexpr double kLink = 0.1;            // what the model changed in a link, an
 constexpr double kUnknownWord = -9.0;    // log10 P of a character the dictionary does not have
 constexpr double kListedWord = -6.0;     // at least that of a word of the user's lists that the dictionary has
 constexpr std::size_t kMaxSyllable = 6;  // letters
+constexpr std::ptrdiff_t kShortLine = 4;  // Chinese characters, as many as a word has
 constexpr std::size_t kMaxWordCharacters = 8;       // of the list
 constexpr std::size_t kMaxOwnWordCharacters = 32;  // the user's own: a sentence of 我的词表
 
@@ -244,8 +245,9 @@ private:
             }
             // Several initials are often one unit (gd); a syllable is taken whole.
             const bool whole = unit.kind == Kind::kSyllable;
+            const std::size_t most = scheme_ == MixedScheme::kZhuyin ? kMaxSyllable : letters.size();  // its keys are digits too
             if (whole && i != keys_.begin[first]) continue;
-            for (std::size_t length = whole ? rest : 1; length <= (std::min)(rest, kMaxSyllable); ++length) {
+            for (std::size_t length = whole ? rest : 1; length <= (std::min)(rest, most); ++length) {
                 const std::string typed = letters.substr(0, length);
                 const bool begins = reading.compare(0, length, typed) == 0;
                 if (!begins && length < rest) continue;
@@ -275,6 +277,102 @@ private:
     std::vector<Step> steps_;                    // characters x keys
     std::size_t row_ = 0, next_ = 0;
 };
+
+// The links the model wrote with a space between them and the Chinese beside them.
+std::vector<std::string> links_apart(const std::string& text) {
+    std::vector<std::string> links;
+    bool after_han = false;
+    for (std::size_t at = 0; at < text.size();) {
+        std::size_t end = at;
+        while (end < text.size() && text[end] > ' ' && text[end] <= '~') ++end;
+        const std::string run = text.substr(at, end - at);
+        at = end;
+        const char32_t next = at < text.size() ? utf8_code_point_at(text, &at) : 0;
+        if (!after_han && !is_han(next) && is_link(run)) links.push_back(run);
+        after_han = is_han(next);
+    }
+    return links;
+}
+
+// The bytes [from, to) of a unit of letters or a link.
+MixedUnit unit_part(const MixedUnit& unit, Kind kind, std::size_t from, std::size_t to) {
+    MixedUnit part;
+    part.kind = kind;
+    part.begin = unit.begin + from;
+    part.end = unit.begin + to;
+    part.chunk = unit.chunk;
+    part.reading = part.model = part.engine = unit.reading.substr(from, to - from);
+    return part;
+}
+
+// Chinese typed right before or behind a link (shieric@outlook.com) was read as part of it, and Chinese with letters no list
+// has (zaiagvkongzhi) as one word. The model's sentence tells where they part: the reading cut there, when every key is in
+// the sentence and its Chinese is spelled by the keys.
+std::optional<MixedReading> read_by_sentence(const MixedReading& reading, const std::string& line, const std::string& text,
+                                             MixedScheme scheme, const CharReadings& readings) {
+    const bool spelled = scheme == MixedScheme::kPinyin || scheme == MixedScheme::kJyutping;
+    const bool link = std::any_of(reading.units.begin(), reading.units.end(), [](const MixedUnit& u) { return u.kind == Kind::kRaw; });
+    std::vector<Character> characters = characters_of(text);
+    const bool han = std::any_of(characters.begin(), characters.end(), [](const Character& c) { return c.han; });
+    if (!spelled || !han || (has_chinese(reading) && !link)) return std::nullopt;
+
+    const std::vector<std::string> links = links_apart(text);
+    MixedReading apart;
+    for (const MixedUnit& unit : reading.units) {
+        const auto held = std::find_if(links.begin(), links.end(), [&](const std::string& written) {
+            const std::size_t at = unit.kind == Kind::kRaw ? unit.reading.find(written) : std::string::npos;
+            if (at == std::string::npos) return false;
+            const std::string rest = unit.reading.substr(0, at) + unit.reading.substr(at + written.size());
+            return rest.find('/') == std::string::npos;  // else it is a path the model broke apart
+        });
+        if (held == links.end()) {
+            apart.units.push_back(unit);
+            continue;
+        }
+        const std::size_t begin = unit.reading.find(*held), end = begin + held->size();
+        if (begin > 0) apart.units.push_back(unit_part(unit, Kind::kEnglish, 0, begin));
+        apart.units.push_back(unit_part(unit, Kind::kRaw, begin, end));
+        if (end < unit.reading.size()) apart.units.push_back(unit_part(unit, Kind::kEnglish, end, unit.reading.size()));
+    }
+    const Keys keys = keys_of(apart);
+    if (Aligner(apart, line, keys, scheme, readings).align(characters) >= kOneMissing) return std::nullopt;
+
+    MixedReading cut;
+    cut.doubts = reading.doubts;
+    for (std::size_t i = 0; i < apart.units.size(); ++i) {
+        const MixedUnit& unit = apart.units[i];
+        const std::size_t first = keys.begin[i], last = keys.begin[i + 1];
+        std::size_t at = first;
+        for (const Character& c : characters) {
+            if (unit.kind != Kind::kEnglish || !c.han || c.first == c.last || c.first < first || c.last > last) continue;
+            if (c.first > at) cut.units.push_back(unit_part(unit, Kind::kEnglish, at - first, c.first - first));
+            MixedUnit typed = unit_part(unit, Kind::kInitial, c.first - first, c.last - first);
+            if (typed.reading == c.reading) typed.kind = Kind::kSyllable;
+            cut.units.push_back(std::move(typed));
+            at = c.last;
+        }
+        if (at == first) cut.units.push_back(unit);
+        else if (at < last) cut.units.push_back(unit_part(unit, Kind::kEnglish, at - first, last - first));
+    }
+    return cut;
+}
+
+// Every key of a short line stands in the sentence as it was typed, and there is still more: Chinese nobody typed (biao zhi ->
+// 标志着), or letters added to the only syllable (le -> LED). Beside others these may finish an English word (BAO ho -> BAO
+// house), and beside a wrong or a missing key what is added may put it right. In a longer line one character too many is
+// better than the engine's sentence for all of it. `cost`: of the alignment.
+bool adds_to_right_keys(const std::vector<Character>& characters, const std::vector<MixedUnit>& units, double cost) {
+    const auto typed = [](const Character& c) { return c.han && c.first != c.last; };
+    if (std::count_if(characters.begin(), characters.end(), typed) > kShortLine) return false;
+    const bool one_syllable = units.size() == 1 && units[0].kind == Kind::kSyllable;
+    bool adds = false;
+    for (const Character& c : characters) {
+        if (c.first != c.last || c.link) continue;
+        cost -= c.han ? kNoKeys : kOneMissing;
+        adds = adds || c.han || (one_syllable && is_letter(c.key));
+    }
+    return adds && cost < kBeginning;
+}
 
 // Units that cannot be told apart, and what they made.
 struct Cell {
@@ -552,15 +650,20 @@ const std::vector<std::string>* CharReadings::find(std::string_view character) c
     return found != readings_.end() ? &found->second : nullptr;
 }
 
-std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std::string& line, const MixedWritten& written,
+std::optional<MixedSentence> align_mixed(const MixedReading& keys_alone, const std::string& line, const MixedWritten& written,
                                          MixedScheme scheme, Dict& dict, const CharReadings& readings,
                                          const MixedWords& words, const MixedMarks& marks) {
+    const std::optional<MixedReading> by_sentence = read_by_sentence(keys_alone, line, written.text, scheme, readings);
+    const MixedReading& reading = by_sentence ? *by_sentence : keys_alone;
     const std::vector<MixedUnit>& units = reading.units;
     std::vector<Character> characters = characters_of(written.text);
     if (characters.empty() || units.empty()) return std::nullopt;
     const bool english = scheme == MixedScheme::kEnglish;  // words, marks and spaces are the keys, whatever the model wrote
     const Keys keys = keys_of(reading);
-    if (Aligner(reading, line, keys, scheme, readings).align(characters) > static_cast<double>(units.size())) return std::nullopt;
+    const double cost = Aligner(reading, line, keys, scheme, readings).align(characters);
+    if (cost > static_cast<double>(units.size())) return std::nullopt;
+    // A unit of 注音 may hold the keys of two syllables (5u: 之一); in English the words are the keys anyway.
+    if (scheme != MixedScheme::kZhuyin && !english && adds_to_right_keys(characters, units, cost)) return std::nullopt;
     // No number may be lost, added or changed; the digits of a syllable's keys were compared with these already, and a link
     // is put back as typed.
     std::u32string typed_digits, written_digits;
@@ -606,8 +709,7 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
         const MixedUnit& unit = units[cell.first];
         std::size_t end = i + 1;
         if (cell.is(Sort::kLost) && unit.kind == Kind::kEnglish) {  // a word is never left out
-            const std::size_t from = units[cell.first - waiting].begin;
-            const std::string typed = line.substr(from, unit.end - from);
+            const std::string typed = typed_text(units, cell.first - waiting, cell.first + 1, line, scheme);
             add(i, end, &typed);
             open = true;
         } else if (cell.is(Sort::kLost) || (is_apostrophe(unit) && cell.characters.empty() && !english)) {
@@ -658,7 +760,7 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
                                              units.begin() + static_cast<std::ptrdiff_t>(cells[end - 1].last),
                                              [](const MixedUnit& u) { return u.kind == Kind::kEnglish; }) &&
                                  std::none_of(made.begin(), made.end(), [](const Character* c) { return c->han; });
-            std::string typed = line.substr(unit.begin, units[cells[end - 1].last - 1].end - unit.begin);
+            std::string typed = typed_text(units, cell.first, cells[end - 1].last, line, scheme);
             const std::string wrote = text_of(made);
             const bool changed = english ? wrote != typed : letters && (!same_letters(wrote, typed) || has_capital(typed));
             if (changed) typed = with_capitals_of(wrote, std::move(typed));
@@ -711,7 +813,7 @@ std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std:
             group.pieces.front().begin = group.begin;
             group.pieces.back().end = group.end;
         }
-        const std::string typed = line.substr(group.begin, group.end - group.begin);
+        const std::string typed = typed_text(units, group.first, group.first + group.count, line, scheme);
         // Letters as they were typed need no look.
         if (!group.symbol && sure[i].probability < marks.unsure && !same_letters(group.text, typed)) unsure.push_back(i);
     }

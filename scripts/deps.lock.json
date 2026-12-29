@@ -5,11 +5,11 @@
     {
       "name": "laya-model",
       "group": "model",
-      "what": "zhen-feather-1222: word choice, composition and next words in one ONNX file (Apache-2.0)",
-      "url_base": "https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M/resolve/145ecdae2271e695c06c612e7259adf372e933a9/onnx/",
+      "what": "zhen-feather-1225: word choice, composition and next words in one ONNX file (Apache-2.0)",
+      "url_base": "https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M/resolve/74b1a710010a4e4124a361728da1d331043d070b/onnx/",
       "dest": "models/laya",
       "files": [
-        {"name": "laya.feather.onnx", "sha256": "9a0cb12ffc61e00967f4add2563237c0d91cbebeb70d60743a5bccaeae9a6c3b"},
+        {"name": "laya.feather.onnx", "sha256": "7537f02420c77e34d5232c3e1f8a1004062a1ba81d4f7419b30eda44bbc66524"},
         {"name": "next_rows.json", "sha256": "bb0bd3c29fb60d7306e2a93e4583764e9ce5fc3385f869b9d49b80d66a450416"},
         {"name": "tokenizer.json", "sha256": "c15b29233af2d53707b61d999037bef16433b48a652651521f038220eb4cf814"},
         {"name": "unified_vocab.json", "sha256": "196812c096c7d2a54e5d1be020ca0850601ad21dca849f92dc53a766643cfb53"}
@@ -29,12 +29,22 @@
     {
       "name": "ngram-hant",
       "group": "hant",
-      "what": "zh-Hant word n-gram ngram-ml-1024 (Apache-2.0): the Traditional dictionary's word weights (data/tools/build_hant_pinyin_dictionary.py); in the installer as ngram/zh-Hant.ngram (scripts/package.py copy_hant_ngram)",
+      "what": "zh-Hant word n-gram ngram-ml-1024 (Apache-2.0): the Traditional dictionary's word weights (data/tools/build_hant_pinyin_dictionary.py); in the installer as ngram/zh-Hant.ngram (scripts/package.py copy_hant_ngrams)",
       "url": "https://github.com/dd1000001000/zhiyi_models/releases/download/ngram-ml-1024/zhiyi-ngram-zh-Hant-1024.zip",
       "sha256": "c3e26b75450e5374accebb42162926db3b6af6b235c08ef1bb8c354a6ba3d5ca",
       "dest": "models/ngram",
       "extract": [
         {"member": "zh-Hant.ngram", "to": "zh-Hant-free.ngram", "sha256": "d13f8840572599855cd8778fe3c7b6754a87908a22198baace25f9c35c6b1fb8"}
+      ]
+    },
+    {
+      "name": "ngram-yue",
+      "group": "hant",
+      "what": "Cantonese word n-gram for jyutping's candidate search (CC BY 4.0): FineWeb-2 yue_Hani (ODC-By 1.0), the weights of data/jyutping.dict.db.zip, and ngram-hant",
+      "url_base": "https://github.com/dd1000001000/zhiyi_models/releases/download/ngram-yue-1229/",
+      "dest": "models/ngram",
+      "files": [
+        {"name": "zh-yue.ngram", "sha256": "5e48d949e1ef2c5d952bbcbc7202e0b9f78d9b4d129ec39100442e0adf9ef2f8"}
       ]
     },
     {

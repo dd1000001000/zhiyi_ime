@@ -17,6 +17,7 @@
 
 #include <cxxime/logging.h>
 #include <cxxime/pipe_names.h>
+#include <cxxime/process_integrity.h>
 
 namespace cxxime {
 namespace {
@@ -28,6 +29,10 @@ HANDLE connect_pipe(const std::wstring& pipe_name, int timeout_ms, HANDLE stop_e
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     DWORD last_error = ERROR_SEM_TIMEOUT;
     while (std::chrono::steady_clock::now() < deadline) {
+        if (stop_event && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
+            last_error = ERROR_OPERATION_ABORTED;
+            break;
+        }
         auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
                              deadline - std::chrono::steady_clock::now())
                              .count();
@@ -67,6 +72,18 @@ HANDLE connect_pipe(const std::wstring& pipe_name, int timeout_ms, HANDLE stop_e
     }
     SetLastError(last_error);
     return INVALID_HANDLE_VALUE;
+}
+
+// The pipe's access list lets a sandboxed program serve one of this name too; a program run as administrator does not
+// listen to that.
+bool may_trust_server(HANDLE pipe) {
+    if (process_integrity(GetCurrentProcess()) < SECURITY_MANDATORY_HIGH_RID) return true;
+    ULONG id = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &id)) return false;
+    HANDLE server = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    const bool trusted = process_integrity(server) >= SECURITY_MANDATORY_MEDIUM_RID;
+    if (server) CloseHandle(server);
+    return trusted;
 }
 
 bool write_packet(HANDLE pipe, HANDLE stop_event, const std::vector<std::uint8_t>& packet,
@@ -411,7 +428,8 @@ bool ControlClient::is_running() const { return impl_->is_running(); }
 bool send_control_request(ControlMessageType request_type, const std::string& request_payload,
                           ControlMessageType response_type, ControlMessage* response,
                           unsigned long* error_code, int timeout_ms,
-                          const std::wstring& pipe_name, int response_timeout_ms) {
+                          const std::wstring& pipe_name, int response_timeout_ms,
+                          void* stop_event) {
     if (!response || request_payload.size() > CONTROL_MAX_PAYLOAD) {
         if (error_code) {
             *error_code = ERROR_INVALID_DATA;
@@ -420,15 +438,21 @@ bool send_control_request(ControlMessageType request_type, const std::string& re
     }
     const std::wstring resolved_name =
         make_user_pipe_name(pipe_name.empty() ? CONTROL_PIPE_BASE_NAME : pipe_name);
-    HANDLE pipe = connect_pipe(resolved_name, timeout_ms);
+    HANDLE pipe = connect_pipe(resolved_name, timeout_ms, stop_event);
     if (pipe == INVALID_HANDLE_VALUE) {
         if (error_code) {
             *error_code = GetLastError();
         }
         return false;
     }
+    if (!may_trust_server(pipe)) {
+        CloseHandle(pipe);
+        if (error_code) {
+            *error_code = ERROR_ACCESS_DENIED;
+        }
+        return false;
+    }
 
-    HANDLE stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::vector<std::uint8_t> request;
     bool request_built = build_control_packet(request_type, {}, request_payload.data(),
                                               request_payload.size(), &request);
@@ -437,7 +461,7 @@ bool send_control_request(ControlMessageType request_type, const std::string& re
         response_timeout_ms < 0
             ? INFINITE
             : static_cast<DWORD>(response_timeout_ms > 0 ? response_timeout_ms : timeout_ms);
-    bool ok = stop_event && request_built && write_packet(pipe, stop_event, request, timeout_ms) &&
+    bool ok = request_built && write_packet(pipe, stop_event, request, timeout_ms) &&
               read_packet(pipe, stop_event, &response_packet, read_timeout);
 
     if (ok) {
@@ -452,9 +476,6 @@ bool send_control_request(ControlMessageType request_type, const std::string& re
         *error_code = GetLastError();
     }
 
-    if (stop_event) {
-        CloseHandle(stop_event);
-    }
     CloseHandle(pipe);
     return ok;
 }

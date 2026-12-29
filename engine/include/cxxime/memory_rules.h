@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// What 自动记忆 (playground.uni.memory.model_access) may do with the model's answer: a port of the experiment's
-// memory_guard.py. An edit is dropped unless what was typed supports it, and unless the built-in model is sure of it (the
-// user's own model does not say how sure it is): a missed note is better than a wrong one.
+// What 自动记忆 (playground.uni.memory.model_access) may do with the model's answer. The built-in model has to be sure of an
+// edit (the user's own model does not say how sure it is). Beyond that there are only a few checks: no secrets and illnesses,
+// nothing that was not typed, nothing twice, and a note the user wants to keep stays. The rest is up to the model.
 #ifndef CXXIME_MEMORY_RULES_H_
 #define CXXIME_MEMORY_RULES_H_
 
@@ -27,8 +27,10 @@ struct MemoryRules {  // from Config::UniConfig::Memory
     // The lowest ln probability a token of the line may have.
     double sure_add = -1.0;
     double sure_change = -0.7;
-    double sure_delete = -1.0;
+    double sure_delete = -0.2;
     int note_chars = 256;
+    // The model learned to delete what no longer holds, without a word for forgetting (uni_files.h kUniCanDelete).
+    bool delete_unasked = false;
 };
 
 // Something about the user may be in it: "I", or a word that asks to remember or to forget.
@@ -43,8 +45,6 @@ std::vector<MemoryEdit> sure_edits(const uni::Written& answer, std::size_t shown
 // note, for doubles.
 std::vector<MemoryEdit> checked_edits(const std::vector<MemoryEdit>& edits, const std::vector<std::string>& shown,
                                       const std::vector<std::string>& all, std::string_view typed, const MemoryRules& rules);
-// How alike two texts are, 0..1 (Python's difflib.SequenceMatcher.ratio without its junk rule).
-double text_likeness(std::string_view a, std::string_view b);
 
 }  // namespace cxxime
 

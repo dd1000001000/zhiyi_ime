@@ -33,7 +33,7 @@ struct CorrectionModel {
     std::function<bool(const cxxime::Config& config)> own_ready;
     std::function<UniQueue::Ticket(const cxxime::Config& config, const cxxime::uni::Prompt& prompt,
                                    std::function<void(cxxime::uni::Written)> done)> write_own;
-    std::function<std::string(const cxxime::Config& config)> own_trouble;  // CorrectionView::trouble
+    std::function<std::string(const cxxime::Config& config)> own_trouble;  // CorrectionState::trouble
     std::function<void(UniQueue::Ticket ticket)> cancel;  // of either
     // 记忆: puts the global notes and those found for this piece of text into the prompt, whose tag is 改错's. 整理
     // gets the same. Empty: no notes.
@@ -58,7 +58,7 @@ public:
     CorrectionService(const CorrectionService&) = delete;
     CorrectionService& operator=(const CorrectionService&) = delete;
 
-    bool start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config);
+    void start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config);
     void stop();                                      // joins its threads; before UniQueue::stop()
     void update_config(const std::shared_ptr<const cxxime::Config>& config);
 

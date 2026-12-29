@@ -3,14 +3,21 @@
 // The user's word lists (word_list.h) kept by the server in user_data_path("wordlists"):
 // index.json (each list's name, source, counts, enabled) and one <id>.tsv per list (the resolved
 // words, Zhiyi's own format). The enabled lists are applied to the dictionaries at start, after a
-// dictionary reload, and after every change made from the settings program (word_list_control.h).
+// dictionary reload, and after every change made from the settings program (word_list_control.h), by a
+// thread of their own (WordListApplier): a list may have half a million words, which takes seconds.
 // My words (我的词表, issue #47) are two such lists, my-zh and my-en, added to word by word; they
 // take none of the imported lists' places, and a backup's My words is merged, not skipped.
 #ifndef CXXIME_SERVER_WORD_LIST_SERVICE_H_
 #define CXXIME_SERVER_WORD_LIST_SERVICE_H_
 
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include <cxxime/dict.h>
 #include <cxxime/user_backup_control.h>
@@ -28,10 +35,41 @@ private:
     SessionManager* sessions_;
 };
 
-// Applies the enabled lists to these dictionaries (and the English list); a disabled list's
-// words are withheld (what was learned of them stays hidden). `common_word`: playground.uni.common_word, kept for the
-// changes that follow.
-void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi, int common_word);
+// The dictionaries the lists go to.
+struct WordListTarget {
+    std::shared_ptr<cxxime::Dict> pinyin;
+    std::shared_ptr<cxxime::Dict> wubi;
+    int common_word = 0;  // playground.uni.common_word
+};
+
+// Applies the lists as they are kept now to these dictionaries (and the enabled ones to the English list). What was
+// learned of a disabled list's words stays hidden. Ends early when `give_up` is set.
+void apply_word_lists(const WordListTarget& target, const std::atomic<bool>& give_up = false);
+
+// Applies the lists in its own thread, for the server's session manager.
+class WordListApplier {
+public:
+    // `target` is asked at the start of each round: the dictionaries may have been read again.
+    explicit WordListApplier(std::function<WordListTarget()> target) : target_(std::move(target)) {}
+    ~WordListApplier();
+
+    // The lists or the dictionaries changed. A round that is under way is given up for a new one.
+    void apply();
+    // Until the last change is applied (tests).
+    void wait();
+
+private:
+    void run();
+
+    const std::function<WordListTarget()> target_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool wanted_ = false;
+    bool applying_ = false;
+    bool ending_ = false;
+    std::atomic<bool> give_up_{false};
+    std::thread thread_;  // from the first apply() on
+};
 
 // Backups (user_backup_service.cc): every kept list in one JSON document, empty when there is
 // none; a backup's document checked before anything is imported; and its lists merged in (the

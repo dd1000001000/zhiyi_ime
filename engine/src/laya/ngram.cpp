@@ -25,6 +25,14 @@ int64_t find_sorted(const uint32_t* ids, uint32_t begin, uint32_t end, int64_t w
   return it != last && *it == static_cast<uint32_t>(w) ? static_cast<int64_t>(it - ids) : -1;
 }
 
+// The part of the context that is read: its last line's last kContextChars characters.
+std::vector<std::string> context_chars(const std::string& context) {
+  const size_t nl = context.find_last_of("\r\n");
+  std::vector<std::string> ctx = utf8_chars(nl == std::string::npos ? context : context.substr(nl + 1));
+  if (ctx.size() > Ngram::kContextChars) ctx.erase(ctx.begin(), ctx.end() - static_cast<std::ptrdiff_t>(Ngram::kContextChars));
+  return ctx;
+}
+
 }  // namespace
 
 bool Ngram::open(const std::string& path) {
@@ -105,13 +113,14 @@ double Ngram::log10_p(int64_t v, int64_t w) const {
 }
 
 double Ngram::log10_p(int64_t u, int64_t v, int64_t w) const {
-  if (v < 0) return value(p1_[w]);
-  if (u < 0) return log10_p(v, w);
-  const int64_t ctx = bigram(u, v);
-  if (ctx < 0) return log10_p(v, w);  // a context with no bigram of its own backs off by nothing
-  const int64_t k = find_sorted(tri_w_, tri_start_[ctx], tri_start_[ctx + 1], w);
+  return log10_p_after(history(u, v), v, w);
+}
+
+double Ngram::log10_p_after(int64_t history, int64_t v, int64_t w) const {
+  if (history < 0) return log10_p(v, w);  // a context with no bigram of its own backs off by nothing
+  const int64_t k = find_sorted(tri_w_, tri_start_[history], tri_start_[history + 1], w);
   if (k >= 0) return value(tri_p_[k]);
-  return value(bi_b_[ctx]) + log10_p(v, w);
+  return value(bi_b_[history]) + log10_p(v, w);
 }
 
 std::vector<Ngram::State> Ngram::run(const std::vector<std::string>& chars, size_t start,
@@ -155,17 +164,20 @@ std::vector<Ngram::State> Ngram::run(const std::vector<std::string>& chars, size
   return std::move(at[n]);
 }
 
+std::vector<Ngram::State> Ngram::context_states(const std::string& context, size_t count) const {
+  std::vector<State> top{{-1, -1, 0.0}};
+  const std::vector<std::string> ctx = context_chars(context);
+  if (!ctx.empty()) top = run(ctx, 0, std::move(top));
+  std::stable_sort(top.begin(), top.end(), [](const State& a, const State& b) { return a.score > b.score; });
+  if (top.size() > count) top.resize(count);
+  return top;
+}
+
 std::vector<double> Ngram::score(const std::string& context, const std::vector<std::string>& texts) const {
   std::vector<double> out(texts.size(), -std::numeric_limits<double>::infinity());
   if (!words_) return out;
-  // The context's last line, its last kContextChars characters.
-  const size_t nl = context.find_last_of("\r\n");
-  std::vector<std::string> ctx = utf8_chars(nl == std::string::npos ? context : context.substr(nl + 1));
-  if (ctx.size() > kContextChars) ctx.erase(ctx.begin(), ctx.end() - static_cast<std::ptrdiff_t>(kContextChars));
-  std::vector<State> top{{-1, -1, 0.0}};
-  if (!ctx.empty()) top = run(ctx, 0, std::move(top));
-  std::stable_sort(top.begin(), top.end(), [](const State& a, const State& b) { return a.score > b.score; });
-  if (top.size() > kBeam) top.resize(kBeam);
+  const std::vector<std::string> ctx = context_chars(context);
+  const std::vector<State> top = context_states(context, kBeam);
   if (top.empty()) return out;
   const double base = top.front().score;
   for (size_t k = 0; k < texts.size(); ++k) {
@@ -204,13 +216,7 @@ std::vector<std::pair<std::string, double>> Ngram::next_words(const std::string&
                       top_unigrams_.end(), [this](int64_t a, int64_t b) { return p1_[a] > p1_[b]; });
     top_unigrams_.resize(keep);
   });
-  const size_t nl = context.find_last_of("\r\n");
-  std::vector<std::string> ctx = utf8_chars(nl == std::string::npos ? context : context.substr(nl + 1));
-  if (ctx.size() > kContextChars) ctx.erase(ctx.begin(), ctx.end() - static_cast<std::ptrdiff_t>(kContextChars));
-  std::vector<State> top{{-1, -1, 0.0}};
-  if (!ctx.empty()) top = run(ctx, 0, std::move(top));
-  std::stable_sort(top.begin(), top.end(), [](const State& a, const State& b) { return a.score > b.score; });
-  if (top.size() > kNextStates) top.resize(kNextStates);
+  const std::vector<State> top = context_states(context, kNextStates);
   if (top.empty()) return out;
   const double base = top.front().score;
   std::vector<int64_t> cand(top_unigrams_);

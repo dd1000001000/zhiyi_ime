@@ -1,6 +1,6 @@
 # llama-server 补丁
 
-两部分，都在一个补丁里，看模型文件里有什么决定用哪一部分：翻译模型的**词性**，和 0.5B 模型（高级模型）的**打分接口**。
+两部分，都在一个补丁里，看模型文件里有什么决定用哪一部分：翻译模型的**词性**，和高级模型（0.5B、1.7B）的**打分接口**。
 
 ## 词性（翻译模型）
 
@@ -21,17 +21,17 @@
 - 代价：每次解码要从显卡读回五层，RTX 5070 Ti 上一页（10 条）多约 20 ms。
 - **共享前缀**（知意输入法 1.6.5 起）：`/completion` 一次传多个提示（`"prompt": [...]`）并带 `"shared_prefix": true`
   时，这些提示共同的开头（一页候选共用的指令和上文）只算一次，再复制给其余各条，它们只算自己的部分；用的是 b11480
-  给 `/decision` 分组的现成机制。输入法只在 CPU 上、上文刚变的那一页这样问（Ryzen 5 9600X 4 线程，一页 7 条：
-  272 → 202 ms）；上文不变时服务端本来就把请求分给存着这段开头的槽位，显卡上多出的一轮反而更慢。不带这个参数时和原来一样。
+  给 `/decision` 分组的现成机制。输入法在 CPU 上每一页都这样问（Ryzen 5 9600X 4 线程，一页 7 条：
+  272 → 202 ms）；答完后只有第一个槽位留着这段开头，其余的会清空，所以下一页逐条问反而要全部重算。显卡上不用，多出的一轮更慢。不带这个参数时和原来一样。
 
-## 打分（0.5B 模型）
+## 打分（高级模型）
 
 0.5B 模型只会写词表里的 65,536 个 token，其中前 49,152 个是所有 LoRA 都训练过的，其余只有改错的 LoRA 能用。
-这份列表作为元数据存在它的 GGUF 里（`zhiyi.output_tokens`、`zhiyi.shared_token_count`）；没有这份列表的模型
+1.7B 模型也是 65,536 个，所有 LoRA 都能用。这份列表作为元数据存在它的 GGUF 里（`zhiyi.output_tokens`、`zhiyi.shared_token_count`）；没有这份列表的模型
 （比如翻译模型）不受影响，也没有命令行开关。代码在 `server-score.h`、`server-score.cpp` 和 `server-context.cpp` 的
 `score_page`。
 
-- **`POST /score`**：一段提示词，若干候选，返回每个候选的 ln P（候选 + 结束符 | 提示词），只在那 49,152 个 token 里归一。
+- **`POST /score`**：一段提示词，若干候选，返回每个候选的 ln P（候选 + 结束符 | 提示词），只在共用的那些 token 里归一。
 
   ```json
   {"prompt": "<|file_sep|>简体拼音<|fim_suffix|>...<|fim_middle|>", "candidates": ["公园", "公元"], "id_slot": 0,
@@ -48,7 +48,7 @@
   缓存，所以有列表时总是用统一 KV 缓存。一次解码最多 32 个要占序列的候选、128 个要读结果的位置（每个 0.6 MB），多了
   分几次，提示词只读一次；一个请求最多 256 个候选。
 - 打分在别的槽位两次解码之间做完，不占槽位；要的槽位正忙就排队。提示词留在槽位的缓存里，接着打字只读新的部分。
-- **`"shared_tokens": true`**（`/completion`）：不写只有改错的 LoRA 训练过的那 16,384 个 token。
+- **`"shared_tokens": true`**（`/completion`）：不写只有改错的 LoRA 训练过的那 16,384 个 token。1.7B 没有这样的 token，带不带都一样。
 - **`"guess": false`**（`/completion`）：服务程序开着往前猜（`--spec-type`）时，这个请求不猜。猜中的 token 没有概率，要看概率的
   请求（混输、记忆）得关掉。没有 `--spec-type` 时没有区别，`/score` 从来不猜。
 - 一个字由几个 token 拼成时，流式输出只在最后一个 token 报告一次，概率改为这几个里最低的（原来是最后一个的）。
@@ -57,6 +57,8 @@
 - **换 LoRA 不重新分配计算缓冲**（`src/llama-context.cpp`，在 `llama.dll` 里）：选词、联想、混输各用一个 LoRA，轮流来。原来每换
   一次都要重建一次缓冲，现在新旧两个 LoRA 的张量名字、形状、类型都相同时只丢掉旧的计算图。其他情况（从没有 LoRA 换到有、
   形状不同、几个 LoRA 一起用）和原来一样。RTX 5070 Ti 上打一页的分 40 → 14 ms，CPU 上差不多。
+- **Qwen3 的 `output.bias`**（`src/models/qwen3.cpp`，在 `llama.dll` 里）：1.7B 的底座用它挡住列表以外的 86,400 个 token，和 0.5B
+  的一样。官方 b11480 只给 Qwen2 读这个张量；没有它的模型不受影响。
 
 ## 重现
 
@@ -67,13 +69,14 @@ python <知意>\scripts\llama_server_pos\apply_patch.py .
 ```
 
 - `apply_patch.py`：把 `server-pos.h/.cpp` 和 `server-score.h/.cpp` 复制进 `tools/server`，改其中的 `CMakeLists.txt`、
-  `server-context.h/.cpp`、`server-task.h/.cpp`、`server-schema.cpp`、`server.cpp` 七个文件，和 `src/llama-context.cpp`
+  `server-context.h/.cpp`、`server-task.h/.cpp`、`server-schema.cpp`、`server.cpp` 七个文件，和 `src/llama-context.cpp`、`src/models/qwen3.cpp`
   （每处锚点必须正好出现一次，在干净的 b11480 上运行一次）。
 - `build.bat`：Visual Studio + Ninja 编译 `llama-server`，只用其中的 `llama-server.exe`、`llama-server-impl.dll`、
-  `llama-common.dll`、`mtmd.dll`，0.5B 模型再加 `llama.dll`；`ggml*.dll`（Vulkan 与各 CPU 版本）仍用官方 b11480 发布的。
+  `llama-common.dll`、`mtmd.dll`，高级模型再加 `llama.dll`；`ggml*.dll`（Vulkan 与各 CPU 版本）仍用官方 b11480 发布的。
 - `make_runtime.py`：把这四个文件和 VC 运行库换进官方运行库包，得到 `llama-b11480-zhiyi-pos-vulkan-x64.zip`（翻译模型没有
-  LoRA，`llama.dll` 用官方的）；最后加参数 `advanced` 得到 0.5B 模型的运行库包（多换 `llama.dll`，说明不同，不带翻译模型的许可）。
+  LoRA，`llama.dll` 用官方的）；最后加参数 `advanced` 得到高级模型的运行库包（多换 `llama.dll`，说明不同，不带翻译模型的许可）。
 - `add_pos_head.py`：把模型发布里的 `pos_head/`（`pos_head.json`、`pos_head.safetensors`）写进 GGUF 的副本。
-- `add_output_tokens.py`：把 0.5B 模型发布里 `out_head.safetensors` 的 token 列表写进 GGUF 的副本。
+- `add_output_tokens.py`：把高级模型发布里 `out_head.safetensors` 的 token 列表写进 GGUF 的副本，没有 `output.bias` 的（1.7B）补上。
+  1.7B 最后加参数 `65536`，写进没量化的 GGUF 以后再量化。
 
 翻译模型、词性头的训练和数据不在仓库里；模型和词性头见 GitHub 的 `translator` 发布。

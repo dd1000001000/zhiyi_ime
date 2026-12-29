@@ -52,17 +52,16 @@ struct CorrectionChange {
     std::wstring text;
 };
 // The changes of one answer that are allowed, in order. Taken back are: a new number, link, symbol or English word, the
-// loss of one (整理 may cut out a filler, a repeat or what a correction phrase takes back), an English word turned into
-// Chinese, spaces or width only, the blanks between columns, one side of a contrast that 整理 cut out (A，不是B), a rare
-// character that 改错 replaced, a 不 or 没 that 改错 added or lost (不不 is a slip), and what touches a word of the user's. An English word may become a known one at most
-// two letters away. `tidy`: the answer of the 整理 tag; 改错 may also change at most max_change_chars at a place, and
-// loses all changes when they are too much of the piece.
+// loss of one (整理 may cut out words and numbers, and a link or symbol that the answer has elsewhere), an English word
+// turned into Chinese, spaces or width only, the blanks between columns, a rare character that 改错 replaced, and what
+// touches a word of the user's. An English word may become a known one at most two letters away. `tidy`: the answer of the
+// 整理 tag; 改错 may also change at most max_change_chars at a place, and loses all changes when they are too much of the
+// piece.
 std::vector<CorrectionChange> checked_changes(std::wstring_view piece, std::wstring_view answer, bool tidy,
                                               const CorrectionRules& rules);
 // Every difference, without any of these checks: for the user's own model, whose answer is taken as it stands.
 std::vector<CorrectionChange> all_changes(std::wstring_view piece, std::wstring_view answer);
-// The piece gets at least tidy_shorter characters shorter, and a filler, something said twice or a correction phrase is
-// among what goes: 整理 is used, and 改错 need not run on.
+// The piece gets at least tidy_shorter characters shorter: 整理 is used, and 改错 need not run on.
 bool tidy_wins(std::wstring_view piece, const std::vector<CorrectionChange>& changes, const CorrectionRules& rules);
 
 std::wstring apply_changes(std::wstring_view text, const std::vector<CorrectionChange>& changes);

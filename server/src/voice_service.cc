@@ -81,8 +81,8 @@ const std::pair<const char*, const char*> kAsciiPunctuation[] = {
 }  // namespace
 
 VoiceService::VoiceService(std::unique_ptr<VoiceUi> ui, std::unique_ptr<VoiceInput> input,
-                           std::unique_ptr<VoiceBackend> builtin)
-    : ui_(std::move(ui)), input_(std::move(input)), builtin_(std::move(builtin)) {}
+                           std::unique_ptr<VoiceBackend> builtin, std::unique_ptr<VoiceGate> gate)
+    : ui_(std::move(ui)), input_(std::move(input)), builtin_(std::move(builtin)), gate_(std::move(gate)) {}
 
 VoiceService::~VoiceService() { stop(); }
 
@@ -92,21 +92,15 @@ void VoiceService::set_plugin_host(plugin::Host* host) {
     stream_backend_ = host ? std::make_unique<PluginStreamBackend>(host) : nullptr;
 }
 
-bool VoiceService::start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config) {
+void VoiceService::start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config) {
     sessions_ = std::move(sessions);
     update_config(config);
-    // The stop button: as the owner's voice key.
-    const bool shown = ui_->start([this] {
-        uint32_t owner = 0;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            owner = owner_;
-        }
-        if (owner) toggle(owner);
+    // Only ever ends a recording: the bar may be a moment behind, and another one must not begin then.
+    ui_->start([this](uint32_t session, cxxime::PopupHit hit) {
+        if (hit.target == cxxime::PopupTarget::kStop) finish(session);
     });
     stopping_ = false;
     worker_ = std::thread(&VoiceService::run, this);
-    return shown;
 }
 
 void VoiceService::stop() {
@@ -167,7 +161,10 @@ void VoiceService::run() {
             watch = hold_ != 0 && (phase_ == Phase::kListening || phase_ == Phase::kRecognizing);
         }
         if (expired.owner || expired.hold) let_go(expired);
-        if (idle) builtin_->idle(Clock::now());
+        if (idle) {
+            builtin_->idle(Clock::now());
+            if (gate_) gate_->idle(Clock::now());
+        }
         if (watch) watch_plugin();
         if (task) task();
     }
@@ -181,6 +178,7 @@ VoiceService::Dropped VoiceService::drop_locked() {
     dropped.hold = hold_;
     dropped.generation = generation_;
     dropped.backend = phase_ == Phase::kIdle ? nullptr : backend_;
+    if (owner_ && sessions_.set_capture) sessions_.set_capture(owner_, false);
     phase_ = Phase::kIdle;
     owner_ = 0;
     text_.clear();
@@ -190,11 +188,13 @@ VoiceService::Dropped VoiceService::drop_locked() {
     commit_ = false;
     hold_ = 0;
     backend_ = nullptr;
+    sent_at_ = {};
     give_up_at_ = Clock::time_point::max();
     shown_seconds_ = -1;
     live_ = false;
     partial_shown_ = false;
     ++generation_;
+    if (gate_) gate_->cancel();
     return dropped;
 }
 
@@ -202,15 +202,10 @@ void VoiceService::let_go(const Dropped& dropped) {
     // The plugin's request first (abandoned, never waited for), then its hold.
     if (dropped.backend) dropped.backend->cancel(dropped.generation);
     if (dropped.hold && host_) host_->release(dropped.hold);
-    release_capture(dropped.owner);
-}
-
-void VoiceService::release_capture(uint32_t id) {
-    if (id && sessions_.set_capture) sessions_.set_capture(id, false);
-    // The recording (if any) ends on the worker.
-    post([this] {
+    // Its recording (if any) ends on the worker; a new one may have begun by then.
+    post([this, generation = dropped.generation] {
         bool heard = false;
-        if (input_->recording()) input_->stop(&heard);
+        if (recorded_ == generation && input_->recording()) input_->stop(&heard);
     });
 }
 
@@ -219,14 +214,11 @@ bool VoiceService::finish_locked(uint32_t id, const char* reason) {
     phase_ = Phase::kRecognizing;
     reason_ = reason;
     const uint64_t generation = generation_;
-    if (hold_ && live_ && partial_shown_) {
+    if (hold_) {
         shown_seconds_ = 0;
-        ui_->show_recognizing_keeping_text(wide(manifest_.name), 0);  // 8.1: the last text stays
-    } else if (hold_) {
-        shown_seconds_ = 0;
-        ui_->show_recognizing(wide(manifest_.name), 0);
+        show_plugin_wait_locked();
     } else {
-        ui_->show_recognizing();
+        ui_->show_recognizing({}, -1);
     }
     tasks_.push_back([this, generation] { finish_recording(generation); });
     wake_.notify_all();
@@ -252,7 +244,10 @@ void VoiceService::toggle(uint32_t id) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (finish_locked(id, "user")) return;
         if (owner_ == id && phase_ == Phase::kRecognizing) return;
-        if (phase_ != Phase::kIdle) dropped = drop_locked();
+        if (phase_ != Phase::kIdle) {
+            dropped = drop_locked();
+            ui_->hide();
+        }
         config = config_;
     }
     if (dropped.owner || dropped.hold) let_go(dropped);
@@ -267,8 +262,8 @@ void VoiceService::toggle(uint32_t id) {
                (sessions_.capabilities(id) & cxxime::kClientCapabilityVoiceInput) == 0) {
         refused = Message::kRestartProgram;
     } else if (by_plugin) {
-        // 10.2 rule 5: a voice plugin never hears a password box, or a box not known yet. A plugin chosen for
-        // voice replaces the built-in model: never falls back to it.
+        // 10.2 rule 5: a voice plugin hears a password box, or a box not known yet, only when the user allowed it. A
+        // plugin chosen for voice replaces the built-in model: never falls back to it.
         if (!sessions_.external_allowed || !sessions_.external_allowed(id)) {
             refused = Message::kPluginPrivate;
         } else if (!host_ || !plugin_backend_ || !stream_backend_ || !(hold = host_->hold(&manifest))) {
@@ -281,15 +276,19 @@ void VoiceService::toggle(uint32_t id) {
     }
     if (refused) {
         if (hold) host_->release(hold);
-        show_message(*refused);
-        return;
-    }
-    if (!sessions_.set_capture || !sessions_.set_capture(id, true)) {
-        if (hold) host_->release(hold);
-        return;
-    }
-    {
+        const std::wstring trouble = trouble_of(*refused);
         std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ == Phase::kIdle) ui_->show_message(id, *refused, trouble);
+        return;
+    }
+    const bool ordinary_box = !sessions_.ordinary_box || sessions_.ordinary_box(id);
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!sessions_.set_capture || !sessions_.set_capture(id, true)) {
+            lock.unlock();
+            if (hold) host_->release(hold);
+            return;
+        }
         phase_ = Phase::kListening;
         owner_ = id;
         text_.clear();
@@ -303,11 +302,12 @@ void VoiceService::toggle(uint32_t id) {
         backend_ = !by_plugin ? builtin_.get() : live_ ? stream_backend_.get() : plugin_backend_.get();
         hold_ = hold;
         manifest_ = by_plugin ? manifest : plugin::VoiceManifest{};
+        ordinary_box_ = ordinary_box;
         pressed_ = Clock::now();
         give_up_at_ = Clock::time_point::max();
         shown_seconds_ = -1;
         const uint64_t generation = ++generation_;
-        ui_->show_listening(by_plugin ? wide(manifest.name) : std::wstring());
+        ui_->show_listening(id, by_plugin ? wide(manifest.name) : std::wstring());
         tasks_.push_back([this, generation] { begin_recording(generation); });
     }
     wake_.notify_all();
@@ -319,8 +319,8 @@ void VoiceService::cancel(uint32_t id) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!id || owner_ != id || phase_ == Phase::kIdle) return;
         dropped = drop_locked();
+        ui_->hide();
     }
-    ui_->hide();
     let_go(dropped);
 }
 
@@ -360,16 +360,22 @@ void VoiceService::set_text_in_box_locked(bool text_in_box) {
     partial_shown_ = live_ && !text_in_box;
 }
 
+std::size_t VoiceService::room_for(uint32_t id) const {
+    const uint64_t client = sessions_.capabilities ? sessions_.capabilities(id) : 0;
+    return (client & cxxime::kClientCapabilityLongVoiceText) != 0 ? cxxime::kMaxVoiceTextBytes : cxxime::kVoiceTextCapacity - 1;
+}
+
 uint32_t VoiceService::take_status(uint32_t id, std::string* text, Recognizer* recognizer, bool text_in_box) {
     text->clear();
+    const std::size_t room = room_for(id);
     Dropped done;
     bool commit = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (owner_ != id || phase_ != Phase::kDone) {
             if (owner_ == id) {
-                set_text_in_box_locked(text_in_box);
-                if (text_in_box) *text = live_text_;
+                set_text_in_box_locked(text_in_box && live_text_.size() <= room);
+                if (text_in_box) *text = live_text_.substr(0, cxxime::whole_characters(live_text_, room));
             }
             return owner_ != id                      ? cxxime::kVoiceIdle
                    : phase_ == Phase::kListening     ? cxxime::kVoiceListening
@@ -386,7 +392,6 @@ uint32_t VoiceService::take_status(uint32_t id, std::string* text, Recognizer* r
         }
         done = drop_locked();
     }
-    if (done.owner && sessions_.set_capture) sessions_.set_capture(done.owner, false);
     if (done.hold && host_) host_->release(done.hold);
     if (commit && sessions_.capabilities &&
         (sessions_.capabilities(id) & cxxime::kClientCapabilityVoiceKey) != 0) {
@@ -408,6 +413,7 @@ VoiceSession VoiceService::session_locked() const {
     session.reason = reason_;
     session.hold = hold_;
     session.manifest = manifest_;
+    session.profile = ordinary_box_;
     return session;
 }
 
@@ -437,6 +443,7 @@ void VoiceService::begin_recording(uint64_t generation) {
         recording_failed(generation, VoiceRecorder::Error::kFailed);
         return;
     }
+    gating_ = gate_ && gate_->prepare(*session.config);
     VoiceRecorder::Listener listener;
     const bool streaming = backend->streams(session);
     step_pending_ = false;
@@ -487,13 +494,18 @@ void VoiceService::begin_recording(uint64_t generation) {
         backend->open(session, begin_by, [this, generation](VoiceOutcome outcome) {
             post([this, generation, outcome = std::move(outcome)]() mutable { complete(generation, std::move(outcome)); });
         });
-        listener.audio = [backend, generation](const float* samples, std::size_t count, bool speaking) {
-            backend->audio(generation, samples, count, speaking);
-        };
+        // Issue #118: with the gate it only gets what the gate leaves, once recording has ended.
+        if (!gating_) {
+            listener.audio = [backend, generation](const float* samples, std::size_t count, bool speaking) {
+                backend->audio(generation, samples, count, speaking);
+            };
+        }
     }
+    recorded_ = generation;
     input_->start(max_seconds, std::move(listener));
     // The built-in model loads while the user speaks (the first time takes about a second).
     backend->start(session);
+    if (gating_) gate_->load();
 }
 
 void VoiceService::stream_step(uint64_t generation) {
@@ -526,46 +538,83 @@ void VoiceService::recording_failed(uint64_t generation, VoiceRecorder::Error er
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_) return;
+        const uint32_t owner = owner_;
         dropped = drop_locked();
+        ui_->show_message(owner, message_for(error), {});
     }
     bool heard = false;
     input_->stop(&heard);
-    ui_->show_message(message_for(error));
     let_go(dropped);
 }
 
 void VoiceService::end_with(uint64_t generation, Message message) {
+    const std::wstring trouble = trouble_of(message);
+    Dropped dropped;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (generation != generation_) return;
+        const uint32_t owner = owner_;
+        dropped = drop_locked();
+        ui_->show_message(owner, message, trouble);
+    }
+    let_go(dropped);
+}
+
+void VoiceService::end_silently(uint64_t generation) {
     Dropped dropped;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_) return;
         dropped = drop_locked();
+        ui_->hide();
     }
-    show_message(message);
     let_go(dropped);
 }
 
-void VoiceService::show_message(Message message) {
-    std::string trouble;
+std::wstring VoiceService::trouble_of(Message message) {
     std::shared_ptr<const cxxime::Config> config;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         config = config_;
     }
     const bool broken = message == Message::kPluginNotReady || message == Message::kPluginFailed || message == Message::kPluginTimeout;
-    if (broken && config) {
-        trouble = plugin::trouble_text(host_, plugin::Capability::kVoice, *config);
+    return broken && config ? wide(plugin::trouble_text(host_, plugin::Capability::kVoice, *config)) : std::wstring();
+}
+
+bool VoiceService::keep_own_voice(uint64_t generation, std::vector<float>* samples, bool* gated) {
+    using cxxime::voice::GateResult;
+    const auto cancelled = [this, generation] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return stopping_ || generation != generation_;
+    };
+    std::vector<float> own;
+    const GateResult result = gate_->run(*samples, cancelled, &own);
+    if (result == GateResult::kCancelled) return false;
+    // Muted sound still makes a model write a word or two, so whether anyone speaks is asked again.
+    if (result == GateResult::kNotFound || (result == GateResult::kOk && !input_->heard(own))) {
+        end_with(generation, Message::kOwnVoiceNotFound);
+        return false;
     }
-    if (trouble.empty()) {
-        ui_->show_message(message);
-    } else {
-        ui_->show_trouble(message, wide(trouble));
-    }
+    *gated = result == GateResult::kOk;
+    if (*gated) *samples = std::move(own);
+    return true;
 }
 
 void VoiceService::finish_recording(uint64_t generation) {
     bool heard = false;
     std::vector<float> samples = input_->stop(&heard);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (generation != generation_ || phase_ != Phase::kRecognizing || !backend_) return;
+    }
+    // Nobody spoke, or it ended before the microphone was started: nothing is recognized, and nothing leaves Zhiyi.
+    if (!heard || samples.empty()) {
+        end_with(generation, Message::kNoSpeech);
+        return;
+    }
+    bool gated = false;
+    if (gating_ && !keep_own_voice(generation, &samples, &gated)) return;
+    // The gate's time is not the plugin's.
     const auto ended = Clock::now();
     VoiceSession session;
     VoiceBackend* backend = nullptr;
@@ -575,6 +624,7 @@ void VoiceService::finish_recording(uint64_t generation) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_ || phase_ != Phase::kRecognizing || !backend_) return;
         session = session_locked();
+        session.gated = gated;
         backend = backend_;
         if (hold_) {
             // 8.5: ready by max(P + L, E + 3 s) (waiting for it is not part of the budget); the budget
@@ -583,18 +633,22 @@ void VoiceService::finish_recording(uint64_t generation) {
             deadline.ready_by = (std::max)(pressed_ + std::chrono::milliseconds(options.load_timeout_ms),
                                            ended + std::chrono::duration_cast<Clock::duration>(kReadyAfterEnd));
             const double seconds = samples.size() / static_cast<double>(cxxime::voice::kSampleRate);
+            // A "stream" plugin's rtf is for what is left at the end; with the gate it gets everything only now.
+            const double rtf = gating_ && live_ ? (std::max)(options.rtf, 1.0) : options.rtf;
             const auto budget = std::chrono::milliseconds(options.timeout_ms) +
-                                std::chrono::milliseconds(static_cast<long long>(options.rtf * seconds * 1000.0));
+                                std::chrono::milliseconds(static_cast<long long>(rtf * seconds * 1000.0));
             deadline.budget = (std::min)(std::chrono::duration_cast<std::chrono::milliseconds>(kMaxBudget), budget);
             // Its backstop: the worst case without knowing when it was ready (the host's deadline comes first).
             give_up_at_ = deadline.ready_by + deadline.budget + kBackstop;
             sent_at_ = ended;
         }
     }
-    // Nobody spoke: nothing is recognized, and nothing leaves Zhiyi.
-    if (!heard) {
-        end_with(generation, Message::kNoSpeech);
-        return;
+    // What a "stream" plugin did not get while recording.
+    if (gating_ && backend->live(session)) {
+        for (std::size_t at = 0; at < samples.size(); at += cxxime::voice::kVadWindow) {
+            backend->audio(generation, samples.data() + at,
+                           (std::min)(samples.size() - at, static_cast<std::size_t>(cxxime::voice::kVadWindow)), true);
+        }
     }
     // Returns at once with a plugin (the host calls back); the built-in model recognizes now.
     backend->finish(session, std::move(samples), deadline, [this, generation](VoiceOutcome outcome) {
@@ -617,18 +671,15 @@ void VoiceService::complete(uint64_t generation, VoiceOutcome outcome) {
         end_with(generation, *outcome.message);
         return;
     }
-    if (!outcome.text) {  // cancelled, or the server is closing: nothing shown
-        Dropped dropped;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (generation != generation_) return;
-            dropped = drop_locked();
-        }
-        ui_->hide();
-        let_go(dropped);
+    if (!outcome.text) {  // cancelled, or the server is closing
+        end_silently(generation);
         return;
     }
-    std::string text = tidy(std::move(*outcome.text), owner, &outcome.shortened);
+    std::string text = tidy(std::move(*outcome.text), owner);
+    if (const std::size_t fits = cxxime::whole_characters(text, room_for(owner)); fits < text.size()) {
+        text.resize(fits);
+        outcome.shortened = true;
+    }
     if (text.empty()) {
         end_with(generation, Message::kNoText);
         return;
@@ -646,13 +697,13 @@ void VoiceService::complete(uint64_t generation, VoiceOutcome outcome) {
         hold = hold_;
         hold_ = 0;
         give_up_at_ = Clock::time_point::max();
+        if (outcome.shortened) {
+            ui_->show_message(owner, Message::kShortened, {});
+        } else {
+            ui_->hide();
+        }
     }
     if (hold && host_) host_->release(hold);
-    if (outcome.shortened) {
-        ui_->show_message(Message::kShortened);
-    } else {
-        ui_->hide();
-    }
 }
 
 void VoiceService::watch_plugin() {
@@ -679,46 +730,35 @@ void VoiceService::watch_plugin() {
         if (message) {
             end_with(generation, *message);
         } else {
-            Dropped dropped;
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (generation != generation_) return;
-                dropped = drop_locked();
-            }
-            ui_->hide();
-            let_go(dropped);
+            end_silently(generation);
         }
         return;
     }
     if (phase != Phase::kRecognizing) return;
     // The seconds waited, once a second; the backstop past the host's latest deadline.
-    std::wstring name;
-    int seconds = -1;
     bool give_up = false;
-    bool kept = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_ || phase_ != Phase::kRecognizing) return;
         give_up = now >= give_up_at_;
-        kept = live_ && partial_shown_;
         const int waited = sent_at_ == Clock::time_point{} ? 0
                                : static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - sent_at_).count());
-        if (waited != shown_seconds_) {
+        if (!give_up && waited != shown_seconds_) {
             shown_seconds_ = waited;
-            seconds = waited;
-            name = wide(manifest_.name);
+            show_plugin_wait_locked();
         }
     }
     if (give_up) {
         CXXIME_LOG(L"%s", L"voice: no result from the voice plugin past its deadline");
         end_with(generation, Message::kPluginTimeout);
-        return;
     }
-    if (seconds < 0) return;
-    if (kept) {
-        ui_->show_recognizing_keeping_text(name, seconds);
+}
+
+void VoiceService::show_plugin_wait_locked() {
+    if (live_ && partial_shown_) {
+        ui_->show_recognizing_keeping_text(wide(manifest_.name), shown_seconds_);  // 8.1: the last text stays
     } else {
-        ui_->show_recognizing(name, seconds);
+        ui_->show_recognizing(wide(manifest_.name), shown_seconds_);
     }
 }
 
@@ -744,7 +784,7 @@ void VoiceService::show_plugin_partial(uint64_t generation) {
     ui_->show_partial(wide(live_text_));
 }
 
-std::string VoiceService::tidy(std::string text, uint32_t owner, bool* shortened) {
+std::string VoiceService::tidy(std::string text, uint32_t owner) {
     const Sessions::Punctuation punctuation =
         sessions_.punctuation ? sessions_.punctuation(owner) : Sessions::Punctuation{};
     if ((punctuation.chinese || punctuation.english) && punctuation.table) {
@@ -762,13 +802,6 @@ std::string VoiceService::tidy(std::string text, uint32_t owner, bool* shortened
             text.erase(at, 1);
         }
         while (!text.empty() && text.back() == ' ') text.pop_back();
-    }
-    // Room in the answer (cut at a character boundary).
-    if (text.size() >= cxxime::kVoiceTextCapacity) {
-        std::size_t cut = cxxime::kVoiceTextCapacity - 1;
-        while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
-        text.resize(cut);
-        if (shortened) *shortened = true;
     }
     return text;
 }

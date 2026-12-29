@@ -177,6 +177,19 @@ void TextService::_open_keyboard(const char* reason) {
     _set_keyboard_open(true, reason);
 }
 
+// With a switch key or the taskbar: English was shown while it was closed, so this is a switch of the
+// language (issue #128) unless English is typed anyway.
+void TextService::_open_keyboard_by_user(const char* reason) {
+    cxxime::ImeStatus status;
+    {
+        std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
+        status = _lastImeStatus;
+    }
+    const cxxime::ImeStatus before = _shown_status(status);
+    _open_keyboard(reason);
+    if (_has_synced_ime_status()) _note_language_switch(before, _shown_status(status));
+}
+
 // Closed by a program (ImmSetOpenStatus) or a system hotkey that is no switch key (Ctrl+Space
 // when it is not one): like Microsoft Pinyin, the input method is off until it is opened again,
 // keys going to the program as typed. The Chinese / English mode stays as it is.
@@ -396,8 +409,12 @@ STDMETHODIMP TextService::OnChange(REFGUID rguid) {
             // opens the keyboard (its key event finds the press claimed).
             if (open) {
                 const int slot = _held_switch_key();
-                if (slot >= 0) _claim_switch_key_press(slot);
-                _set_keyboard_open(true, "opened");
+                if (slot >= 0) {
+                    _claim_switch_key_press(slot);
+                    _open_keyboard_by_user("opened");
+                } else {
+                    _set_keyboard_open(true, "opened");
+                }
             }
             return S_OK;
         }

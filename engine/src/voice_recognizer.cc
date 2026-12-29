@@ -16,6 +16,8 @@
 #include <dml_provider_factory.h>
 #include <onnxruntime_cxx_api.h>
 
+#include "onnx_runtime.h"
+#include "voice_fft.h"
 #include "voice_ort.h"
 
 namespace cxxime {
@@ -23,12 +25,14 @@ namespace voice {
 
 namespace {
 
+using detail::fft;
+using detail::kFftSize;
+using detail::kPi;
+
 constexpr std::size_t kFrameLength = 400;  // 25 ms
 constexpr std::size_t kFrameShift = 160;   // 10 ms
-constexpr std::size_t kFftSize = 512;
 constexpr double kPreemphasis = 0.97;
 constexpr double kLowFrequency = 20.0;
-constexpr double kPi = 3.14159265358979323846;
 
 double mel_scale(double hz) { return 1127.0 * std::log(1.0 + hz / 700.0); }
 
@@ -75,35 +79,6 @@ const std::vector<double>& hamming_window() {
         return w;
     }();
     return window;
-}
-
-// In-place radix-2 FFT of kFftSize points.
-void fft(std::vector<std::complex<double>>& a) {
-    static const std::vector<std::complex<double>> twiddles = [] {
-        std::vector<std::complex<double>> t(kFftSize / 2);
-        for (std::size_t i = 0; i < t.size(); ++i) {
-            t[i] = std::polar(1.0, -2.0 * kPi * i / kFftSize);
-        }
-        return t;
-    }();
-    const std::size_t n = a.size();
-    for (std::size_t i = 1, j = 0; i < n; ++i) {
-        std::size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
-    }
-    for (std::size_t length = 2; length <= n; length <<= 1) {
-        const std::size_t step = n / length;
-        for (std::size_t start = 0; start < n; start += length) {
-            for (std::size_t k = 0; k < length / 2; ++k) {
-                const std::complex<double> u = a[start + k];
-                const std::complex<double> v = a[start + k + length / 2] * twiddles[k * step];
-                a[start + k] = u + v;
-                a[start + k + length / 2] = u - v;
-            }
-        }
-    }
 }
 
 std::string ort_error(const Ort::Exception& e) { return std::string("onnxruntime: ") + e.what(); }
@@ -213,11 +188,7 @@ Ort::Env& voice_ort_env() { return ort_env(); }
 
 }  // namespace detail
 
-bool runtime_available() {
-    return LoadLibraryExW(L"onnxruntime.dll", nullptr,
-                          LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) !=
-           nullptr;
-}
+bool runtime_available() { return load_onnx_runtime(); }
 
 int cpu_threads() {
     const unsigned cores = std::thread::hardware_concurrency();

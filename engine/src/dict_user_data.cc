@@ -17,11 +17,14 @@
 #include <cxxime/listed_words.h>
 #include <cxxime/typo_suppressions.h>
 #include <cxxime/manual_candidate_order.h>
+#include <cxxime/pinyin_user_code.h>
 #include <cxxime/query_budget.h>
+#include <cxxime/steady_text.h>
 #include <cxxime/told_words.h>
 #include <cxxime/user_lexicon.h>
 
 #include "binary_format.h"
+#include "lattice_source.h"
 
 namespace cxxime {
 namespace {
@@ -137,8 +140,9 @@ bool Dict::is_listed_word(const std::string& text) const {
 }
 
 bool Dict::made_by_user(const std::string& text) const {
-    std::lock_guard<std::mutex> lock(extension_words_mutex_);
-    return std::any_of(own_words_.begin(), own_words_.end(), [&](const ExtensionWord& word) { return word.text == text; });
+    const auto own = std::atomic_load(&own_words_);
+    return own && std::any_of(own->words().begin(), own->words().end(),
+                              [&](const ExtensionLexicon::Word& word) { return word.text == text; });
 }
 
 bool Dict::is_own_word(const Candidate& word) const {
@@ -212,6 +216,90 @@ void Dict::visit_user_words(bool learned, const VisitWord& visit) const {
     if (learned) candidate_preference_->visit(visit);
 }
 
+void Dict::visit_learned(const VisitLearned& visit) const {
+    candidate_preference_->visit_all_uses([&](const CandidatePreference::Use& use) {
+        visit(use.text, use.syllables, use.weight, use.sentence);
+    });
+}
+
+std::optional<Candidate> Dict::begun_own_word(std::size_t min_characters, int min_uses, bool learned,
+                                              std::string_view first_letters, const BegunWord& begun) const {
+    struct Found {
+        std::string text;
+        std::string syllables;
+        CandidateOrigin origin;
+        std::uint64_t last_use;  // 0: added, not committed yet
+    };
+    std::vector<Found> found;
+    const auto fits = [&](std::string_view text, std::string_view syllables) {
+        return begun(text, syllables) && count_characters(std::string(text)) >= min_characters;
+    };
+    if (const auto listed = listed_words()) {
+        for (const std::uint32_t place : listed->mine()) {
+            const ExtensionWord& word = listed->at(place);
+            if (fits(word.text, word.code)) found.push_back({word.text, word.code, CandidateOrigin::kUser, 0});
+        }
+    }
+    user_lexicon_->visit([&](std::string_view text, std::string_view reading) {
+        const auto add = [&](std::string_view syllables) {
+            if (!fits(text, syllables)) return false;
+            found.push_back({std::string(text), std::string(syllables), CandidateOrigin::kUser, 0});
+            return true;
+        };
+        if (reading.find(':') != std::string_view::npos) {
+            add(reading);
+            return;
+        }
+        // An entry may have its code only: one syllable per character.
+        const std::size_t characters = count_characters(std::string(text));
+        if (reading.empty() || characters < min_characters || first_letters.find(reading.front()) == std::string_view::npos) return;
+        for (const std::string& syllables : pinyin_readings_of(reading, characters)) {
+            if (add(syllables)) break;
+        }
+    });
+    if (learned) {
+        candidate_preference_->visit_uses(first_letters, [&](const CandidatePreference::Use& use) {
+            const auto added = std::find_if(found.begin(), found.end(), [&](const Found& word) {
+                return word.text == use.text && word.syllables == use.syllables;
+            });
+            if (added != found.end()) {
+                added->last_use = use.sequence;
+            } else if (use.commits >= min_uses && fits(use.text, use.syllables)) {
+                found.push_back({use.text, use.syllables,
+                                 use.sentence ? CandidateOrigin::kComposed : CandidateOrigin::kLearned, use.sequence});
+            }
+        });
+    }
+    // The words the user hid, and those of a word list he turned off, stay away as in apply_candidate_preferences.
+    found.erase(std::remove_if(found.begin(), found.end(),
+                               [&](const Found& word) {
+                                   return is_system_entry_disabled(word.text) || is_withheld(word.text);
+                               }),
+                found.end());
+    const auto last = std::max_element(found.begin(), found.end(),
+                                       [](const Found& a, const Found& b) { return a.last_use < b.last_use; });
+    if (last == found.end()) return std::nullopt;
+    Candidate word;
+    word.text = last->text;
+    word.syllables = last->syllables;
+    word.code = last->syllables;
+    word.code.erase(std::remove(word.code.begin(), word.code.end(), ':'), word.code.end());
+    word.origin = last->origin;
+    word.learned = last->last_use != 0;
+    return word;
+}
+
+double Dict::highest_recent_use(std::string_view first_letters, const BegunWord& reads) const {
+    double highest = 0.0;
+    candidate_preference_->visit_uses(first_letters, [&](const CandidatePreference::Use& use) {
+        if (use.weight <= highest || !reads(use.text, use.syllables)) return;
+        // Hidden words, as in begun_own_word.
+        if (is_system_entry_disabled(use.text) || is_withheld(use.text)) return;
+        highest = use.weight;
+    });
+    return highest;
+}
+
 size_t Dict::user_entry_count() const { return user_lexicon_->entry_count(); }
 
 uint64_t Dict::user_dict_version() const {
@@ -219,38 +307,39 @@ uint64_t Dict::user_dict_version() const {
     return user_lexicon_->version() + (extension_generation_.load() << 40);
 }
 
-void Dict::set_extension(std::vector<ExtensionWord> words, std::vector<std::string> withheld) {
-    if (kind_ != UserDictKind::PINYIN) {
-        // A code table: built with its own words (set_own_words).
-        std::lock_guard<std::mutex> lock(extension_words_mutex_);
-        list_words_ = std::move(words);
-        list_withheld_ = std::move(withheld);
-        rebuild_table_extension();
-        return;
-    }
+bool Dict::set_extension(std::vector<ExtensionWord> words, const std::atomic<bool>* give_up) {
     std::shared_ptr<const ExtensionLexicon> extension;
-    if (!words.empty() || !withheld.empty()) {
-        extension = ExtensionLexicon::build_pinyin(std::move(words), syllabary_, std::move(withheld));
+    if (!words.empty()) {
+        if (kind_ == UserDictKind::PINYIN) {
+            extension = ExtensionLexicon::build_pinyin(std::move(words), syllabary_, give_up);
+            if (extension) index_listed_words(*this, *extension);
+        } else {
+            extension = ExtensionLexicon::build_wubi(std::move(words));
+        }
+        if (!extension || (give_up && *give_up)) return false;
     }
     std::atomic_store(&extension_, std::move(extension));
     ++extension_generation_;
+    return true;
+}
+
+void Dict::set_withheld(std::unordered_set<std::string> words) {
+    std::shared_ptr<const std::unordered_set<std::string>> withheld;
+    if (!words.empty()) withheld = std::make_shared<const std::unordered_set<std::string>>(std::move(words));
+    std::atomic_store(&withheld_, std::move(withheld));
+    ++extension_generation_;
+}
+
+bool Dict::is_withheld(const std::string& text) const {
+    const auto withheld = std::atomic_load(&withheld_);
+    return withheld && withheld->count(text) != 0;
 }
 
 void Dict::set_own_words(std::vector<ExtensionWord> words) {
     if (kind_ == UserDictKind::PINYIN) return;
-    std::lock_guard<std::mutex> lock(extension_words_mutex_);
-    own_words_ = std::move(words);
-    rebuild_table_extension();
-}
-
-void Dict::rebuild_table_extension() {
-    std::vector<ExtensionWord> all = list_words_;
-    all.insert(all.end(), own_words_.begin(), own_words_.end());
-    std::shared_ptr<const ExtensionLexicon> extension;
-    if (!all.empty() || !list_withheld_.empty()) {
-        extension = ExtensionLexicon::build_wubi(std::move(all), list_withheld_);
-    }
-    std::atomic_store(&extension_, std::move(extension));
+    std::shared_ptr<const ExtensionLexicon> own;
+    if (!words.empty()) own = ExtensionLexicon::build_wubi(std::move(words));
+    std::atomic_store(&own_words_, std::move(own));
     ++extension_generation_;
 }
 
@@ -351,6 +440,10 @@ bool Dict::revoke_candidate_preference(const CandidatePreferenceReceipt& receipt
     return candidate_preference_->revoke(receipt);
 }
 
+RecentUse Dict::recent_use(const Candidate& candidate, const std::string& code) const {
+    return candidate_preference_->recent_use(candidate, code);
+}
+
 namespace {
 
 // A tentative (picked once) word rises within its ranking group, as x20 frequency.
@@ -373,7 +466,6 @@ void Dict::apply_candidate_preferences(const std::string& code, CandidateSource 
     }
     auto preferences = candidate_preference_->preferred_candidates(code, source);
     const bool filter_disabled = disabled_system_entry_count() != 0;
-    const auto extension = std::atomic_load(&extension_);
     for (auto& preference : preferences) {
         if (filter_disabled && is_system_entry_disabled(preference.text) &&
             preference.origin != CandidateOrigin::kUser) {
@@ -401,7 +493,7 @@ void Dict::apply_candidate_preferences(const std::string& code, CandidateSource 
         }
         if (!preference_candidate_available(preference, source)) {
             // A word of a disabled word list is hidden with its list.
-            if (!add_unlisted || (extension && extension->is_withheld(preference.text))) {
+            if (!add_unlisted || is_withheld(preference.text)) {
                 continue;
             }
             preference.frequency = kFallbackCandidateScore;
@@ -429,10 +521,8 @@ bool Dict::preference_candidate_available(const Candidate& candidate,
         return true;
     }
     const std::string& target_code = candidate.syllables.empty() ? candidate.code : candidate.syllables;
-    if (const auto extension = std::atomic_load(&extension_)) {
-        if (extension->contains(candidate.text, target_code)) {
-            return true;
-        }
+    for (const auto& words : {std::atomic_load(&extension_), std::atomic_load(&own_words_)}) {
+        if (words && words->contains(candidate.text, target_code)) return true;
     }
     return system_holds(candidate, source);
 }

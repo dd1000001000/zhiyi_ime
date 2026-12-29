@@ -17,7 +17,7 @@
 
   var cards = [
     window.ZhiyiMcp.create({ card: "mcp-enable", server: "mcp-server", methods: "mcp-methods", changes: "mcp-changes" }),
-    window.ZhiyiAdvanced.create({ enable: "uni-enable", model: "uni-model", offline: "uni-offline", device: "uni-device",
+    window.ZhiyiAdvanced.create({ enable: "uni-enable", model: "uni-model", files: "uni-files", offline: "uni-offline", device: "uni-device",
       mixed: "uni-mixed", hans: "uni-mixed-hans", en: "uni-mixed-en", hant: "uni-mixed-hant", space: "uni-mixed-space", expand: "uni-mixed-expand",
       correct: "uni-correct", shortcut: "uni-correct-key", memory: "uni-memory", auto: "uni-memory-auto", list: "uni-memory-list",
       choice: "uni-choice", predict: "uni-predict" }),
@@ -152,10 +152,11 @@
     { id: "mcp-enable", title: "playground.mcp.title", desc: "playground.mcp.desc", path: "playground.mcp.enable", keywords: "人工智能 助手 智能体 代理 大模型 实验 agent assistant claude chatgpt experiment" },
     { id: "mcp-server", title: "playground.mcp.server", desc: "playground.mcp.server_desc", options: ["playground.mcp.copy_command", "playground.mcp.copy_json"], keywords: "连接 路径 命令 配置 stdio zhiyi-mcp.exe connect path command config" },
     { id: "mcp-methods", title: "playground.mcp.tab_methods", desc: "playground.mcp.reconnect", options: ["playground.mcp.list_settings", "playground.mcp.list_skins", "playground.mcp.list_changes", "playground.mcp.change_appearance", "playground.mcp.use_skin", "playground.mcp.change_typing",
-      "playground.mcp.change_keys", "playground.mcp.change_languages", "playground.mcp.change_voice", "playground.mcp.change_translation", "playground.mcp.change_models", "playground.mcp.change_privacy", "playground.mcp.change_system"], keywords: "权限 工具 MCP AI permission tools" },
+      "playground.mcp.change_keys", "playground.mcp.change_languages", "playground.mcp.change_voice", "playground.mcp.change_translation", "playground.mcp.change_models", "playground.mcp.change_system"], keywords: "权限 工具 MCP AI permission tools" },
     { id: "mcp-changes", title: "playground.mcp.tab_changes", keywords: "AI 改过什么 记录 历史 MCP history log" },
     { id: "uni-enable", title: "playground.uni.title", desc: "playground.uni.desc", path: "playground.uni.enable", keywords: "大模型 本地模型 本机 人工智能 实验 local model llm ai experiment" },
-    { id: "uni-model", title: "playground.uni.model", options: ["learning.download", "learning.check", "learning.remove"], keywords: "高级模型 下载 更新 卸载 advanced model download update remove" },
+    { id: "uni-model", title: "playground.uni.model", path: "playground.uni.model", keywords: "高级模型 0.5B 1.7B 切换 大小 advanced model switch size" },
+    { id: "uni-files", title: "playground.uni.files", options: ["learning.download", "learning.check", "learning.remove"], keywords: "高级模型 下载 更新 卸载 advanced model download update remove" },
     { id: "uni-offline", title: "offline.link", options: ["offline.import"], keywords: "高级模型 离线包 离线 导入 下载 魔搭 offline package import modelscope" },
     { id: "uni-device", title: "learning.translator_device", path: "playground.uni.device", keywords: "高级模型 显卡 GPU CPU 设备 速度 device speed" },
     { id: "uni-mixed", title: "playground.uni.mixed", desc: "playground.uni.mixed_desc", path: "playground.uni.mixed", keywords: "高级模型 拼音 英文 数字 整句 混合 中英混输 advanced model mixed pinyin english tab 自己的模型 插件 plugin own model" },

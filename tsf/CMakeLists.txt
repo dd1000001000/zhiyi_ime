@@ -28,6 +28,7 @@ endif()
 
 add_library(cxxime-tsf SHARED
     src/config_coordinator.cpp
+    src/local_skin.cpp
     src/dllmain.cpp
     src/globals.cpp
     src/class_factory.cpp
@@ -44,7 +45,9 @@ add_library(cxxime-tsf SHARED
     src/text_service_gesture.cpp
     src/text_service_context.cpp
     src/text_service_edit.cpp
+    src/text_service_language_notice.cpp
     src/text_service_layout.cpp
+    src/text_service_popups.cpp
     src/text_service_candidate.cpp
     src/text_service_composition.cpp
     src/text_service_compartment.cpp
@@ -91,6 +94,7 @@ target_link_libraries(cxxime-tsf PRIVATE
     cxxime-ipc
     cxxime-engine
     cxxime-ui
+    cxxime-ui-skin
     ole32
     oleaut32
     uuid

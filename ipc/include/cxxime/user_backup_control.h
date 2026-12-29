@@ -34,6 +34,7 @@ constexpr char kBackupInUse[] = "in_use";           // export: another program h
 constexpr char kBackupTooLarge[] = "too_large";     // export: does not fit in a backup
 constexpr char kBackupNoRoom[] = "no_room";         // import: this computer has as many as it can keep
 constexpr char kBackupNotWritten[] = "not_written"; // import: the file cannot be written
+constexpr char kBackupNoPlugin[] = "no_plugin";     // import: the settings choose it, and it is not here
 
 struct UserBackupControlResult {
     UserBackupOperation operation = UserBackupOperation::kUnknown;

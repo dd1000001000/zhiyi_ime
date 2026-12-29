@@ -32,6 +32,16 @@ cxxime::ExpandedCandidateView expanded_view_for_snapshot(
 bool fill_expanded_glosses(cxxime::ExpandedCandidateView& view,
                            const std::vector<std::pair<std::string, std::string>>& glosses);
 
+// Translations that arrived for the candidates of one page (machine_translator.h): of session `session`, candidate
+// revision `revision`.
+struct LateGlosses {
+    std::uint32_t session = 0;
+    std::uint64_t revision = 0;
+    std::vector<std::pair<std::string, std::string>> glosses;  // source text, encoded gloss
+};
+// They go to the candidates of `snapshot` that have none yet, if it shows that page. True when one was filled.
+bool fill_late_glosses(cxxime::UiPresentationSnapshot& snapshot, const LateGlosses& late);
+
 // 混输: the line drawn with the client's snapshot of candidate revision `snapshot_revision`. `latest` is the session's
 // newest view (closed: none), `shown` the one the window draws now for this session. As above: a view comes before its
 // snapshot, and until then `shown` stays.
@@ -59,9 +69,9 @@ public:
                  std::uint64_t candidate_placement_cycle,
                  std::uint64_t router_revision);
     void update_config(const std::shared_ptr<const cxxime::Config>& config);
-    // Offline translations that arrived after the page was shown (machine_translator.h):
-    // candidates of the latest page with no translation and one of these texts get it.
-    void add_glosses(const std::vector<std::pair<std::string, std::string>>& glosses);
+    // Offline translations (machine_translator.h): fill_late_glosses for the latest page and the expanded
+    // panel's highlighted row. They may come before the client's snapshot of their page, and wait for it.
+    void add_glosses(LateGlosses late);
     // A command for the client whose latest presentation is session `session_id`'s (the
     // generations it carries are that presentation's); false when it is another's.
     bool make_command(std::uint32_t session_id, cxxime::UiCommandType type,
@@ -71,6 +81,8 @@ public:
     void set_expanded_view(std::uint32_t session_id, const cxxime::ExpandedCandidateView& view);
     // 混输: session `session_id`'s line, drawn with the client's snapshot of the same candidate revision.
     void set_mixed_view(std::uint32_t session_id, const cxxime::MixedView& view);
+    // The words of the line's hint row in the UI language of now, for a client that draws it itself. Any thread.
+    cxxime::MixedTexts mixed_texts() const;
     std::uint32_t visible_candidate_count(
         std::uint32_t session_id, const cxxime::CandidateUiContext& context) const;
 

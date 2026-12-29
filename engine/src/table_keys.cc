@@ -149,8 +149,7 @@ void show_table_key_names(CompositionPresentation& presentation, const Compositi
     shown.display_cursor_bytes = moved(presentation.display_cursor_bytes);
     shown.focused_preedit_start_bytes = moved(presentation.focused_preedit_start_bytes);
     shown.focused_preedit_end_bytes = moved(presentation.focused_preedit_end_bytes);
-    shown.corrected_start_bytes = moved(presentation.corrected_start_bytes);
-    shown.corrected_end_bytes = moved(presentation.corrected_end_bytes);
+    for (KeyRange& range : shown.corrected_keys) range = {moved(range.begin), moved(range.end)};
     if (shown.fits_transport()) presentation = std::move(shown);
 }
 

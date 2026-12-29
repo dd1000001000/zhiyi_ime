@@ -13,7 +13,6 @@ namespace skin {
 namespace {
 
 constexpr std::size_t kScaledEntries = 24;
-constexpr std::size_t kScaledBytes = 96 * 1024 * 1024;  // the newest stays whatever its size
 
 void add_to_bounds(RECT* bounds, const RECT& rect, const RECT& monitor) {
     RECT visible = {};
@@ -177,7 +176,7 @@ std::shared_ptr<const SkinBitmap> ScaledImages::scaled(
     entries_.push_front({source, result, width, height});
     std::size_t bytes = 0;
     for (const Entry& entry : entries_) bytes += entry.result->pixels.size();
-    while (entries_.size() > 1 && (entries_.size() > kScaledEntries || bytes > kScaledBytes)) {
+    while (entries_.size() > 1 && (entries_.size() > kScaledEntries || bytes > max_bytes_)) {
         bytes -= entries_.back().result->pixels.size();
         entries_.pop_back();
     }

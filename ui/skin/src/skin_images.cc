@@ -86,6 +86,10 @@ SkinBitmap resample(const SkinBitmap& source, const RECT& part, int width, int h
 std::vector<std::uint8_t> read_image_file(const SkinImage& image) {
     std::vector<std::uint8_t> bytes;
     if (image.file_size == 0 || image.file_size > kSkinMaxImageBytes) return bytes;
+    if (image.bytes) {
+        if (image.bytes->size() == image.file_size) bytes.assign(image.bytes->begin(), image.bytes->end());
+        return bytes;
+    }
     HANDLE file = CreateFileW(image.file.c_str(), GENERIC_READ,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);

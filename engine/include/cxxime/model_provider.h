@@ -74,6 +74,10 @@ bool plugin_chosen(const Config& config, ModelScenario scenario);
 bool translate_plugin_chosen(const Config& config);
 bool voice_plugin_chosen(const Config& config);
 
+// Whether the user's plugins, of every kind, may be used in a box: in an ordinary one (known, and not private), and
+// with plugins.in_private_boxes in any. The ONE rule. What is typed in a private box is still not learned, counted or logged.
+bool plugins_allowed(const Config& config, bool ordinary_box);
+
 // The functions of 高级模型 (uni_model.h). Each is served by the downloaded model or by the user's own, a plugin
 // (plugins.convert / correct / remember / advanced_rank / advanced_next), never both. 高级选词 and 高级联想 come on top
 // of 选词 and 联想 above, whose providers they do not change.

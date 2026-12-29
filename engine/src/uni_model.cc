@@ -97,8 +97,8 @@ std::string first_characters(const std::string& text, size_t count) {
     return text.substr(0, end);
 }
 
-// A note as the LoRAs were trained with it: one line, in the script of the tag (Traditional: always the Taiwan forms, as
-// OpenCC's s2tw). The others (记忆总结) get it as it is.
+}  // namespace
+
 std::string note_line(const std::string& note, const std::string& tag) {
     std::string line = laya::replace_all(composed(note), "\r\n", " ");
     std::replace_if(line.begin(), line.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
@@ -107,12 +107,10 @@ std::string note_line(const std::string& note, const std::string& tag) {
     if (hant || tag.rfind("简体", 0) == 0) {
         const std::shared_ptr<const ScriptConverter> converter = ScriptConverter::shared();
         if (!hant) line = converter->convert(line, ConvertDirection::kToSimplified);
-        else line = converter->traditional_text(line, Variant::kTaiwan);
+        else if (converter->has_simplified_only(line)) line = converter->traditional_text(line, Variant::kTaiwan);
     }
     return first_characters(safe(line), kMaxNote);
 }
-
-}  // namespace
 
 const char* lora_id(Lora lora) { return kLoraIds[static_cast<int>(lora)]; }
 
@@ -134,14 +132,21 @@ std::vector<std::string> InstalledModel::can(Lora lora) const {
     return found == loras.end() ? std::vector<std::string>() : found->can;
 }
 
+bool InstalledModel::can(Lora lora, const std::string& what) const {
+    const std::vector<std::string> all = can(lora);
+    return std::find(all.begin(), all.end(), what) != all.end();
+}
+
 bool operator==(const InstalledModel& a, const InstalledModel& b) {
     return a.version == b.version && a.dir == b.dir && a.server == b.server && a.base == b.base &&
            std::equal(a.loras.begin(), a.loras.end(), b.loras.begin(), b.loras.end(),
                       [](const InstalledLora& x, const InstalledLora& y) { return x.lora == y.lora && x.file == y.file; });
 }
 
-bool find_installed(InstalledModel* installed) {
-    const std::wstring root = wide(local_data_dir()) + wide(kUniDir) + L"\\";
+const char* model_dir(bool large) { return large ? kUniLargeDir : kUniDir; }
+
+bool find_installed(bool large, InstalledModel* installed) {
+    const std::wstring root = wide(local_data_dir()) + wide(model_dir(large)) + L"\\";
     std::ifstream file(root + wide(kUniInstalled));
     const nlohmann::json state = nlohmann::json::parse(file, nullptr, false);
     const auto text = [](const nlohmann::json& object, const char* name) {
@@ -188,7 +193,20 @@ bool mixed_ready(const Config& config) {
     if (!config.uni.enable) return false;
     if (!own_model(config.plugins, AdvancedFunction::kConvert).empty()) return true;
     InstalledModel installed;
-    return find_installed(&installed) && installed.has(Lora::kCompose);
+    return find_installed(config.uni.large_model(), &installed) && installed.has(Lora::kCompose);
+}
+
+bool mixed_reads_code(const Config& config) {
+    if (!own_model(config.plugins, AdvancedFunction::kConvert).empty()) return true;
+    InstalledModel installed;
+    return find_installed(config.uni.large_model(), &installed) && installed.can(Lora::kCompose, kUniCanCode);
+}
+
+bool correct_ready(const Config& config) {
+    if (!config.uni.enable || !config.uni.correct.enable) return false;
+    if (!own_model(config.plugins, AdvancedFunction::kCorrect).empty()) return true;
+    InstalledModel installed;
+    return !config.uni.device.empty() && find_installed(config.uni.large_model(), &installed) && installed.has(Lora::kCorrect);
 }
 
 std::string prompt_start(const Prompt& prompt) {
@@ -268,7 +286,8 @@ bool Model::start(const InstalledModel& installed, const Options& options, std::
     launch.cancel = options.cancel;
     // --kv-unified: the slots share one cache, so an idle one costs nothing (and /score needs it). -fit off: the
     // server would otherwise choose a smaller context by itself.
-    launch.arguments = L" -np " + std::to_wstring(slots) + L" -c " + std::to_wstring((std::max)(kSlotTokens * slots, kMinContext)) +
+    const int context = options.context_tokens > 0 ? options.context_tokens : (std::max)(kSlotTokens * slots, kMinContext);
+    launch.arguments = L" -np " + std::to_wstring(slots) + L" -c " + std::to_wstring(context) +
                        L" --kv-unified -fit off --spec-type ngram-simple --spec-ngram-simple-size-n " +
                        std::to_wstring(kGuessAfter) + L" --spec-ngram-simple-size-m " + std::to_wstring(kGuessTokens);
     if (!installed.loras.empty()) {

@@ -80,6 +80,31 @@ Programs that were open before Zhiyi was updated have to be restarted first.
 
 A model is loaded when you first speak and unloaded after 10 minutes without use.
 
+## Only my own voice
+
+When others talk nearby, only what you say becomes text. Off by default; under "Only my own voice" in Settings > Voice input:
+
+1. Download the "Speaker model" (about 115 MB).
+2. In a quiet place click "Record", read the sentence shown in your normal voice, about 10 seconds, and click "Done". Any other
+   words will do too, in any language. At least 4 seconds of speech are needed; a sample is at most 15 seconds long.
+3. Turn on "Type only what I say".
+
+When you finish speaking, Zhiyi finds the parts of the recording spoken by the person in the sample, mutes the rest, and hands the
+result to the built-in model or the voice plugin. Private input boxes work the same.
+
+- **There is a wait**: about 0.2 s for 5 s of speech, 1 to 2 s for a minute. It runs on the CPU only.
+- **The text shown while you speak is not filtered yet**; the filtered one replaces it when you finish. A plugin that gives text
+  while you speak gets the sound only after you finish, so it shows none meanwhile.
+- A pause is judged by the unfiltered recording: while others keep talking, it does not finish by itself; press the key.
+- When your voice is not found, nothing is typed and the message "Your voice was not heard" is shown. If this happens often, record
+  the sample again with the microphone you normally use.
+- Where you and somebody else talk at the same time, the other voice stays. Very similar voices may not be told apart. This is not a
+  way to verify who is speaking.
+- Without the model or the sample, or if the model fails, the whole recording is recognized as usual.
+
+The sample is kept on this computer. Backups you export include it, not encrypted; see the [privacy notice](privacy.en.md#voice-input-not-part-of-this-program).
+You can delete it in the same place at any time.
+
 ## Voice plugins
 
 Choose a plugin in the Voice row of Settings > Models; see [Model plugins](model-plugins.en.md). It needs a second confirmation,
@@ -91,7 +116,8 @@ because it gets your recordings.
 - While waiting for a plugin, the voice bar shows the seconds passed; Esc cancels.
 - If the plugin fails, times out, or its settings are changed meanwhile, the recording stops and the reason is shown. The built-in
   model is not used instead.
-- Voice plugins are not used in password and private input boxes.
+- By default, voice plugins are not used in password and private input boxes, and the voice bar says so. To use them there, turn on
+  "Use plugins in password boxes and incognito windows too" in Settings > General. The built-in models are not affected.
 
 ## Messages
 
@@ -101,6 +127,7 @@ When something goes wrong, a message is shown where the voice bar is, and nothin
 |---|---|
 | No speech detected | Nobody spoke in the recording |
 | No text recognized | Someone spoke, but no text was recognized |
+| Your voice was not heard | "Type only what I say" is on and the voice of the sample is not in the recording. You can record the sample again |
 | No microphone found, The microphone cannot be used | There is no microphone, or it failed |
 | Microphone access is off | Let desktop apps use the microphone in Windows Settings > Privacy & security > Microphone |
 | Download the voice model in Settings first | No model has been downloaded |
@@ -116,6 +143,7 @@ When something goes wrong, a message is shown where the voice bar is, and nothin
   use, copy, modify and share it, naming its source and authors and keeping the model name.
 - Qwen3-ASR-0.6B (Qwen team, Alibaba): Apache-2.0. Zhiyi exported the official weights to ONNX and quantized them, without
   retraining.
+- Nemotron 3 Diarization (NVIDIA, exported by onnx-community; tells speakers apart): OpenMDW License Agreement 1.1.
 - Silero VAD (tells whether someone speaks): MIT.
 
 The full license texts are downloaded with the models.
@@ -131,22 +159,37 @@ For developers.
   `server/src/voice_plugin_backend.cc`. Graphics cards are used through DirectML.
 - **Speech detection**: Silero VAD only drives the waveform and finds speech and pauses; the model always gets the whole recording.
   The installer puts a copy next to `zhiyi-server.exe`, used with a voice plugin when no built-in model is downloaded.
+- **Only my own voice**: `engine/src/own_voice.cc`. After the recording, the sample, 0.5 s of silence and the recording go through
+  Nemotron 3 Diarization in one run, which gives for every 10 ms how likely each of up to 8 people is talking. The one who talks most
+  in the sample is the user; the recording is muted wherever that person does not talk. Silero VAD then checks what is left for speech.
 - **Text while speaking**: Qwen3-ASR recognizes the whole recording so far again and again, and once more at the end; the last
   result counts.
-- **Voice bar**: `server/src/voice_overlay.cc`; it does not take the focus.
+- **Voice bar**: `server/src/voice_bar.cc` decides what it shows, `ui/src/popups/voice_popup.cc` draws it; it does not take the focus.
+  The server draws it, and in the search box, Start and Store apps the input method component does. Its stop button only ends a
+  recording, it never starts one.
 - **Text**: the input method component polls with `VOICE_STATUS` and shows the result as its own composition
   (`tsf/src/text_service_voice.cpp`); when the input box changes it sends `VOICE_CANCEL`.
   With `voice.text_in_box` on, the poll carries `kVoiceStatusTextInBox`: the server then also returns the text so far while recording
   and recognizing, and does not draw it on the voice bar.
+  An answer carries at most 8000 bytes of text (`kMaxVoiceTextBytes`), in `voice_text` and `voice_text_rest`. A program started before
+  the update still has the old component, which reads only the first 2047 bytes (about 680 Chinese characters): the input box shows and
+  keeps that much, and the voice bar shows how the text goes on. Restarting the program lifts this.
 - **Model files**: in the GitHub release tagged `voice` and on the ModelScope mirror, each model with a signed manifest
-  (`voice.json`, `voice-qwen3-asr.json`). They are installed in `voice\v<version>\` and `voice-qwen3-asr\v<version>\` in the local
-  data folder; the file names are in `engine/include/cxxime/voice_files.h`. Timing results are kept in `voice-gpu.json`.
+  (`voice.json`, `voice-qwen3-asr.json`, and `voice-own.json` for the speaker model). They are installed in `voice\v<version>\`,
+  `voice-qwen3-asr\v<version>\` and `voice-own\v<version>\` in the local data folder; the file names are in `engine/include/cxxime/voice_files.h`. Timing results are kept in `voice-gpu.json`.
 
 Settings found only in the configuration file:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `voice.max_seconds` | 120 | Longest recording in seconds (5–300); an input takes about 680 Chinese characters, of a longer text only the beginning is typed |
+| `voice.max_seconds` | 120 | Longest recording in seconds (5–300); an input takes about 2600 Chinese characters, of a longer text only the beginning is typed |
 | `voice.auto_stop_ms` | 2000 | Pause that finishes a recording (500–10000 ms, 0 = never); only for "press twice" |
+| `voice.message_ms` | 2200 | How long "No speech detected" and the like stay (500–10000 ms) |
 | `voice.min_gpu_memory_mb` | 1000 | Cards with less memory are not listed |
+| `voice.own_voice_threshold` | 0.5 | Only my own voice: how likely it must be that you are talking (0.05–0.95); lower keeps more sound, perhaps also of others |
+| `voice.own_voice_margin_ms` | 100 | Kept before and after each stretch of your speech (0–1000 ms) |
+| `voice.own_voice_fade_ms` | 20 | Fade at both ends of a stretch (0–100 ms) |
+| `voice.own_voice_lead_ms` | 300 | When you speak right at the start, silence is added in front until there is at least this much (0–1000 ms) |
+| `voice.own_voice_sample_max_seconds` | 15 | Longest voice sample in seconds (5–30) |
+| `voice.own_voice_sample_min_ms` | 4000 | Speech a voice sample needs at least (1000–10000 ms) |
 | `shortcuts.hold_ms` | 400 | How long a key is held to count as a hold (100–2000 ms) |

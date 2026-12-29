@@ -1,27 +1,35 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// 改错's window under the text (correction_painter.h draws it). Its own thread; it never takes the focus.
+// 改错's window as a popup (popup_host.h): its place, its words, its time.
 #ifndef CXXIME_SERVER_CORRECTION_PANEL_H_
 #define CXXIME_SERVER_CORRECTION_PANEL_H_
 
+#include <cstdint>
 #include <memory>
 
+#include <windows.h>
+
 #include "correction_ui.h"
+#include "popup_host.h"
 
 class CorrectionPanel : public CorrectionUi {
 public:
-    CorrectionPanel();
-    ~CorrectionPanel() override;
-    bool start(Events events) override;
+    explicit CorrectionPanel(PopupHost& host) : host_(host) {}
+    void start(Clicked clicked) override;
     void stop() override;
-    void update_config(const std::shared_ptr<const cxxime::Config>& config) override;
-    void open(const cxxime::CorrectionStart& place) override;
-    void show(const CorrectionView& view) override;
+    void update_config(const std::shared_ptr<const cxxime::Config>& config) override { config_ = config; }
+    void open(std::uint32_t session, const cxxime::CorrectionStart& place) override;
+    void show(const CorrectionState& state) override;
     void hide() override;
+    void copy(const std::wstring& text) override { host_.copy_text(text); }
 
 private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
+    PopupHost& host_;
+    std::shared_ptr<const cxxime::Config> config_;
+    std::uint32_t session_ = 0;
+    std::uint64_t number_ = 0;  // of texts opened
+    RECT text_ = {};
+    HWND front_ = nullptr;
 };
 
 #endif  // CXXIME_SERVER_CORRECTION_PANEL_H_

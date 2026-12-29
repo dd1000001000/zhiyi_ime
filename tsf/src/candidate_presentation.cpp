@@ -60,8 +60,7 @@ void CandidatePresentation::update_content(const cxxime::CandidatePresentationPa
                                            bool letter_labels,
                                            std::size_t aux_suffix_bytes,
                                            bool aux_error,
-                                           std::size_t corrected_start,
-                                           std::size_t corrected_end) {
+                                           cxxime::KeyRanges corrected_keys) {
     advance_generation();
     if (initial_layout_wait_) {
         caret_jump_pending_ = false;
@@ -80,11 +79,8 @@ void CandidatePresentation::update_content(const cxxime::CandidatePresentationPa
                             ? aux_suffix_bytes
                             : 0;
     aux_error_ = aux_error;
-    const bool corrected_valid = converted_prefix_bytes_ <= corrected_start &&
-                                 corrected_start < corrected_end &&
-                                 corrected_end <= popup_preedit_.size() - aux_suffix_bytes_;
-    corrected_start_ = corrected_valid ? corrected_start : 0;
-    corrected_end_ = corrected_valid ? corrected_end : 0;
+    corrected_keys_ = cxxime::key_ranges_within(std::move(corrected_keys), converted_prefix_bytes_,
+                                                popup_preedit_.size() - aux_suffix_bytes_);
     if (focused_preedit_start_ < converted_prefix_bytes_ ||
         focused_preedit_end_ < focused_preedit_start_) {
         focused_preedit_start_ = popup_preedit_.size();
@@ -124,7 +120,7 @@ void CandidatePresentation::update_page(const cxxime::CandidatePresentationPage&
     update_content(page, popup_preedit_, popup_preedit_cursor_, converted_prefix_bytes_,
                    candidate_revision, page_current, page_total, focused_preedit_start_,
                    focused_preedit_end_, has_syllable_boundaries_, false, aux_suffix_bytes_,
-                   aux_error_, corrected_start_, corrected_end_);
+                   aux_error_, corrected_keys_);
 }
 
 void CandidatePresentation::set_ownership(CandidateOwnership ownership) {
@@ -395,8 +391,7 @@ void CandidatePresentation::finish() {
     letter_labels_ = false;
     aux_suffix_bytes_ = 0;
     aux_error_ = false;
-    corrected_start_ = 0;
-    corrected_end_ = 0;
+    corrected_keys_.clear();
     candidate_revision_ = 0;
     reset_position_state();
 }

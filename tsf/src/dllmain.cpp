@@ -8,7 +8,10 @@
 #include "text_service.h"
 #include "tsf_log_writer.h"
 
+#include <cxxime/candidate_window.h>
 #include <cxxime/data_path.h>
+#include <cxxime/popups/popup_window.h>
+#include <cxxime/skin_draw.h>
 
 // Forward declarations for DllRegisterServer/DllUnregisterServer
 STDAPI DllUnregisterServer();
@@ -26,7 +29,13 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD dwReason, LPVOID reserved) {
         cxxime_tsf::request_tsf_log_writer_stop();
         cxxime::remove_all_thread_key_hooks();  // normally removed at deactivation
         // Unloaded (not process exit): the menu owners went at deactivation, so the class can go.
-        if (!reserved) cxxime_tsf::unregister_menu_owner_class();
+        // The same for the candidate window's and the popups'.
+        if (!reserved) {
+            cxxime_tsf::unregister_menu_owner_class();
+            cxxime::CandidateWindow::unregister_class();
+            cxxime::PopupWindow::unregister_class();
+            cxxime::unregister_skin_window_class();
+        }
         DeleteCriticalSection(&g_cs);
         break;
     }

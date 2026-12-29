@@ -520,14 +520,36 @@ RECT candidate_anchor_rect(const RECT& caret, const RECT& composition_start) {
     return rc;
 }
 
-void clear_line_of_qt_program(HWND focus, RECT* rect) {
+namespace {
+
+bool is_qt_window(HWND window) {
+    wchar_t name[64] = {};  // Qt51514QWindowIcon, Qt6QWindowIcon, ...
+    return window && GetClassNameW(window, name, 64) >= 2 && name[0] == L'Q' && name[1] == L't';
+}
+
+int qt_line_height(HWND window) {
     constexpr int kLineDip = 28;  // a line of a chat box, with room for a larger font
-    wchar_t name[64] = {};        // Qt51514QWindowIcon, Qt6QWindowIcon, ...
-    if (!rect || !focus || GetClassNameW(focus, name, 64) < 2 || name[0] != L'Q' || name[1] != L't') {
+    const UINT dpi = GetDpiForWindow(window);
+    return MulDiv(kLineDip, dpi ? static_cast<int>(dpi) : 96, 96);
+}
+
+} // namespace
+
+void clear_line_of_qt_program(HWND focus, RECT* rect) {
+    if (!rect || !is_qt_window(focus)) {
         return;
     }
-    const UINT dpi = GetDpiForWindow(focus);
     rect->bottom = rect->top;
-    rect->top -= MulDiv(kLineDip, dpi ? static_cast<int>(dpi) : 96, 96);
+    rect->top -= qt_line_height(focus);
+}
+
+bool imm_program_caret_rect(HWND focus, RECT* rect) {
+    if (!foreground_caret_rect(focus, rect)) {
+        return false;
+    }
+    if (is_qt_window(focus)) {
+        rect->bottom = rect->top + qt_line_height(focus);
+    }
+    return true;
 }
 } // namespace cxxime_tsf

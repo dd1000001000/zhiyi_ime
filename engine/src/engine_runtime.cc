@@ -6,6 +6,8 @@
 
 #include <cxxime/pinyin_scheme.h>
 
+#include "lattice_source.h"
+
 namespace cxxime {
 
 namespace {
@@ -36,7 +38,12 @@ EngineRuntimeState::EngineRuntimeState(
     , pinyin_resources_(std::move(pinyin_resources))
     , symbol_table_(std::move(symbol_table))
     , shuangpin_resources_(std::move(shuangpin_resources))
-    , pinyin_query_policy_(query_policy(config_, *pinyin_resources_)) {}
+    , pinyin_query_policy_(query_policy(config_, *pinyin_resources_))
+    , lattice_source_(LatticeSource::make(config_, pinyin_dict_,
+                                          config_.pinyin_style == PinyinStyle::kShuangpin && shuangpin_resources_
+                                              ? *shuangpin_resources_
+                                              : *pinyin_resources_,
+                                          pinyin_query_policy_)) {}
 
 std::shared_ptr<const EngineRuntimeState>
 EngineRuntimeState::create(Config config, std::shared_ptr<Dict> pinyin_dict,

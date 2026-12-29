@@ -17,6 +17,7 @@
 #include <cxxime/input_methods.h>
 #include <cxxime/logging.h>
 
+#include "local_skin.h"
 #include "taskbar_theme_watcher.h"
 #include "tsf_log_writer.h"
 
@@ -56,6 +57,18 @@ public:
             theme_source_.reset();
         }
         client_.stop();
+        std::unique_ptr<LocalSkin> skin;  // its thread may be in local_skin_loaded
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            skin = std::move(local_skin_);
+        }
+    }
+
+    void use_local_skin() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (local_skin_) return;
+        local_skin_ = std::make_unique<LocalSkin>(control_pipe_name_, [this]() { local_skin_loaded(); });
+        ask_for_skin();
     }
 
     ConfigSnapshot subscribe(HWND window, std::uint32_t id) {
@@ -110,16 +123,37 @@ private:
         }
     }
 
-    void post_theme_changed() {
+    void post_theme_changed() { post(WM_CXXIME_THEME_CHANGED); }
+
+    void post(UINT message) {
         std::vector<Subscriber> subscribers;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             subscribers = subscribers_;
         }
         for (const auto& subscriber : subscribers) {
-            PostMessageW(subscriber.window, WM_CXXIME_THEME_CHANGED,
-                         static_cast<WPARAM>(subscriber.id), 0);
+            PostMessageW(subscriber.window, message, static_cast<WPARAM>(subscriber.id), 0);
         }
+    }
+
+    // With mutex_: the snapshot's skin, now or when local_skin_loaded is called.
+    void ask_for_skin() {
+        if (!local_skin_) return;
+        const cxxime::Config& config = *snapshot_.config;
+        std::shared_ptr<const cxxime::SkinPackage> package =
+            local_skin_->want(config.skin_version, std::uint64_t(config.local_skin_max_kb) * 1024, config.local_skin_retries);
+        if (package == config.skin_package) return;
+        auto skinned = std::make_shared<cxxime::Config>(config);
+        skinned->skin_package = std::move(package);
+        snapshot_.config = std::move(skinned);
+    }
+
+    void local_skin_loaded() {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            ask_for_skin();
+        }
+        post(WM_CXXIME_LOCAL_SKIN);
     }
 
     void apply_snapshot(cxxime::ConfigGeneration generation, const std::string& config_json) {
@@ -143,6 +177,7 @@ private:
             snapshot_.config = config;
             snapshot_.hant_ready = hant_ready;
             snapshot_.hant_not_installed = std::move(hant_not_installed);
+            ask_for_skin();
             subscribers = subscribers_;
         }
 
@@ -164,6 +199,7 @@ private:
     std::wstring control_pipe_name_;  // empty: the real one
     std::function<std::unique_ptr<ThemeChangeSource>()> theme_source_factory_;
     std::unique_ptr<ThemeChangeSource> theme_source_;
+    std::unique_ptr<LocalSkin> local_skin_;  // only in a program whose candidate window is drawn here
     cxxime::ControlClient client_;
 };
 
@@ -213,6 +249,11 @@ void shutdown_tsf_log_writer_if_no_config_subscribers() {
 void set_config_coordinator_test_hooks(ConfigCoordinatorTestHooks hooks) {
     std::lock_guard<std::mutex> lock(g_coordinator_mutex);
     g_test_hooks = std::move(hooks);
+}
+
+void use_local_skin() {
+    std::lock_guard<std::mutex> lock(g_coordinator_mutex);
+    if (g_coordinator) g_coordinator->use_local_skin();
 }
 
 ConfigSnapshot current_config_snapshot() {

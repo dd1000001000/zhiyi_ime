@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 
-from dictionary_bundle_layout import HANT_NGRAM, HANT_PACKAGE_ROLES
+from dictionary_bundle_layout import HANT_NGRAM, HANT_PACKAGE_ROLES, YUE_NGRAM
 from install_payload import aux_code_pack_files
 from package_checks.common import (
     MACHINE_X64,
@@ -155,8 +155,8 @@ def check_default_config(errors: list[str], dist_dir: str) -> None:
 def check_traditional_data(errors: list[str], dist_dir: str) -> None:
     """P19 (owner, plan A 2026-12-17): the installer carries all of the Traditional Chinese data and
     nothing is downloaded: every Traditional role in dictionary_manifest.json (pinyin-hant.* with the
-    regions file, wubi86-hant.*, the four tables/<id>.*), the zh-Hant word n-gram as
-    ngram/zh-Hant.ngram, and the licenses the tables and the dictionary need."""
+    regions file, wubi86-hant.*, the four tables/<id>.*), the word n-grams
+    ngram/zh-Hant.ngram and zh-yue.ngram, and the licenses the tables and the dictionary need."""
     manifest_path = os.path.join(dist_dir, "data", "dictionary_manifest.json")
     try:
         manifest = json.loads(read_text(manifest_path))
@@ -166,14 +166,16 @@ def check_traditional_data(errors: list[str], dist_dir: str) -> None:
     absent = sorted(HANT_PACKAGE_ROLES - roles)
     if absent:
         add_error(errors, "Traditional Chinese data missing in dictionary_manifest.json: " + ", ".join(absent))
-    require_file(errors, os.path.join(dist_dir, "ngram", HANT_NGRAM), dist_dir)
+    for name in (HANT_NGRAM, YUE_NGRAM):
+        require_file(errors, os.path.join(dist_dir, "ngram", name), dist_dir)
     for name in ("LGPL-3.0.txt", "LGPL-2.1.txt", "Array-Input-Method-Public-License.txt", "CC-BY-4.0.txt"):
         require_file(errors, os.path.join(dist_dir, "licenses", name), dist_dir)
     notices_path = os.path.join(dist_dir, "THIRD_PARTY_NOTICES.txt")
     if os.path.isfile(notices_path):
         notices = read_text(notices_path)
         for text in ("Traditional Chinese pinyin dictionary", "Built-in Traditional Chinese shape tables",
-                     f"ngram/{HANT_NGRAM}", "Zhuyin tone table", "Jyutping dictionary", "licenses/CC-BY-4.0.txt"):
+                     f"ngram/{HANT_NGRAM}", f"ngram/{YUE_NGRAM}", "Zhuyin tone table", "Jyutping dictionary",
+                     "licenses/CC-BY-4.0.txt"):
             require_text(errors, notices, text, "THIRD_PARTY_NOTICES.txt")
 
 

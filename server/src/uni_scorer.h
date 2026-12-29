@@ -35,7 +35,7 @@ struct ScoreModel {
     // Changes with every edit of the notes; part of the key of kept answers. Cheap: also asked on a key's thread.
     std::function<std::uint64_t()> notes_revision;
     // What the installed LoRA learned beyond the first ones (uni_files.h kUniCan...). Reads a file; may be empty.
-    std::function<std::vector<std::string>(cxxime::uni::Lora lora)> can;
+    std::function<std::vector<std::string>(const cxxime::Config& config, cxxime::uni::Lora lora)> can;
     // 高级联想: the words of these notes that may join the page, at most predict.note_words. Called as add_notes is.
     std::function<std::vector<std::string>(const cxxime::PluginRankQuery& query, const std::vector<std::string>& notes)> note_words;
 };
@@ -54,8 +54,10 @@ public:
     // The switch, 高级模型 and a device are on, no model of the user's own is chosen for it, and the model did not fail in
     // the last 30 s. Asked on every key.
     bool active() const override;
+    bool paused() const;  // not active only because it failed or is not installed: looked at again after the 30 s
     bool ready() const;
     bool reads(const std::string& scheme) const override;  // 五笔 only with a LoRA that learned it
+    bool word_units() const override;
     std::optional<cxxime::PluginRankAnswer> cached(const cxxime::PluginRankQuery& query) override;
     // What the prompt says before the question: the text (steady_text) and the notes (steady_notes.h).
     struct Reading {

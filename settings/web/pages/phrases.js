@@ -79,6 +79,59 @@
   }
   function load() { return B.call("phrases.list").then(shown, failed); }
 
+  // What "Insert date" offers: a text key and the variables it inserts (docs/custom-phrases.md).
+  function dates() {
+    var english = document.documentElement.lang.indexOf("en") === 0;
+    return [
+      { key: "phrases.date_full", v: english ? "$year-$month_mm-$day_dd" : "$year年$month月$day日" },
+      { key: "phrases.date_month_day", v: english ? "$month_mm-$day_dd" : "$month月$day日" },
+      { key: "phrases.date_digits", v: "$year$month_mm$day_dd" },
+      { key: "phrases.date_week", v: "$week" },
+      { key: "phrases.date_weekday", v: "星期$weekday_cn" },
+      { key: "phrases.date_time", v: "$fullhour:$minute" },
+    ];
+  }
+  // Puts the variables at the caret, after the "#" (and its day offset, "#[+1]") a phrase with
+  // variables starts with. insertText keeps Ctrl+Z.
+  function insertDate(box, variables) {
+    var start = /^(#(\[[+-]\d+\])?)?/.exec(box.value)[0].length;
+    var from = Math.max(start, box.selectionStart), to = Math.max(start, box.selectionEnd);
+    box.focus();
+    if (!start) {
+      box.setSelectionRange(0, 0);
+      document.execCommand("insertText", false, "#");
+      from++;
+      to++;
+    }
+    box.setSelectionRange(from, to);
+    document.execCommand("insertText", false, variables);
+  }
+  function dateMenu(button, box) {
+    if (U.menuOpenFor(button)) { U.closeMenu(true); return; }
+    var items = dates();
+    B.call("phrases.expand", { texts: items.map(function (d) { return "#" + d.v; }) }).then(function (r) {
+      if (!document.contains(button)) return;  // the drawer was closed meanwhile
+      U.showMenu(button, items.map(function (d, i) { return { v: d.v, text: t(d.key), sub: r.texts[i] }; }), null,
+        function (v) { insertDate(box, v); });
+    }, failed);
+  }
+  // The line under the box: what a phrase with variables would type now, a moment after the last key.
+  function bindPreview(box, line) {
+    var timer = 0, asked = 0;
+    function show(text) { line.textContent = text ? t("phrases.now", text) : ""; }
+    function ask() {
+      var mine = asked;
+      B.call("phrases.expand", { texts: [box.value] }).then(function (r) { if (mine === asked) show(r.texts[0]); }, function () {});
+    }
+    function changed() {
+      asked++;  // an answer still on its way is late
+      clearTimeout(timer);
+      if (box.value[0] === "#") timer = setTimeout(ask, 200); else show("");
+    }
+    box.addEventListener("input", changed);
+    changed();
+  }
+
   // The add / edit drawer: code (letters, lower-cased, "/" at the end for the gather key), position 1..9, the text (many lines).
   function edit(r) {
     var editing = !!r;
@@ -90,7 +143,10 @@
         '<div class="field"><span class="field-label" id="ph-pos-label">' + esc(label("phrases.position_label")) + '</span><button type="button" class="select ph-pos" id="ph-pos"' +
           ' data-kind="select" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="ph-pos-label ph-pos-val"><span class="val" id="ph-pos-val">' + position + "</span>" +
           U.svg('<path d="M3 4.5 6 7.5 9 4.5"/>', "0 0 12 12") + "</button></div>" +
-        '<label class="field"><span class="field-label">' + esc(t("phrases.text_label")) + '</span><textarea class="text-input ph-text" id="ph-text" rows="8" spellcheck="false"></textarea></label>' +
+        '<div class="field"><div class="ph-text-head"><label class="field-label" for="ph-text">' + esc(t("phrases.text_label")) + "</label>" +
+          '<button type="button" class="select" id="ph-date" data-kind="select" aria-haspopup="listbox" aria-expanded="false"><span class="val">' + esc(t("phrases.insert_date")) + "</span>" +
+          U.svg('<path d="M3 4.5 6 7.5 9 4.5"/>', "0 0 12 12") + "</button></div>" +
+          '<textarea class="text-input ph-text" id="ph-text" rows="8" spellcheck="false"></textarea><div class="ph-now" id="ph-now" role="status"></div></div>' +
         '<div class="field-error" id="ph-error" role="alert"></div>',
       buttons: [{ id: "ok", text: t(editing ? "phrases.save" : "phrases.add"), primary: true }, { id: "cancel", text: t("phrases.cancel") }],
       onOpen: function (panel) {
@@ -114,6 +170,9 @@
         });
         text.addEventListener("input", check);
         check();
+        bindPreview(text, panel.querySelector("#ph-now"));
+        var date = panel.querySelector("#ph-date");
+        date.addEventListener("click", function () { dateMenu(date, text); });
         // Position 1..9 in the same list button as the pages' (app.js opens it on ↓ too).
         var pos = panel.querySelector("#ph-pos");
         var items = [];

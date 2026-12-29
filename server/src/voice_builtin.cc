@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The server's parts of VoiceService (voice_service.h): the bar (VoiceOverlay), the microphone with
-// Silero VAD (VoiceRecorder) and the built-in recognizer (SenseVoice or Qwen3-ASR). Apart from
+// The server's parts of VoiceService (voice_service.h): the bar (VoiceBar), the microphone with
+// Silero VAD (VoiceRecorder), the built-in recognizer (SenseVoice or Qwen3-ASR) and "only my own voice"
+// (OwnVoiceGate). Apart from
 // voice_service.cc so that its tests link none of them. The recognizer code is the one VoiceService had
 // before the F3 seams, moved as it was.
 #include <windows.h>
@@ -13,11 +14,12 @@
 
 #include <cxxime/gpu_adapters.h>
 #include <cxxime/logging.h>
+#include <cxxime/own_voice.h>
 #include <cxxime/qwen_asr.h>
 #include <cxxime/voice_files.h>
 #include <cxxime/voice_recognizer.h>
 
-#include "voice_overlay.h"
+#include "voice_bar.h"
 #include "voice_recorder.h"
 #include "voice_service.h"
 
@@ -36,7 +38,7 @@ cxxime::voice::VoiceModel model_kind(const cxxime::Config& config) {
 class RecorderInput : public VoiceInput {
 public:
     bool load_detector(const cxxime::Config& config, std::string* error) override {
-        const std::wstring vad = find_vad(config);
+        const std::wstring vad = cxxime::voice::find_vad(model_kind(config));
         if (vad.empty()) {
             if (error) *error = "model not installed";
             return false;
@@ -52,27 +54,16 @@ public:
     std::vector<float> stop(bool* heard) override { return recorder_.stop(heard); }
     std::vector<float> snapshot() override { return recorder_.snapshot(); }
     bool recording() const override { return recorder_.recording(); }
-
-private:
-    // The VAD of the chosen model; else (a voice plugin, F3 D4) one next to the server, or of any model
-    // installed.
-    static std::wstring find_vad(const cxxime::Config& config) {
-        cxxime::voice::InstalledModel installed;
-        if (cxxime::voice::find_installed(model_kind(config), &installed)) return installed.vad;
-        wchar_t path[MAX_PATH] = {};
-        const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-        if (length > 0 && length < MAX_PATH) {
-            std::wstring beside(path, length);
-            beside.resize(beside.find_last_of(L'\\') + 1);
-            beside += L"silero_vad.onnx";
-            if (GetFileAttributesW(beside.c_str()) != INVALID_FILE_ATTRIBUTES) return beside;
+    bool heard(const std::vector<float>& samples) override {
+        constexpr std::size_t kWindow = cxxime::voice::kVadWindow;
+        detector_.reset();
+        for (std::size_t at = 0; at + kWindow <= samples.size() && !detector_.heard(); at += kWindow) {
+            detector_.accept(samples.data() + at);
         }
-        for (const auto kind : {cxxime::voice::VoiceModel::kSenseVoice, cxxime::voice::VoiceModel::kQwen}) {
-            if (cxxime::voice::find_installed(kind, &installed)) return installed.vad;
-        }
-        return {};
+        return detector_.heard();
     }
 
+private:
     VoiceRecorder recorder_;
     cxxime::voice::SpeechDetector detector_;
     std::wstring detector_model_;
@@ -123,7 +114,7 @@ public:
             cxxime::voice::parse_language(session.language.empty() ? "auto" : session.language);
         // Qwen after text while speaking: what those steps computed is reused.
         const bool loaded = ensure_recognizer(*session.config, &error);
-        const bool streamed = loaded && qwen_ && streamed_generation_ == session.generation;
+        const bool streamed = loaded && qwen_ && !session.gated && streamed_generation_ == session.generation;
         const auto recognizing = Clock::now();  // issue #78: the model's time, not its loading
         VoiceOutcome outcome;
         if (!loaded ||
@@ -219,8 +210,69 @@ private:
     std::uint64_t streamed_generation_ = 0;
 };
 
+// "Only my own voice" with the downloaded speaker model.
+class OwnVoice : public VoiceGate {
+public:
+    bool prepare(const cxxime::Config& config) override {
+        cxxime::voice::InstalledOwnVoice installed;
+        if (!config.voice_own_voice || !cxxime::voice::find_own_voice_model(&installed) ||
+            !cxxime::voice::read_own_voice_sample(&sample_)) {
+            return false;
+        }
+        model_ = installed.model;
+        options_.threshold = static_cast<float>(config.voice_own_voice_threshold);
+        options_.margin_ms = config.voice_own_voice_margin_ms;
+        options_.fade_ms = config.voice_own_voice_fade_ms;
+        options_.lead_ms = config.voice_own_voice_lead_ms;
+        return true;
+    }
+
+    void load() override {
+        last_used_ = Clock::now();
+        if (gate_.loaded() && loaded_model_ == model_) return;
+        std::string error;
+        if (!gate_.load(model_, cxxime::voice::cpu_threads(), &error)) {
+            CXXIME_LOG(L"voice: speaker model failed to load: %S", error.c_str());
+            return;
+        }
+        loaded_model_ = model_;
+    }
+
+    cxxime::voice::GateResult run(const std::vector<float>& samples, const std::function<bool()>& cancelled,
+                                  std::vector<float>* gated) override {
+        std::string error;
+        const auto start = Clock::now();
+        const auto result = gate_.run(sample_, samples, options_, cancelled, gated, &error);
+        last_used_ = Clock::now();
+        if (result == cxxime::voice::GateResult::kFailed) {
+            CXXIME_LOG(L"voice: only the user's voice failed, the whole recording is recognized: %S", error.c_str());
+        } else {
+            CXXIME_LOG(L"voice: only the user's voice of %.1f s in %lld ms", samples.size() / 16000.0,
+                       static_cast<long long>(
+                           std::chrono::duration_cast<std::chrono::milliseconds>(last_used_ - start).count()));
+        }
+        return result;
+    }
+
+    void cancel() override { gate_.interrupt(); }
+
+    void idle(Clock::time_point now) override {
+        std::vector<float>().swap(sample_);  // read again for the next recording
+        if (!gate_.loaded() || now - last_used_ <= kModelIdle) return;
+        gate_.unload();
+        CXXIME_LOG(L"%s", L"voice: speaker model unloaded (unused)");
+    }
+
+private:
+    cxxime::voice::OwnVoiceGate gate_;
+    cxxime::voice::GateOptions options_;
+    std::vector<float> sample_;
+    std::wstring model_, loaded_model_;
+    Clock::time_point last_used_{};
+};
+
 }  // namespace
 
-VoiceService::VoiceService()
-    : VoiceService(std::make_unique<VoiceOverlay>(), std::make_unique<RecorderInput>(),
-                   std::make_unique<BuiltinBackend>()) {}
+VoiceService::VoiceService(PopupHost& popups)
+    : VoiceService(std::make_unique<VoiceBar>(popups), std::make_unique<RecorderInput>(),
+                   std::make_unique<BuiltinBackend>(), std::make_unique<OwnVoice>()) {}

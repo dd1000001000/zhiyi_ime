@@ -54,15 +54,26 @@ class Ngram {
 
   // The word's id, -1 for none.
   int64_t word(std::string_view text) const;
+  // All words, by id.
+  size_t word_count() const { return n1_; }
+  std::string_view text(size_t word) const { return word_text(static_cast<int64_t>(word)); }
   // log10 P(w | v) and P(w | u v); u or v -1 for no history.
   double log10_p(int64_t v, int64_t w) const;
   double log10_p(int64_t u, int64_t v, int64_t w) const;
+  // The same for many w after one history: history(u, v) is looked up once (-1: nothing of its own).
+  int64_t history(int64_t u, int64_t v) const { return u < 0 || v < 0 ? -1 : bigram(u, v); }
+  double log10_p_after(int64_t history, int64_t v, int64_t w) const;
 
- private:
+  // The last two words of the text and its log10 P.
   struct State {
     int64_t u, v;
     double score;
   };
+  // The best `count` ways to split the context (its last line's last kContextChars characters) into words, best
+  // first; one without words for an empty context.
+  std::vector<State> context_states(const std::string& context, size_t count) const;
+
+ private:
   int64_t bigram(int64_t v, int64_t w) const;  // index, -1 for none
   // The states at the end of chars[0, n) run from `states` at position `start` (beam).
   std::vector<State> run(const std::vector<std::string>& chars, size_t start, std::vector<State> states) const;

@@ -40,7 +40,7 @@ import zipfile
 from pathlib import Path
 
 import toolchain_info
-from dictionary_bundle_layout import HANT_NGRAM, HANT_NGRAM_SOURCE, PINYIN_SPELLING_FILES
+from dictionary_bundle_layout import HANT_NGRAM, HANT_NGRAM_SOURCE, PINYIN_SPELLING_FILES, YUE_NGRAM
 from install_payload import AUX_CODE_PACK_SUFFIXES, AUX_CODE_SCHEME_IDS, write_install_payload
 from source_date import iso_utc, source_date_epoch
 
@@ -392,7 +392,7 @@ LAYA_OPTIONAL_MODEL_FILES = ("rl_agent_config.json", "laya_decoder.int8.onnx", "
 # graph (laya.int8g.onnx) was also shipped for a graphics card until 1.6.5, when the word choice
 # went to the CPU only - it is shipped now only for a model without a one graph.
 # laya.one.w4.onnx: a Lite model's one graph (zhen-feather-preview-1121 slim), its decoder in the optional files.
-# laya.feather.onnx: zhen-feather-1222 (before: -1212, -1206, -1127), word choice, composition and next words in one file.
+# laya.feather.onnx: zhen-feather-1225 (before: -1222, -1212, -1206, -1127), word choice, composition and next words in one file.
 LAYA_GRAPH_FILES = ("laya.feather.onnx", "laya.one.next.slim.onnx", "laya.one.w4.onnx", "laya.one.fused.int8g.onnx", "laya.one.int8g.onnx",
                     "laya.int8g.onnx")
 # ONNX Runtime links the Visual C++ runtime dynamically (our binaries link it statically).
@@ -503,27 +503,26 @@ def copy_laya_runtime(build_dir: str, config: str) -> None:
         missing("models/ngram/zh.ngram not found (run scripts/fetch_deps.py); packaging without the word n-gram")
 
 
-def copy_hant_ngram(dist_dir: str, source_dir: str = os.path.join(ROOT, "models", "ngram")) -> bool:
-    """The zh-Hant word n-gram (Traditional Chinese data, P19 plan A: in the installer) as
-    ngram/zh-Hant.ngram: models/ngram/zh-Hant-free.ngram from scripts/fetch_deps.py, only with the
-    lock's SHA-256 (the Apache-2.0 release ngram-ml-1024, not another local zh-Hant build)."""
+def copy_hant_ngrams(dist_dir: str, source_dir: str = os.path.join(ROOT, "models", "ngram")) -> bool:
+    """The word n-grams of the Traditional Chinese data (P19 plan A: in the installer): zh-Hant's
+    (models/ngram/zh-Hant-free.ngram, installed as ngram/zh-Hant.ngram) and jyutping's
+    (zh-yue.ngram), from scripts/fetch_deps.py, only with the lock's SHA-256 (not another local
+    build). False when one is missing."""
     import fetch_deps
 
-    source = os.path.join(source_dir, HANT_NGRAM_SOURCE)
-    expected = next(member["sha256"] for member in fetch_deps.item("ngram-hant")["extract"]
-                    if member["to"] == HANT_NGRAM_SOURCE)
-    if not os.path.isfile(source):
-        missing(f"models/ngram/{HANT_NGRAM_SOURCE} not found (run scripts/fetch_deps.py); "
-                "packaging without the zh-Hant word n-gram")
-        return False
-    if fetch_deps.sha256_file(Path(source)) != expected:
-        missing(f"models/ngram/{HANT_NGRAM_SOURCE} is not the file scripts/deps.lock.json pins "
-                "(run scripts/fetch_deps.py); packaging without the zh-Hant word n-gram")
-        return False
-    os.makedirs(os.path.join(dist_dir, "ngram"), exist_ok=True)
-    shutil.copy2(source, os.path.join(dist_dir, "ngram", HANT_NGRAM))
-    print(f"  ngram/{HANT_NGRAM} (from models/ngram/{HANT_NGRAM_SOURCE})")
-    return True
+    complete = True
+    for item, name, installed in (("ngram-hant", HANT_NGRAM_SOURCE, HANT_NGRAM), ("ngram-yue", YUE_NGRAM, YUE_NGRAM)):
+        source = os.path.join(source_dir, name)
+        expected = dict((path.name, sha256) for path, sha256 in fetch_deps.pinned_outputs(fetch_deps.item(item)))[name]
+        if not os.path.isfile(source) or fetch_deps.sha256_file(Path(source)) != expected:
+            missing(f"models/ngram/{name} not found or not the file scripts/deps.lock.json pins "
+                    f"(run scripts/fetch_deps.py); packaging without ngram/{installed}")
+            complete = False
+            continue
+        os.makedirs(os.path.join(dist_dir, "ngram"), exist_ok=True)
+        shutil.copy2(source, os.path.join(dist_dir, "ngram", installed))
+        print(f"  ngram/{installed} (from models/ngram/{name})")
+    return complete
 
 
 def copy_binaries(
@@ -556,7 +555,7 @@ def copy_binaries(
     copy_binary(build_dir, config, "resource", "zhiyi-resources.dll")
     copy_binary(build_dir, config, "server", "zhiyi-server.exe")
     copy_laya_runtime(build_dir, config)
-    copy_hant_ngram(DIST_DIR)
+    copy_hant_ngrams(DIST_DIR)
     copy_binary(build_dir, config, "settings", "zhiyi-settings.exe")
     # The WebView2 settings page (settings/web, user 2026-12-09), next to zhiyi-settings.exe as
     # settings-web\ (web_host.cc web_folder()); install_payload.py lists the folder.
@@ -1210,6 +1209,7 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("    jyutping.* yue_colloquial.txt  Jyutping dictionary + Cantonese colloquial list")
     print("    tables/                Built-in Traditional shape tables")
     print(f"  ngram/{HANT_NGRAM:<17} zh-Hant word n-gram")
+    print(f"  ngram/{YUE_NGRAM:<17} Cantonese word n-gram (jyutping)")
     optional_scripts = [
         ("install.bat", "Installer helper"),
         ("uninstall.bat", "Uninstaller helper"),

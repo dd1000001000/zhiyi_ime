@@ -10,6 +10,7 @@
 #include <cxxime/ipc_server.h>
 
 #include <cxxime/context_wire.h>
+#include <cxxime/view_wire.h>
 
 #include <algorithm>
 #include <cstring>
@@ -58,12 +59,16 @@ bool decode_request(const uint8_t* data, size_t size, IPCRequest* request,
     return false;
 }
 
-void encode_response(const IPCResponse& response, std::vector<uint8_t>* wire) {
+// `view` goes after the struct; one no client could read is left out (encode_local_view keeps to the size).
+void encode_response(IPCResponse response, const std::string& view, std::vector<uint8_t>* wire) {
+    const size_t view_size = view.size() <= kMaxLocalViewBytes ? view.size() : 0;
+    response.view_bytes = static_cast<uint32_t>(view_size);
     IPCWireHeader header = {};
-    header.payload_size = sizeof(response);
-    wire->resize(sizeof(header) + sizeof(response));
+    header.payload_size = static_cast<uint32_t>(sizeof(response) + view_size);
+    wire->resize(sizeof(header) + header.payload_size);
     memcpy(wire->data(), &header, sizeof(header));
     memcpy(wire->data() + sizeof(header), &response, sizeof(response));
+    memcpy(wire->data() + sizeof(header) + sizeof(response), view.data(), view_size);
 }
 
 HANDLE create_pipe_instance(const std::wstring& pipe_name, SecurityAttributes& sa) {
@@ -73,7 +78,7 @@ HANDLE create_pipe_instance(const std::wstring& pipe_name, SecurityAttributes& s
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT |
             PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_UNLIMITED_INSTANCES,
-        65536, 65536, 0,
+        kMaxIpcResponseWire, kMaxIpcMessage, 0,
         sa.get());
 }
 
@@ -305,13 +310,14 @@ void IpcServer::worker_loop() {
                 cleanup_client(ctx);
                 continue;
             }
+            ctx->view.clear();
             if (handler_ex_) {
                 bool malformed = false;
                 const std::string head = context_head_of(ctx->request, payload, payload_size, &malformed);
                 if (malformed) {
                     OutputDebugStringA("[ZhiyiIME] ipc: SET_CONTEXT head fields out of range, head dropped\n");
                 }
-                ctx->response = handler_ex_(ctx->request, head);
+                ctx->response = handler_ex_(ctx->request, head, &ctx->view);
             } else if (handler_) {
                 ctx->response = handler_(ctx->request);
             } else {
@@ -330,7 +336,7 @@ void IpcServer::worker_loop() {
             }
 
             ctx->read_pending = false;
-            encode_response(ctx->response, &ctx->write_buffer);
+            encode_response(ctx->response, ctx->view, &ctx->write_buffer);
             DWORD written = 0;
             if (!WriteFile(ctx->pipe, ctx->write_buffer.data(),
                            static_cast<DWORD>(ctx->write_buffer.size()), &written, &ctx->ol)) {

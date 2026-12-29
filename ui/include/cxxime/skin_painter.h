@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // What the candidate window needs to draw a user skin beyond the colors, geometry and font the
-// configuration already carries. The implementation (cxxime-ui-skin, which has the image codecs)
-// is linked only into the programs that show skins. Elsewhere, as in the TSF modules, there is
+// configuration already carries. The implementation is cxxime-ui-skin; where it is not linked or not
+// installed (the TSF modules, except in the programs whose candidate window they draw), there is
 // none and the window draws as without a skin.
 #ifndef CXXIME_SKIN_PAINTER_H_
 #define CXXIME_SKIN_PAINTER_H_

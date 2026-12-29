@@ -158,6 +158,11 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
         *pfEaten = TRUE;  // asked again before its OnKeyDown: taken once already
         return S_OK;
     }
+    if (_indicator_menu_takes_key(wParam)) {
+        *pfEaten = TRUE;
+        mark_key(_testKeyDownsEaten, wParam, true);
+        return S_OK;
+    }
 
     bool status_key = is_status_key(wParam);
     const char* test_block_reason = _input_context_block_reason(pic);
@@ -200,6 +205,8 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
         mark_key(_testKeyDownsEaten, wParam, true);
         return S_OK;
     }
+    // Not before: the key event of the switch key that has just run is no typing.
+    if (!is_status_key(wParam)) _end_language_notice();
     if (_defers_key_down(wParam)) {
         // Claimed now, typed in OnKeyDown: when the edit target turns it down, the program
         // gets the key as before.
@@ -273,6 +280,10 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         return S_OK;
     }
     // Some apps call OnKeyDown without OnTestKeyDown (e.g. QQ2012)
+    if (_indicator_menu_takes_key(wParam)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
     if (_handle_correction_key(wParam, lParam)) {
         *pfEaten = TRUE;
         return S_OK;
@@ -291,6 +302,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         *pfEaten = TRUE;  // already run for this press (a system hotkey)
         return S_OK;
     }
+    if (!is_status_key(wParam)) _end_language_notice();
     *pfEaten = _ProcessKeyEvent(pic, wParam, lParam, pfEaten);
         if (wParam == VK_CAPITAL) {
         *pfEaten = TRUE;
@@ -704,6 +716,7 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* p
         return E_INVALIDARG;
     }
     *pfEaten = FALSE;
+    _hide_indicator_menu();
     const GUID* keys[] = {&c_guidPreservedKeyAsciiToggle, &c_guidPreservedKeyStyle,
                           &c_guidPreservedKeyPunct, &c_guidPreservedKeyShape,
                           &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect};
@@ -713,7 +726,7 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* p
             if (!_keyboardOpen) {
                 if (slot == kCorrectionKeySlot) break;  // the program's, as every key then
                 // Closed by a program or a hotkey: a switch key opens the keyboard, nothing more.
-                if (_claim_switch_key_press(slot)) _open_keyboard("switch_key_closed");
+                if (_claim_switch_key_press(slot)) _open_keyboard_by_user("switch_key_closed");
                 *pfEaten = TRUE;
                 break;
             }

@@ -12,7 +12,7 @@
 //   (English's), punctuation.zh_hant.keys and punctuation.zh_hant.preset (Traditional's table and
 //   which of its two presets it is on, "corner" | "curly" | "custom"; setting a preset applies it;
 //   only when Traditional's data is installed),
-//   punctuation.auto_pair, and the five switch keys shortcuts.ascii_toggle / english_style /
+//   punctuation.auto_pair, plugins.in_private_boxes, and the five switch keys shortcuts.ascii_toggle / english_style /
 //   punct_toggle / shape_toggle / voice_input (a tapped modifier goes to ascii_composer.switch_key),
 //   ascii_composer.shift_action / caps_action (what a tapped switch key and Caps Lock do, #62).
 // Messages:

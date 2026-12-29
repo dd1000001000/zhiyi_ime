@@ -3,7 +3,7 @@
 // Issue #62 J2: the Cantonese colloquial characters and words (粵語口語字詞) of data/yue_colloquial.txt
 // (data/tools/build_jyutping_dictionary.py): one text a line, '#' comments. With 粵語口語優先
 // (methods.zh_hant.jyutping.colloquial_first) on, a jyutping candidate whose text is in it ranks
-// jyutping.colloquial_boost higher (PinyinTranslator::set_colloquial_boost).
+// jyutping.colloquial_boost higher (the candidate search: engine_lattice.cc; else PinyinTranslator::set_colloquial_boost).
 #ifndef CXXIME_YUE_COLLOQUIAL_H_
 #define CXXIME_YUE_COLLOQUIAL_H_
 

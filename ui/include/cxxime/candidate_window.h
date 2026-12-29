@@ -44,6 +44,9 @@ public:
     CandidateWindow();
     ~CandidateWindow();
 
+    // For a DLL that is unloaded, once its windows are gone.
+    static void unregister_class();
+
     bool create(HWND owner, const Config& config);
     bool ensure_created(HWND owner);
     bool ensure_created_with_ownerless_fallback(HWND preferred_owner, bool* ownerless = nullptr);
@@ -71,12 +74,9 @@ public:
         aux_suffix_bytes_ = suffix_bytes;
         aux_error_ = error;
     }
-    // Issue #64: preedit bytes [start, end) are typed keys the highlighted candidate reads as other
-    // letters (faded); equal: none. Applies from the next update.
-    void set_corrected_keys(size_t start, size_t end) {
-        corrected_start_ = start;
-        corrected_end_ = end;
-    }
+    // Issue #64: the preedit bytes that are typed keys the highlighted candidate reads as other letters (faded).
+    // Applies from the next update.
+    void set_corrected_keys(KeyRanges keys) { corrected_keys_ = std::move(keys); }
     // Issue #69: the expanded panel for the page of the next update (open: the panel; closed
     // and expandable: the bar with the open button; else the plain bar). Horizontal layout only.
     void set_expanded(const ExpandedCandidateView& view) { expanded_view_ = view; }
@@ -108,8 +108,7 @@ public:
     HWND native_handle() const { return hwnd_; }
 
     // A skin (config.skin_package) is drawn by the painter of the registered factory
-    // (skin_painter.h); without one, as in the TSF modules, only its colors, geometry and font
-    // show. This sets a painter of the caller's own instead (before create).
+    // (skin_painter.h); without one only its colors, geometry and font show. This sets a painter of the caller's own instead (before create).
     void set_skin_painter(std::unique_ptr<SkinPainter> painter);
     // False hides the skin's decorations: the caret rectangle cannot be trusted.
     void set_caret_reliable(bool reliable) { caret_reliable_ = reliable; }
@@ -288,8 +287,7 @@ private:
     bool letter_labels_ = false;
     size_t aux_suffix_bytes_ = 0;
     bool aux_error_ = false;
-    size_t corrected_start_ = 0;
-    size_t corrected_end_ = 0;
+    KeyRanges corrected_keys_;
     int preedit_cursor_width_ = 1;
     bool preedit_cursor_emphasized_ = false;
     std::string layout_orientation_ = "horizontal";

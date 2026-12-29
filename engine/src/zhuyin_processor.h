@@ -42,13 +42,23 @@ public:
     bool accepts_code_key(const KeyEvent& event, const Context& context) const override;
     ProcessResult process_key(const KeyEvent& event, Context& context) override;
 
+    // The syllables [first, caret) and the one being typed are these instead; the last, when it has no tone, is still
+    // being typed. False (nothing changes) when their pinyin does not fit.
+    bool replace_syllables(Context& context, std::size_t first, std::vector<ZhuyinComposition::Syllable> syllables);
+
 private:
+    // The symbols of the keys of a syllable being typed.
+    ZhuyinSyllable symbols_of(const std::string& keys) const;
+    // The syllable being typed is made of these keys.
+    void set_typing(ZhuyinComposition& zhuyin, std::string keys);
     // The finished syllable `syllable` (tone typed or not), or nothing when it reads as no syllable.
     std::optional<ZhuyinComposition::Syllable> finish(const ZhuyinSyllable& syllable) const;
     // The pinyin layout: letters spelling several syllables, split into them (the tone goes on the last).
     bool finish_letters(const ZhuyinSyllable& syllable, std::vector<ZhuyinComposition::Syllable>* out) const;
     // Ends the syllable being typed into `zhuyin` (a key that does not fit it); false when it cannot.
     bool end_typing(ZhuyinComposition& zhuyin);
+    // The pinyin layout, letters that are no syllables to their end (zhejiangon): ends those before the rest.
+    bool end_first_letters(ZhuyinComposition& zhuyin);
     ProcessResult type_key(char key, Context& context);
     ProcessResult erase(Context& context);
     // The syllables into the composition's keys; false (nothing changes) when they do not fit.
@@ -71,7 +81,7 @@ private:
     bool esc_closes_only_ = false;
     bool tab_breaks_ = false;
     bool by_char_ = false;  // 逐字式
-    ZhuyinSyllable now_;  // the syllable being typed (Context::zhuyin.typing shows it)
+    ZhuyinSyllable now_;  // the syllable being typed (the symbols of Context::zhuyin.typing_keys)
 };
 
 }  // namespace cxxime

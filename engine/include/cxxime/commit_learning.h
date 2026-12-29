@@ -29,8 +29,12 @@ struct CommitLearningPlan {
     // Issue #64: the letters committed as typed while a typo correction was shown for them
     // (Context::raw_learning_plan): not corrected again (typo_suppressions.h).
     std::string typo_suppression;
+    // Issue #126: the keys, when a direct aux reading (CandidateEntry::aux_reading) was picked and the first page's first
+    // is a usual candidate, or the other way round; and which of the two was picked.
+    std::string aux_choice;
+    bool aux_reading_picked = false;
 
-    bool empty() const { return candidate_preferences.empty() && typo_suppression.empty(); }
+    bool empty() const { return candidate_preferences.empty() && typo_suppression.empty() && aux_choice.empty(); }
 };
 
 CommitLearningPlan make_candidate_learning_plan(const CompositionState& state,

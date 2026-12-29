@@ -23,6 +23,7 @@
 
 #include <cxxime/control_client.h>
 #include <cxxime/machine_translation.h>
+#include <cxxime/own_voice.h>
 #include <cxxime/plugin_package_digest.h>
 #include <cxxime/problem_log.h>
 #include <cxxime/safe_zip.h>
@@ -39,6 +40,7 @@
 #include "plugin_manifest.h"
 #include "settings_service.h"
 #include "switch_keys.h"
+#include "voice_recorder.h"
 
 namespace cxxime {
 namespace settings {
@@ -481,9 +483,13 @@ public:
         return result;
     }
 
-    RemoteCheck check_voice(bool qwen) override {
-        const update::VoiceCheckResult checked = update::check_voice(qwen);
-        remember(checked.status, checked.manifest, &voice_checked_[qwen ? 1 : 0], &voice_shown_[qwen ? 1 : 0]);
+    RemoteCheck check_voice(bool qwen) override { return check_voice_part(voice_part(qwen)); }
+    RemoteCheck check_own_voice() override { return check_voice_part(update::VoicePart::kOwnVoice); }
+
+    RemoteCheck check_voice_part(update::VoicePart part) {
+        const update::VoiceCheckResult checked = update::check_voice(part);
+        const int index = static_cast<int>(part);
+        remember(checked.status, checked.manifest, &voice_checked_[index], &voice_shown_[index]);
         RemoteCheck result;
         result.status = status_of(checked.status);
         result.version = checked.manifest.version;
@@ -512,10 +518,19 @@ public:
 
     Status install_voice(bool qwen, const std::atomic<bool>* cancel, const ProgressMb& progress,
                          std::string* needs_app) override {
+        return install_voice_part(voice_part(qwen), cancel, progress, needs_app);
+    }
+    Status install_own_voice(const std::atomic<bool>* cancel, const ProgressMb& progress, std::string* needs_app) override {
+        return install_voice_part(update::VoicePart::kOwnVoice, cancel, progress, needs_app);
+    }
+
+    Status install_voice_part(update::VoicePart part, const std::atomic<bool>* cancel, const ProgressMb& progress,
+                              std::string* needs_app) {
         if (no_downloads()) return Status::kCancelled;
+        const int index = static_cast<int>(part);
         update::VoiceCheckResult checked;  // the version shown, as install_translator
-        if (!recall(voice_checked_[qwen ? 1 : 0], voice_shown_[qwen ? 1 : 0], &checked.manifest)) {
-            checked = update::check_voice(qwen);
+        if (!recall(voice_checked_[index], voice_shown_[index], &checked.manifest)) {
+            checked = update::check_voice(part);
         } else {
             checked.status = update::Status::kOk;
         }
@@ -525,8 +540,7 @@ public:
             if (needs_app) *needs_app = checked.manifest.min_app;
             return Status::kInvalid;
         }
-        return status_of(model_install::install_voice(checked.manifest, cancel, progress,
-                                                      qwen ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice));
+        return status_of(model_install::install_voice(checked.manifest, cancel, progress, part));
     }
 
     OfflinePackageInfo open_offline(const std::wstring& path) override {
@@ -544,8 +558,10 @@ public:
             break;
         case update::PackageKind::kVoice:
         case update::PackageKind::kQwenVoice:
-            info.kind = package.kind == update::PackageKind::kQwenVoice ? OfflinePackageInfo::Kind::kQwenVoice
-                                                                         : OfflinePackageInfo::Kind::kVoice;
+        case update::PackageKind::kOwnVoice:
+            info.kind = package.kind == update::PackageKind::kOwnVoice    ? OfflinePackageInfo::Kind::kOwnVoice
+                        : package.kind == update::PackageKind::kQwenVoice ? OfflinePackageInfo::Kind::kQwenVoice
+                                                                          : OfflinePackageInfo::Kind::kVoice;
             info.version = package.voice.version;
             info.min_app = package.voice.min_app;
             info.total_mb = package.voice.total_size() >> 20;
@@ -558,6 +574,7 @@ public:
             info.version = package.uni.version;
             info.min_app = package.uni.min_app;
             info.loras = lora_ids(package.uni);
+            info.large = package.uni.large;
             info.total_mb = package.uni.runtime.size + package.uni.base.size;
             for (const update::UniLora& lora : package.uni.loras) info.total_mb += lora.file.size;
             info.total_mb >>= 20;
@@ -580,13 +597,13 @@ public:
         case update::PackageKind::kVoice:
         case update::PackageKind::kQwenVoice:
             return status_of(model_install::install_voice(
-                package.voice, cancel, progress,
-                package.kind == update::PackageKind::kQwenVoice ? voice::VoiceModel::kQwen
-                                                                : voice::VoiceModel::kSenseVoice,
-                &package));
+                package.voice, cancel, progress, voice_part(package.kind == update::PackageKind::kQwenVoice), &package));
+        case update::PackageKind::kOwnVoice:
+            return status_of(model_install::install_voice(package.voice, cancel, progress, update::VoicePart::kOwnVoice,
+                                                          &package));
         case update::PackageKind::kUni:
             // Every function's: who installs from a file may have no network later.
-            return status_of(model_install::install_uni(package.uni, lora_ids(package.uni), cancel, progress, &package));
+            return uni_installed(model_install::install_uni(package.uni, lora_ids(package.uni), cancel, progress, &package));
         default:
             return Status::kInvalid;
         }
@@ -600,18 +617,72 @@ public:
         return !error;
     }
 
-    bool remove_voice(bool qwen) override {
+    bool remove_voice(bool qwen) override { return remove_voice_part(voice_part(qwen)); }
+    bool remove_voice_part(update::VoicePart part) {
         std::error_code error;
-        fs::remove_all(model_install::voice_root(qwen ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice),
-                       error);
+        fs::remove_all(model_install::voice_root(part), error);
         return !error;
     }
 
+    // ---------------------------------------------------------------- 只输入我的声音
+    Installed own_voice_model() override {
+        Installed result;
+        voice::InstalledOwnVoice installed;
+        result.present = voice::find_own_voice_model(&installed);
+        result.version = installed.version;
+        return result;
+    }
+    bool remove_own_voice() override { return remove_voice_part(update::VoicePart::kOwnVoice); }
+    bool has_voice_sample() override {
+        std::vector<float> sample;
+        return voice::read_own_voice_sample(&sample);
+    }
+    bool delete_voice_sample() override { return voice::delete_own_voice_sample(); }
+
+    SampleError start_sample(const Config& config, std::function<void(float level, int seconds)> heard,
+                             std::function<void(SampleError)> ended) override {
+        if (test_mode()) return SampleError::kNoMicrophone;
+        std::lock_guard<std::mutex> lock(sample_mutex_);
+        std::string error;
+        if (!sample_detector_.load(voice::find_vad(voice::parse_voice_model(config.voice_model)), &error)) {
+            return SampleError::kMicrophone;
+        }
+        sample_speech_ = 0;
+        VoiceRecorder::Listener listener;
+        listener.level = [this, heard = std::move(heard), windows = 0](float level, bool speaking) mutable {
+            if (speaking) ++sample_speech_;
+            if (++windows % 4 == 0) heard(level, windows * static_cast<int>(voice::kVadWindow) / voice::kSampleRate);
+        };
+        listener.limit = [ended] { ended(SampleError::kNone); };
+        listener.error = [ended](VoiceRecorder::Error problem) {
+            ended(problem == VoiceRecorder::Error::kNoDevice ? SampleError::kNoMicrophone
+                  : problem == VoiceRecorder::Error::kDenied ? SampleError::kDenied
+                                                             : SampleError::kMicrophone);
+        };
+        sample_recorder_.start(&sample_detector_, config.voice_own_voice_sample_max_seconds, std::move(listener));
+        return SampleError::kNone;
+    }
+
+    SampleError finish_sample(const Config& config) override {
+        std::lock_guard<std::mutex> lock(sample_mutex_);
+        bool any = false;
+        const std::vector<float> sample = sample_recorder_.stop(&any);
+        const int speech_ms = sample_speech_ * static_cast<int>(voice::kVadWindow) * 1000 / voice::kSampleRate;
+        if (speech_ms < config.voice_own_voice_sample_min_ms) return SampleError::kTooShort;
+        return voice::write_own_voice_sample(sample) ? SampleError::kNone : SampleError::kNotSaved;
+    }
+
+    void cancel_sample() override {
+        std::lock_guard<std::mutex> lock(sample_mutex_);
+        bool any = false;
+        sample_recorder_.stop(&any);
+    }
+
     // ---------------------------------------------------------------- 高级模型
-    UniInstalled uni() override {
+    UniInstalled uni(bool large) override {
         UniInstalled result;
         cxxime::uni::InstalledModel installed;
-        if (!cxxime::uni::find_installed(&installed)) return result;
+        if (!cxxime::uni::find_installed(large, &installed)) return result;
         result.present = true;
         result.version = installed.version;
         for (const cxxime::uni::InstalledLora& lora : installed.loras) {
@@ -627,21 +698,21 @@ public:
         return result;
     }
 
-    RemoteCheck check_uni() override {
-        const update::UniCheckResult checked = update::check_uni();
-        remember(checked.status, checked.manifest, &uni_checked_, &uni_shown_);
+    RemoteCheck check_uni(bool large) override {
+        const update::UniCheckResult checked = update::check_uni(large);
+        remember(checked.status, checked.manifest, &uni_checked_[large], &uni_shown_[large]);
         RemoteCheck result;
         result.status = status_of(checked.status);
         result.version = checked.manifest.version;
         return result;
     }
 
-    Status install_uni(const std::vector<std::string>& loras, const std::atomic<bool>* cancel,
+    Status install_uni(bool large, const std::vector<std::string>& loras, const std::atomic<bool>* cancel,
                        const ProgressMb& progress, std::string* needs_app) override {
         if (no_downloads()) return Status::kCancelled;
         update::UniCheckResult checked;  // the version shown, as install_translator
-        if (!recall(uni_checked_, uni_shown_, &checked.manifest)) {
-            checked = update::check_uni();
+        if (!recall(uni_checked_[large], uni_shown_[large], &checked.manifest)) {
+            checked = update::check_uni(large);
         } else {
             checked.status = update::Status::kOk;
         }
@@ -651,24 +722,39 @@ public:
             if (needs_app) *needs_app = checked.manifest.min_app;
             return Status::kInvalid;
         }
-        return status_of(model_install::install_uni(checked.manifest, loras, cancel, progress));
+        return uni_installed(model_install::install_uni(checked.manifest, loras, cancel, progress));
     }
 
-    bool remove_uni() override { return model_install::remove_uni(); }
+    bool remove_uni(bool large) override {
+        const bool gone = model_install::remove_uni(large);
+        uni_changed();
+        return gone;
+    }
+    Status uni_installed(update::Status status) {
+        if (status == update::Status::kOk) uni_changed();
+        return status_of(status);
+    }
+    // zhiyi-server looks at the files again and gives 改错's key to the text services, or takes it from them; "{}" changes
+    // no setting. One that is not running looks when it starts.
+    void uni_changed() {
+        if (server_listening()) patch_server("{}");
+    }
 
-    TranslatorTest test_uni(const std::string& device, int cpu_threads) override {
+    TranslatorTest test_uni(const std::string& device, const Config& config) override {
+        const bool large = config.uni.large_model();
         TranslatorTest tested;
         cxxime::uni::InstalledModel installed;
-        if (!cxxime::uni::find_installed(&installed)) return tested;
+        if (!cxxime::uni::find_installed(large, &installed)) return tested;
         if (test_mode() && device != mt::kCpuDevice) return tested;
-        // zhiyi-server may run the model too: two copies need 3 GB, and a small card would seem not to work.
-        model_install::end_model_servers(model_install::uni_root() / L"");
+        // zhiyi-server may run a model too: two copies need 3 GB and more, and a small card would seem not to work.
+        for (const bool any : {false, true}) model_install::end_model_servers(model_install::uni_root(any) / L"");
         const bool timed = installed.has(cxxime::uni::Lora::kCompose);
         const auto time_on = [&](const std::string& where) {
             cxxime::uni::Model model;
             cxxime::uni::Model::Options options;
             options.device = where;
-            options.threads = cpu_threads;
+            options.threads = config.uni.cpu_threads;
+            if (large) options.context_tokens = config.uni.large.context_tokens;
             std::string error;
             if (!model.start(installed, options, &error)) return 0;
             return timed ? model.time_conversion() : 1;
@@ -780,10 +866,18 @@ private:
     std::mutex checked_mutex_;
     bool translator_checked_ = false;
     update::TranslatorManifest translator_shown_;
-    bool voice_checked_[2] = {};  // [qwen]
-    update::VoiceManifest voice_shown_[2];
-    bool uni_checked_ = false;
-    update::UniManifest uni_shown_;
+    bool voice_checked_[3] = {};  // [VoicePart]
+    update::VoiceManifest voice_shown_[3];
+    static update::VoicePart voice_part(bool qwen) {
+        return qwen ? update::VoicePart::kQwen : update::VoicePart::kSenseVoice;
+    }
+    // The voice sample's recording.
+    std::mutex sample_mutex_;
+    voice::SpeechDetector sample_detector_;
+    std::atomic<int> sample_speech_{0};  // windows with speech
+    VoiceRecorder sample_recorder_;      // after what its thread uses: it ends first
+    bool uni_checked_[2] = {};  // [large]
+    update::UniManifest uni_shown_[2];
 
     // Staging folders a crashed import left behind (our own, older than an hour).
     static void clean_old_staging(const fs::path& plugins) {

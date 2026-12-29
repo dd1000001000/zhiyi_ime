@@ -31,6 +31,9 @@ ListedWords::ListedWords(std::vector<ExtensionWord> words) : words_(std::move(wo
     std::iota(by_text_.begin(), by_text_.end(), 0u);
     std::sort(by_text_.begin(), by_text_.end(),
               [&](std::uint32_t a, std::uint32_t b) { return words_[a].text < words_[b].text; });
+    for (std::uint32_t i = 0; i < words_.size(); ++i) {
+        if (!words_[i].imported) mine_.push_back(i);
+    }
 }
 
 ListedWords::Range ListedWords::read_as(const Range& among, std::string_view reading) const {

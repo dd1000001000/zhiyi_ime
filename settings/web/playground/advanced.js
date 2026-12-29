@@ -30,7 +30,8 @@
         '<div class="progress" id="uni-bar" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>';
       return U.card(
         U.row({ anchor: anchors.enable, title: esc(t("playground.uni.title")), desc: " ", descAttrs: ' id="uni-desc"', ctl: U.sw("playground.uni.enable") }) +
-        U.row({ anchor: anchors.model, title: esc(t("playground.uni.model")), desc: model, ctl: '<div class="row-ctl" id="uni-actions"></div>' }) +
+        U.row({ anchor: anchors.model, title: esc(t("playground.uni.model")), desc: " ", descAttrs: ' id="uni-model-desc"', ctl: U.seg("playground.uni.model", [["0.5b", "playground.uni.model_small"], ["1.7b", "playground.uni.model_large"]]) }) +
+        U.row({ anchor: anchors.files, cls: "child", title: '<span id="uni-name"></span>', desc: model, ctl: '<div class="row-ctl" id="uni-actions"></div>' }) +
         U.block({ anchor: anchors.offline, cls: "sub-links uni-links" }, C.link(t("offline.link"), "uni-offline-link") +
           '<span class="models-grow"></span>' + U.btn(t("offline.import"), "uni-import")) +
         U.row({ anchor: anchors.device, title: esc(U.label("learning.translator_device")), desc: " ", descAttrs: ' id="uni-hint" aria-live="polite"', attrs: ' data-on="playground.uni.device"',
@@ -114,6 +115,8 @@
       if (!root) return;
       boxes.update(view);
       document.getElementById("exp-uni-d").textContent = root.querySelector("#uni-desc").textContent = info.desc;
+      root.querySelector("#uni-model-desc").textContent = info.modelDesc;
+      root.querySelector("#uni-name").textContent = info.modelName;
       C.paintHead(root, "uni", info, "uni");
       var hint = root.querySelector("#uni-hint");
       if (hint.textContent !== info.hint) hint.textContent = info.hint;
@@ -156,7 +159,7 @@
         case "uni-check": call("uni.check"); return;
         case "uni-cancel": B.call("job.cancel", { job: info.job }).catch(function () {}); return;
         case "uni-remove":
-          U.confirm(t("window.title"), t("playground.uni.remove_confirm"), { ok: t("learning.remove"), danger: true }).then(function (yes) {
+          U.confirm(t("window.title"), t("playground.uni.remove_confirm", info.modelName), { ok: t("learning.remove"), danger: true }).then(function (yes) {
             if (yes) call("uni.remove");
           });
           return;
@@ -197,7 +200,7 @@
       anchor: anchors.enable, html: html, mount: mount, unmount: unmount, update: update,
       pages: [{ id: "mixed", title: "playground.uni.mixed", back: "playground.uni.mixed_back", anchor: anchors.hans, html: mixedHtml,
         reveal: function (anchor) { return [anchors.hans, anchors.en, anchors.hant, anchors.space, anchors.expand].indexOf(anchor) >= 0; } }, memory],
-      reveal: function (anchor) { return [anchors.enable, anchors.model, anchors.offline, anchors.device, anchors.mixed, anchors.correct, anchors.shortcut, anchors.memory, anchors.choice, anchors.predict].indexOf(anchor) >= 0; },
+      reveal: function (anchor) { return [anchors.enable, anchors.model, anchors.files, anchors.offline, anchors.device, anchors.mixed, anchors.correct, anchors.shortcut, anchors.memory, anchors.choice, anchors.predict].indexOf(anchor) >= 0; },
       options: function (path, view) {
         return path.indexOf("playground.uni.") !== 0 || !view.options[path] ? null
           : view.options[path].map(function (o) { return { v: o.v, text: o.text }; });

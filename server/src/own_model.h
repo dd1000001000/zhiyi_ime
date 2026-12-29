@@ -4,8 +4,8 @@
 // the plugin chosen for them instead (cxxime::own_model, model_provider.h), and its answers come back in the same form.
 // 高级选词 and 高级联想 need nothing of this: Ranking and Host::next take their capability.
 //
-// Whose question it is, is for the caller to say (own_model(config.plugins, ...) not empty), and nothing may be asked
-// for a private box, as with the plugin host. A plugin that cannot answer is never replaced by the downloaded model.
+// Whose question it is, is for the caller to say (own_model(config.plugins, ...) not empty), and whether it may be asked
+// in the box (plugins_allowed), as with the plugin host. A plugin that cannot answer is never replaced by the downloaded model.
 #ifndef CXXIME_SERVER_OWN_MODEL_H_
 #define CXXIME_SERVER_OWN_MODEL_H_
 

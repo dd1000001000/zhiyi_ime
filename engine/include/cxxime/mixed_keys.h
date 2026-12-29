@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cxxime {
@@ -50,6 +51,8 @@ struct MixedOptions {  // playground.uni.mixed (Config::MixedConfig)
     double unknown_english = -3.0;
     double unknown_english_letter = -1.2;
     double tie_band = 1.0;  // a chunk whose margin is smaller is a doubt
+    bool code = true;       // f(x), my_list in 注音 and ln(x), dx = 1 in 双拼 are code (issue #104); false for a LoRA that did
+                            // not learn it (uni_files.h kUniCanCode)
     std::uint16_t fuzzy_groups = 0;  // 模糊音: len is a syllable with en=eng
 };
 
@@ -80,6 +83,8 @@ private:
 
 // Some unit is a syllable or an initial. Without one the model was trained with the tag 英文 (uni_model.h).
 bool has_chinese(const MixedReading& reading);
+// All of it is one link, address, path ... (kRaw).
+bool is_link(std::string_view text);
 
 // What the model reads, as in its training: units joined by " ", chunks by "  ". 注音 and 粵拼 with Chinese in the reading:
 // by " " where a syllable stands on either side.
@@ -87,6 +92,11 @@ std::string mixed_model_input(const MixedReading& reading, MixedScheme scheme);
 // What the user's own model reads (a plugin, "convert" of docs/model-plugins.md): the same, but a syllable is its pinyin or
 // jyutping in every method, with the tone typed behind it in 注音 (ni3 hao, 1-5): no 大千 keys.
 std::string mixed_plugin_input(const MixedReading& reading, MixedScheme scheme);
+
+// What was typed for units[first, last), with the spaces between them. The marks of code in 注音 are keys in it (my_list),
+// though the line has them as Chinese punctuation (my——list).
+std::string typed_text(const std::vector<MixedUnit>& units, std::size_t first, std::size_t last, const std::string& line,
+                       MixedScheme scheme);
 
 // The key that types a full-width punctuation mark (， → ,); any other character itself.
 std::string mixed_punctuation_key(const std::string& character);

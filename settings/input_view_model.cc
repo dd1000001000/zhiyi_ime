@@ -77,8 +77,8 @@ const std::vector<Field>& fields_of(MethodKind kind) {
         fields.insert(fields.end(), pinyin_fields().begin(), pinyin_fields().end());
         // Issue #93: direct aux codes and the gather key (never the lead key: set_method_path).
         fields.push_back({"aux_direct", FieldKind::kBool, {}});
-        fields.push_back({"aux_direct_sentence", FieldKind::kBool, {}});  // issue #96: inside a sentence too
         fields.push_back({"aux_direct_first", FieldKind::kBool, {}});     // issue #116: before the usual first
+        fields.push_back({"aux_direct_sentence", FieldKind::kBool, {}});  // issue #96: inside a sentence too
         fields.push_back({"aux_gather_key", FieldKind::kEnum, {std::begin(aux_data::kGatherKeyValues),
                                                                      std::end(aux_data::kGatherKeyValues)}});
         return fields;
@@ -674,8 +674,7 @@ bool enabled(const Config& config, const std::string& path) {
     }
     if (field == "lazy_pairs") return values.value("lazy", false);
     if (field == "aux_gather_key" || field == "aux_direct_sentence" || field == "aux_direct_first") {
-        return values.value("aux_code", false) && values.value("aux_direct", false) &&
-               (field != "aux_direct_first" || values.value("aux_direct_sentence", false));
+        return values.value("aux_code", false) && values.value("aux_direct", false);
     }
     if (field == "aux_direct") return values.value("aux_code", false);
     if (field.rfind("aux_code_", 0) == 0) return values.value("aux_code", false);

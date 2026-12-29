@@ -67,7 +67,7 @@ Get-Process | ForEach-Object { $_.Modules } | Where-Object ModuleName -like 'zhi
 
 - 模型用 ONNX Runtime 在 CPU 上运行，默认 4 个线程，不用显卡。三个功能都关掉时不加载。
 - 模型文件在 `models\laya\`（安装后是程序目录的 `laya\`）。训练代码和训练数据不公开。
-- 另有简体、繁体各一个词语 n-gram，在 `ngram\`。它们和模型一起给候选打分；繁体的只在用到繁体时加载。
+- 另有简体、繁体、粤语各一个词语 n-gram，在 `ngram\`。它们和模型一起给候选打分；繁体的只在用到繁体时加载，粤语的只在用粤拼时。
 - 代码在 `engine/src/laya_rerank.cc` 和 `engine/src/laya/`。`Reranker` 管理会话和推理，`DecoderComposer` 组句，`NextWords` 写联想，`Ngram` 读 n-gram。
 
 **上文从哪里来。** 开始输入时，TSF 模块读取输入框里光标前的文字，经 `SET_CONTEXT` 发给服务端。程序不让读时，改用刚才上屏的文字。

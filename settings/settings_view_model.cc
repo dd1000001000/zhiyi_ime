@@ -98,10 +98,12 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(layout);
     KEEP_PAGE_EDIT(pinyin_in_candidates);  // the Skin page's candidate box card (#61)
     KEEP_PAGE_EDIT(expand_on_down);  // the same card: Down opens more candidates (#69)
+    KEEP_PAGE_EDIT(language_notice);  // the General page (#128)
     KEEP_PAGE_EDIT(chinese_gloss_target);
     KEEP_PAGE_EDIT(english_gloss_target);
     KEEP_PAGE_EDIT(digits_type_translation);
     KEEP_PAGE_EDIT(mt_enable);
+    KEEP_PAGE_EDIT(mt_only);
     KEEP_PAGE_EDIT(mt_device);
     KEEP_PAGE_EDIT(page_size);
     KEEP_PAGE_EDIT(ui_language);
@@ -119,6 +121,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(mcp.enable);  // the Playground page
     KEEP_PAGE_EDIT(mcp.methods);
     KEEP_PAGE_EDIT(uni.enable);
+    KEEP_PAGE_EDIT(uni.model);
     KEEP_PAGE_EDIT(uni.device);
     KEEP_PAGE_EDIT(uni.correct.enable);
     KEEP_PAGE_EDIT(uni.memory.enable);
@@ -144,6 +147,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(voice_language);
     KEEP_PAGE_EDIT(voice_itn);
     KEEP_PAGE_EDIT(voice_text_in_box);
+    KEEP_PAGE_EDIT(voice_own_voice);
     KEEP_PAGE_EDIT(voice_key_mode);
     KEEP_PAGE_EDIT(phrases.enable);
     KEEP_PAGE_EDIT(phrases.builtin_date);
@@ -177,6 +181,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(plugins.advanced_next);
     KEEP_PAGE_EDIT(plugins.translate_paused);  // the choice kept while translation / voice is off (2026-12-10)
     KEEP_PAGE_EDIT(plugins.voice_paused);
+    KEEP_PAGE_EDIT(plugins.in_private_boxes);  // the General page
     // F4: the four context numbers (the file's old plugins.context_chars is only their downgrade mirror).
     KEEP_PAGE_EDIT(context.rank);
     KEEP_PAGE_EDIT(context.compose);

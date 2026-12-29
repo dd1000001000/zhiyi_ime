@@ -1,13 +1,14 @@
 """Zhiyi IME: the runtime archive with the patched llama-server (build.bat): the official
 llama.cpp b11480 Vulkan runtime (llama-b11480-vulkan-x64.zip from the `translator` release) with
 llama-server.exe, llama-server-impl.dll, llama-common.dll and mtmd.dll replaced, the Visual C++
-runtime the build links app-local beside them, and its README.txt rewritten. The 0.5B model's has our
-llama.dll too (changing between LoRAs); the translator has no LoRA and keeps the official one.
+runtime the build links app-local beside them, and its README.txt rewritten. The advanced models' has our
+llama.dll too (changing between LoRAs, the output.bias of the 1.7B); the translator needs neither and keeps
+the official one.
 
     python make_runtime.py <llama-b11480-vulkan-x64.zip> <build-zhiyi\\bin> <VC CRT folder> <out.zip> [advanced]
 
-The archive is the translator's; with "advanced" it is the one of the 0.5B model (llama.dll, its README,
-and none of the translation model's licenses).
+The archive is the translator's; with "advanced" it is the one of the advanced models, the 0.5B and
+the 1.7B (llama.dll, its README, and none of the translation model's licenses).
 
 The VC CRT folder is Visual Studio's VC\\Redist\\MSVC\\<version>\\x64\\Microsoft.VC*.CRT of the
 toolset that built it.
@@ -50,15 +51,16 @@ llama-server.exe, llama-server-impl.dll, llama-common.dll, llama.dll and mtmd.dl
 llama.cpp b11480 with a small patch: POST /score returns how likely given texts are after a prompt,
 "shared_tokens": true keeps /completion to the token ids every LoRA was trained with (both need the list in the
 model's GGUF, zhiyi.output_tokens), a character made of several tokens is reported with the probability of the
-least likely of them, "guess": false makes a request do without the guessing ahead of --spec-type, and changing
-between LoRAs of the same shape does not allocate the compute buffers again.
+least likely of them, "guess": false makes a request do without the guessing ahead of --spec-type, changing
+between LoRAs of the same shape does not allocate the compute buffers again, and a Qwen3 model may have an
+output.bias.
 The patch and how to build it are in https://github.com/dd1000001000/zhiyi_ime
 (scripts/llama_server_pos). The other libraries are those of llama.cpp's release
 llama-b11480-bin-win-vulkan-x64.zip. msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are the Microsoft
 Visual C++ runtime, redistributed with the program.
 
-It runs the Zhiyi 0.5B model (base-Q8_0.gguf and its LoRAs, downloaded beside this archive), whose licenses are
-beside it.
+It runs Zhiyi IME's advanced models, the 0.5B and the 1.7B (a base-*.gguf and its LoRAs, downloaded beside this
+archive), whose licenses are beside them.
 """
 
 READMES = {"translator": TRANSLATOR, "advanced": ADVANCED}

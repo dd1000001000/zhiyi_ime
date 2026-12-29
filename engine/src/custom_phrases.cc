@@ -194,6 +194,12 @@ std::tm shift_days(const std::tm& t, int days) {
     return out;
 }
 
+// ISO 8601: weeks begin on Monday and belong to the year of their Thursday.
+int iso_week(const std::tm& t) {
+    const int monday_first = (shift_days(t, 0).tm_wday + 6) % 7;
+    return shift_days(t, 3 - monday_first).tm_yday / 7 + 1;
+}
+
 }  // namespace
 
 bool is_valid_custom_phrase_code(std::string_view code) {
@@ -356,7 +362,8 @@ std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phras
     return out;
 }
 
-std::string expand_custom_phrase(const std::string& text, const std::tm& now) {
+std::string expand_custom_phrase(const std::string& text, const std::tm& now, bool* filled) {
+    if (filled) *filled = false;
     if (text.empty() || text[0] != '#') return text;
     // "#[+1]...": every variable is filled for today + 1 day (#92); anything else after # is text.
     int days = 0;
@@ -376,6 +383,8 @@ std::string expand_custom_phrase(const std::string& text, const std::tm& now) {
         {"$day", std::to_string(t.tm_mday)},
         {"$weekday_cn", kWeekdays[t.tm_wday % 7]},
         {"$weekday", std::to_string(t.tm_wday)},
+        {"$week_cn", chinese_number(iso_week(t))},
+        {"$week", two(iso_week(t))},
         {"$fullhour_cn", chinese_number(t.tm_hour)},
         {"$fullhour", two(t.tm_hour)},
         {"$halfhour_cn", chinese_number(half_hour(t))},
@@ -397,6 +406,7 @@ std::string expand_custom_phrase(const std::string& text, const std::tm& now) {
                     out += value;
                     i += length;
                     replaced = true;
+                    if (filled) *filled = true;
                     break;
                 }
             }

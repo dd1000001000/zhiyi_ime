@@ -4,11 +4,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
 #include <utility>
 
 #include <cxxime/config.h>
+#include <cxxime/dict.h>
 #include <cxxime/segmentor.h>
 
 namespace cxxime {
@@ -79,25 +81,116 @@ std::vector<std::size_t> order_by_score(const std::vector<Score>& scores) {
     return order;
 }
 
-std::string pinyin_units(const std::string& keys) {
-    static const PinyinSegmentor segmentor;
+namespace {
+
+const PinyinSegmentor& segmentor() {
+    static const PinyinSegmentor kSegmentor;
+    return kSegmentor;
+}
+
+constexpr std::size_t kMaxSyllable = 6;  // letters
+
+// The longest syllable at each place, as PinyinSegmentor::segment_best takes them; else one letter, but an unfinished zh, ch
+// or sh is one unit, as the LoRA learned it.
+std::vector<std::string> longest_syllables(const std::string& letters) {
+    std::vector<std::string> units;
+    for (std::size_t at = 0; at < letters.size();) {
+        std::size_t length = (std::min)(letters.size() - at, kMaxSyllable);
+        while (length > 1 && !segmentor().is_typed_syllable(letters.substr(at, length))) --length;
+        const std::string unit = letters.substr(at, length);
+        if (unit == "h" && !units.empty() && (units.back() == "z" || units.back() == "c" || units.back() == "s")) {
+            units.back() += unit;
+        } else {
+            units.push_back(unit);
+        }
+        at += length;
+    }
+    return units;
+}
+
+// The dictionary's syllable for the letters typed: ü is v only after l and n there.
+std::uint32_t syllable_id(const Dict& dict, std::string letters) {
+    if (letters == "lue" || letters == "nue") {
+        letters[1] = 'v';
+    } else if (letters.size() > 1 && letters[1] == 'v' && letters[0] != 'l' && letters[0] != 'n') {
+        letters[1] = 'u';
+    }
+    return dict.syllable_to_id(letters);
+}
+
+// Costs are -1000 log10 P in whole numbers, so that two paths of the same words cost exactly the same.
+constexpr long kUnknownSyllable = 9000;  // a syllable the dictionary has no word for
+constexpr long kLastInitial = 3000;      // an initial at the end: the next syllable has begun
+constexpr long kInitial = 4000;          // one in the middle, typed alone
+constexpr long kLoneLetter = 9000;       // i, u, v
+constexpr long kUnreached = (std::numeric_limits<long>::max)();
+
+// The cheapest path of dictionary words, initials and lone letters over `letters`. At the same cost: fewer units, then the
+// path found first (words that begin earlier, longer syllables first).
+std::vector<std::string> likeliest_words(const std::string& letters, const Dict& dict) {
+    struct Place {
+        long cost = kUnreached;
+        std::size_t units = 0;
+        std::size_t from = 0;
+        std::vector<std::size_t> ends;  // of the units after `from`
+    };
+    std::vector<Place> places(letters.size() + 1);
+    places[0].cost = 0;
+    std::vector<std::size_t> ends;
+    const auto offer = [&](std::size_t from, long cost) {
+        Place& to = places[ends.back()];
+        cost += places[from].cost;
+        const std::size_t units = places[from].units + ends.size();
+        if (cost < to.cost || (cost == to.cost && units < to.units)) to = {cost, units, from, ends};
+    };
+    const auto words = [&](auto&& self, std::size_t from, std::size_t at, const Dict::WordRange& range) -> void {
+        for (std::size_t length = (std::min)(letters.size() - at, kMaxSyllable); length > 0; --length) {
+            const std::string typed = letters.substr(at, length);
+            if (!segmentor().is_typed_syllable(typed)) continue;
+            const std::uint32_t id = syllable_id(dict, typed);
+            const Dict::WordRange next = id == UINT32_MAX ? Dict::WordRange{} : dict.narrowed(range, id);
+            const double frequency = next.empty() ? 0.0 : dict.frequency_of(next);
+            ends.push_back(at + length);
+            if (frequency > 0.0) {
+                offer(from, std::lround(-1000.0 * std::log10(frequency / dict.total_frequency())));
+            } else if (from == at) {
+                offer(from, kUnknownSyllable);
+            }
+            if (!next.empty()) self(self, from, at + length, next);
+            ends.pop_back();
+        }
+    };
+    for (std::size_t at = 0; at < letters.size(); ++at) {
+        if (places[at].cost == kUnreached) continue;  // within zh, ch, sh
+        words(words, at, at, dict.all_words());
+        const bool two = at + 1 < letters.size() && letters[at + 1] == 'h' && std::strchr("zcs", letters[at]);
+        ends = {at + (two ? 2 : 1)};
+        const long initial = ends.back() == letters.size() ? kLastInitial : kInitial;
+        offer(at, std::strchr("aeiouv", letters[at]) ? kLoneLetter : initial);
+        ends.clear();
+    }
+    std::vector<std::size_t> cuts;  // from the end
+    for (std::size_t at = letters.size(); at > 0; at = places[at].from) {
+        cuts.insert(cuts.end(), places[at].ends.rbegin(), places[at].ends.rend());
+    }
+    std::vector<std::string> units;
+    std::size_t begin = 0;
+    for (auto end = cuts.rbegin(); end != cuts.rend(); ++end) {
+        units.push_back(letters.substr(begin, *end - begin));
+        begin = *end;
+    }
+    return units;
+}
+
+// The letters between two ' are cut alone; anything else typed is left out.
+template <class Cut>
+std::string units_of(const std::string& keys, const Cut& cut) {
     std::string out;
     std::string letters;
     const auto flush = [&] {
-        if (letters.empty()) return;
-        // The longest syllable at each place, as PinyinSegmentor::segment_best takes them; else one letter.
-        std::vector<std::string> syllables;
-        for (std::size_t at = 0; at < letters.size(); at += syllables.back().size()) {
-            std::size_t length = (std::min)(letters.size() - at, std::size_t{6});
-            while (length > 1 && !segmentor.is_typed_syllable(letters.substr(at, length))) --length;
-            syllables.push_back(letters.substr(at, length));
-        }
-        for (std::size_t i = 0; i < syllables.size(); ++i) {
-            // The segmentor gives an unfinished zh, ch or sh as two letters; the LoRA learned it as one unit.
-            const bool initial = i > 0 && syllables[i] == "h" &&
-                                 (syllables[i - 1] == "z" || syllables[i - 1] == "c" || syllables[i - 1] == "s");
-            if (!out.empty() && !initial) out += ' ';
-            out += syllables[i];
+        for (const std::string& unit : cut(letters)) {
+            if (!out.empty()) out += ' ';
+            out += unit;
         }
         letters.clear();
     };
@@ -110,6 +203,18 @@ std::string pinyin_units(const std::string& keys) {
     }
     flush();
     return out;
+}
+
+}  // namespace
+
+std::string pinyin_units(const std::string& keys) { return units_of(keys, longest_syllables); }
+
+std::string pinyin_units(const std::string& keys, const Dict& dict) {
+    if (dict.total_frequency() <= 0.0) return pinyin_units(keys);
+    return units_of(keys, [&](const std::string& letters) {
+        if (segmentor().is_typed_syllable(letters)) return std::vector<std::string>{letters};
+        return likeliest_words(letters, dict);
+    });
 }
 
 std::string zhuyin_units(const std::string& symbols) {

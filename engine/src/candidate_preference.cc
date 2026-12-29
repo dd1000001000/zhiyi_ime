@@ -20,6 +20,7 @@
 #include <cxxime/user_dict_validation.h>
 #include <cxxime/user_data_merge.h>
 
+#include "learning_trace.h"
 #include "user_data_file.h"
 
 namespace cxxime {
@@ -33,6 +34,8 @@ constexpr double kTentativeExpiry = 0.35;
 // A confirmed word is pinned while its weight is above this; below, it is only boosted.
 constexpr double kPinFloor = 0.05;
 constexpr double kMaxDee = 20000.0;
+// Before the letters typed in the code of a picked English word (candidate_preference.h).
+constexpr char kEnglishPickCode[] = "english";
 
 std::vector<std::string> split_tsv_line(const std::string& line) {
     std::vector<std::string> fields;
@@ -110,8 +113,16 @@ int pinned_score(double dee_now) {
            static_cast<int>((std::min)(dee_now, kMaxDee) * 1000.0);
 }
 
+// The code a word picked for the letters `code` is kept under.
+std::string stored_code(const Candidate& candidate, const std::string& code) {
+    return candidate.source == CandidateSource::kEnglish ? kEnglishPickCode + code : code;
+}
 
 } // namespace
+
+bool CandidatePreference::is_english_pick(const Entry& entry) {
+    return entry.syllables.empty() && entry.code == kEnglishPickCode + entry.candidate_code;
+}
 
 std::string CandidatePreference::entry_key(const std::string& text, const std::string& code) {
     std::string key;
@@ -338,11 +349,13 @@ void CandidatePreference::freeze() {
     accepting_updates_ = false;
 }
 
-bool CandidatePreference::record(const Candidate& candidate, const std::string& code,
+bool CandidatePreference::record(const Candidate& candidate, const std::string& typed_code,
                                  CandidatePreferenceReceipt* receipt) {
     const bool sentence = candidate.origin == CandidateOrigin::kComposed;
-    if (candidate.text.empty() || code.empty() || candidate.source == CandidateSource::kSymbol ||
-        candidate.source == CandidateSource::kEnglish || candidate.source == CandidateSource::kPhrase ||
+    const std::string code = stored_code(candidate, typed_code);
+    if (candidate.text.empty() || typed_code.empty() || candidate.source == CandidateSource::kSymbol ||
+        candidate.source == CandidateSource::kPhrase ||
+        (candidate.source == CandidateSource::kEnglish && kind_ != UserDictKind::PINYIN) ||
         (sentence && (kind_ != UserDictKind::PINYIN || candidate.syllables.empty())) ||
         code.size() > kMaxInputCodeLength ||
         std::any_of(code.begin(), code.end(), [](char ch) { return ch < 'a' || ch > 'z'; })) {
@@ -352,21 +365,14 @@ bool CandidatePreference::record(const Candidate& candidate, const std::string& 
     if (!accepting_updates_) {
         return false;
     }
-    const std::string key = entry_key(candidate.text, code);
-    auto found = entry_index_.find(key);
     // The same word picked for other letters (现在 for "xz" after "xianzai"): one habit.
-    if (found == entry_index_.end() && !candidate.syllables.empty()) {
-        const EntryId merged = find_by_syllables_locked(candidate.text, candidate.syllables);
-        if (merged != kNoEntry) {
-            found = entry_index_.find(entry_key(entries_[merged].text, entries_[merged].code));
-        }
-    }
+    const EntryId found = find_entry_locked(candidate.text, code, candidate.syllables);
     CandidatePreferenceReceipt change;
     change.text = candidate.text;
     change.code = code;
     ++sequence_;
-    if (found != entry_index_.end()) {
-        Entry& entry = entries_[found->second];
+    if (found != kNoEntry) {
+        Entry& entry = entries_[found];
         change.code = entry.code;  // the receipt names the entry as stored
         change.previous_frequency = entry.frequency;
         change.previous_dee = entry.dee;
@@ -388,7 +394,7 @@ bool CandidatePreference::record(const Candidate& candidate, const std::string& 
             entry.syllables = candidate.syllables;
         }
         if (entry.candidate_code.empty()) {
-            entry.candidate_code = candidate.code.empty() ? code : candidate.code;
+            entry.candidate_code = candidate.code.empty() ? typed_code : candidate.code;
         }
         if (candidate.frequency >= kRankingGroupsBegin && candidate.frequency < kRankingGroupsEnd) {
             entry.score = candidate.frequency;
@@ -400,7 +406,7 @@ bool CandidatePreference::record(const Candidate& candidate, const std::string& 
         Entry entry;
         entry.text = candidate.text;
         entry.code = code;
-        entry.candidate_code = candidate.code.empty() ? code : candidate.code;
+        entry.candidate_code = candidate.code.empty() ? typed_code : candidate.code;
         entry.syllables = candidate.syllables;
         entry.sequence = sequence_;
         entry.dee = 1.0;
@@ -413,7 +419,7 @@ bool CandidatePreference::record(const Candidate& candidate, const std::string& 
             initial_index_[entry.syllables.front()].push_back(id);
         }
         entries_.push_back(std::move(entry));
-        entry_index_[key] = id;
+        entry_index_[entry_key(candidate.text, code)] = id;
         code_index_[code].push_back(id);
         change.created = true;
     }
@@ -458,8 +464,45 @@ bool CandidatePreference::revoke(const CandidatePreferenceReceipt& receipt) {
 void CandidatePreference::visit(const std::function<void(std::string_view, std::string_view)>& visit) const {
     std::shared_lock<std::shared_mutex> lock(mutex_);
     for (const Entry& entry : entries_) {
-        if (!entry.deleted) visit(entry.text, entry.syllables.empty() ? entry.code : entry.syllables);
+        if (entry.deleted || is_english_pick(entry)) continue;
+        visit(entry.text, entry.syllables.empty() ? entry.code : entry.syllables);
     }
+}
+
+RecentUse CandidatePreference::recent_use(const Candidate& candidate, const std::string& code) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    const EntryId id = find_entry_locked(candidate.text, stored_code(candidate, code), candidate.syllables);
+    if (id == kNoEntry) return {};
+    const Entry& entry = entries_[id];
+    const double dee_now = decayed(entry.dee, entry.sequence, sequence_);
+    if (expired(entry.frequency, dee_now)) return {};
+    return {dee_now, entry.frequency >= 2 && dee_now >= kPinFloor};
+}
+
+void CandidatePreference::visit_uses(std::string_view first_letters,
+                                     const std::function<void(const Use&)>& visit) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    for (const char letter : first_letters) {
+        const auto bucket = initial_index_.find(letter);
+        if (bucket == initial_index_.end()) continue;
+        for (const EntryId id : bucket->second) {
+            if (!entries_[id].deleted) visit(use_of(entries_[id], entries_[id].syllables));
+        }
+    }
+}
+
+void CandidatePreference::visit_all_uses(const std::function<void(const Use&)>& visit) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    for (const Entry& entry : entries_) {
+        if (entry.deleted || is_english_pick(entry)) continue;
+        visit(use_of(entry, entry.syllables.empty() ? entry.code : entry.syllables));
+    }
+}
+
+CandidatePreference::Use CandidatePreference::use_of(const Entry& entry, const std::string& syllables) const {
+    const double dee_now = decayed(entry.dee, entry.sequence, sequence_);
+    return {entry.text, syllables, entry.frequency, entry.sequence, entry.sentence,
+            expired(entry.frequency, dee_now) ? 0.0 : dee_now};
 }
 
 std::vector<Candidate> CandidatePreference::preferred_candidates(const std::string& code,
@@ -473,7 +516,7 @@ std::vector<Candidate> CandidatePreference::preferred_candidates(const std::stri
     const auto found = code_index_.find(code);
     if (found != code_index_.end()) {
         for (EntryId id : found->second) {
-            matches.emplace_back(id, 0.0f);
+            if (!is_english_pick(entries_[id])) matches.emplace_back(id, 0.0f);
         }
     }
     // Pinyin: the words whose syllables these letters spell, whatever letters were typed
@@ -565,6 +608,12 @@ CandidatePreference::EntryId CandidatePreference::find_by_syllables_locked(
     return kNoEntry;
 }
 
+CandidatePreference::EntryId CandidatePreference::find_entry_locked(
+    const std::string& text, const std::string& code, const std::string& syllables) const {
+    const auto found = entry_index_.find(entry_key(text, code));
+    return found != entry_index_.end() ? found->second : find_by_syllables_locked(text, syllables);
+}
+
 std::vector<UserDictEntryInfo> CandidatePreference::query(const std::string& query,
                                                           std::size_t offset, std::size_t limit,
                                                           std::size_t* match_total) const {
@@ -641,6 +690,7 @@ bool CandidatePreference::clear() {
     entries_.clear();
     entry_index_.clear();
     code_index_.clear();
+    initial_index_.clear();
     sequence_ = 0;
     last_update_ms_.store(GetTickCount64(), std::memory_order_release);
     dirty_.store(true, std::memory_order_release);
@@ -697,6 +747,7 @@ bool CandidatePreference::erase_and_save(const std::vector<LexiconEntryKey>& req
     if (changed) {
         rebuild_indexes_locked();
         version_.fetch_add(1, std::memory_order_acq_rel);
+        trace_learning("deleted");
     }
     dirty_.store(concurrent_update, std::memory_order_release);
     if (!concurrent_update) {
@@ -709,14 +760,18 @@ bool CandidatePreference::erase_code_and_save(const std::string& code) {
     std::vector<LexiconEntryKey> entries;
     {
         std::shared_lock<std::shared_mutex> lock(mutex_);
-        const auto found = code_index_.find(code);
-        if (found == code_index_.end()) {
-            return true;
+        for (const std::string& stored : {code, kEnglishPickCode + code}) {
+            const auto found = code_index_.find(stored);
+            if (found == code_index_.end()) {
+                continue;
+            }
+            for (EntryId id : found->second) {
+                entries.push_back({entries_[id].text, entries_[id].code});
+            }
         }
-        entries.reserve(found->second.size());
-        for (EntryId id : found->second) {
-            entries.push_back({entries_[id].text, entries_[id].code});
-        }
+    }
+    if (entries.empty()) {
+        return true;
     }
     return erase_and_save(entries);
 }
@@ -754,6 +809,7 @@ bool CandidatePreference::clear_and_save() {
     if (changed) {
         rebuild_indexes_locked();
         version_.fetch_add(1, std::memory_order_acq_rel);
+        trace_learning("deleted");
     }
     dirty_.store(concurrent_update, std::memory_order_release);
     if (!concurrent_update) {

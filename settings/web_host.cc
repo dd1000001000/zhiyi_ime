@@ -206,10 +206,16 @@ HRESULT CALLBACK runtime_dialog_callback(HWND, UINT notification, WPARAM, LPARAM
     return S_OK;
 }
 
-// DESIGN §4.5: no runtime (or too old, or the environment could not start: `hr`); the IME itself
-// is not affected. A task dialog, as the update reminder, with a link to Microsoft's page.
-void show_missing_runtime(HRESULT hr) {
-    std::wstring content = tr("web.runtime_text");
+enum class RuntimeProblem {
+    kMissing,    // not installed, or too old
+    kNotStarted  // installed, but it did not start: installing it again would not help
+};
+
+// DESIGN §4.5: the window has no WebView2 to show its page with; the IME itself is not affected.
+// A task dialog, as the update reminder, with a link to Microsoft's page when the runtime is missing.
+void show_runtime_problem(RuntimeProblem problem, HRESULT hr) {
+    const bool missing = problem == RuntimeProblem::kMissing;
+    std::wstring content = tr(missing ? "web.runtime_text" : "web.runtime_not_started");
     if (FAILED(hr)) content += L"\n\n" + fill_in(tr("web.runtime_error"), hresult_text(hr));
     const std::wstring footer =
         L"<a href=\"" + std::wstring(kRuntimeDownloadUrl) + L"\">" + tr("web.runtime_link") + L"</a>";
@@ -220,9 +226,26 @@ void show_missing_runtime(HRESULT hr) {
     config.pszMainIcon = TD_ERROR_ICON;
     config.pszMainInstruction = tr("web.runtime_title");
     config.pszContent = content.c_str();
-    config.pszFooter = footer.c_str();
+    if (missing) config.pszFooter = footer.c_str();
     config.pfCallback = runtime_dialog_callback;
     TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
+}
+
+// Issue #133: the IME's server, and so this window, may have been started from another program, with
+// that program's environment. Its WEBVIEW2_* variables would take the place of what create_webview()
+// asks for: with its data folder (WEBVIEW2_USER_DATA_FOLDER) the browser does not start while that
+// program runs.
+void forget_inherited_webview_settings() {
+    constexpr std::wstring_view kPrefix = L"WEBVIEW2_";
+    std::vector<std::wstring> names;
+    wchar_t* const block = GetEnvironmentStringsW();
+    if (!block) return;
+    for (const wchar_t* entry = block; *entry; entry += std::wcslen(entry) + 1) {
+        const std::wstring_view line(entry);
+        if (_wcsnicmp(entry, kPrefix.data(), kPrefix.size()) == 0) names.emplace_back(line.substr(0, line.find(L'=')));
+    }
+    FreeEnvironmentStringsW(block);
+    for (const std::wstring& name : names) SetEnvironmentVariableW(name.c_str(), nullptr);
 }
 
 struct AccentPolicy {
@@ -316,7 +339,7 @@ private:
     void create_webview();
     void on_controller(ICoreWebView2Controller* controller);
     bool configure_webview();
-    void fail_startup(HRESULT hr);
+    void fail_startup(HRESULT hr, RuntimeProblem problem = RuntimeProblem::kNotStarted);
     void resize_webview();
     void remember_normal_rect();
     void apply_look();
@@ -722,11 +745,11 @@ void WebSettingsWindow::remember_normal_rect() {
     if (hwnd_ && !IsZoomed(hwnd_) && !IsIconic(hwnd_)) GetWindowRect(hwnd_, &normal_rect_);
 }
 
-void WebSettingsWindow::fail_startup(HRESULT hr) {
+void WebSettingsWindow::fail_startup(HRESULT hr, RuntimeProblem problem) {
     if (selftest_) {
         write_selftest(nlohmann::json{{"ok", false}, {"error", "webview2: " + narrow(hresult_text(hr))}}.dump());
     } else {
-        show_missing_runtime(hr);
+        show_runtime_problem(problem, hr);
     }
     exit_code_ = 3;
     if (hwnd_) DestroyWindow(hwnd_);
@@ -774,7 +797,7 @@ void WebSettingsWindow::create_webview() {
 void WebSettingsWindow::on_controller(ICoreWebView2Controller* controller) {
     controller_ = controller;
     if (FAILED(controller_->get_CoreWebView2(&webview_)) || !configure_webview()) {
-        fail_startup(E_NOINTERFACE);  // a runtime too old for what DESIGN §4.2 needs
+        fail_startup(E_NOINTERFACE, RuntimeProblem::kMissing);  // a runtime too old for what DESIGN §4.2 needs
         return;
     }
     apply_look();
@@ -985,6 +1008,7 @@ int WebSettingsWindow::run() {
     }
     // Messages before the settings are read (and the runtime check) in the Windows language.
     load_language(resolve_language(kAutoUiLanguage));
+    forget_inherited_webview_settings();
     LPWSTR version = nullptr;
     const HRESULT hr = GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
     const bool have_runtime = SUCCEEDED(hr) && version && *version;
@@ -993,7 +1017,7 @@ int WebSettingsWindow::run() {
         if (selftest_) {
             write_selftest(R"({"ok":false,"error":"no WebView2 runtime"})");
         } else {
-            show_missing_runtime(FAILED(hr) ? hr : S_OK);
+            show_runtime_problem(RuntimeProblem::kMissing, FAILED(hr) ? hr : S_OK);
         }
         return 3;
     }

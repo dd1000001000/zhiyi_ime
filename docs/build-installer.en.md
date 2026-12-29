@@ -19,7 +19,7 @@ Replace `<version>` below with the version number, for example `1.9.2`.
 
 `scripts\fetch_deps.py` downloads the rest:
 
-- the recommendation model and the word n-grams for Simplified and Traditional Chinese
+- the recommendation model and the word n-grams for Simplified Chinese, Traditional Chinese and Cantonese
 - the source files of the Cangjie, Quick and Array code tables
 - the two built-in language packs and Silero VAD
 - ONNX Runtime, DirectML and the WebView2 SDK

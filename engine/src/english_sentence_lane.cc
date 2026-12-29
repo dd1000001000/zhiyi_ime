@@ -580,11 +580,49 @@ CandidateEntry lane_entry(const std::string& text, double score, const std::stri
 // words are not, whatever letters they hold).
 CandidateEntry sentence_entry(const EnglishLaneSentence& sentence, const std::string& input) {
     const bool english_start = !sentence.english.empty() && sentence.english.front().first == 0;
-    return lane_entry(sentence.text, sentence.score, input, input.size(), sentence.has_chinese, sentence.boundaries,
-                      english_start, sentence.last_english_letters > 0);
+    CandidateEntry entry = lane_entry(sentence.text, sentence.score, input, input.size(), sentence.has_chinese,
+                                      sentence.boundaries, english_start, sentence.last_english_letters > 0);
+    if (!sentence.has_chinese && sentence.english.size() == 1 && sentence.last_english_letters == input.size()) {
+        mark_english_word(entry);
+    }
+    return entry;
 }
 
 }  // namespace
+
+bool is_english_word(const CandidateEntry& entry) {
+    const auto* action = std::get_if<TextSelectionAction>(&entry.selection);
+    return action && action->variants.front().learning_target == LearningTarget::kEnglish;
+}
+
+void mark_english_word(CandidateEntry& entry) {
+    std::get<TextSelectionAction>(entry.selection).variants.front().learning_target = LearningTarget::kEnglish;
+}
+
+void take_picked_word(EnglishLaneEntries& lane, const std::function<int(const CandidateEntry&)>& picked_slot) {
+    const auto take = [&](CandidateEntry& entry, int slot, int learned_slot) {
+        SlotRequest request;
+        request.entry = std::move(entry);
+        request.slot = slot;
+        request.learned_slot = learned_slot;
+        request.priority = PlacementPriority::kEnglish;
+        lane.picked = std::move(request);
+    };
+    if (lane.first && is_english_word(*lane.first)) {
+        const int slot = picked_slot(*lane.first);
+        if (slot > 0 && slot <= lane.slot) {
+            take(*lane.first, lane.slot, slot);
+            lane.first.reset();
+        }
+        return;
+    }
+    const auto word = std::find_if(lane.later.begin(), lane.later.end(), is_english_word);
+    if (word == lane.later.end()) return;
+    if (const int slot = picked_slot(*word); slot > 0) {
+        take(*word, std::numeric_limits<int>::max(), slot);  // without its picks it is on a later page
+        lane.later.erase(word);
+    }
+}
 
 bool same_words(const std::string& a, const std::string& b) {
     const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
@@ -606,6 +644,13 @@ EnglishLaneEntries english_lane_entries(const EnglishLaneResult& lane, const std
                                         const std::function<bool(const std::string&)>& taken, bool spaced) {
     EnglishLaneEntries out;
     std::vector<EnglishLaneSentence> sentences = lane.sentences;
+    // Far below the reading without English it is only a way to cut the letters (kongji: Kong级), not what is meant.
+    if (lane.has_reference) {
+        const double least = lane.reference - config.sentence_later_margin;
+        sentences.erase(std::remove_if(sentences.begin(), sentences.end(),
+                                       [&](const EnglishLaneSentence& s) { return s.score < least; }),
+                        sentences.end());
+    }
     EnglishLanePlace place = english_lane_place(lane, config.sentence_progress_margin);
     if (whole_input_word) {
         sentences.erase(std::remove_if(sentences.begin(), sentences.end(),
@@ -651,7 +696,8 @@ EnglishLaneEntries english_lane_entries(const EnglishLaneResult& lane, const std
 std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input, const Config& config,
                                                         const PinyinResourceSet* resources, const Dict& dict,
                                                         bool partial, const TranslationResult& result,
-                                                        const std::vector<SlotRequest>& requests) {
+                                                        const std::vector<SlotRequest>& requests,
+                                                        const std::optional<EnglishLaneCorrection>& correction) {
     const Config::EnglishConfig& ec = config.english;
     if (!ec.mixed_in_sentence || !resources || !resources->has_spellings()) return std::nullopt;
     const bool shuangpin = resources->kind() == PinyinSchemeKind::kShuangpin;
@@ -664,8 +710,16 @@ std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input
     options.deadline_ms = static_cast<unsigned>((std::max)(1, ec.sentence_deadline_ms));
     options.shuangpin = shuangpin;
     options.spaced = config.mixed_spaced();
-    const EnglishLaneResult lane = run_english_lane(input, *resources, dict, *lexicon, options);
+    EnglishLaneResult lane = run_english_lane(input, *resources, dict, *lexicon, options);
     if (lane.sentences.empty()) return std::nullopt;
+    if (correction) {
+        const EnglishLaneResult meant = run_english_lane(correction->letters, *resources, dict, *lexicon, options);
+        const double reference = meant.reference - correction->price;
+        if (meant.has_reference && (!lane.has_reference || reference > lane.reference)) {
+            lane.has_reference = true;
+            lane.reference = reference;
+        }
+    }
     const bool whole_input_word = std::any_of(requests.begin(), requests.end(), [](const SlotRequest& r) {
         return r.priority == PlacementPriority::kEnglish;
     });
@@ -689,6 +743,8 @@ void place_with_english_lane(std::vector<SlotRequest> requests, EnglishLaneEntri
         request.priority = PlacementPriority::kEnglishSentence;
         requests.push_back(std::move(request));
     }
+    const std::string picked_text = lane.picked ? lane.picked->entry.candidate.text : std::string();
+    if (lane.picked) requests.push_back(std::move(*lane.picked));
     place_slot_requests(std::move(requests), result.entries, 0);
     keep_followers_with_their_word(result.entries, first_text);
     std::vector<CandidateEntry> aside;
@@ -705,9 +761,10 @@ void place_with_english_lane(std::vector<SlotRequest> requests, EnglishLaneEntri
         result.extent = make_candidate_extent((std::max)(result.extent.known_count, shown + 1), shown,
                                               !result.extent.complete);
     }
-    if (result.status == TranslationStatus::kFailed && !first_text.empty() &&
-        std::any_of(result.entries.begin(), result.entries.end(),
-                    [&](const CandidateEntry& e) { return e.candidate.text == first_text; })) {
+    if (result.status == TranslationStatus::kFailed &&
+        std::any_of(result.entries.begin(), result.entries.end(), [&](const CandidateEntry& e) {
+            return e.candidate.text == first_text || e.candidate.text == picked_text;
+        })) {
         result.status = TranslationStatus::kStableDegraded;
     }
 }

@@ -32,6 +32,9 @@ public:
     // comes after the candidate window closed at the commit). False when it sent none.
     bool make_session_command(std::uint64_t session_id, cxxime::UiCommandType type, cxxime::UiEndpointId* endpoint,
                               cxxime::UiCommand* command);
+    // Tells the program of `session_id` something that no newer snapshot makes void (kPopupsChanged, kApplyCorrection).
+    // False when the session sent no snapshot yet.
+    bool notify_session(std::uint64_t session_id, cxxime::UiCommandType type);
     void reconcile_system_ui(bool clear_presentation);
 
 private:

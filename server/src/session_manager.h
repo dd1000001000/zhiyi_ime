@@ -42,6 +42,7 @@
 
 class MixedSession;  // mixed_session.h
 class OwnModel;      // own_model.h
+class WordListApplier;  // word_list_service.h
 
 struct SharedResourceSnapshot {
     std::shared_ptr<const cxxime::EngineRuntimeState> runtime;
@@ -117,7 +118,7 @@ public:
     // with that method's settings on its flat fields (cxxime::method_config), sharing its
     // dictionaries and tables. Simplified full pinyin's is the loaded runtime itself when the saved
     // style is full pinyin (its flat fields are that method's); another is made the first time it is
-    // asked for.
+    // asked for, outside `mutex`: indexing the words for the candidate search takes a third of a second.
     SharedResourceSnapshot snapshot_for(cxxime::Language chinese, const std::string& method);
     std::shared_ptr<cxxime::Dict> dict_for_kind(cxxime::UserDictKind kind) const;
     // Issue #62: a language's dictionary of that kind: Simplified's as dict_for_kind; Traditional's
@@ -206,6 +207,7 @@ struct SessionEntry {
     SessionEntry();
     ~SessionEntry();
 
+    std::uint32_t id = 0;
     std::unique_ptr<cxxime::Engine> engine;
     std::chrono::steady_clock::time_point last_activity;
     cxxime::ImeStatus ime_status;
@@ -253,9 +255,11 @@ struct SessionEntry {
     cxxime::ExperienceLog* experience() const {
         return private_input ? nullptr : &cxxime::ExperienceLog::instance();
     }
-    // What is typed here may go to a model of 高级模型 (uni_queue.h) or a plugin: only in a box the client has reported
-    // and that is not private. The one question for all of them.
+    // What is typed here may go to a model of 高级模型 (uni_queue.h): only in a box the client has reported and that is
+    // not private. The one question for all of them.
     bool may_use_model() const { return context_reported && !private_input; }
+    // The same for the user's plugins, his own models in 高级模型's place among them: his switch opens the other boxes.
+    bool may_use_plugins(const cxxime::Config& config) const { return cxxime::plugins_allowed(config, may_use_model()); }
     MemoryWorker* memory() const { return may_use_model() ? &MemoryWorker::instance() : nullptr; }  // 自动记忆
     // 混输's line, beside the engine's own composition (at most one of the two composes), and its requests in the queue.
     std::unique_ptr<MixedSession> mixed;
@@ -277,9 +281,12 @@ struct SessionEntry {
     // And so is a plugin that does not work (plugin_trouble.h).
     cxxime::plugin::Notices* plugin_notices = nullptr;
     mutable cxxime::plugin::Notices::Told plugin_told;
-    // Issue #69, learning mode: the expanded panel's revision whose highlighted row was last
-    // given to the translator (asked once a highlight, not again with every request).
-    std::uint64_t expanded_gloss_revision = 0;
+    // Issue #69, learning mode: the expanded panel's revision and candidate revision whose highlighted
+    // row was last given to the translator (asked once a highlight, not again with every request).
+    std::pair<std::uint64_t, std::uint64_t> expanded_gloss_revision;
+    // Learning mode: the text before the caret and the words whose translations were looked up last
+    // (forget_expired_for).
+    mutable std::string gloss_page;
 };
 
 void apply_resource_snapshot(SessionEntry& entry, const SharedResourceSnapshot& resources);
@@ -298,10 +305,7 @@ struct ProcessKeyResult {
     // Aux codes: the lead key and letters at the end of `preedit` (PreeditPresentationFlag::
     // AuxSuffix), only for a client with kClientCapabilityAuxCode; 0 otherwise.
     size_t aux_suffix_bytes = 0;
-    // Issue #64: the keys the highlighted candidate reads as other letters, bytes
-    // [start, end) of `preedit` (drawn faded); equal: none.
-    size_t corrected_preedit_start_bytes = 0;
-    size_t corrected_preedit_end_bytes = 0;
+    cxxime::KeyRanges corrected_keys;  // issue #64: bytes of `preedit`
     cxxime::CandidatePresentationPage presentation;
     uint64_t candidate_revision = 0;
     cxxime::ImeStatus ime_status;
@@ -341,6 +345,7 @@ struct MixedModel {
                                    std::function<void(cxxime::uni::Written)> done)>
         write;
     std::function<void(UniQueue::Ticket ticket)> cancel;
+    std::function<bool(const cxxime::Config& config)> reads_code;  // uni::mixed_reads_code; empty: it does
 };
 
 class SessionManager {
@@ -465,8 +470,10 @@ public:
     bool set_voice_capture(uint32_t id, bool capturing);
     // What the session's client can do (kClientCapability*); 0 when there is no such session.
     uint64_t client_capabilities(uint32_t id);
-    // F3 (10.2 rule 5): a voice plugin may hear session `id`: its box was reported and is not private.
+    // F3 (10.2 rule 5): a voice plugin may hear session `id` (SessionEntry::may_use_plugins).
     bool voice_plugin_allowed(uint32_t id);
+    // The box of session `id` was reported and is not private.
+    bool ordinary_box(uint32_t id);
     // Issue #78: voice text handed to session `id` (VOICE_STATUS), counted for the Profile page
     // unless its box is private, for `provider` (ProfileStats::provider_key; a plugin's `name` noted), with
     // the built-in model's recognition time `model_ms` when given.
@@ -603,6 +610,9 @@ public:
     // The settings file still holds "initial_state" from an older version (its values went into
     // input_state.json when that did not exist yet): remove it.
     void drop_legacy_initial_state();
+    // The word lists changed (word_list_service.h): they reach the dictionaries a little later, a long one after seconds.
+    void apply_word_lists();
+    void wait_for_word_lists();  // until then (tests)
     // The dictionary the sessions use now (word lists are applied to it).
     std::shared_ptr<cxxime::Dict> dictionary(cxxime::UserDictKind kind) const {
         return shared_.dict_for_kind(kind);
@@ -765,6 +775,8 @@ private:
     // worker, if any (true when either was submitted); one waiting for an earlier composition is
     // dropped. `refresh`: no key was pressed, so a question that has failed is not asked again.
     bool schedule_plugin_rank(uint32_t id, SessionEntry& entry, bool refresh = false);
+    // At the start of a composition: why the 0.5B is not asked about its pages (model_trace.h).
+    void trace_choice_not_asked(const SessionEntry& entry);
     // The same for 高级选词's question; schedule_plugin_rank calls it.
     bool schedule_choice(uint32_t id, SessionEntry& entry, bool refresh);
     // 记忆 for 高级选词 and 高级联想 (ScoreModel's hooks). Not on a key's thread: the first call reads a dictionary.
@@ -782,14 +794,16 @@ private:
     void update_plugin_access(SessionEntry& entry);
     // The one rule for anything that sends the text of the user's box out of the process (a plugin of
     // any scenario): only a client that can fetch a page without a key (else it would show one thing
-    // and commit another), once it has said its input box is not private. The built-in model never
-    // asks this: it runs in process, and a private box just gives it no context. A scenario a plugin
-    // serves gets nothing in a private box (no built-in model takes its place).
-    static bool external_provider_allowed(const SessionEntry& entry);
+    // and commit another), where the settings of now let plugins be used (SessionEntry::may_use_plugins). The
+    // built-in model never asks this: it runs in process, and a private box just gives it no context. A scenario a
+    // plugin serves gets nothing where it is not allowed (no built-in model takes its place).
+    bool external_provider_allowed(const SessionEntry& entry) const;
+    // The same for the 0.5B (高级选词, 高级联想), which is never asked in a private box.
+    static bool advanced_model_allowed(const SessionEntry& entry);
     // Next words: after a word was committed in `lang`, asks for the words that may follow
     // (clients with kClientCapabilityNextWords, a model with the decoder, laya.next_words on).
     // In a private box only `committed`, the word just committed, is the context: nothing of
-    // the box is kept, and no plugin is asked.
+    // the box is kept.
     void schedule_next_words(uint32_t id, SessionEntry& entry, const std::string& lang,
                              const std::string& committed);
     // Who does 高级选词 under these settings: the 0.5B (choice_scorer_, which knows its own switches) or the user's own model
@@ -799,7 +813,8 @@ private:
     std::shared_ptr<cxxime::PluginRankQuery> next_words_question(SessionEntry& entry, const cxxime::Config& config,
                                                                  const std::string& committed);
     // The same to the user's own model.
-    std::shared_ptr<const cxxime::plugin::NextRequest> own_next_question(SessionEntry& entry, const cxxime::Config& config);
+    std::shared_ptr<const cxxime::plugin::NextRequest> own_next_question(SessionEntry& entry, const cxxime::Config& config,
+                                                                         const std::string& committed);
     // At the start of a composition: 高级联想 reads the text before it, so that the page after the commit is in time.
     void read_ahead_for_next_words(uint32_t id, SessionEntry& entry);
     void next_words_done(uint32_t id, uint64_t generation, std::vector<std::string> words);
@@ -839,8 +854,10 @@ private:
     std::unique_ptr<cxxime::BuiltinNextWords> next_words_builtin_;  // under continuation_mutex_
     std::unique_ptr<cxxime::PluginNextWords> next_words_plugin_;
     MixedModel mixed_model_;
+    std::unique_ptr<WordListApplier> word_lists_;
     OwnModel* own_model_ = nullptr;
     std::atomic<bool> mixed_ready_{false};
+    std::atomic<bool> mixed_reads_code_{true};
 };
 
 #endif // CXXIME_SESSION_MANAGER_H_

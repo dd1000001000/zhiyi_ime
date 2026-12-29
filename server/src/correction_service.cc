@@ -24,7 +24,7 @@ using cxxime::CorrectionAnswer;
 using cxxime::CorrectionChange;
 using cxxime::CorrectionRead;
 using cxxime::CorrectionWrite;
-using Notice = CorrectionView::Notice;
+using Notice = CorrectionState::Notice;
 using Tickets = std::vector<UniQueue::Ticket>;
 
 std::wstring wide(const std::string& text) {
@@ -56,6 +56,12 @@ std::string own_model_of(const cxxime::Config& config) {
     return cxxime::own_model(config.plugins, cxxime::AdvancedFunction::kCorrect);
 }
 
+// Which model answers: the user's own, or the built-in one and where it runs.
+std::string model_of(const cxxime::Config& config) {
+    const std::string own = own_model_of(config);
+    return own.empty() ? config.uni.model + " " + config.uni.device : own;
+}
+
 // '\n' as `text` writes its line breaks; as the engine's commits ("\r\n") when it has none.
 std::wstring with_line_breaks_of(std::wstring_view text, const std::wstring& change) {
     std::wstring line_break = L"\r\n";
@@ -79,9 +85,7 @@ const char* tag_of(bool tidy, bool traditional) {
 CorrectionModel CorrectionModel::of_server() {
     CorrectionModel model;
     model.usable = [](const cxxime::Config& config, UniQueue::Options* options) {
-        uni::InstalledModel installed;
-        return config.uni.correct.enable && uni_options(config, options) && uni::find_installed(&installed) &&
-               installed.has(uni::Lora::kCorrect);
+        return uni_options(config, options) && uni::correct_ready(config);
     };
     model.loaded = [] { return UniQueue::instance().ready(); };
     model.write = [](const UniQueue::Options& options, uni::Prompt prompt, int max_tokens, int timeout_ms,
@@ -115,7 +119,7 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
     std::uint32_t session = 0;
     UniQueue::Options options;
     bool traditional = false;
-    CorrectionView view;
+    CorrectionState view;
     std::wstring before, after;        // the text around view.text in the program; never changed
     std::vector<cxxime::CorrectionPiece> pieces;
     std::size_t piece = 0;             // the one being asked
@@ -177,7 +181,7 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
 
     int changes_on() const {
         int count = 0;
-        for (const CorrectionView::Change& change : view.changes) count += change.on;
+        for (const CorrectionState::Change& change : view.changes) count += change.on;
         return count;
     }
 
@@ -391,31 +395,37 @@ struct CorrectionService::Impl : std::enable_shared_from_this<CorrectionService:
         show();
     }
 
-    void toggled(std::size_t change) {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (state != State::kReady || change >= view.changes.size()) return;
-        view.changes[change].on = !view.changes[change].on;
-        show();
-    }
-
-    void apply_clicked() {
-        std::uint32_t id = 0;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            if (state != State::kReady || changes_on() == 0) return;
-            id = session;
-        }
-        if (sessions.apply) sessions.apply(id);
-    }
-
-    void window_closed() {
+    void clicked(std::uint32_t id, cxxime::PopupHit hit) {
+        using cxxime::PopupTarget;
         Tickets old;
+        bool apply = false;
         {
             std::lock_guard<std::mutex> lock(mutex);
-            if (state == State::kClosed) return;
-            old = end(State::kClosed);
+            if (!is_open(id)) return;
+            switch (hit.target) {
+            case PopupTarget::kChange:
+                if (state != State::kReady || hit.item >= view.changes.size()) break;
+                view.changes[hit.item].on = !view.changes[hit.item].on;
+                show();
+                break;
+            case PopupTarget::kApply:
+                apply = state == State::kReady && changes_on() > 0;
+                break;
+            case PopupTarget::kCopy:
+                if (state != State::kLost) break;
+                ui->copy(corrected_text(view));
+                old = end(State::kClosed);
+                break;
+            case PopupTarget::kCancel:
+            case PopupTarget::kClosed:
+                old = end(State::kClosed);
+                break;
+            default:
+                break;
+            }
         }
         cancel(old);
+        if (apply && sessions.apply) sessions.apply(id);
     }
 };
 
@@ -426,25 +436,23 @@ CorrectionService::CorrectionService(std::unique_ptr<CorrectionUi> ui, Correctio
 
 CorrectionService::~CorrectionService() { stop(); }
 
-bool CorrectionService::start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config) {
+void CorrectionService::start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config) {
     impl_->sessions = std::move(sessions);
     update_config(config);
-    Impl* impl = impl_.get();  // stop() joins the window's thread first
-    CorrectionUi::Events events;
-    events.toggled = [impl](std::size_t change) { impl->toggled(change); };
-    events.apply = [impl] { impl->apply_clicked(); };
-    events.closed = [impl] { impl->window_closed(); };
-    impl_->asker = std::thread([impl] { impl->run_asker(); });  // stop() joins it too
-    return impl_->ui->start(std::move(events));
+    Impl* impl = impl_.get();  // stop() ends both before it goes
+    impl_->asker = std::thread([impl] { impl->run_asker(); });
+    impl_->ui->start([impl](std::uint32_t session, cxxime::PopupHit hit) { impl->clicked(session, hit); });
 }
 
 void CorrectionService::stop() {
-    impl_->window_closed();
+    Tickets old;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->state != Impl::State::kClosed) old = impl_->end(Impl::State::kClosed);
         impl_->stopping = true;
         impl_->changed.notify_all();
     }
+    impl_->cancel(old);
     if (impl_->asker.joinable()) impl_->asker.join();
     impl_->ui->stop();
 }
@@ -454,7 +462,7 @@ void CorrectionService::update_config(const std::shared_ptr<const cxxime::Config
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         // Another model is chosen: the rest of the text is not for it.
-        const bool other_model = impl_->state == Impl::State::kRunning && own_model_of(*impl_->config) != own_model_of(*config);
+        const bool other_model = impl_->state == Impl::State::kRunning && model_of(*impl_->config) != model_of(*config);
         impl_->config = config;
         impl_->ui->update_config(config);
         if (impl_->state != Impl::State::kClosed && (other_model || !(config->uni.enable && config->uni.correct.enable))) {
@@ -533,7 +541,7 @@ void CorrectionService::begin(std::uint32_t session, const cxxime::CorrectionSta
         std::lock_guard<std::mutex> lock(impl_->mutex);
         if (impl_->number != asked) return;  // another one began meanwhile
         impl_->session = session;
-        impl_->ui->open(start);
+        impl_->ui->open(session, start);
         if (message) {
             impl_->state = Impl::State::kMessage;
             impl_->say(notice);
@@ -593,7 +601,7 @@ std::string CorrectionService::edits(std::uint32_t session) {
     std::vector<cxxime::TextEdit> edits;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (!impl_->is_open(session) || impl_->state != Impl::State::kReady) return {};
-    for (const CorrectionView::Change& change : impl_->view.changes) {
+    for (const CorrectionState::Change& change : impl_->view.changes) {
         if (!change.on) continue;
         edits.push_back({static_cast<std::uint32_t>(change.start), static_cast<std::uint32_t>(change.length), utf8(change.text)});
     }
@@ -625,9 +633,9 @@ bool CorrectionService::close(std::uint32_t session) {
     return true;
 }
 
-std::wstring corrected_text(const CorrectionView& view) {
+std::wstring corrected_text(const CorrectionState& view) {
     std::vector<CorrectionChange> on;
-    for (const CorrectionView::Change& change : view.changes) {
+    for (const CorrectionState::Change& change : view.changes) {
         if (change.on) on.push_back({change.start, change.length, change.text});
     }
     return cxxime::apply_changes(view.text, on);

@@ -86,6 +86,8 @@ add_executable(cxxime-settings WIN32
     lists_service.cc
     lists_service.h
     web_api_models.cc
+    web_api_own_voice.cc
+    ${CMAKE_SOURCE_DIR}/server/src/voice_recorder.cc  # the voice sample
     models_install.cc
     models_install.h
     models_services.cc
@@ -122,6 +124,7 @@ target_include_directories(cxxime-settings PRIVATE
     ${CXXIME_GENERATED_INCLUDE_DIR}
     ${CMAKE_SOURCE_DIR}/engine/include
     ${CMAKE_SOURCE_DIR}/resource
+    ${CMAKE_SOURCE_DIR}/server/src
     ${CMAKE_SOURCE_DIR}/shared/include
     ${CMAKE_SOURCE_DIR}/third_party/nlohmann
 )

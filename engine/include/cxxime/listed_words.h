@@ -37,6 +37,9 @@ public:
     Range going_on(const Range& among, std::string_view reading) const;
     const ExtensionWord& at(std::size_t index) const { return words_[index]; }
 
+    // The places of My words (not of an imported list).
+    const std::vector<std::uint32_t>& mine() const { return mine_; }
+
     // One for each reading of the text.
     std::vector<const ExtensionWord*> with_text(std::string_view text) const;
     bool contains(std::string_view text) const { return !with_text(text).empty(); }
@@ -46,6 +49,7 @@ public:
 private:
     std::vector<ExtensionWord> words_;    // by reading, then text
     std::vector<std::uint32_t> by_text_;  // their places
+    std::vector<std::uint32_t> mine_;
 };
 
 }  // namespace cxxime

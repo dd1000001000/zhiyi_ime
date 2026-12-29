@@ -84,7 +84,9 @@ bool TextService::_ensure_ipc_session() {
     }
 
     uint32_t session_id = 0;
-    constexpr uint64_t kClientCapabilities =
+    const uint64_t client_capabilities =
+        (_draws_candidate_window() ? cxxime::kClientCapabilityLocalView : 0) |
+        (_draws_popups() ? cxxime::kClientCapabilityLocalPopups : 0) |
         cxxime::kClientCapabilitySegmentedSelection |
         cxxime::kClientCapabilitySegmentedPreeditPresentation |
         cxxime::kClientCapabilityCandidateRefresh |
@@ -99,8 +101,9 @@ bool TextService::_ensure_ipc_session() {
         cxxime::kClientCapabilityLongText |  // 混输: a line longer than commit_text and preedit
         cxxime::kClientCapabilityCorrection |
         cxxime::kClientCapabilityWordEditing |  // issue #103: the sentence flag
-        cxxime::kClientCapabilityMethodCommit;  // issue #115: the text typed before another method is chosen
-    if (!_client.start_session(session_id, kClientCapabilities) ||
+        cxxime::kClientCapabilityMethodCommit |  // issue #115: the text typed before another method is chosen
+        cxxime::kClientCapabilityLongVoiceText;  // issue #124: a voice text longer than voice_text
+    if (!_client.start_session(session_id, client_capabilities) ||
         session_id == 0) {
         CXXIME_LOG(L"Failed to start IPC session");
         if (_ipcHealthy)
@@ -119,6 +122,7 @@ bool TextService::_ensure_ipc_session() {
     if (_uiSessionGeneration == 0) {
         ++_uiSessionGeneration;
     }
+    _forget_popups();
     _start_ui_presentation_channel();
     _ipcHealthy = true;
     _lastIpcHeartbeat = std::chrono::steady_clock::now();

@@ -231,9 +231,10 @@ std::vector<Candidate> Dict::lookup(const std::string& code_prefix, int limit, Q
         results.push_back(std::move(candidate));
     }
 
-    // The user's word lists: after the system words of the same kind of match (the exact code,
-    // then each longer code), so that the positions a Wubi typist knows stay where they were.
-    if (const auto extension = std::atomic_load(&extension_)) {
+    // The user's word lists, then the table's own words: after the system words of the same kind of match (the
+    // exact code, then each longer code), so that the positions a Wubi typist knows stay where they were.
+    for (const auto& extension : {std::atomic_load(&extension_), std::atomic_load(&own_words_)}) {
+        if (!extension) continue;
         const auto group = [&](const std::string& code) {
             return std::make_pair(code.size() == prefix_length ? 0 : 1, code.size());
         };

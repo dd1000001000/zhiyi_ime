@@ -11,6 +11,7 @@
 
 namespace cxxime {
 
+class LatticeSource;
 class SymbolTable;
 
 class EngineRuntimeState final {
@@ -48,6 +49,8 @@ public:
         return shuangpin_resources_;
     }
     const std::shared_ptr<const SymbolTable>& symbol_table_ptr() const { return symbol_table_; }
+    // What the candidate search reads (engine/src/lattice_source.h); null: candidates come from the translators.
+    const std::shared_ptr<LatticeSource>& lattice_source() const { return lattice_source_; }
 
 private:
     EngineRuntimeState(Config config, std::shared_ptr<Dict> pinyin_dict,
@@ -63,6 +66,7 @@ private:
     const std::shared_ptr<const SymbolTable> symbol_table_;
     const std::shared_ptr<const PinyinResourceSet> shuangpin_resources_;
     const PinyinQueryPolicy pinyin_query_policy_;
+    const std::shared_ptr<LatticeSource> lattice_source_;
 };
 
 } // namespace cxxime

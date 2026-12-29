@@ -170,10 +170,13 @@ public:
     // Learning page's one "import from file" (web_api_models.cc) hands a language pack package to it. Empty
     // without that group.
     std::function<void(const std::wstring& path, const WebBridge::Reply& reply)> import_packs_from;
+    // The Learning page's part of choosing another translation plugin or the built-in translator (web_api_data_pages.cc
+    // sets it, web_api_models.cc calls it): `config` keeps no target language that only the one before offered.
+    std::function<void(Config& config)> translator_chosen;
     // 高级模型's functions (web_api_uni.cc sets both, web_api_models.cc calls them): `row` (models_util.h) of `config`
-    // has just got another model; a plugin was taken away from the draft, the loaded copy and the file.
+    // has just got another model; a plugin was taken away from the draft (`had`: before), the loaded copy and the file.
     std::function<void(Config& config, int row)> own_model_chosen;
-    std::function<void()> own_model_gone;
+    std::function<void(const Config& had)> own_model_gone;
 
 private:
     void register_handlers();

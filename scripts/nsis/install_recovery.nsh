@@ -93,8 +93,13 @@ Function LoadTransactionState
     Push 0
 FunctionEnd
 
+; A module that is not the registered one is skipped: regsvr32 /u fails on a module that was never
+; registered, and that failure would block this rollback and every later installation.
 Function UnregisterTransactionTsf
-    IfFileExists "$TransactionDir\zhiyi_tsf_x86.dll" 0 unregister_transaction_x64
+    SetRegView 32
+    ReadRegStr $0 HKLM "${TSF_INPROC_KEY}" ""
+    SetRegView 64
+    StrCmp $0 "$TransactionDir\zhiyi_tsf_x86.dll" 0 unregister_transaction_x64
         nsExec::ExecToStack \
             '"$SYSDIR\regsvr32.exe" /u /s "$TransactionDir\zhiyi_tsf_x86.dll"'
         Pop $0
@@ -104,7 +109,8 @@ Function UnregisterTransactionTsf
             Push 0
             Return
     unregister_transaction_x64:
-    IfFileExists "$TransactionDir\zhiyi_tsf_x64.dll" 0 unregister_transaction_done
+    ReadRegStr $0 HKLM "${TSF_INPROC_KEY}" ""
+    StrCmp $0 "$TransactionDir\zhiyi_tsf_x64.dll" 0 unregister_transaction_done
         nsExec::ExecToStack \
             '"$WINDIR\Sysnative\regsvr32.exe" /u /s "$TransactionDir\zhiyi_tsf_x64.dll"'
         Pop $0

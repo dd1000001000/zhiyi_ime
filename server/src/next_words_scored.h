@@ -46,15 +46,18 @@ private:
         bool answered = false;
         std::vector<std::string> words;          // its own page
         std::vector<cxxime::ProposedWord> pool;  // all it proposes
+        const char* unused = nullptr;            // answered, but without words: why (model_trace.h)
     };
     void ask_plugin(cxxime::plugin::Host& host, cxxime::plugin::NextRequest request, cxxime::plugin::Capability capability,
                     Side NextWordsOfTwo::*side);
-    void answered(Side NextWordsOfTwo::*side, std::vector<std::string> words, std::vector<cxxime::ProposedWord> pool);
+    void answered(Side NextWordsOfTwo::*side, std::vector<std::string> words, std::vector<cxxime::ProposedWord> pool,
+                  const char* unused);
     std::vector<std::string> page_locked() const;
 
     const std::shared_ptr<const cxxime::Config> config_;
     const cxxime::NextWordsAsk ask_;
     const Later later_;
+    const UniScorer::Clock::time_point asked_ = UniScorer::Clock::now();
     mutable std::mutex mutex_;
     std::condition_variable changed_;
     Side source_;

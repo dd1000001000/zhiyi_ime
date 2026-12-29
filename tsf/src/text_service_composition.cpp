@@ -576,10 +576,9 @@ bool TextService::apply_composition_display_attributes(ITfContext* context,
     }
     // Issue #64: the typed keys the highlighted candidate reads as other letters, faded (inside
     // the focus).
-    if (SUCCEEDED(result) && marks.corrected_start < marks.corrected_end &&
-        marks.corrected_end <= text_length && text_length <= LONG_MAX) {
-        result = apply_range(marks.corrected_start, marks.corrected_end,
-                             _correctedDisplayAttributeAtom);
+    for (const cxxime::KeyRange& keys : marks.corrected_keys) {
+        if (FAILED(result) || keys.end > text_length || text_length > LONG_MAX) break;
+        result = apply_range(keys.begin, keys.end, _correctedDisplayAttributeAtom);
     }
     property->Release();
 

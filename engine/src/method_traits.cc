@@ -12,6 +12,7 @@ MethodTraits full_pinyin() {
     MethodTraits traits;
     traits.page_frame = true;
     traits.pinyin_readings = true;
+    traits.lattice = true;
     traits.model_reading = ModelReading::kKeys;
     traits.plugin_scheme = "pinyin";
     traits.keys_spell_pinyin = true;
@@ -26,6 +27,8 @@ MethodTraits shuangpin() {
     MethodTraits traits;
     traits.page_frame = true;
     traits.pinyin_readings = true;
+    traits.lattice = true;
+    traits.initials_kept = true;
     traits.model_reading = ModelReading::kSyllables;
     traits.plugin_scheme = "pinyin";
     traits.builtin_dates = true;
@@ -49,6 +52,7 @@ MethodTraits zhuyin() {
     traits.uv_modes = false;
     traits.erhua = false;
     traits.typed_text = false;
+    traits.lattice = true;
     return traits;
 }
 
@@ -67,11 +71,12 @@ MethodTraits jyutping() {
     traits.uv_modes = false;
     traits.erhua = false;
     traits.model_plugins = false;
-    traits.spelled_first = true;
+    traits.lattice = true;
     return traits;
 }
 
-MethodTraits wubi() {
+// Traditional's tables, in the table's order. The built-in model serves Quick alone (Engine::stage_active).
+MethodTraits hant_table() {
     MethodTraits traits;
     traits.page_frame = true;
     traits.plugin_scheme = "wubi";
@@ -79,16 +84,23 @@ MethodTraits wubi() {
     return traits;
 }
 
+// Simplified's: the built-in model serves them all, within the code typed.
+MethodTraits wubi() {
+    MethodTraits traits = hant_table();
+    traits.typed_code_first = true;
+    return traits;
+}
+
 }  // namespace
 
-InputMethod input_method(CompositionScheme scheme, bool shuangpin, bool zhuyin, bool jyutping) {
+InputMethod input_method(CompositionScheme scheme, bool shuangpin, bool zhuyin, bool jyutping, bool hant) {
     switch (scheme) {
     case CompositionScheme::kPinyin:
         if (zhuyin) return InputMethod::kZhuyin;
         if (jyutping) return InputMethod::kJyutping;
         return shuangpin ? InputMethod::kShuangpin : InputMethod::kFullPinyin;
     case CompositionScheme::kWubi:
-        return InputMethod::kWubi;
+        return hant ? InputMethod::kHantTable : InputMethod::kWubi;
     case CompositionScheme::kTablePinyin:
         // A table's temporary pinyin is a lookup, as U mode: its own plain list (no model, no
         // phrases, emoji or English word, nothing learned; Engine::table_pinyin_entries).
@@ -103,6 +115,7 @@ const MethodTraits& method_traits(InputMethod method) {
     static const MethodTraits kFullPinyin = full_pinyin();
     static const MethodTraits kShuangpin = shuangpin();
     static const MethodTraits kWubi = wubi();
+    static const MethodTraits kHantTable = hant_table();
     static const MethodTraits kZhuyin = zhuyin();
     static const MethodTraits kJyutping = jyutping();
     switch (method) {
@@ -112,6 +125,8 @@ const MethodTraits& method_traits(InputMethod method) {
         return kShuangpin;
     case InputMethod::kWubi:
         return kWubi;
+    case InputMethod::kHantTable:
+        return kHantTable;
     case InputMethod::kZhuyin:
         return kZhuyin;
     case InputMethod::kJyutping:

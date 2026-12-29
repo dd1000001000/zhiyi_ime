@@ -111,6 +111,7 @@ bool is_file(const std::wstring& path) {
 
 enum class OpenResult { kOk, kMissing, kLink, kUnreadable };
 
+// A file on disk, or one whose bytes are in memory.
 class File {
 public:
     File() = default;
@@ -147,7 +148,20 @@ public:
         return OpenResult::kOk;
     }
 
+    OpenResult open(const SkinFileReader& read, const std::string& path) {
+        auto bytes = std::make_shared<std::string>();
+        if (!read(path, bytes.get())) return OpenResult::kMissing;
+        size_ = bytes->size();
+        bytes_ = std::move(bytes);
+        return OpenResult::kOk;
+    }
+
     bool read_at(std::uint64_t offset, void* buffer, DWORD count) const {
+        if (bytes_) {
+            if (offset > size_ || count > size_ - offset) return false;
+            std::copy_n(bytes_->data() + offset, count, static_cast<char*>(buffer));
+            return true;
+        }
         LARGE_INTEGER position = {};
         position.QuadPart = static_cast<LONGLONG>(offset);
         DWORD read = 0;
@@ -157,9 +171,11 @@ public:
 
     std::uint64_t size() const { return size_; }
     std::uint64_t write_time() const { return write_time_; }
+    const std::shared_ptr<const std::string>& bytes() const { return bytes_; }  // null: on disk
 
 private:
     HANDLE handle_ = INVALID_HANDLE_VALUE;
+    std::shared_ptr<const std::string> bytes_;
     std::uint64_t size_ = 0;
     std::uint64_t write_time_ = 0;
 };
@@ -498,12 +514,15 @@ bool windows_font_installed(const std::string& family) {
 
 class Parser {
 public:
-    Parser(std::wstring folder, const SkinLoadOptions& options)
-        : folder_(std::move(folder)), options_(options) {}
+    // `read` null: the files are in `folder`; else `folder` is only what their names begin with.
+    Parser(std::wstring folder, const SkinLoadOptions& options, const SkinFileReader* read = nullptr)
+        : folder_(std::move(folder)), options_(options), read_(read) {}
 
     Diagnostics diagnostics;
 
+    bool read_document(json* document);
     void parse(const json& document, SkinPackage* result);
+    std::vector<SkinFile> files() const;
     std::string image_signature(const std::string& id) const;
 
 private:
@@ -530,6 +549,7 @@ private:
                       const Source& source, std::optional<int>* result);
     void pair(const json& object, const char* key, int high, const std::string& path,
               const Source& source, std::optional<int>* x, std::optional<int>* y);
+    OpenResult open_in_folder(const std::string& path, std::wstring* name, File* file) const;
     const Image& load_image(const std::string& path);
     bool image_ref(const json& object, const std::string& path, const Source& source,
                    SkinImage* image);
@@ -551,6 +571,8 @@ private:
 
     std::wstring folder_;  // with a trailing '\'
     const SkinLoadOptions& options_;
+    const SkinFileReader* read_ = nullptr;
+    SkinFile document_;
     std::map<std::string, Image> images_;
     std::map<std::string, bool> fonts_;
 };
@@ -613,6 +635,22 @@ void Parser::pair(const json& object, const char* key, int high, const std::stri
     geometry_int(value, "y", high, at, source, y);
 }
 
+// Links are refused at every step of the path.
+OpenResult Parser::open_in_folder(const std::string& path, std::wstring* name, File* file) const {
+    *name = folder_;
+    const std::wstring wide = to_wide(path);
+    std::size_t start = 0;
+    while (start < wide.size()) {
+        std::size_t end = wide.find(L'/', start);
+        if (end == std::wstring::npos) end = wide.size();
+        *name += wide.substr(start, end - start);
+        if (is_reparse_point(*name)) return OpenResult::kLink;
+        if (end < wide.size()) *name += L'\\';
+        start = end + 1;
+    }
+    return file->open(*name);
+}
+
 const Parser::Image& Parser::load_image(const std::string& path) {
     const auto found = images_.find(path);
     if (found != images_.end()) return found->second;
@@ -627,21 +665,9 @@ const Parser::Image& Parser::load_image(const std::string& path) {
                     "an image path must be relative inside the skin folder (letters, digits, "
                     "._@-, '/' separators, .png/.jpg/.jpeg)");
     }
-    std::wstring file = folder_;
-    const std::wstring wide = to_wide(path);
-    std::size_t start = 0;
-    while (start < wide.size()) {
-        std::size_t end = wide.find(L'/', start);
-        if (end == std::wstring::npos) end = wide.size();
-        file += wide.substr(start, end - start);
-        if (is_reparse_point(file)) {
-            return fail("不允许链接（符号链接或目录联接）", "links (symlinks, junctions) are not allowed");
-        }
-        if (end < wide.size()) file += L'\\';
-        start = end + 1;
-    }
+    std::wstring file = folder_ + to_wide(path);
     File handle;
-    switch (handle.open(file)) {
+    switch (read_ ? handle.open(*read_, path) : open_in_folder(path, &file, &handle)) {
     case OpenResult::kMissing: return fail("找不到图片文件", "the image file does not exist");
     case OpenResult::kLink:
         return fail("不允许链接（符号链接或目录联接）", "links (symlinks, junctions) are not allowed");
@@ -691,6 +717,7 @@ const Parser::Image& Parser::load_image(const std::string& path) {
     result.image.jpeg = header.jpeg;
     result.image.file_size = handle.size();
     result.image.write_time = handle.write_time();
+    result.image.bytes = handle.bytes();
     return result;
 }
 
@@ -1291,6 +1318,14 @@ void Parser::image_limits() {
     }
 }
 
+std::vector<SkinFile> Parser::files() const {
+    std::vector<SkinFile> files = {document_};
+    for (const auto& [path, entry] : images_) {
+        if (entry.ok) files.push_back({path, entry.image.file, entry.image.file_size, entry.image.write_time});
+    }
+    return files;
+}
+
 std::string Parser::image_signature(const std::string& id) const {
     std::string signature;
     for (const auto& [path, entry] : images_) {
@@ -1324,9 +1359,12 @@ bool shallow_enough(const std::string& text) {
     return true;
 }
 
-bool read_document(const std::wstring& path, json* document, Diagnostics* diagnostics) {
+bool Parser::read_document(json* document) {
+    Diagnostics* const diagnostics = &this->diagnostics;
+    document_.path = kSkinDocumentName;
+    document_.file = folder_ + to_wide(document_.path);
     File file;
-    switch (file.open(path)) {
+    switch (read_ ? file.open(*read_, document_.path) : file.open(document_.file)) {
     case OpenResult::kMissing:
         diagnostics->error("", "找不到 skin.json", "skin.json does not exist");
         return false;
@@ -1338,6 +1376,8 @@ bool read_document(const std::wstring& path, json* document, Diagnostics* diagno
         return false;
     case OpenResult::kOk: break;
     }
+    document_.size = file.size();
+    document_.write_time = file.write_time();
     if (file.size() > kSkinMaxJsonBytes) {
         diagnostics->error("", "skin.json 超过 64 KB", "skin.json is larger than 64 KB");
         return false;
@@ -1529,6 +1569,14 @@ std::string find_skin_folder(const SkinRoots& roots, const std::string& id) {
     return {};
 }
 
+namespace {
+SkinLoadResult unreadable_skin() {
+    SkinLoadResult result;
+    result.diagnostics.push_back({true, "", "无法读取这个皮肤", "this skin cannot be read"});
+    return result;
+}
+}  // namespace
+
 SkinLoadResult load_skin_folder(const std::string& folder, const SkinLoadOptions& options) {
     SkinLoadResult result;
     try {
@@ -1552,22 +1600,68 @@ SkinLoadResult load_skin_folder(const std::string& folder, const SkinLoadOptions
                 "", "皮肤文件夹名只能用小写字母、数字和 . _ -（以字母或数字开头，最多 64 个字符）",
                 "a skin folder name may only use a-z, 0-9 and . _ - (starting with a letter or "
                 "digit, at most 64 characters)");
-        } else if (read_document(full + L"\\skin.json", &document, &parser.diagnostics)) {
+        } else if (parser.read_document(&document)) {
             auto package = std::make_shared<SkinPackage>();
             parser.parse(document, package.get());
             if (!parser.diagnostics.failed()) {
                 package->id = id;
                 package->folder = to_utf8(full) + "\\";
                 package->image_signature = parser.image_signature(id);
+                package->files = parser.files();
                 result.package = std::move(package);
             }
         }
         result.diagnostics = parser.diagnostics.take();
     } catch (const std::exception&) {
-        result = {};
-        result.diagnostics.push_back({true, "", "无法读取这个皮肤", "this skin cannot be read"});
+        result = unreadable_skin();
     }
     return result;
+}
+
+SkinLoadResult load_skin_files(const std::string& id, const std::string& name, const SkinFileReader& read) {
+    SkinLoadResult result;
+    try {
+        SkinLoadOptions options;
+        options.verify_images = true;
+        Parser parser(to_wide(name) + L"/", options, &read);
+        json document;
+        if (parser.read_document(&document)) {
+            auto package = std::make_shared<SkinPackage>();
+            parser.parse(document, package.get());
+            if (!parser.diagnostics.failed()) {
+                package->id = id;
+                package->image_signature = parser.image_signature(name);
+                package->files = parser.files();
+                result.package = std::move(package);
+            }
+        }
+        result.diagnostics = parser.diagnostics.take();
+    } catch (const std::exception&) {
+        result = unreadable_skin();
+    }
+    return result;
+}
+
+std::string skin_files_version(const SkinPackage& package) {
+    std::string text = package.id;
+    for (const SkinFile& file : package.files) {
+        text += "|" + file.path + ":" + std::to_string(file.size) + ":" + std::to_string(file.write_time);
+    }
+    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
+    for (const char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    char digits[17] = {};
+    std::snprintf(digits, sizeof(digits), "%016llx", static_cast<unsigned long long>(hash));
+    return digits;
+}
+
+bool read_skin_file(const SkinFile& file, std::uint64_t offset, std::size_t count, std::string* bytes) {
+    File handle;
+    if (handle.open(file.file) != OpenResult::kOk || handle.size() != file.size ||
+        handle.write_time() != file.write_time || offset > file.size || count > file.size - offset) {
+        return false;
+    }
+    bytes->resize(count);
+    return count == 0 || handle.read_at(offset, bytes->data(), static_cast<DWORD>(count));
 }
 
 SkinLoadResult load_skin(const SkinRoots& roots, const std::string& id,

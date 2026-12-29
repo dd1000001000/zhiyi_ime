@@ -201,20 +201,20 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
             _toggle_chinese_cb();
         }
     } else if (click == TF_LBI_CLK_RIGHT) {
+        const std::vector<cxxime::ImeMenuRow> rows = menu_rows();
+        const RECT button = prcArea ? *prcArea : RECT{pt.x, pt.y, pt.x + 1, pt.y + 1};
+        const bool dark = _current_theme() != cxxime_tsf::IndicatorTheme::kLight;
+        if (_show_menu_cb && _show_menu_cb({rows, _menu_chinese, dark, button, pt.x})) return S_OK;
+
         HMENU hMenu = CreatePopupMenu();
         if (!hMenu) return E_FAIL;
 
-        const std::wstring imported_name = imported_scheme_name();
-        for (const cxxime::ImeMenuItem& item : cxxime::ime_menu_items(_menu_choices, _status)) {
-            if (item.starts_group) {
+        for (const cxxime::ImeMenuRow& row : rows) {
+            if (row.starts_group) {
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
             }
-            UINT flags = MF_STRING;
-            if (cxxime::ime_menu_command_checked(item.command, _status)) {
-                flags |= MF_CHECKED;
-            }
-            AppendMenuW(hMenu, flags, static_cast<UINT>(item.command),
-                        cxxime::ime_menu_item_label(item, _menu_chinese, _status, imported_name).c_str());
+            AppendMenuW(hMenu, MF_STRING | (row.checked ? MF_CHECKED : 0), static_cast<UINT>(row.command),
+                        row.label.c_str());
         }
 
         // Owned by this thread's hidden window, which keeps the menu above "always on top"
@@ -248,19 +248,14 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click, POINT pt, const RECT*
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
     if (!pMenu) return E_INVALIDARG;
 
-    const std::wstring imported_name = imported_scheme_name();
-    for (const cxxime::ImeMenuItem& item : cxxime::ime_menu_items(_menu_choices, _status)) {
-        if (item.starts_group) {
+    for (const cxxime::ImeMenuRow& row : menu_rows()) {
+        if (row.starts_group) {
             pMenu->AddMenuItem(0, TF_LBMENUF_SEPARATOR, nullptr, nullptr,
                                nullptr, 0, nullptr);
         }
-        DWORD flags = cxxime::ime_menu_command_checked(item.command, _status)
-                          ? TF_LBMENUF_CHECKED
-                          : 0;
-        const std::wstring label =
-            cxxime::ime_menu_item_label(item, _menu_chinese, _status, imported_name);
-        pMenu->AddMenuItem(static_cast<UINT>(item.command), flags, nullptr, nullptr,
-                           label.c_str(), static_cast<ULONG>(label.size()), nullptr);
+        pMenu->AddMenuItem(static_cast<UINT>(row.command), row.checked ? TF_LBMENUF_CHECKED : 0,
+                           nullptr, nullptr, row.label.c_str(), static_cast<ULONG>(row.label.size()),
+                           nullptr);
     }
 
     return S_OK;
@@ -375,6 +370,10 @@ void CLangBarItemButton::set_menu_command_callback(MenuCommandCallback cb) {
     _menu_command_cb = std::move(cb);
 }
 
+void CLangBarItemButton::set_show_menu_callback(ShowMenuCallback cb) {
+    _show_menu_cb = std::move(cb);
+}
+
 void CLangBarItemButton::set_scheme_name_callback(SchemeNameCallback cb) {
     _scheme_name_cb = std::move(cb);
 }
@@ -385,6 +384,10 @@ std::wstring CLangBarItemButton::imported_scheme_name() const {
     if (!_scheme_name_cb(&chinese, &english)) return {};
     if (_menu_chinese) return chinese.empty() ? english : chinese;
     return english.empty() ? chinese : english;
+}
+
+std::vector<cxxime::ImeMenuRow> CLangBarItemButton::menu_rows() const {
+    return cxxime::ime_menu_rows(_menu_choices, _status, _menu_chinese, imported_scheme_name());
 }
 
 void CLangBarItemButton::set_menu_language(bool chinese) {

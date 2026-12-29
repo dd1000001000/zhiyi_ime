@@ -12,6 +12,7 @@
 
 #include <json.hpp>
 
+#include <cxxime/candidate_presentation.h>
 #include <cxxime/config.h>
 #include <cxxime/data_path.h>
 #include <cxxime/skin_draw.h>
@@ -82,6 +83,21 @@ std::vector<State> preview_states(bool dark) {
     vertical.page.candidates[0].comment = "zhī yì";
     vertical.page.candidates[1].comment = "one of";
     add("vertical", vertical);
+
+    // The pinyin shown in the program: the window is the candidates alone.
+    SkinPreviewState no_preedit = basic;
+    no_preedit.preedit.clear();
+    add("no-preedit", no_preedit);
+
+    SkinPreviewState vertical_no_preedit = vertical;
+    vertical_no_preedit.preedit.clear();
+    add("vertical-no-preedit", vertical_no_preedit);
+
+    // Learning mode, the pinyin in the program.
+    SkinPreviewState translations = no_preedit;
+    translations.page.candidates[0].gloss = std::string("n.") + kGlossLabelSeparator + "meaning";
+    translations.page.candidates[1].gloss = std::string("pron.") + kGlossLabelSeparator + "one of";
+    add("translations", translations);
 
     SkinPreviewState preedit_only = basic;
     preedit_only.page = CandidatePage{};

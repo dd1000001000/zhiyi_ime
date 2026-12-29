@@ -3,8 +3,7 @@
 // What the sessions use of the model plugins (plugin_host.h): the answers of the rank plugin (word
 // choice) and of the compose plugin (sentence composition), kept by what was asked, for the
 // engines (plugin_rank.h); the thread that gets the missing ones; and the words of a next-words
-// plugin. The caller decides what may be asked: nothing from a private
-// input box ever comes here.
+// plugin. The caller decides what may be asked (SessionManager::external_provider_allowed).
 #ifndef CXXIME_SERVER_PLUGIN_RANKING_H_
 #define CXXIME_SERVER_PLUGIN_RANKING_H_
 
@@ -86,8 +85,9 @@ PluginRankQuery documented_question(const PluginRankQuery& query);
 // first), word n as 1 / n.
 std::vector<ProposedWord> proposed_words(const NextResult& result);
 
-// The question to the next-words plugin of the Models page (`count`, `min_probability`: NextRequest).
-NextRequest next_request(const std::string& context, const std::string& lang, std::size_t count, double min_probability);
+// The question to the next-words plugin of the Models page (`count`, `min_probability`, `profile`: NextRequest).
+NextRequest next_request(const std::string& context, const std::string& lang, std::size_t count, double min_probability,
+                         bool profile = true);
 
 // The next-words plugin's words after `context`; nothing when it cannot answer: not running yet (it is
 // started), or no answer from it. Waits for the answer. nullopt is "no words" for the caller: a chosen
@@ -96,7 +96,7 @@ NextRequest next_request(const std::string& context, const std::string& lang, st
 std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const std::string& context,
                                                               const std::string& lang, std::size_t count,
                                                               double min_probability,
-                                                              std::vector<ProposedWord>* pool = nullptr);
+                                                              std::vector<ProposedWord>* pool = nullptr, bool profile = true);
 
 // The rank (or compose) questions on their own thread, like ContinuationWorker: the latest of each session,
 // once it has been quiet for the delay; reports the session and composition

@@ -82,7 +82,7 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     case cxxime::ImeMenuCommand::kTraditional:
     case cxxime::ImeMenuCommand::kMixedTyping: {
         // Closed by a program or a hotkey, shown as English: a choice opens it again.
-        if (!_keyboardOpen) _open_keyboard("menu");
+        if (!_keyboardOpen) _open_keyboard_by_user("menu");
         if (cxxime::ime_status_language(status) == command) break;
         cxxime::LanguageCommand language = cxxime::LanguageCommand::kSimplified;
         if (command == cxxime::ImeMenuCommand::kEnglish) {
@@ -155,11 +155,19 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
             apply_status(_ensure_ipc_session() && _client.toggle_shape(_sessionId, response));
         }
         break;
+    case cxxime::ImeMenuCommand::kAbout:
+        if (!is_immersive_mode()) {
+            show_about_dialog();
+            break;
+        }
+        // Not a dialog inside the search box, whose thread would wait for it: the About page of Settings.
+        [[fallthrough]];
     case cxxime::ImeMenuCommand::kDictionary:
     case cxxime::ImeMenuCommand::kSettings: {
-        const cxxime::SettingsPanel panel = command == cxxime::ImeMenuCommand::kDictionary
-                                                ? cxxime::SettingsPanel::kDictionary
-                                                : cxxime::SettingsPanel::kInput;
+        const cxxime::SettingsPanel panel =
+            command == cxxime::ImeMenuCommand::kDictionary ? cxxime::SettingsPanel::kDictionary
+            : command == cxxime::ImeMenuCommand::kAbout    ? cxxime::SettingsPanel::kAbout
+                                                           : cxxime::SettingsPanel::kInput;
         // The server opens settings (outside this program's sandbox); without a server (after
         // Exit, or startup.autostart off) this program does, and settings starts the server.
         // The menu click made this app the foreground one; the server and the settings program
@@ -172,9 +180,6 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
         }
         break;
     }
-    case cxxime::ImeMenuCommand::kAbout:
-        show_about_dialog();
-        break;
     case cxxime::ImeMenuCommand::kExit:
         if (_ensure_ipc_session() && _client.exit_server(_sessionId)) {
             _client.disconnect();
@@ -803,38 +808,6 @@ STDMETHODIMP TextService::GetDisplayAttributeInfo(REFGUID rguid,
         return E_INVALIDARG;
     *ppInfo = nullptr;
 
-    if (IsEqualGUID(rguid, c_guidDisplayAttribute)) {
-        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(rguid, TF_ATTR_INPUT);
-        *ppInfo = pInfo;
-        return pInfo ? S_OK : E_OUTOFMEMORY;
-    }
-    if (IsEqualGUID(rguid, c_guidConvertedDisplayAttribute)) {
-        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(rguid, TF_ATTR_CONVERTED);
-        *ppInfo = pInfo;
-        return pInfo ? S_OK : E_OUTOFMEMORY;
-    }
-    if (IsEqualGUID(rguid, c_guidFocusedDisplayAttribute)) {
-        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(
-            rguid, TF_ATTR_TARGET_NOTCONVERTED);
-        *ppInfo = pInfo;
-        return pInfo ? S_OK : E_OUTOFMEMORY;
-    }
-    if (IsEqualGUID(rguid, c_guidFocusedConvertedDisplayAttribute)) {
-        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(
-            rguid, TF_ATTR_TARGET_CONVERTED);
-        *ppInfo = pInfo;
-        return pInfo ? S_OK : E_OUTOFMEMORY;
-    }
-    if (IsEqualGUID(rguid, c_guidAuxErrorDisplayAttribute)) {
-        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(rguid, TF_ATTR_INPUT_ERROR);
-        *ppInfo = pInfo;
-        return pInfo ? S_OK : E_OUTOFMEMORY;
-    }
-    if (IsEqualGUID(rguid, c_guidCorrectedDisplayAttribute)) {
-        auto* pInfo = new (std::nothrow) ::DisplayAttributeInfo(
-            rguid, TF_ATTR_TARGET_NOTCONVERTED);
-        *ppInfo = pInfo;
-        return pInfo ? S_OK : E_OUTOFMEMORY;
-    }
-    return E_INVALIDARG;
+    *ppInfo = create_display_attribute_info(rguid);
+    return *ppInfo ? S_OK : E_INVALIDARG;
 }

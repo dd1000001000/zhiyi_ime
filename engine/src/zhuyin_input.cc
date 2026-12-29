@@ -99,6 +99,15 @@ std::string zhuyin_keys(const ZhuyinComposition& zhuyin, std::size_t first, std:
     return keys;
 }
 
+std::vector<std::string> zhuyin_typed(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count) {
+    std::vector<std::string> keys;
+    for (std::size_t i = first; i < first + count && i < zhuyin.syllables.size(); ++i) {
+        if (zhuyin.syllables[i].keys.empty()) return {};
+        keys.push_back(zhuyin.syllables[i].keys);
+    }
+    return keys;
+}
+
 std::string zhuyin_model_text(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count) {
     std::string out;
     for (std::size_t i = first; i < first + count && i < zhuyin.syllables.size(); ++i) {
@@ -330,8 +339,7 @@ void show_zhuyin(CompositionPresentation& presentation, const Context& context) 
     shown.display_cursor_bytes = prefix + caret;
     shown.focused_preedit_start_bytes = prefix + start;
     shown.focused_preedit_end_bytes = prefix + end;
-    shown.corrected_start_bytes = 0;
-    shown.corrected_end_bytes = 0;
+    shown.corrected_keys.clear();
     if (shown.fits_transport()) presentation = std::move(shown);
 }
 
@@ -401,6 +409,22 @@ uint8_t ZhuyinTones::tones(std::string_view character, std::string_view pinyin) 
     key += pinyin;
     const auto found = tones_.find(key);
     return found == tones_.end() ? 0 : found->second;
+}
+
+bool takes_zhuyin_tones(std::string_view text, std::string_view syllables, const std::string& input,
+                        const std::vector<uint8_t>& tones, const ZhuyinTones& table) {
+    const std::vector<std::string_view> keys = pieces(input);
+    const std::vector<std::string_view> chars = characters(text);
+    for (std::size_t i = 0; i < keys.size() && i < tones.size() && !syllables.empty(); ++i) {
+        const std::string_view syllable = syllables.substr(0, syllables.find(':'));
+        syllables.remove_prefix((std::min)(syllable.size() + 1, syllables.size()));
+        if (tones[i] == 0) continue;
+        if (syllable.size() > keys[i].size()) return false;
+        const int tone = tones[i] == kSpaceTone ? 1 : tones[i];
+        const uint8_t taken = i < chars.size() ? table.tones(chars[i], syllable) : 0;
+        if (taken != 0 && (taken & (1u << (tone - 1))) == 0) return false;
+    }
+    return true;
 }
 
 void filter_zhuyin_tones(TranslationResult& result, const std::string& input, const std::vector<uint8_t>& tones,

@@ -49,6 +49,9 @@
   width: 22px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); display: grid; place-items: center;
   cursor: grab; padding: 0; touch-action: none; font-size: 13px; letter-spacing: 1px; line-height: 1;
 }
+.in-grip-gap { width: 22px; }
+.in-cb-gap { width: 18px; }
+.in-mixed .in-lang-head { padding-bottom: 12px; }
 .in-grip:hover { background: var(--nav-hover); color: var(--text-2); }
 .in-cb {
   width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--control-border); border-bottom-color: var(--control-border-bottom);

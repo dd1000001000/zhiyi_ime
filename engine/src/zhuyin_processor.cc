@@ -33,6 +33,10 @@ int last_slot(const ZhuyinSyllable& s) {
     return !s.rime.empty() ? 2 : !s.medial.empty() ? 1 : !s.initial.empty() ? 0 : -1;
 }
 
+const std::string& symbol_in(const ZhuyinSyllable& s, int slot) {
+    return slot == 2 ? s.rime : slot == 1 ? s.medial : s.initial;
+}
+
 // Whether `next` (the key fed into `now`) only added symbols after those `now` has (a 26-key layout may
 // turn ㄐ into ㄓ on the way: that is no new slot). A key for a filled or an earlier slot does not fit.
 bool fits(const ZhuyinSyllable& now, const ZhuyinSyllable& next) {
@@ -137,11 +141,51 @@ ZhuyinProcessor::ZhuyinProcessor(ZhuyinLayout layout, const ZhuyinSettings& sett
       tab_breaks_(settings.tab_break),
       by_char_(settings.mode == "char") {}
 
+ZhuyinSyllable ZhuyinProcessor::symbols_of(const std::string& keys) const {
+    ZhuyinSyllable symbols;
+    bool finished = false;
+    for (const char key : keys) zhuyin_feed(layout_, key, symbols, &finished);
+    return symbols;
+}
+
+void ZhuyinProcessor::set_typing(ZhuyinComposition& zhuyin, std::string keys) {
+    zhuyin.typing_keys = std::move(keys);
+    now_ = symbols_of(zhuyin.typing_keys);
+    zhuyin.typing = typing_text(now_);
+}
+
+bool ZhuyinProcessor::replace_syllables(Context& context, std::size_t first,
+                                        std::vector<ZhuyinComposition::Syllable> syllables) {
+    ZhuyinComposition& zhuyin = context.zhuyin;
+    const ZhuyinComposition before = zhuyin;
+    std::string typing;
+    if (syllables.back().tone == 0) {
+        typing = std::move(syllables.back().keys);
+        syllables.pop_back();
+    }
+    const auto at = zhuyin.syllables.begin();
+    zhuyin.syllables.erase(at + static_cast<std::ptrdiff_t>(first), at + static_cast<std::ptrdiff_t>(zhuyin.caret));
+    zhuyin.syllables.insert(zhuyin.syllables.begin() + static_cast<std::ptrdiff_t>(first), syllables.begin(), syllables.end());
+    const std::size_t caret = first + syllables.size();
+    for (auto& lock : zhuyin.locks) {
+        if (lock.first >= zhuyin.caret) lock.first = lock.first - zhuyin.caret + caret;
+    }
+    for (std::size_t& cut : zhuyin.breaks) {
+        if (cut > zhuyin.caret) cut = cut - zhuyin.caret + caret;
+    }
+    zhuyin.caret = caret;
+    set_typing(zhuyin, std::move(typing));
+    if (write_keys(context)) return true;
+    zhuyin = before;
+    set_typing(zhuyin, before.typing_keys);
+    return false;
+}
+
 bool ZhuyinProcessor::accepts_code_key(const KeyEvent& event, const Context& context) const {
     const char key = plain_key_char(event);
     if (key == 0) return false;
     if (is_digit(key) && (context.zhuyin.window_open || context.is_composing())) return true;
-    ZhuyinSyllable probe = now_;
+    ZhuyinSyllable probe = symbols_of(context.zhuyin.typing_keys);
     bool finished = false;
     return zhuyin_feed(layout_, key, probe, &finished) || zhuyin_feed(layout_, key, probe = {}, &finished);
 }
@@ -150,11 +194,11 @@ std::optional<ZhuyinComposition::Syllable> ZhuyinProcessor::finish(const ZhuyinS
     const std::string symbols = s.symbols();
     if (const auto pinyin = zhuyin_to_pinyin(symbols)) {
         return ZhuyinComposition::Syllable{symbols + std::string(zhuyin_tone_mark(s.tone)), *pinyin,
-                                           static_cast<uint8_t>(s.tone)};
+                                           static_cast<uint8_t>(s.tone), {}};
     }
     // ㄐ ㄊ -> 今天: an initial alone, any tone (not with tones required).
     if (initials_only_ && !tone_required_ && !s.initial.empty() && s.medial.empty() && s.rime.empty()) {
-        return ZhuyinComposition::Syllable{s.initial, initial_letters(s.initial), 0};
+        return ZhuyinComposition::Syllable{s.initial, initial_letters(s.initial), 0, {}};
     }
     return std::nullopt;
 }
@@ -167,7 +211,7 @@ bool ZhuyinProcessor::finish_letters(const ZhuyinSyllable& s,
         const std::string symbols = pinyin_to_zhuyin(parts[i]);
         const int tone = i + 1 == parts.size() ? s.tone : 0;
         out->push_back({symbols + std::string(zhuyin_tone_mark(tone)), zhuyin_to_pinyin(symbols).value_or(parts[i]),
-                        static_cast<uint8_t>(tone)});
+                        static_cast<uint8_t>(tone), parts[i]});
     }
     return true;
 }
@@ -179,12 +223,25 @@ bool ZhuyinProcessor::end_typing(ZhuyinComposition& zhuyin) {
         if (!finish_letters(now_, &done)) return false;
     } else if (const auto syllable = finish(now_)) {
         done.push_back(*syllable);
+        done.back().keys = zhuyin.typing_keys;
     } else {
         return false;
     }
     zhuyin_insert(zhuyin, done);
-    now_ = {};
-    zhuyin.typing.clear();
+    set_typing(zhuyin, {});
+    return true;
+}
+
+bool ZhuyinProcessor::end_first_letters(ZhuyinComposition& zhuyin) {
+    ZhuyinSyllable first = now_;
+    std::vector<ZhuyinComposition::Syllable> done;
+    do {
+        if (first.letters.empty()) return false;
+        first.letters.pop_back();
+    } while (!finish_letters(first, &done));
+    std::string rest = now_.letters.substr(first.letters.size());
+    zhuyin_insert(zhuyin, done);
+    set_typing(zhuyin, std::move(rest));
     return true;
 }
 
@@ -227,8 +284,9 @@ ProcessResult ZhuyinProcessor::type_key(char key, Context& context) {
     const bool letters = layout_.kind == ZhuyinLayoutKind::kPinyin;
     const bool ends_here = !tone_required_ && !by_char_ && !now_.empty() &&
                            (letters ? !taken && key >= 'a' && key <= 'z' : taken && !finished && !fits(now_, next));
-    if (ends_here && end_typing(zhuyin)) {
-        next = {};
+    if (ends_here && (end_typing(zhuyin) || (letters && end_first_letters(zhuyin)))) {
+        zhuyin.ended = true;
+        next = now_;
         taken = zhuyin_feed(layout_, key, next, &finished);
     }
     bool letters_done = false;  // the tone ended letters spelling syllables
@@ -243,12 +301,16 @@ ProcessResult ZhuyinProcessor::type_key(char key, Context& context) {
             std::vector<ZhuyinComposition::Syllable> done;
             if (finish_letters(toned, &done)) {
                 mark_space_tone(done.back(), key, tone_required_);
+                done.back().keys += key;
                 zhuyin_insert(zhuyin, done);
-                now_ = {};
-                zhuyin.typing.clear();
+                set_typing(zhuyin, {});
                 taken = true;
                 next = {};
                 letters_done = true;
+            } else {
+                zhuyin.ended = true;
+                zhuyin.loose_tone = key;
+                return ProcessResult::ACCEPTED;  // no syllables: they stay as typed
             }
         }
     }
@@ -256,17 +318,20 @@ ProcessResult ZhuyinProcessor::type_key(char key, Context& context) {
         // Digits of a layout without them, while typing: nothing (they never pick with the window shut).
         return context.is_composing() && is_digit(key) ? ProcessResult::ACCEPTED : ProcessResult::REJECTED;
     }
+    std::string typing_keys = letters_done ? std::string() : zhuyin.typing_keys + key;
     if (finished) {
-        if (auto done = finish(next)) {
-            mark_space_tone(*done, key, tone_required_);
-            zhuyin_insert(zhuyin, {*done});
-            next = {};
-        } else {
+        zhuyin.ended = true;
+        auto done = finish(next);
+        if (!done) {
+            zhuyin.loose_tone = key;
             return ProcessResult::ACCEPTED;  // no syllable (ㄅㄩ): it stays as typed, Backspace mends it
         }
+        mark_space_tone(*done, key, tone_required_);
+        done->keys = std::exchange(typing_keys, {});
+        zhuyin_insert(zhuyin, {*done});
     }
-    now_ = next;
-    zhuyin.typing = typing_text(now_);
+    zhuyin.ended |= letters_done;
+    set_typing(zhuyin, std::move(typing_keys));
     zhuyin_close_window(zhuyin);
     if (!write_keys(context)) {  // too long
         context.zhuyin = std::move(before);
@@ -281,17 +346,20 @@ ProcessResult ZhuyinProcessor::type_key(char key, Context& context) {
 ProcessResult ZhuyinProcessor::erase(Context& context) {
     ZhuyinComposition& zhuyin = context.zhuyin;
     if (!now_.empty()) {
+        // The last letter, or every key of the last symbol: also one that it took the place of.
+        std::string keys = zhuyin.typing_keys;
         if (!now_.letters.empty()) {
-            now_.letters.pop_back();
-        } else if (!now_.rime.empty()) {
-            now_.rime.clear();
-        } else if (!now_.medial.empty()) {
-            now_.medial.clear();
+            keys.pop_back();
         } else {
-            now_.initial.clear();
+            keys.clear();
+            std::string typed;
+            for (const char key : zhuyin.typing_keys) {
+                const std::string before = symbol_in(symbols_of(typed), last_slot(now_));
+                typed += key;
+                if (symbol_in(symbols_of(typed), last_slot(now_)) == before) keys += key;
+            }
         }
-        now_.tone = 0;
-        zhuyin.typing = typing_text(now_);
+        set_typing(zhuyin, std::move(keys));
     } else if (zhuyin_active_count(zhuyin, context.composition()) == 0) {
         // A confirmed part comes back as keys (CompositionState::reopen_last_segment).
         context.edit_preedit(KeyEvent{VK_BACK});
@@ -408,7 +476,9 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
     ZhuyinComposition& zhuyin = context.zhuyin;
     // A composition ended (or another kind began) elsewhere: nothing typed is left.
     if (!context.is_composing() || context.composition_scheme() != CompositionScheme::kPinyin) zhuyin = {};
-    if (zhuyin.typing.empty()) now_ = {};
+    now_ = symbols_of(zhuyin.typing_keys);
+    zhuyin.ended = false;
+    zhuyin.loose_tone.clear();
     zhuyin.by_char = by_char_;
     zhuyin.caret = std::min(zhuyin.caret, zhuyin.syllables.size());
     const bool by_word = std::exchange(zhuyin.by_word, false);  // its own keys put it back
@@ -426,8 +496,7 @@ ProcessResult ZhuyinProcessor::process_key(const KeyEvent& event, Context& conte
         } else if (!esc_closes_only_) {
             context.reset();
         } else if (!now_.empty()) {
-            now_ = {};
-            zhuyin.typing.clear();
+            set_typing(zhuyin, {});
             write_keys(context);
         }
         return ProcessResult::ACCEPTED;

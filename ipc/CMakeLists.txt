@@ -18,6 +18,9 @@ add_library(cxxime-ipc STATIC
     src/word_list_control.cc
     src/mcp_control.cc
     src/memory_control.cc
+    src/popup_wire.cc
+    src/skin_control.cc
+    src/view_wire.cc
 )
 
 target_include_directories(cxxime-ipc PUBLIC

@@ -102,6 +102,10 @@ std::string HantForms::shown(std::string_view text) const {
     return converter_->apply_variants(text, variant_);
 }
 
+std::string HantForms::taiwan(std::string_view text) const {
+    return converter_ ? converter_->apply_variants(text, Variant::kTaiwan) : std::string(text);
+}
+
 void HantForms::apply(Candidate& candidate, int frequency_boost) const {
     const int region = weight(candidate.text, candidate.syllables);
     if (region > candidate.source_frequency) {

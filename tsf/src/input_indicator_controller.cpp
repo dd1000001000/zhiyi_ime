@@ -88,6 +88,7 @@ bool InputIndicatorController::initialize(ITfThreadMgr* thread_manager, TfClient
     button_->update_from_status(initial_status);
     button_->set_toggle_chinese_callback(std::move(toggle_chinese_callback));
     button_->set_menu_command_callback(std::move(menu_command_callback));
+    button_->set_show_menu_callback(show_menu_callback_);
     button_->set_scheme_name_callback(scheme_name_callback_);
     button_->set_menu_language(menu_chinese);
     button_->set_menu_choices(menu_choices_);
@@ -114,6 +115,7 @@ void InputIndicatorController::shutdown() {
         // Detach callbacks before releasing TextService-owned state.
         button_->set_toggle_chinese_callback({});
         button_->set_menu_command_callback({});
+        button_->set_show_menu_callback({});
         button_->set_scheme_name_callback({});
     }
     if (thread_manager_ && button_) {
@@ -142,6 +144,11 @@ void InputIndicatorController::update_from_status(const cxxime::ImeStatus& statu
     if (button_) {
         button_->update_from_status(status);
     }
+}
+
+void InputIndicatorController::set_show_menu_callback(ShowMenuCallback callback) {
+    show_menu_callback_ = std::move(callback);
+    if (button_) button_->set_show_menu_callback(show_menu_callback_);
 }
 
 void InputIndicatorController::set_scheme_name_callback(SchemeNameCallback callback) {

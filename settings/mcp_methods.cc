@@ -18,7 +18,6 @@ const std::vector<McpMethod>& mcp_methods() {
         {"change_voice", true, "playground.mcp.change_voice"},
         {"change_translation", true, "playground.mcp.change_translation"},
         {"change_models", true, "playground.mcp.change_models"},
-        {"change_privacy", true, "playground.mcp.change_privacy"},
         {"change_system", true, "playground.mcp.change_system"},
     };
     return methods;

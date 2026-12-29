@@ -37,6 +37,7 @@ struct ZhuyinComposition {
         std::string shown;   // symbols and tone mark ("ㄏㄠˇ"; an initial typed alone: "ㄐ")
         std::string pinyin;  // the keys written for it: toneless pinyin, ü as v ("hao"; alone: "j")
         uint8_t tone = 0;    // 1-5, 0 = none typed (or an initial alone), kSpaceTone = 1 from Space
+        std::string keys;    // as typed, the tone's too; the candidate search reads them. "" when not known
     };
     // Z5: a run of syllables and its text: a word the user picked (locks), a part of the sentence
     // (sentence), or a word the window offers (picks).
@@ -50,6 +51,11 @@ struct ZhuyinComposition {
     // active input's (its last zhuyin_active_count).
     std::vector<Syllable> syllables;
     std::string typing;          // the syllable being typed, as shown; "" when none (not in the keys)
+    std::string typing_keys;     // its keys
+    // The last key ended a syllable, or was a tone (`loose_tone`) that the symbols before it do not take: the candidate
+    // search may read the keys as other syllables (Engine::recut_zhuyin).
+    bool ended = false;
+    std::string loose_tone;
     bool keys_are_typing = false;  // the keys only stand for `typing` (nothing finished to read yet)
     bool window_open = false;      // the candidate window: Down or the second Space opens it
     bool by_char = false;          // Z6 逐字式 (zhuyin.mode = char): one syllable, its window opens by itself
@@ -109,6 +115,9 @@ std::vector<std::string> zhuyin_cells(const ZhuyinComposition& zhuyin);
 // The keys of syllables [first, first + count): their pinyin, one ' between them ("jin'tian").
 std::string zhuyin_keys(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count);
 
+// The keys typed for them, by syllable; empty when they are not known of all.
+std::vector<std::string> zhuyin_typed(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count);
+
 // How many syllables of the composition's active input are zhuyin syllables (its pieces between ');
 // 0 when the keys only stand for the syllable being typed, or do not match the state.
 std::size_t zhuyin_active_count(const ZhuyinComposition& zhuyin, const CompositionState& state);
@@ -167,5 +176,9 @@ private:
 // down (zhuyin.space_tone_demote; 0 = not at all).
 void filter_zhuyin_tones(TranslationResult& result, const std::string& input, const std::vector<uint8_t>& tones,
                          const ZhuyinTones& table, bool relax, int space_tone_demote = 0);
+// Issue #119: whether a word that goes on past the input takes every tone typed, Space's first tone too. A
+// syllable with its tone is finished (ㄐㄧˋ is not jin), and a character the table does not know takes any.
+bool takes_zhuyin_tones(std::string_view text, std::string_view syllables, const std::string& input,
+                        const std::vector<uint8_t>& tones, const ZhuyinTones& table);
 
 }  // namespace cxxime

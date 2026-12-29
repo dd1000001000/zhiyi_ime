@@ -153,6 +153,7 @@ Theme get_theme(const std::string& scheme_name);
 
 struct Config;
 Theme build_theme_from_config(const Config& cfg);
+bool is_dark(const Color& c);  // as a background
 
 struct LayoutConfig;
 struct SkinStyle;    // skin_painter.h

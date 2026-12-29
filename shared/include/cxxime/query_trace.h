@@ -12,6 +12,10 @@ namespace cxxime {
 // sampling and must keep the line free of a trailing newline.
 void enqueue_server_trace_json(const char* json, int length);
 
+// A line of server-trace.jsonl for something that happened beside the queries: event, local time and session, then
+// `members` ("\"result\":\"learned\""), which hold nothing typed. Not at the level `error`.
+void trace_server_event(const char* event, uint32_t session_id, const char* members);
+
 enum class CandidateNavigationOutcome : uint32_t {
     kNone = 0,
     kMovedNext = 1,

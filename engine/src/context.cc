@@ -224,7 +224,7 @@ bool Context::commit_entry(const CandidateEntry& entry) {
     if (!action || action->consumed_input_bytes != active_input().size()) {
         return false;
     }
-    CommitLearningPlan learning_plan = make_candidate_learning_plan(composition_, *action);
+    CommitLearningPlan learning_plan = entry_learning_plan(entry, *action);
     if (!commit_selection(*action)) {
         return false;
     }
@@ -351,7 +351,7 @@ CommitLearningPlan learning_plan;
             entry ? std::get_if<TextSelectionAction>(&entry->selection) : nullptr;
         if (action) {
             if (action->consumed_input_bytes == active_input().size()) {
-                learning_plan = make_candidate_learning_plan(composition_, *action);
+                learning_plan = entry_learning_plan(*entry, *action);
             }
             if (action->consumed_input_bytes == active_input().size() &&
                 composition_.finalize_candidate(*action, text, word_spacing_)) {
@@ -410,6 +410,17 @@ void Context::note_commit(std::string_view text) {
 
 void Context::update_candidates(CandidatePage&& page) {
     update_translation(make_translation_result(std::move(page), active_input().size()));
+}
+
+CommitLearningPlan Context::entry_learning_plan(const CandidateEntry& entry, const TextSelectionAction& action) const {
+    CommitLearningPlan plan = make_candidate_learning_plan(composition_, action);
+    const std::vector<CandidateEntry>& first_page = first_page_translation().entries;
+    if (entry.candidate.source == CandidateSource::kPinyin && !entry.aux_longer && !first_page.empty() &&
+        entry.aux_reading != first_page.front().aux_reading) {
+        plan.aux_choice = active_input();
+        plan.aux_reading_picked = entry.aux_reading;
+    }
+    return plan;
 }
 
 CommitLearningPlan Context::raw_learning_plan() const {

@@ -26,7 +26,9 @@
 #include "mcp_service.h"
 #include "own_model.h"
 #include "plugin_host.h"
+#include "popup_host.h"
 #include "session_manager.h"
+#include "skin_control_handler.h"
 #include "system_lifecycle_monitor.h"
 #include "ui_presentation_controller.h"
 #include "ui_presentation_router.h"
@@ -47,7 +49,12 @@ public:
 
 private:
     // tail: what the request carried after the struct (SET_CONTEXT's head, F4); valid during the call only.
-    cxxime::IPCResponse handle_request(const cxxime::IPCRequest& request, std::string_view tail = {});
+    // view: what goes after the answer (view_wire.h).
+    cxxime::IPCResponse handle_request(const cxxime::IPCRequest& request, std::string_view tail, std::string* view);
+    // Whether the program's own window draws the candidates and gets the expanded panel for it.
+    bool draws_views(const cxxime::IPCRequest& request);
+    bool has_capability(uint32_t session_id, uint64_t capability);
+    void notify_session(uint32_t session_id, cxxime::UiCommandType type);  // UiPresentationRouter::notify_session
     void prepare_user_data_shutdown();
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
@@ -58,6 +65,7 @@ private:
     ConfigStore config_store_;
     ConfigWriteCoordinator config_writer_;
     std::unique_ptr<McpService> mcp_;
+    SkinControlHandler skin_files_;
     CandidatePreferenceSaveWorker candidate_preference_saver_;
     cxxime::IpcServer ipc_server_;
     cxxime::ControlServer control_server_;
@@ -69,8 +77,9 @@ private:
     SystemLifecycleMonitor system_lifecycle_monitor_;
     UiPresentationController ui_presentation_controller_;
     UiPresentationRouter ui_presentation_router_;
-    VoiceService voice_;
-    CorrectionService correction_{std::make_unique<CorrectionPanel>(), correction_model(session_mgr_, own_model_, plugin_host_)};  // 改错
+    PopupHost popup_host_;  // before the services that show something in it
+    VoiceService voice_{popup_host_};
+    CorrectionService correction_{std::make_unique<CorrectionPanel>(popup_host_), correction_model(session_mgr_, own_model_, plugin_host_)};  // 改错
     HWND hwnd_ = nullptr;
     bool user_data_shutdown_prepared_ = false;
     std::string config_path_;

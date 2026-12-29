@@ -24,6 +24,7 @@ class ReadingUIElement;
 #include <cxxime/control_protocol.h>
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_client.h>
+#include <cxxime/view_wire.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/key_gesture.h>
 #include <cxxime/server_launcher.h>
@@ -43,6 +44,12 @@ class ReadingUIElement;
 
 namespace cxxime {
 class CandidateWindow;
+class IndicatorMenu;
+struct IndicatorMenuView;
+class LanguageNotice;
+class Popups;
+enum class PopupId : std::uint32_t;
+struct PopupHit;
 }
 
 namespace cxxime_tsf {
@@ -321,6 +328,7 @@ private:
     void _unregister_switch_keys();
     void _register_open_close_compartment_sink();
     void _open_keyboard(const char* reason);
+    void _open_keyboard_by_user(const char* reason);
     void _set_keyboard_open(bool open, const char* reason);
     void _apply_keyboard_state();
     cxxime::ImeStatus _shown_status(const cxxime::ImeStatus& status) const;
@@ -384,6 +392,21 @@ private:
     bool _handle_correction_key(WPARAM key, LPARAM lParam);
     bool _ask_correction(uint32_t key);  // a CorrectionAction::kKey
     void _apply_correction();
+    bool _send_correction(cxxime::CorrectionAction action, uint32_t argument, std::string_view tail,
+                          cxxime::IPCResponse& response);
+    // Issue #131 (text_service_popups.cpp): the popups the server's windows cannot show here.
+    void _show_popups(const std::string& tail);
+    void _ask_popups(cxxime::PopupId id, cxxime::PopupHit hit);
+    void _on_popup_clicked(cxxime::PopupId id, cxxime::PopupHit hit);
+    void _hide_popups();
+    void _forget_popups();
+    void _set_popup_timer(std::uint32_t ms);  // 0: off
+    void _on_popup_timer();
+    // The taskbar button's menu, where Windows shows none (text_service_popups.cpp). False: Windows is to show it.
+    bool _show_indicator_menu(cxxime::IndicatorMenuView view);
+    void _hide_indicator_menu();
+    bool _left_indicator_menu(HWND front) const;  // the user went elsewhere; `front`: the window in front now
+    bool _indicator_menu_takes_key(WPARAM key);  // any key closes it; true: the key was for that alone (Esc)
     // Windows keeps a Chinese/English mode per input box (the IMM layer) and restores it when
     // the box gets focus. Like Microsoft Pinyin, the IME keeps one mode everywhere: such a
     // restore is written back over; a change by a program at another time is applied.
@@ -514,6 +537,7 @@ private:
                                             const char* source);
     bool _synchronize_effective_edit_target_from_thread_mgr(const char* source);
     void _clear_effective_edit_target(const char* source, bool target_unavailable = false);
+    std::uintptr_t _focused_document() const;  // its identity; 0: none
     bool _suspend_composition_for_focus_gap();
     void _resume_composition_after_focus_gap(
         const cxxime_tsf::EffectiveEditTargetSnapshot& suspended);
@@ -606,9 +630,23 @@ private:
     bool _start_config_updates();
     void _stop_config_updates();
     void _apply_config_snapshot();
+    void _apply_local_skin();
+    // Issue #128 (text_service_language_notice.cpp): the language just switched to, by the caret for a moment.
+    void _note_language_switch(const cxxime::ImeStatus& before, const cxxime::ImeStatus& after);
+    void _place_language_notice_later();
+    void _place_language_notice();
+    void _end_language_notice();
+    bool _language_notice_wanted() const;
+    bool _known_caret_rect(ITfContext* context, RECT* caret);
     bool _start_ui_presentation_channel();
     void _stop_ui_presentation_channel();
     void _publish_ui_presentation();
+    // Whether this program's candidate window is drawn here and not by the server; known from activation on.
+    bool _draws_candidate_window() const;
+    // The same for the popups beside it (issue #131).
+    bool _draws_popups() const;
+    HWND _local_window_owner() const;  // of a window drawn here; null: there is none now
+    void _show_local_language_notice(const cxxime::ImeStatus& status);
     bool _present_local_candidate_window(const cxxime::CandidatePresentationPage& page,
                                          int page_current,
                                          int page_total,
@@ -741,6 +779,14 @@ private:
     cxxime::KeyboardShortcut _preservedSwitchKeys[kSwitchKeySlots] = {};
     cxxime::KeyboardShortcut _switch_key(int slot) const;
     std::unique_ptr<cxxime::CandidateWindow> _localCandidateWindow;
+    // The one accessibility was told of. Not is_visible(): that is false already when Windows cloaks a closing flyout.
+    HWND _announcedCandidateWindow = nullptr;
+    std::unique_ptr<cxxime::LanguageNotice> _localLanguageNotice;  // only with _draws_popups()
+    std::unique_ptr<cxxime::Popups> _popups;                       // the same, once there was one to show
+    std::unique_ptr<cxxime::IndicatorMenu> _indicatorMenu;         // the same
+    HWND _indicatorMenuFront = nullptr;                            // the window in front when it was opened
+    std::uintptr_t _indicatorMenuDocument = 0;                     // the input box then; 0: none
+    cxxime::LocalView _localView;  // what came with the page shown (kClientCapabilityLocalView)
     std::uint64_t _localCandidatePlacementTargetGeneration = 0;
     cxxime::ConfigGeneration _configGeneration;
     HWND _configWindow = nullptr;
@@ -785,11 +831,21 @@ private:
     std::optional<std::chrono::steady_clock::time_point> _unlaidDwellSince;
     bool _unlaidDwellTimeoutRequested = false;  // the poll asked for the position after the dwell
     cxxime_tsf::CaretViewportTracker _caretViewportTracker;
+    struct LanguageNotice {
+        ULONGLONG since = 0;       // the tick of the switch, then of when it was first shown; 0: none
+        bool shown = false;
+        bool asked = false;        // WM_CXXIME_LANGUAGE_NOTICE is on its way
+        std::uint64_t target = 0;  // the input box it is shown in (_uiTargetGeneration)
+        RECT caret = {};           // empty: not known (yet)
+    };
+    LanguageNotice _languageNotice;
+    bool _hostDrawsCandidates = false;  // the program did so the last time there were some
 
     cxxime::UiChannelClient _uiChannel;
     std::mutex _uiCommandMutex;
     std::deque<cxxime::UiCommand> _uiCommands;
     std::optional<cxxime::UiCommand> _pendingInputIndicatorRefreshCommand;
+    std::optional<cxxime::UiCommand> _pendingPopupsCommand;
     std::uint64_t _uiSessionGeneration = 0;
     std::uint64_t _uiTargetGeneration = 0;
     unsigned int _inputIndicatorRefreshRetryCount = 0;

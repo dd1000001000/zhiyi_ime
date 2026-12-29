@@ -17,9 +17,11 @@
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_protocol.h>
 #include <cxxime/logging.h>
+#include <cxxime/popup_wire.h>
 #include <cxxime/problem_log.h>
 #include <cxxime/settings_launcher.h>
 #include <cxxime/skin_draw.h>
+#include <cxxime/view_wire.h>
 #include <cxxime/ui_protocol.h>
 
 #include "ipc_response_builder.h"
@@ -60,13 +62,13 @@ cxxime::settings::models_page::ModelFacts installed_models() {
     return facts;
 }
 
-// 高级选词 and 高级联想 ask the 0.5B through the queue all its functions share.
+// 高级选词 and 高级联想 ask 高级模型 through the queue all its functions share.
 ScoreModel queue_model() {
     ScoreModel model;
     model.ready = [] { return UniQueue::instance().ready(); };
-    model.can = [](cxxime::uni::Lora lora) {
+    model.can = [](const cxxime::Config& config, cxxime::uni::Lora lora) {
         cxxime::uni::InstalledModel installed;
-        return cxxime::uni::find_installed(&installed) ? installed.can(lora) : std::vector<std::string>();
+        return cxxime::uni::find_installed(config.uni.large_model(), &installed) ? installed.can(lora) : std::vector<std::string>();
     };
     model.score = [](const cxxime::Config& config, cxxime::uni::Lora lora, cxxime::uni::Prompt prompt,
                      std::vector<std::string> candidates, int timeout_ms,
@@ -257,6 +259,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 if (!config->skin_package) cxxime::release_skin_images();
                 ui_presentation_controller_.update_config(config);
                 voice_.update_config(config);
+                popup_host_.update_config(*config);
                 correction_.update_config(config);
                 aux_codes_.update_config(aux_schemes_in_use(*config));
                 // New plugin settings: a composition kept across the change asks the newly chosen
@@ -264,6 +267,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 // settings (most commits) refresh nothing.
                 plugin_host_->set_context_caps(config->context, config->uni.own_model);  // F4: no reconfiguration for a number
                 if (plugin_host_->configure(config->plugins)) session_mgr_.plugins_reconfigured();
+                skin_files_.update_config(config);
                 control_server_.publish_snapshot(config->to_runtime_json());
             },
             [this, config_window](const std::shared_ptr<const cxxime::Config>& config,
@@ -309,6 +313,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     mcp.now = &std::chrono::steady_clock::now;
     mcp_ = std::make_unique<McpService>(&config_writer_, std::move(mcp));
 
+    skin_files_.update_config(initial_config);
     std::string initial_config_json = initial_config->to_runtime_json();
     if (initial_config_json.empty() ||
         !control_server_.start(
@@ -351,6 +356,10 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                     *response_type = cxxime::ControlMessageType::kMemoryResult;
                     return MemoryStore::instance().handle_request(payload, response_payload);
                 }
+                if (request_type == cxxime::ControlMessageType::kSkinRequest) {
+                    *response_type = cxxime::ControlMessageType::kSkinPart;
+                    return skin_files_.handle_request(payload, response_payload);
+                }
                 return false;
             },
             cxxime::CONTROL_PIPE_BASE_NAME + pipe_suffix)) {
@@ -386,6 +395,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     };
     voice_sessions.capabilities = [this](uint32_t id) { return session_mgr_.client_capabilities(id); };
     voice_sessions.external_allowed = [this](uint32_t id) { return session_mgr_.voice_plugin_allowed(id); };
+    voice_sessions.ordinary_box = [this](uint32_t id) { return session_mgr_.ordinary_box(id); };
     voice_.set_plugin_host(plugin_host_.get());  // F3: a voice plugin (null: none can be used)
     voice_sessions.punctuation = [this](uint32_t id) {
         const auto [status, ime_status] = session_mgr_.get_ime_status(id);
@@ -398,30 +408,27 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         punctuation.table = session_mgr_.punctuation_table(id);
         return punctuation;
     };
-    if (!voice_.start(std::move(voice_sessions), initial_config)) {
-        CXXIME_LOG(L"%s", L"voice: window failed to start");
+    voice_.start(std::move(voice_sessions), initial_config);
+    popup_host_.update_config(*initial_config);
+    if (!popup_host_.start([this](uint32_t id) { notify_session(id, cxxime::UiCommandType::kPopupsChanged); })) {
+        CXXIME_LOG(L"%s", L"popups: window failed to start");
     }
     CorrectionService::Sessions correction_sessions;
     correction_sessions.describe = [this](uint32_t id, bool* may_use_model, bool* traditional, std::string* after) {
         return session_mgr_.correction_session(id, may_use_model, traditional, after);
     };
     correction_sessions.user_word = [this](const std::string& text) { return session_mgr_.is_user_word(text); };
-    correction_sessions.apply = [this](uint32_t id) {
-        cxxime::UiEndpointId endpoint = {};
-        cxxime::UiCommand command;
-        if (ui_presentation_router_.make_session_command(id, cxxime::UiCommandType::kApplyCorrection, &endpoint, &command)) {
-            ui_presentation_router_.send_command(endpoint, command);
-        }
-    };
-    if (!correction_.start(std::move(correction_sessions), initial_config)) {
-        CXXIME_LOG(L"%s", L"correct: window failed to start");
-    }
+    correction_sessions.apply = [this](uint32_t id) { notify_session(id, cxxime::UiCommandType::kApplyCorrection); };
+    correction_.start(std::move(correction_sessions), initial_config);
 
     ipc_server_.set_handler_ex(
-        [this](const cxxime::IPCRequest& req, std::string_view tail) { return handle_request(req, tail); });
+        [this](const cxxime::IPCRequest& req, std::string_view tail, std::string* view) {
+            return handle_request(req, tail, view);
+        });
     ipc_server_.set_disconnect_handler([this](uint32_t session_id) {
         voice_.session_ended(session_id);
         correction_.close(session_id);
+        popup_host_.session_ended(session_id);
         session_mgr_.destroy_session(session_id);
     });
     if (!ipc_server_.start(cxxime::IPC_PIPE_BASE_NAME + pipe_suffix)) {
@@ -464,8 +471,8 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     });
     // Offline translations arrive after their page was shown (machine_translator.h).
     MachineTranslator::instance().set_callback(
-        [this](const std::vector<std::pair<std::string, std::string>>& glosses) {
-            ui_presentation_controller_.add_glosses(glosses);
+        [this](const MachineTranslator::Glosses& glosses, const MachineTranslator::Shown& shown) {
+            ui_presentation_controller_.add_glosses({shown.session, shown.revision, glosses});
         });
     if (!ui_controller_started) {
         CXXIME_LOG(L"%s", L"ui_presentation event=start_controller result=degraded");
@@ -555,6 +562,7 @@ void ServerApp::finalize() {
     // The microphone and the voice model.
     voice_.stop();
     correction_.stop();
+    popup_host_.stop();
     // 自动记忆 waits for an answer of UniQueue, which stops below, or had one of own_model_, which has stopped.
     MemoryWorker::instance().stop();
     MemoryStore::instance().stop();
@@ -587,7 +595,23 @@ void ServerApp::finalize() {
     }
 }
 
-cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request, std::string_view tail) {
+bool ServerApp::draws_views(const cxxime::IPCRequest& request) {
+    return request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::LOCAL &&
+           has_capability(request.session_id, cxxime::kClientCapabilityLocalView);
+}
+
+bool ServerApp::has_capability(uint32_t session_id, uint64_t capability) {
+    return (session_mgr_.client_capabilities(session_id) & capability) != 0;
+}
+
+void ServerApp::notify_session(uint32_t session_id, cxxime::UiCommandType type) {
+    if (!ui_presentation_router_.notify_session(session_id, type)) {
+        CXXIME_LOG(L"popups: session=%u not told of type=%u", session_id, static_cast<unsigned>(type));
+    }
+}
+
+cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request, std::string_view tail,
+                                              std::string* view_bytes) {
     CXXIME_LOG(L"handle_request: cmd=%u, session=%u",
                (uint32_t)request.command, request.session_id);
 
@@ -670,6 +694,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
                 (request.client_capabilities & cxxime::kClientCapabilitySegmentedSelection) != 0
                 ? 1
                 : 0;
+            if (has_capability(id, cxxime::kClientCapabilityLocalPopups)) popup_host_.session_started(id);
         }
         CXXIME_LOG(L"START_SESSION: new session=%u capabilities=0x%llx", id,
                    static_cast<unsigned long long>(request.client_capabilities));
@@ -679,6 +704,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     case cxxime::IPCCommand::END_SESSION:
         voice_.session_ended(request.session_id);
         correction_.close(request.session_id);
+        popup_host_.session_ended(request.session_id);
         session_mgr_.destroy_session(request.session_id);
         CXXIME_LOG(L"END_SESSION: session=%u", request.session_id);
         break;
@@ -696,12 +722,13 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
                 : 0;
         const std::uint32_t visible_candidate_count =
             cxxime::candidate_ui_visible_count(request.candidate_ui, server_visible_count);
-        // Issue #69: the expanded panel only where the server's window draws the candidates
-        // (not a program's own list or the local fallback window). The presenter, not a measured
-        // count: that is 0 until the window has shown this composition, and the first key's bar
-        // would then lack the button's room the second key's has (#81).
+        // Issue #69: the expanded panel only where a window of ours draws the candidates and knows
+        // the panel: the server's, or the program's own that gets the views (not a program's own
+        // list, or an older DLL's window). The presenter, not a measured count: that is 0 until the
+        // window has shown this composition, and the first key's bar would then lack the button's
+        // room the second key's has (#81).
         const bool expand_supported =
-            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER;
+            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER || draws_views(request);
         // Next words: the arrow keys and Space are the page's only while the client shows it.
         const bool page_shown =
             request.candidate_ui.presenter != cxxime::CandidateUiContext::Presenter::NONE;
@@ -754,17 +781,19 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::EXPANDED_PANEL: {
-        const std::uint32_t server_visible_count =
+        const bool local = draws_views(request);
+        const std::uint32_t visible_count =
             request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER
                 ? ui_presentation_controller_.visible_candidate_count(
                       request.session_id, request.candidate_ui)
-                : 0;
+            : local ? request.candidate_ui.local_visible_candidate_count
+                    : 0;
         // The window's count when known for this presentation, else 0: the engine keeps the
         // one the panel was opened with.
         const auto r = session_mgr_.expanded_panel_action(
             request.session_id, static_cast<cxxime::ExpandedPanelAction>(request.candidate_index),
-            server_visible_count,
-            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER);
+            visible_count,
+            request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER || local);
         fill_process_response(r, &response);
         break;
     }
@@ -821,6 +850,11 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
             session_mgr_.note_shortcut(request.session_id);
         }
         correction_.handle(request, tail, response);
+        break;
+
+    case cxxime::IPCCommand::POPUP:
+        popup_host_.clicked(request.session_id, static_cast<cxxime::PopupId>(request.candidate_index),
+                            {static_cast<cxxime::PopupTarget>(request.key_code), request.modifiers});
         break;
 
     case cxxime::IPCCommand::FOCUS_OUT: {
@@ -931,13 +965,14 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         const bool text_in_box = request.candidate_index == cxxime::kVoiceStatusTextInBox;
         response.voice_state = voice_.take_status(request.session_id, &text, &recognizer, text_in_box);
         // Before it is done, `text` is the text so far (issue #117; empty without text_in_box).
-        const bool copied = response_copy_field(response.voice_text, sizeof(response.voice_text), text);
+        const bool copied = cxxime::set_voice_text(response, text);
         if (!copied && (response.voice_state == cxxime::kVoiceDone ||
                         response.voice_state == cxxime::kVoiceDoneCommit)) {
             response.voice_state = cxxime::kVoiceIdle;
         }
-        if (response.voice_state == cxxime::kVoiceDone || response.voice_state == cxxime::kVoiceDoneCommit) {
-            // issue #78
+        // Issue #78. What a plugin heard in a box not known to be an ordinary one is not counted.
+        if ((response.voice_state == cxxime::kVoiceDone || response.voice_state == cxxime::kVoiceDoneCommit) &&
+            (!recognizer.plugin || session_mgr_.ordinary_box(request.session_id))) {
             session_mgr_.count_voice_commit(
                 request.session_id, text,
                 recognizer.id.empty() ? std::string()
@@ -989,7 +1024,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     case cxxime::IPCCommand::OPEN_SETTINGS: {
         const auto panel = static_cast<cxxime::SettingsPanel>(request.candidate_index);
         if (panel != cxxime::SettingsPanel::kInput &&
-            panel != cxxime::SettingsPanel::kDictionary) {
+            panel != cxxime::SettingsPanel::kDictionary && panel != cxxime::SettingsPanel::kAbout) {
             response.status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
             break;
         }
@@ -1013,17 +1048,25 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     // Issue #69: the session's expanded panel goes to the window with every answer (the
-    // controller skips a revision it has); the client's snapshot never carries it.
+    // controller skips a revision it has); the client's snapshot never carries it. A program that
+    // draws the window itself gets both with the answer.
     if (request.session_id != 0) {
-        cxxime::ExpandedCandidateView view;  // an ended session's: none
+        cxxime::LocalView local;
+        cxxime::ExpandedCandidateView& view = local.expanded;  // an ended session's: none
         if (request.command == cxxime::IPCCommand::END_SESSION ||
             session_mgr_.expanded_candidate_view(request.session_id, &view)) {
             ui_presentation_controller_.set_expanded_view(request.session_id, view);
         }
         // 混输's line, the same way.
-        cxxime::MixedView mixed;
+        cxxime::MixedView& mixed = local.mixed;
         if (request.command == cxxime::IPCCommand::END_SESSION || session_mgr_.mixed_view(request.session_id, &mixed)) {
             ui_presentation_controller_.set_mixed_view(request.session_id, mixed);
+        }
+        if (has_capability(request.session_id, cxxime::kClientCapabilityLocalView)) {
+            if (mixed.open) local.texts = ui_presentation_controller_.mixed_texts();
+            // Nothing is shown there for a session without kClientCapabilityLocalPopups.
+            const std::string popups = cxxime::encode_popup_views(popup_host_.views_for(request.session_id));
+            *view_bytes = popups + cxxime::encode_local_view(local, cxxime::kMaxLocalViewBytes - popups.size());
         }
     }
     return response;

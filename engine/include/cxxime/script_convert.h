@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace cxxime {
 
@@ -49,6 +50,10 @@ public:
     // it to Simplified does not (Traditional or mixed text the user wrote is left as it is). 吃 is no
     // Simplified: Taiwan and Hong Kong write it, though the standard form is 喫.
     bool written_simplified(std::string_view text) const;
+    // Whether a character of `text` is written in Simplified only (issue #107): 说, 韩, 这, but not 里, 朴, 后, 台, which are
+    // Traditional characters too. Such is a key of STCharacters.txt that is none of its own values, no key of
+    // TSCharacters.txt (坏, 么), and in none of the texts the Traditional and regional tables write (霉, 群, 床).
+    bool has_simplified_only(std::string_view text) const;
 
 private:
     // key -> its first value; longest key in code points.
@@ -62,6 +67,7 @@ private:
     Table to_hans_;
     Table taiwan_;
     Table hong_kong_;
+    std::unordered_set<std::string> simplified_only_;
 };
 
 }  // namespace cxxime

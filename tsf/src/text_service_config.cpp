@@ -54,6 +54,10 @@ bool TextService::_start_config_updates() {
     _configSubscriptionId = cxxime_tsf::allocate_config_subscription_id();
     cxxime_tsf::ConfigSnapshot snapshot =
         cxxime_tsf::subscribe_config_updates(_configWindow, _configSubscriptionId);
+    if (_draws_candidate_window()) {
+        cxxime_tsf::use_local_skin();
+        snapshot = cxxime_tsf::current_config_snapshot();  // another thread's service may have it already
+    }
     if (snapshot.config) {
         _configGeneration = snapshot.generation;
         _config = *snapshot.config;
@@ -71,6 +75,8 @@ void TextService::_stop_config_updates() {
         return;
     }
 
+    _config.skin_package.reset();  // its images go with the last service
+    if (_localCandidateWindow) _localCandidateWindow->set_config(_config);
     _remove_translation_key_hook();
     cxxime_tsf::unsubscribe_config_updates(_configWindow, _configSubscriptionId);
     DestroyWindow(_configWindow);  // and its timers
@@ -110,6 +116,18 @@ void TextService::_apply_config_snapshot() {
 
     _publish_ui_presentation();
     _update_state_poll_timer();
+}
+
+void TextService::_apply_local_skin() {
+    const cxxime_tsf::ConfigSnapshot snapshot = cxxime_tsf::current_config_snapshot();
+    // Of a newer configuration: its own message brings the skin along.
+    if (!_activated || !snapshot.config || snapshot.generation != _configGeneration) return;
+    _config.skin_package = snapshot.config->skin_package;
+    if (_localCandidateWindow) {
+        _localCandidateWindow->set_config(_config);
+        _localCandidateWindow->set_layout(_config.layout);
+    }
+    _publish_ui_presentation();
 }
 
 void TextService::_on_taskbar_theme_changed() {
@@ -154,6 +172,11 @@ LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp
         service->_apply_config_snapshot();
         return 0;
     }
+    if (msg == cxxime_tsf::WM_CXXIME_LOCAL_SKIN && service &&
+        wp == static_cast<WPARAM>(service->_configSubscriptionId)) {
+        service->_apply_local_skin();
+        return 0;
+    }
     if (msg == cxxime_tsf::WM_CXXIME_THEME_CHANGED && service &&
         wp == static_cast<WPARAM>(service->_configSubscriptionId)) {
         service->_on_taskbar_theme_changed();
@@ -186,6 +209,10 @@ LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp
         }
         return 0;
     }
+    if (msg == cxxime_tsf::WM_CXXIME_LANGUAGE_NOTICE && service) {
+        service->_place_language_notice();
+        return 0;
+    }
     if (msg == cxxime_tsf::WM_CXXIME_KEYBOARD_STATE && service) {
         if (!service->_activated) return 0;
         if (wp != 0) service->_open_keyboard("switch_key");
@@ -203,6 +230,10 @@ LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp
     }
     if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_VOICE_POLL && service) {
         service->_poll_voice();
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_POPUP_REFRESH && service) {
+        service->_on_popup_timer();
         return 0;
     }
     if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_KEY_GESTURE && service) {

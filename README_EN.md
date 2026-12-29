@@ -106,9 +106,10 @@ There is a QQ group (in Chinese), number **477643111**: scan the code or search 
 The model for word choice, sentences and next words, the word n-grams and the offline translation model are trained by Zhiyi. Their
 structure, training and results are on the model cards on [Hugging Face](https://huggingface.co/zhiyi-ime).
 
-- **In the installer**: [zhen-feather-1222](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M) (word choice, sentences, next words) and a word n-gram each for Simplified and Traditional Chinese.
+- **In the installer**: [zhen-feather-1225](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M) (word choice, sentences, next words) and a word n-gram each for Simplified Chinese, Traditional Chinese and Cantonese.
 - **Downloaded in Settings**: translation model V5 (about 360 MB, Learning page); the voice models SenseVoice-Small (about 240 MB) and
-  Qwen3-ASR-0.6B (about 680 MB, Voice input page), which are not Zhiyi's; the advanced model (about 710 MB, Playground page), which Zhiyi fine-tuned from Qwen2.5-0.5B.
+  Qwen3-ASR-0.6B (about 680 MB, Voice input page), which are not Zhiyi's; the advanced model, 0.5B (about 710 MB)
+  or 1.7B (about 1.5 GB, for a discrete graphics card; Playground page), which Zhiyi fine-tuned from Qwen2.5-0.5B and Qwen3-1.7B-Base.
 
 ## Credits
 
@@ -127,12 +128,12 @@ Zhiyi IME is a modified version of [CxxIME](https://github.com/deanxyuan/cxx-ime
 - [CSL](https://github.com/ydli-ai/CSL) (Chinese Scientific Literature, Apache-2.0): the science text mixed into the word n-gram, and part of the training text of the zhen-feather models
 - [rime-stroke](https://github.com/rime/rime-stroke) (LGPL-3.0), the [Chinese character splits](https://github.com/kfcd/chaizi) of kaifangcidian.com (CC BY 3.0) and [pinyin-data](https://github.com/mozillazg/pinyin-data) (MIT): the strokes, splits and readings of U mode
 - [llama.cpp](https://github.com/ggml-org/llama.cpp): the runtime of the offline translation model and the advanced model (MIT, downloaded with the models)
-- [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B): the base of the advanced model (Apache-2.0)
+- [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B) and [Qwen3-1.7B-Base](https://huggingface.co/Qwen/Qwen3-1.7B-Base): the bases of the advanced model, 0.5B and 1.7B (Apache-2.0)
 - [LCCC](https://github.com/thu-coai/CDial-GPT) (MIT) and the Chinese part of [C4](https://huggingface.co/datasets/allenai/c4) (ODC-BY): part of the distillation text
 - [Tatoeba](https://tatoeba.org) (CC BY 2.0 FR) and the English, Japanese, Korean, French, German, Spanish, Russian and Vietnamese parts of [C4](https://huggingface.co/datasets/allenai/c4) (ODC-BY): the foreign-language source texts of offline translation model v3
 - [SkyPile-150B](https://huggingface.co/datasets/Skywork/SkyPile-150B) (Skywork, Skywork Community License): part of the training text for long-pinyin composition, the Chinese sentences of offline translation model v3, and part of 1.4V2-Long-L18's and Long-L12's word-choice data and of Long-L12's composition data
 - [SODA](https://huggingface.co/datasets/allenai/soda) (CC BY 4.0), Tatoeba and the English part of C4: the text of 1.4V2-Long-L18's and Long-L12's English word-choice data
-- [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) and [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By 1.0): web pages in the word-choice data since 1.4V2-Long-L12, ML-pumpkin-1026's Traditional Chinese, Cantonese, Japanese, Korean and Vietnamese text, and training text of the zhen-feather models
+- [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) and [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2) (ODC-By 1.0): web pages in the word-choice data since 1.4V2-Long-L12, ML-pumpkin-1026's Traditional Chinese, Cantonese, Japanese, Korean and Vietnamese text, training text of the zhen-feather models, and the text of the Cantonese word n-gram
 - [Cantonese Wikipedia](https://zh-yue.wikipedia.org) (CC BY-SA 4.0): part of the text of ML-pumpkin-1026's Jyutping composition
 - [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian) (Apache-2.0): the Wubi 86 table
 - [OpenCC](https://github.com/BYVoid/OpenCC) (Apache-2.0), [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin) (LGPL-3.0) and [libchewing-data](https://github.com/chewing/libchewing-data) (LGPL-2.1-or-later): the conversion tables, readings, Taiwan words and Zhuyin of Traditional Chinese
@@ -141,7 +142,7 @@ Zhiyi IME is a modified version of [CxxIME](https://github.com/deanxyuan/cxx-ime
 - [rime-cangjie](https://github.com/rime/rime-cangjie) (GPL), [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese) (freely redistributable) and [rime-array](https://github.com/rime/rime-array) (GPL-3.0; the Array input method also has its own [public license](data/licenses/Array-Input-Method-Public-License.txt)): the tables of Cangjie 5, of Cangjie 3 and Quick, and of Array 30
 - [wordfreq](https://github.com/rspeer/wordfreq): English word frequencies (CC BY-SA 4.0)
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): model inference (MIT)
-- [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (FunASR model license), [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) (Apache-2.0) and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT): the voice input models
+- [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (FunASR model license), [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) (Apache-2.0), [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) and [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) (OpenMDW-1.1): the voice input models
 - [DirectML](https://github.com/microsoft/DirectML): voice recognition on graphics cards (Microsoft DirectML
   license, redistributable)
 
@@ -154,7 +155,7 @@ and corrections are welcome.
 Zhiyi IME is licensed under [GPL-3.0-only](LICENSE). The other parts:
 
 - The weights of the models Zhiyi trained (every recommendation model; offline translation models v2, v3, v4 and V5): [Apache-2.0](data/licenses/Apache-2.0.txt) (GPL-3.0-only until 2026-10-20).
-- The word n-grams: Simplified under [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt), like its base; Traditional under Apache-2.0.
+- The word n-grams: Simplified under [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt), like its base; Traditional under Apache-2.0; Cantonese under [CC BY 4.0](data/licenses/CC-BY-4.0.txt).
 - The voice models and the llama.cpp runtime are not Zhiyi's and keep their own licenses, which come with the download.
 
 Full notices are in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

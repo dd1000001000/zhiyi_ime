@@ -41,10 +41,13 @@ public:
         SharedResourceSnapshot resources;
         bool use_model = false;     // SessionEntry::may_use_model() and uni_options()
         bool model_loaded = false;  // UniQueue::ready(), asked now: never remembered (unloaded after idle_seconds, a crash)
+        const char* no_model = "off";  // use_model false: why, for the trace (model_trace.h)
+        std::uint32_t session_id = 0;  // for the trace
         bool own_model = false;     // the user's own model (plugins.convert) writes, not the 0.5B: always behind the engine's
                                     // sentence, for it may take seconds, and asked once, for it gives no probabilities
         bool can_refresh = false;   // kClientCapabilityCandidateRefresh; without it nothing may wait for the model
         bool long_text = false;     // kClientCapabilityLongText; without it a line stays short enough for 255 bytes
+        bool reads_code = true;     // the model learned the marks of code (MixedOptions::code)
         bool ordinary = false;      // word editing of ordinary pinyin: no model, the engine reads all letters as Chinese
     };
     // The request to put into the queue now. SessionManager does it at once, still under the session's lock, and keeps
@@ -174,12 +177,15 @@ private:
         bool asked_again = false, asked_standard = false;
         std::optional<cxxime::MixedSentence> best;
         double best_ln_p = 0;
+        const char* unused = "failed";      // no `best`: why (model_trace.h)
     };
 
     std::optional<LineKey> line_key(const cxxime::KeyEvent& event, const cxxime::OutputOptions& opts) const;
     void begin_line();
     Outcome after_input(Outcome outcome);
     void convert();
+    void drop_work();  // the line went on without the answer
+    void trace_unused(const char* reason, Clock::time_point asked = {}) const;
     cxxime::MemoryScheme note_scheme() const;
     void prepare_notes() const;
     void add_notes(const cxxime::MixedReading& all, cxxime::uni::Prompt* prompt);

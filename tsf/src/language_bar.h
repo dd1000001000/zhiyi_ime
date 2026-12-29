@@ -10,14 +10,18 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <vector>
 
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_protocol.h>
+#include <cxxime/popups/indicator_menu.h>
 
 #include "indicator_theme.h"
 
 using ToggleChineseCallback = std::function<void()>;
 using MenuCommandCallback = std::function<void(cxxime::ImeMenuCommand)>;
+// Shows the menu instead of Windows; false: Windows is to show it.
+using ShowMenuCallback = std::function<bool(cxxime::IndicatorMenuView)>;
 // F8: the short names (Chinese, English) of the imported shuangpin scheme loaded; false when unknown.
 using SchemeNameCallback = std::function<bool(std::wstring*, std::wstring*)>;
 
@@ -53,6 +57,7 @@ public:
     void update_from_status(const cxxime::ImeStatus& status);
     void set_toggle_chinese_callback(ToggleChineseCallback cb);
     void set_menu_command_callback(MenuCommandCallback cb);
+    void set_show_menu_callback(ShowMenuCallback cb);
     // Asked for the name when the status says an imported scheme (7) is loaded.
     void set_scheme_name_callback(SchemeNameCallback cb);
     // Menu and tooltip language (the IME interface language).
@@ -97,9 +102,11 @@ private:
     bool _visible = true;
     ToggleChineseCallback _toggle_chinese_cb;
     MenuCommandCallback _menu_command_cb;
+    ShowMenuCallback _show_menu_cb;
     SchemeNameCallback _scheme_name_cb;
     // The imported scheme's name in the menu language (empty: "custom").
     std::wstring imported_scheme_name() const;
+    std::vector<cxxime::ImeMenuRow> menu_rows() const;
     bool _menu_chinese = true;
     cxxime::ImeMenuChoices _menu_choices;
 };

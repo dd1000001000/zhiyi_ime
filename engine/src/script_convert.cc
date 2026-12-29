@@ -44,7 +44,8 @@ std::shared_ptr<const ScriptConverter> ScriptConverter::load(const std::string& 
     // Reads one OpenCC table into `table`: "key<TAB>value [value...]" lines, # comments. A key
     // already there is kept, so of two tables read into one the first wins a tie (OpenCC's
     // dictionary group: phrases before characters).
-    auto read = [&folder](const char* name, Table& table) {
+    // `characters` (null: none) collects the keys that are none of their own values.
+    auto read = [&folder](const char* name, Table& table, std::unordered_set<std::string>* characters = nullptr) {
         const std::string path = folder + "\\" + name;
         std::string text;
         if (!read_text_file_utf8(path, &text)) {
@@ -60,21 +61,34 @@ std::shared_ptr<const ScriptConverter> ScriptConverter::load(const std::string& 
             if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
             const std::size_t tab = line.find('\t');
             if (line.empty() || line[0] == '#' || tab == 0 || tab == std::string_view::npos) continue;
-            std::string_view value = line.substr(tab + 1);
-            value = value.substr(0, value.find(' '));  // the first value is the default
+            const std::string_view values = line.substr(tab + 1);
+            const std::string_view value = values.substr(0, values.find(' '));  // the first value is the default
             if (value.empty()) continue;
             const std::string_view key = line.substr(0, tab);
+            // As bytes: no character's UTF-8 is a part of another's.
+            if (characters && values.find(key) == std::string_view::npos) characters->emplace(key);
             if (table.values.emplace(key, value).second) {
                 table.longest = (std::max)(table.longest, code_points(key));
             }
         }
     };
     read("STPhrases.txt", converter->to_hant_);
-    read("STCharacters.txt", converter->to_hant_);
+    read("STCharacters.txt", converter->to_hant_, &converter->simplified_only_);
     read("TSPhrases.txt", converter->to_hans_);
     read("TSCharacters.txt", converter->to_hans_);
     read("TWVariants.txt", converter->taiwan_);
     read("HKVariants.txt", converter->hong_kong_);
+    // Traditional characters too: those with a Simplified form of their own, and those the tables write.
+    for (const auto& [key, value] : converter->to_hans_.values) converter->simplified_only_.erase(key);
+    for (const Table* table : {&converter->to_hant_, &converter->taiwan_, &converter->hong_kong_}) {
+        for (const auto& [key, value] : table->values) {
+            for (std::size_t at = 0; at < value.size();) {
+                const std::size_t length = sequence_length(static_cast<unsigned char>(value[at]));
+                converter->simplified_only_.erase(value.substr(at, length));
+                at += length;
+            }
+        }
+    }
     return converter;
 }
 
@@ -111,6 +125,15 @@ bool ScriptConverter::written_simplified(std::string_view text) const {
     return convert(text, ConvertDirection::kToSimplified) == text &&
            convert(text, ConvertDirection::kToTraditional) != text && traditional_text(text, Variant::kTaiwan) != text &&
            traditional_text(text, Variant::kHongKong) != text;
+}
+
+bool ScriptConverter::has_simplified_only(std::string_view text) const {
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t length = sequence_length(static_cast<unsigned char>(text[at]));
+        if (simplified_only_.count(std::string(text.substr(at, length))) > 0) return true;
+        at += length;
+    }
+    return false;
 }
 
 // From the left: the longest key starting here gives its value, else one code point as it is.

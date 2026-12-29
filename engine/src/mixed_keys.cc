@@ -228,6 +228,121 @@ struct Path {
     std::vector<Step> steps;
 };
 
+// ---- 注音: the marks of code (issue #104) ----
+//
+// With Chinese punctuation on, the keys ( [ " _ put （ 「 「 —— into the line. In code they are read as the keys again: a pair
+// of brackets right behind an English word with no Chinese inside, and a _ between two words.
+
+struct LineMark {  // line[begin, end) is one press of `key`
+    std::size_t begin = 0, end = 0;
+    char key = 0;
+};
+
+// The character at line[at] and the key of the mark it is; an ASCII one is its own key, 0: no mark. 「」 are [ ] here and
+// 『』 { }, though " and ' type them too (read_code_brackets).
+LineMark mark_at(const std::string& line, std::size_t at) {
+    static constexpr std::pair<std::string_view, char> kMarks[] = {{"——", '_'}, {"……", '^'}, {"『", '{'}, {"』", '}'}, {"￥", '$'}};
+    for (const auto& [mark, key] : kMarks) {
+        if (line.compare(at, mark.size(), mark) == 0) return {at, at + mark.size(), key};
+    }
+    const std::size_t end = at + character_length(line, at);
+    const std::string key = mixed_punctuation_key(line.substr(at, end - at));
+    return {at, end, key.size() == 1 ? key[0] : '\0'};
+}
+
+bool is_quote(char key) { return key == '"' || key == '\''; }
+
+// Whether the brackets in line[begin, end) behind an English word are those of a sentence, not of code: USB（A、C）,
+// Switch（￥9800）, Netflix「Dark」 (a name, then a plain word with a capital; not dict「str」, Union「TextInput」, a「N」).
+// Between quotes anything may stand; `marks` has the keys of what is in the brackets.
+bool are_of_a_sentence(const std::string& line, std::size_t begin, std::size_t end, const std::vector<LineMark>& marks) {
+    if (std::any_of(marks.begin(), marks.end(), [&](const LineMark& mark) { return mark.begin > begin && is_quote(mark.key); })) return false;
+    const std::string_view text = std::string_view(line).substr(begin, end - begin);
+    if (text.find("、") != std::string_view::npos) return true;
+    constexpr std::string_view kYuan = "￥";
+    const std::size_t price = text.find(kYuan);
+    if (price != std::string_view::npos && price + kYuan.size() < text.size() && is_digit(text[price + kYuan.size()])) return true;
+    if (text.substr(0, 3) != "「") return false;
+    std::size_t name = begin;
+    while (name > 0 && is_alnum(line[name - 1])) --name;
+    std::size_t word = std::string_view("「").size(), after = word;
+    while (after < text.size() && is_alnum(text[after])) ++after;
+    if (!is_upper(line[name]) || after - word < 2 || !is_upper(text[word])) return false;
+    const std::string_view rest = text.substr(word + 1, after - word - 1);
+    return std::all_of(rest.begin(), rest.end(), is_upper) || std::none_of(rest.begin(), rest.end(), is_upper);
+}
+
+// The marks from the bracket at line[begin] to the one that closes it, or to the end of the line. " types 「 and 」 in turn,
+// as [ and ] do, and ' 『 and 』: which key it was is told by what stands around it. Returns where the brackets end.
+std::size_t read_code_brackets(const std::string& line, std::size_t begin, std::vector<LineMark>* marks) {
+    std::string keys;  // up to here
+    std::string open;  // the brackets and quotes that are open
+    const auto key_of_corner = [&](std::size_t at, char half, std::string_view left, std::string_view right, char quote) {
+        const bool is_left = half == '[' || half == '{';
+        const std::string before = line.substr(0, at);
+        const std::size_t last_left = before.rfind(left), last_right = before.rfind(right);
+        const bool half_open = last_left != std::string::npos && (last_right == std::string::npos || last_right < last_left);
+        if (is_left == half_open) return half;  // the quote key would have typed the other half
+        const char last = keys.empty() ? '\0' : keys.back();
+        const bool behind_word = is_alnum(last) || last == '_';
+        if (!open.empty() && is_quote(open.back())) return open.back() == quote || quote == '\'' ? quote : half;
+        if (!is_left) {
+            if (open.empty() || open.back() != (half == ']' ? '[' : '{')) return quote;
+            const bool goes_on = last == open.back() && at + right.size() < line.size() && is_alnum(line[at + right.size()]);
+            return goes_on ? quote : half;  // a["k"], a[]
+        }
+        if (keys.empty()) return half;
+        if (behind_word || last == ')' || last == ']') return quote == '\'' && behind_word ? quote : half;  // don't, f'(x)
+        // f([1, 2]), f("a, b")
+        const std::string inside = line.substr(at + left.size(), line.find(right, at) - at - left.size());
+        const bool numbers = std::any_of(inside.begin(), inside.end(), is_digit) && std::none_of(inside.begin(), inside.end(), is_letter);
+        return quote == '"' && numbers ? half : quote;
+    };
+    for (std::size_t at = begin; at < line.size();) {
+        LineMark mark = mark_at(line, at);
+        const std::string_view text = std::string_view(line).substr(at, mark.end - at);
+        if (text == "「" || text == "」") mark.key = key_of_corner(at, mark.key, "「", "」", '"');
+        if (text == "『" || text == "』") mark.key = key_of_corner(at, mark.key, "『", "』", '\'');
+        at = mark.end;
+        if (mark.key != 0 && text.size() > 1) marks->push_back(mark);
+        const char key = mark.key, last = keys.empty() ? '\0' : keys.back();
+        keys += key == 0 ? ' ' : key;
+        if (!open.empty() && is_quote(open.back())) {
+            if (key == open.back()) open.pop_back();
+        } else if (key == '(' || key == '[' || key == '{' || key == '"' || (key == '\'' && !is_alnum(last))) {
+            open += key;
+        } else if (key == ')' || key == ']' || key == '}') {
+            const std::size_t opening = open.rfind(key == ')' ? '(' : key == ']' ? '[' : '{');
+            if (opening != std::string::npos) open.resize(opening);
+        }
+        if (open.empty()) return at;
+    }
+    return line.size();
+}
+
+struct CodeLine {  // the line with those marks as their keys
+    std::string text;
+    std::vector<bool> number_pad;
+    std::vector<std::size_t> places;  // where in the typed line each of its bytes begins, and its end
+};
+
+// 双拼 (issue #104): two letters that stand alone are code and no syllable in ln(x), dx = 1, cd /usr, ls -la.
+bool is_code_word(const std::string& line, std::size_t begin, std::size_t end) {
+    const auto at = [&](std::size_t i) { return i < line.size() ? line[i] : '\0'; };
+    if (end - begin != 2 || !is_letter(at(begin)) || !is_letter(at(begin + 1)) || is_alnum(at(end))) return false;
+    if (begin > 0 && is_alnum(line[begin - 1])) return false;
+    if (begin > 0 && line[begin - 1] == '-' && (begin == 1 || line[begin - 2] == ' ')) return true;
+    if (at(end) == '=' || (at(end) == ' ' && at(end + 1) == '=')) return true;
+    if (at(end) == ' ') return (at(end + 1) == '-' || at(end + 1) == '/') && is_letter(at(end + 2));
+    if (at(end) != '(' && at(end) != '[') return false;
+    // Only single letters, with numbers and marks: x, 2x+1, i, j; or nothing at all.
+    const std::size_t close = line.find_first_of(")]", end);
+    if (close == end + 1) return true;
+    const std::string inside = line.substr(end + 1, close == std::string::npos ? close : close - end - 1);
+    return std::any_of(inside.begin(), inside.end(), is_letter) &&
+           std::adjacent_find(inside.begin(), inside.end(), [](char a, char b) { return is_letter(a) && is_letter(b); }) == inside.end();
+}
+
 struct Chunk {
     std::vector<MixedUnit> units;  // places counted from the chunk's start
     std::optional<double> margin;  // it reads both ways: MixedDoubt::margin
@@ -261,7 +376,34 @@ public:
             }
             return reading;
         }
-        const std::string line = capitals_are_pinyin(typed) ? to_lower(typed) : typed;
+        if (const std::optional<CodeLine> code = code_line(typed, number_pad)) {
+            MixedReading reading = read_line(code->text, code->number_pad, flipped);
+            for (MixedUnit& unit : reading.units) {
+                unit.begin = code->places[unit.begin];
+                unit.end = code->places[unit.end];
+            }
+            return reading;
+        }
+        return read_line(capitals_are_pinyin(typed) ? to_lower(typed) : typed, number_pad, flipped);
+    }
+
+    std::string shown(const std::string& line, const std::vector<bool>& number_pad, std::vector<std::size_t>* map) {
+        const std::optional<CodeLine> code = code_line(line, number_pad);
+        if (!code) return shown_line(line, number_pad, map);
+        std::vector<std::size_t> code_map;
+        const std::string text = shown_line(code->text, code->number_pad, &code_map);
+        if (map != nullptr) {
+            map->assign(line.size() + 1, code_map.back());
+            for (std::size_t i = 0; i < code->text.size(); ++i) {
+                for (std::size_t at = code->places[i]; at < code->places[i + 1]; ++at) (*map)[at] = code_map[i];
+            }
+        }
+        return text;
+    }
+
+private:
+    MixedReading read_line(const std::string& line, const std::vector<bool>& number_pad,
+                           const std::vector<std::size_t>& flipped) {
         MixedReading reading;
         std::size_t number = 0;
         for_chunks(line, [&](std::size_t begin, std::size_t end) {
@@ -271,6 +413,17 @@ public:
                 unit.begin += begin;
                 unit.end += begin;
                 unit.chunk = number;
+                if (options_.code && scheme_ == MixedScheme::kShuangpin && unit.kind == MixedUnit::Kind::kSyllable &&
+                    is_code_word(line, unit.begin, unit.end)) {
+                    const std::string typed = line.substr(unit.begin, unit.end - unit.begin);
+                    MixedUnit word;
+                    word.kind = MixedUnit::Kind::kEnglish;
+                    word.begin = unit.begin;
+                    word.end = unit.end;
+                    word.chunk = number;
+                    word.reading = word.engine = word.model = typed;
+                    unit = std::move(word);
+                }
                 reading.units.push_back(std::move(unit));
             }
             if (scheme_ == MixedScheme::kShuangpin && chunk.margin && std::abs(*chunk.margin) < options_.tie_band) {
@@ -284,7 +437,7 @@ public:
         return reading;
     }
 
-    std::string shown(const std::string& line, const std::vector<bool>& number_pad, std::vector<std::size_t>* map) {
+    std::string shown_line(const std::string& line, const std::vector<bool>& number_pad, std::vector<std::size_t>* map) {
         std::string text;
         std::vector<std::size_t> places(line.size() + 1, 0);
         std::size_t at = 0;  // of the line
@@ -331,7 +484,104 @@ public:
         return text;
     }
 
-private:
+    // 注音: the line with the marks of its code as keys (above); none: it has none.
+    std::optional<CodeLine> code_line(const std::string& line, const std::vector<bool>& number_pad) {
+        const bool plain = std::none_of(line.begin(), line.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
+        if (scheme_ != MixedScheme::kZhuyin || plain || !options_.code) return std::nullopt;
+        const std::vector<MixedUnit> units = read_line(line, number_pad, {}).units;
+        std::vector<bool> english(line.size() + 1, false);  // a letter or a digit that is no key of a Chinese syllable
+        std::vector<bool> chinese(line.size() + 1, false);  // a syllable that can only be Chinese
+        std::vector<bool> maybe_word(line.size() + 1, false);  // may be English beside a _: look_up, though up is ㄧㄣ
+        std::size_t syllable_end = line.size();  // of the last that can only be Chinese
+        for (const MixedUnit& unit : units) {
+            const auto of_unit = [&](bool (*sort)(char)) {
+                return std::count_if(line.begin() + static_cast<std::ptrdiff_t>(unit.begin),
+                                     line.begin() + static_cast<std::ptrdiff_t>(unit.end), sort);
+            };
+            // Without a tone nearly every key is one: i of a[i], x, of f(x,y), 10. Not right behind Chinese.
+            const bool toned = unit.tone != 0 && unit.tone != kSpaceTone;
+            const bool sure = toned || of_unit(is_letter) >= 2 || unit.begin == syllable_end;
+            const bool syllable = unit.kind == MixedUnit::Kind::kSyllable && sure;
+            const bool either = !syllable || (!toned && listed(line.substr(unit.begin, unit.end - unit.begin)));
+            if (syllable) syllable_end = unit.end;
+            for (std::size_t at = unit.begin; at < unit.end; ++at) {
+                english[at] = !syllable && is_alnum(line[at]);
+                maybe_word[at] = either && is_alnum(line[at]);
+                chinese[at] = syllable && of_unit(is_letter) > 0;  // a[54]: a number, though it spells ㄓˋ
+            }
+        }
+
+        for (std::size_t at = 1; at < line.size(); ++at) {
+            const LineMark mark = mark_at(line, at);
+            if (mark.key != '_' || !maybe_word[at - 1] || !maybe_word[mark.end] || !(english[at - 1] || english[mark.end])) continue;
+            for (std::size_t i = at; i > 0 && maybe_word[i - 1]; --i) english[i - 1] = true, chinese[i - 1] = false;
+            for (std::size_t i = mark.end; maybe_word[i]; ++i) english[i] = true, chinese[i] = false;
+        }
+        // 1825——1891 is a dash.
+        const auto between_numbers = [&](const LineMark& mark) {
+            std::size_t begin = mark.begin, end = mark.end;
+            while (begin > 0 && is_digit(line[begin - 1])) --begin;
+            while (end < line.size() && is_digit(line[end])) ++end;
+            return mark.key == '_' && begin < mark.begin && end > mark.end && (begin == 0 || !is_alnum(line[begin - 1])) &&
+                   (end == line.size() || !is_alnum(line[end]));
+        };
+
+        std::vector<LineMark> marks;
+        std::size_t code_end = 0;  // of the last pair of brackets that is code
+        for (std::size_t at = 0; at < line.size();) {
+            const LineMark mark = mark_at(line, at);
+            const std::size_t first = marks.size();
+            if (mark.key == '_' && at > 0 && english[at - 1] && english[mark.end]) marks.push_back(mark);
+            if ((mark.key == '(' || mark.key == '[') && begins_code(line, at, english, code_end, &marks)) {
+                const std::size_t end = read_code_brackets(line, at, &marks);
+                const auto place = [&](std::size_t i) { return chinese.begin() + static_cast<std::ptrdiff_t>(i); };
+                if (std::none_of(place(at), place(end), [](bool there) { return there; }) &&
+                    !are_of_a_sentence(line, at, end, {marks.begin() + static_cast<std::ptrdiff_t>(first), marks.end()})) {
+                    at = code_end = end;
+                    continue;
+                }
+                marks.resize(first);
+            }
+            at = mark.end;
+        }
+        marks.erase(std::remove_if(marks.begin(), marks.end(), between_numbers), marks.end());
+        if (marks.empty()) return std::nullopt;
+
+        CodeLine code;
+        auto mark = marks.begin();
+        for (std::size_t at = 0; at < line.size();) {
+            const bool is_mark = mark != marks.end() && mark->begin == at;
+            code.text += is_mark ? mark->key : line[at];
+            code.number_pad.push_back(!is_mark && at < number_pad.size() && number_pad[at]);
+            code.places.push_back(at);
+            at = is_mark ? (mark++)->end : at + 1;
+        }
+        code.places.push_back(line.size());
+        return code;
+    }
+
+    // Whether the bracket at line[at] stands right behind an English word, as in f(x), f'(x), f_(x), or behind other code:
+    // f(a)[0]. The ' and _ between them go to `marks`.
+    static bool begins_code(const std::string& line, std::size_t at, const std::vector<bool>& english, std::size_t code_end,
+                            std::vector<LineMark>* marks) {
+        if (at > 0 && (at == code_end || line[at - 1] == ')' || line[at - 1] == ']')) return true;
+        std::vector<LineMark> between;
+        while (at > 0 && !english[at - 1]) {
+            LineMark mark;
+            for (const std::string_view text : {"——", "_", "'", "『", "』", "‘", "’"}) {
+                if (at < text.size() || line.compare(at - text.size(), text.size(), text) != 0) continue;
+                mark = {at - text.size(), at, text == "——" || text == "_" ? '_' : '\''};
+                break;
+            }
+            if (mark.key == 0) return false;
+            if (mark.end - mark.begin > 1) between.insert(between.begin(), mark);
+            at = mark.begin;
+        }
+        if (at == 0) return false;
+        marks->insert(marks->end(), between.begin(), between.end());
+        return true;
+    }
+
     // 全拼: the letters of "n i h a o", small ones with a space between any two that are whole syllables; else empty.
     std::string letters_apart(const std::string& line) {
         std::string letters;
@@ -1035,6 +1285,8 @@ bool has_chinese(const MixedReading& reading) {
     });
 }
 
+bool is_link(std::string_view text) { return !text.empty() && raw_length(text, 0) == text.size(); }
+
 namespace {
 
 // The units as `written` gives them, joined as in the model's training.
@@ -1074,6 +1326,18 @@ std::string mixed_plugin_input(const MixedReading& reading, MixedScheme scheme) 
         if (!chinese || unit.tone == 0) return unit.reading;
         return unit.reading + std::to_string(unit.tone == kSpaceTone ? 1 : static_cast<int>(unit.tone));
     });
+}
+
+std::string typed_text(const std::vector<MixedUnit>& units, std::size_t first, std::size_t last, const std::string& line,
+                       MixedScheme scheme) {
+    std::string text;
+    for (std::size_t i = first; i < last; ++i) {
+        const MixedUnit& unit = units[i];
+        if (i > first) text += line.substr(units[i - 1].end, unit.begin - units[i - 1].end);
+        const bool chinese = unit.kind == MixedUnit::Kind::kSyllable || unit.kind == MixedUnit::Kind::kInitial;
+        text += scheme == MixedScheme::kZhuyin && !chinese ? unit.reading : line.substr(unit.begin, unit.end - unit.begin);
+    }
+    return text;
 }
 
 std::string mixed_punctuation_key(const std::string& character) {

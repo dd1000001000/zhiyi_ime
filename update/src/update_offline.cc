@@ -149,10 +149,12 @@ std::uint64_t file_size(const std::wstring& path) {
 }
 
 // (The aux-code data has no package: it comes with the installer since 2026-12-08.)
-const char* const kManifests[] = {"translator.json", "voice.json", "voice-qwen3-asr.json", "glossary.json",
-                                  kUniManifestFile};
-const PackageKind kKinds[] = {PackageKind::kTranslator, PackageKind::kVoice, PackageKind::kQwenVoice,
-                              PackageKind::kGlossary, PackageKind::kUni};
+const char* const kManifests[] = {"translator.json",     kVoiceManifestFile, kQwenVoiceManifestFile,
+                                  kOwnVoiceManifestFile, "glossary.json",    kUniManifestFile,
+                                  kUniLargeManifestFile};
+const PackageKind kKinds[] = {PackageKind::kTranslator, PackageKind::kVoice,    PackageKind::kQwenVoice,
+                              PackageKind::kOwnVoice,   PackageKind::kGlossary, PackageKind::kUni,
+                              PackageKind::kUni};
 
 // The size of `name` in the package, or -1 when it does not have it.
 std::uint64_t entry_size(const OfflinePackage& package, Zip* zip, const std::string& name) {
@@ -222,11 +224,15 @@ Status open_offline_package(const std::wstring& path, OfflinePackage* package, c
             break;
         case PackageKind::kVoice:
         case PackageKind::kQwenVoice:
-            if (!parse_voice_manifest(manifest, "", &package->voice, package->kind == PackageKind::kQwenVoice))
-                return Status::kInvalid;
+        case PackageKind::kOwnVoice: {
+            const VoicePart part = package->kind == PackageKind::kOwnVoice    ? VoicePart::kOwnVoice
+                                   : package->kind == PackageKind::kQwenVoice ? VoicePart::kQwen
+                                                                              : VoicePart::kSenseVoice;
+            if (!parse_voice_manifest(manifest, "", &package->voice, part)) return Status::kInvalid;
             for (const TranslatorFile& f : package->voice.files)
                 if (!has(f.file, f.size)) return Status::kInvalid;
             break;
+        }
         case PackageKind::kGlossary: {
             std::vector<GlossaryPack> all;
             if (!parse_glossary_manifest(manifest, "", &all)) return Status::kInvalid;
@@ -236,7 +242,7 @@ Status open_offline_package(const std::wstring& path, OfflinePackage* package, c
             break;
         }
         case PackageKind::kUni:
-            if (!parse_uni_manifest(manifest, "", &package->uni) ||
+            if (!parse_uni_manifest(manifest, "", &package->uni, {}, kManifests[which] == std::string(kUniLargeManifestFile)) ||
                 !has(package->uni.runtime.file, package->uni.runtime.size) ||
                 !has(package->uni.base.file, package->uni.base.size)) {
                 return Status::kInvalid;

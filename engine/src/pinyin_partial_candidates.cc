@@ -43,6 +43,8 @@ struct PartialBoundary {
 };
 
 constexpr std::size_t kMaxAbbreviationPaths = 16;
+// The later pages list every character of a first syllable typed in full (yuhui: 俞); no syllable has as many.
+constexpr std::uint32_t kAllCharacters = 1024;
 
 bool is_natural_path(const std::string& input, const SegmentedPath& path) {
     return path_consumes_entire_input(input, path) &&
@@ -387,7 +389,8 @@ void append_pinyin_partial_candidates(Dict& dict,
     UserLookupStats user_stats;
     bool span_scan_budget_truncated = false;
     // Issue #57 §3.2b: the paging pool scans every reading in full (each stops at its own limit, the
-    // dictionary lists a reading's words by frequency) and keeps every group (no cap over all).
+    // dictionary lists a reading's words by frequency) and keeps every group (no cap over all). A first
+    // syllable typed in full lists all its characters, others the per_range of `scan`.
     const bool paging = request.paging > 0;
 
     std::vector<std::pair<std::size_t, std::string>> queried_user_prefixes;
@@ -395,11 +398,11 @@ void append_pinyin_partial_candidates(Dict& dict,
     // lookup pass), at most `per_range` words a reading.
     const auto scan = [&](const std::vector<PartialBoundary>& group, std::vector<PartialCandidate>& out,
                           SpanLookupStats& stats, uint32_t per_range) {
-    limits.max_candidates_per_range = per_range;
-    limits.max_results = per_range;
     SpanLookupStats& span_stats = stats;
     std::vector<PartialCandidate>& partials = out;
     for (const PartialBoundary& boundary : group) {
+        const bool whole_syllable = boundary.ids.size() == 1 && boundary.worst_spelling_type <= kFuzzySpelling;
+        const uint32_t most = paging && whole_syllable ? kAllCharacters : per_range;
         const std::string lookup_key =
             shuangpin ? boundary.canonical_key
                       : without_separators(request.input.substr(0, boundary.consumed));
@@ -415,12 +418,12 @@ void append_pinyin_partial_candidates(Dict& dict,
                                         : effective_budget.max_exact_scan - span_stats.entry_scans;
         // Under aux codes more words are looked up: the codes drop most.
         const bool coded = boundary.coded();
-        limits.max_candidates_per_range = coded ? (std::max)(per_range, kCodedWordLookup) : per_range;
+        limits.max_candidates_per_range = coded ? (std::max)(most, kCodedWordLookup) : most;
         limits.max_results = limits.max_candidates_per_range;
         const auto keep_coded = [&](std::vector<Candidate>& words) {
             if (!coded) return;
             keep_words_with_codes(codes, boundary.codes, 0, words);
-            if (words.size() > per_range) words.resize(per_range);
+            if (words.size() > most) words.resize(most);
         };
         std::vector<Candidate> candidates;
         dict.lookup_exact_span(boundary.ids, 0, boundary.ids.size(), limits,
@@ -491,7 +494,7 @@ void append_pinyin_partial_candidates(Dict& dict,
 
     rank_partial_candidates(dict, request.input, candidate_learning_enabled, shuangpin,
                             !shuangpin && !codes.on(), partials,
-                            static_cast<int>(kMaxSegmentedPartialCandidateCount));
+                            static_cast<int>(paging ? kAllCharacters : kMaxSegmentedPartialCandidateCount));
     keep_coded_parts(pinyin_resources, pinyin_query_policy, request, codes, partials);
     if (!paging && partials.size() > kMaxSegmentedPartialCandidateCount) {
         partials.resize(kMaxSegmentedPartialCandidateCount);
@@ -512,9 +515,9 @@ void append_pinyin_partial_candidates(Dict& dict,
         // (learning, manual order), their own limit.
         rank_partial_candidates(dict, request.input, candidate_learning_enabled, shuangpin,
                                 !shuangpin && !codes.on(), first_partials,
-                                static_cast<int>(kMaxFirstSyllableCharCount));
+                                static_cast<int>(paging ? kAllCharacters : kMaxFirstSyllableCharCount));
         keep_coded_parts(pinyin_resources, pinyin_query_policy, request, codes, first_partials);
-        if (first_partials.size() > kMaxFirstSyllableCharCount) {
+        if (!paging && first_partials.size() > kMaxFirstSyllableCharCount) {
             first_partials.resize(kMaxFirstSyllableCharCount);
         }
         for (auto& partial : first_partials) {

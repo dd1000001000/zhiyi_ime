@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 
 #include <cxxime/extension_lexicon.h>
+#include <cxxime/freed_aside.h>
 #include <cxxime/letter_units.h>
 
 #include <algorithm>
-#include <numeric>
 #include <cmath>
 #include <set>
 #include <tuple>
@@ -35,6 +35,8 @@ constexpr int kRareCharacterScale = 100;
 constexpr std::size_t kShortKeyLength = 4;
 constexpr std::size_t kMaxShortKeyWords = 32;
 constexpr std::size_t kMaxKeyScan = 256;
+
+bool given_up(const std::atomic<bool>* give_up) { return give_up != nullptr && *give_up; }
 
 std::vector<std::string> split_syllables(const std::string& syllables) {
     std::vector<std::string> parts;
@@ -186,9 +188,8 @@ long long python_round(double value) {
 }  // namespace
 
 std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_pinyin(
-    std::vector<ExtensionWord> words, const std::vector<std::string>& syllabary,
-    std::vector<std::string> withheld) {
-    std::shared_ptr<ExtensionLexicon> lexicon(new ExtensionLexicon);
+    std::vector<ExtensionWord> words, const std::vector<std::string>& syllabary, const std::atomic<bool>* give_up) {
+    const std::shared_ptr<ExtensionLexicon> lexicon = freed_aside(std::unique_ptr<ExtensionLexicon>(new ExtensionLexicon));
     lexicon->pinyin_ = true;
     std::unordered_map<std::string, std::uint32_t> ids;
     for (std::uint32_t i = 0; i < syllabary.size(); ++i) {
@@ -226,6 +227,7 @@ std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_pinyin(
                        p.word.code.compare(p.word.code.size() - 3, 3, ":er") == 0;
         pending.push_back(std::move(p));
     }
+    if (given_up(give_up)) return nullptr;
     // By syllable ids, the most frequent first (as dict.bin: the span lookup stops early).
     std::sort(pending.begin(), pending.end(), [](const Pending& a, const Pending& b) {
         if (a.ids != b.ids) return a.ids < b.ids;
@@ -248,15 +250,12 @@ std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_pinyin(
               [&](std::uint32_t a, std::uint32_t b) { return w[a].code < w[b].code; });
     std::sort(lexicon->by_compact_.begin(), lexicon->by_compact_.end(),
               [&](std::uint32_t a, std::uint32_t b) { return w[a].compact < w[b].compact; });
-    lexicon->build_key_index();
-    lexicon->build_text_index();
-    lexicon->withheld_.insert(withheld.begin(), withheld.end());
+    if (!lexicon->build_key_index(give_up)) return nullptr;
     return lexicon;
 }
 
-std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_wubi(std::vector<ExtensionWord> words,
-                                                                     std::vector<std::string> withheld) {
-    std::shared_ptr<ExtensionLexicon> lexicon(new ExtensionLexicon);
+std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_wubi(std::vector<ExtensionWord> words) {
+    const std::shared_ptr<ExtensionLexicon> lexicon = freed_aside(std::unique_ptr<ExtensionLexicon>(new ExtensionLexicon));
     lexicon->pinyin_ = false;
     for (ExtensionWord& w : words) {
         if (w.text.empty() || w.code.empty()) continue;
@@ -271,21 +270,13 @@ std::shared_ptr<const ExtensionLexicon> ExtensionLexicon::build_wubi(std::vector
         if (a.frequency != b.frequency) return a.frequency > b.frequency;
         return a.text < b.text;
     });
-    lexicon->build_text_index();
-    lexicon->withheld_.insert(withheld.begin(), withheld.end());
     return lexicon;
 }
 
-void ExtensionLexicon::build_text_index() {
-    by_text_.resize(words_.size());
-    std::iota(by_text_.begin(), by_text_.end(), 0u);
-    std::sort(by_text_.begin(), by_text_.end(),
-              [&](std::uint32_t a, std::uint32_t b) { return words_[a].text < words_[b].text; });
-}
-
-void ExtensionLexicon::build_key_index() {
+bool ExtensionLexicon::build_key_index(const std::atomic<bool>* give_up) {
     std::unordered_map<std::string, KeyIsSyllables> short_key_syllables;
     for (std::uint32_t index = 0; index < words_.size(); ++index) {
+        if (given_up(give_up)) return false;
         const Word& word = words_[index];
         const std::vector<std::string>& s = word.syllables;
         std::vector<std::string> complete{word.compact};
@@ -344,6 +335,7 @@ void ExtensionLexicon::build_key_index() {
         return words_[a.word].frequency > words_[b.word].frequency;
     });
     for (auto& [key, scored] : short_keys_) {
+        if (given_up(give_up)) return false;
         std::sort(scored.begin(), scored.end(), [&](const Scored& a, const Scored& b) {
             if (a.score != b.score) return a.score > b.score;
             return words_[a.word].text < words_[b.word].text;
@@ -351,6 +343,7 @@ void ExtensionLexicon::build_key_index() {
         if (scored.size() > kMaxShortKeyWords) scored.resize(kMaxShortKeyWords);
         scored.shrink_to_fit();
     }
+    return !given_up(give_up);
 }
 
 bool ExtensionLexicon::key_score(const std::string& key, const Word& word, KeyIsSyllables& key_is_syllables,
@@ -507,13 +500,16 @@ std::vector<const ExtensionLexicon::Word*> ExtensionLexicon::match_code_prefix(s
     for (; it != words_.end() && it->code.compare(0, prefix.size(), prefix) == 0; ++it) {
         out.push_back(&*it);
     }
-    std::stable_sort(out.begin(), out.end(), [&](const Word* a, const Word* b) {
+    // Only the first `limit` in order: a letter starts thousands of words of a long list.
+    const std::size_t kept = (std::min)(limit, out.size());
+    std::partial_sort(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(kept), out.end(), [&](const Word* a, const Word* b) {
         const bool a_exact = a->code.size() == prefix.size(), b_exact = b->code.size() == prefix.size();
         if (a_exact != b_exact) return a_exact;
         if (a->code.size() != b->code.size()) return a->code.size() < b->code.size();
-        return a->frequency > b->frequency;
+        if (a->frequency != b->frequency) return a->frequency > b->frequency;
+        return a < b;  // in the order of words_
     });
-    if (out.size() > limit) out.resize(limit);
+    out.resize(kept);
     return out;
 }
 

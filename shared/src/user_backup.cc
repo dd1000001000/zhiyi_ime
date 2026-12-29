@@ -60,6 +60,8 @@ constexpr KnownBackupPath kKnownPaths[] = {
     {"state/profile_stats.json", UserBackupComponent::kSettings, false, true},
     {"state/ai_changes.json", UserBackupComponent::kSettings, false, true},
     {"state/notes.json", UserBackupComponent::kSettings, false, true},
+    // The voice sample (since 1.9.5; versions before refuse a backup that has it).
+    {"state/own-voice-sample.wav", UserBackupComponent::kSettings, false, true},
     {"lexicon/user_pinyin.tsv", UserBackupComponent::kUserLexicon},
     {"lexicon/user_wubi.tsv", UserBackupComponent::kUserLexicon},
     {"ranking/candidate_order_pinyin.tsv", UserBackupComponent::kCandidateOrder},
@@ -422,7 +424,7 @@ size_t read_file_source(void* opaque, mz_uint64 offset, void* buffer, size_t siz
 }
 
 // Copies the file into the archive; *size and *digest are of the bytes copied. Shared for writing:
-// a plugin may have its log open.
+// another program may have it open.
 bool add_file_entry(mz_zip_archive* zip, const UserBackupEntry& entry, std::uint64_t* size,
                     std::string* digest) {
     FileSource source;

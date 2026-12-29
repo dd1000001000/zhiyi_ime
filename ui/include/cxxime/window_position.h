@@ -45,6 +45,8 @@ ExpandedPanelFit fit_expanded_panel(const RECT& caret_rect, int full_height, int
                                     const RECT& work_area, CandidatePlacementSide side);
 
 bool logical_screen_rect_to_physical(HWND window, const RECT& source, RECT* result);
+// The same for a caret as the program's `view` gives it (null: it has none), also where its view refuses.
+bool transform_caret_to_physical(HWND view, RECT* caret);
 bool rect_covers_monitor(const RECT& rect, const RECT& monitor_rect);
 
 } // namespace cxxime

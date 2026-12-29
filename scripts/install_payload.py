@@ -60,7 +60,7 @@ def write_install_payload(
 
     payload_files = list(root_files)
     # ngram: the word n-grams, zh.ngram next to the model (laya.ngram) and the Traditional data's
-    # zh-Hant.ngram (P19), optional as the model is.
+    # zh-Hant.ngram and zh-yue.ngram (P19), optional as the model is.
     # data/opencc: OpenCC's tables for Simplified <-> Traditional (script_convert.h, #62).
     # data/tables: the built-in Traditional shape tables (#76 S10; dictionary_manifest.json lists
     # them). Like the rest of the Traditional data in the installer since P19; a development package

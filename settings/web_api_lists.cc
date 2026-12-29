@@ -20,6 +20,8 @@
 //   skin.importResolve {token, choice: "replace"|"rename"} -> as skin.import
 //   skin.rename {id, name} -> {rows, follow};  skin.delete {id} -> {rows, follow};  skin.openFolder
 //   phrases.list -> {list};  phrases.save {index (-1: new), expect?, phrase: {code, position, text}}
+//   phrases.expand {texts} -> {texts: what each phrase would type now, null for one without a date
+//       or time variable}   (the editor's "Insert date" menu and its preview line)
 //   phrases.remove {index, expect};  phrases.clear;  phrases.import -> {list, text}
 //   phrases.export -> {text}       (Sogou's UTF-16 phrases.ini, or Rime's .txt by the extension)
 //   words.list -> {mine, lists};  words.setEnabled {id, enabled};  words.remove {id}
@@ -45,6 +47,7 @@
 #include "web_api_pages.h"
 
 #include <algorithm>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -697,6 +700,20 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
         }
         if (!lists::write_phrase_file(phrase_file(), phrases)) return reply.fail("save_failed", self->text("phrases.error_save"));
         reply.ok({{"list", self->phrase_list(phrases)}});
+    });
+
+    api.on("phrases.expand", [](const Json& args, const Reply& reply) {
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+        localtime_s(&local, &now);
+        Json out = Json::array();
+        for (const Json& typed : args.value("texts", Json::array())) {
+            if (!typed.is_string()) return reply.fail("bad_request");
+            bool filled = false;
+            const std::string text = expand_custom_phrase(lists::phrase_text(typed.get<std::string>()), local, &filled);
+            out.push_back(filled ? Json(text) : Json());
+        }
+        reply.ok({{"texts", out}});
     });
 
     api.on("phrases.remove", [self](const Json& args, const Reply& reply) {

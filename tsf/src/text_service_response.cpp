@@ -6,6 +6,7 @@
 #include <cstring>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "edit_session.h"
@@ -102,6 +103,10 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
     if (!eaten || response.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
         return false;
     }
+    cxxime::LocalView view;  // of this answer: read before the next request, shown with its page
+    const std::string tail = _client.take_response_view();
+    cxxime::decode_local_view(tail, &view);
+    _show_popups(tail);
     // An error without a composition says nothing about the word: it stays on screen.
     if (response.composing || response.status == cxxime::IPCStatus::OK ||
         response.status == cxxime::IPCStatus::ERR_STALE_CANDIDATE) {
@@ -111,7 +116,13 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
     _commit_voice_text(context);
     if (response.voice_state == cxxime::kVoiceListening) _start_voice_poll();
     if (response_has_ime_status(response.status)) {
+        cxxime::ImeStatus before;
+        {
+            std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
+            before = _has_synced_ime_status() ? _lastImeStatus : response.ime_status;
+        }
         _sync_ime_status(response.ime_status);
+        _note_language_switch(before, response.ime_status);
     }
 
     const bool has_commit = response.commit_text[0] != '\0';
@@ -171,6 +182,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
 
     if (!response.composing && response.predicting) {
         // Next words: the page after a commit, with no composition (the commit, if any, is in).
+        _localView = std::move(view);
         _show_next_words(context, response);
         if (response.key_handled) *eaten = TRUE;
         if (trace && !has_commit && response.key_handled) trace->result = TsfResult::HANDLED;
@@ -202,7 +214,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         // Without candidates (English typed inline, a code nothing matches) the window still
         // shows what is being typed, so typing always has the input method's window; with
         // style.pinyin_in_candidates in Chinese mode always (issue #61). Not English begun by
-        // Shift+letter while the document shows it (PR #88): no window at all then.
+        // Shift+letter without candidates while the document shows it (PR #88): no window at all then.
         if (cxxime_tsf::popup_shows_preedit(ui_element_only, decision.show_preedit_in_popup,
                                             has_candidates, _config.pinyin_in_candidates,
                                             response.ime_status.chinese_mode()) &&
@@ -222,14 +234,14 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
                 cxxime_tsf::CandidatePresentation::Clock::now());
             _publish_ui_presentation();
         }
+        _localView = std::move(view);
         _candidatePresentation.update_content(
             decoded.candidates, popup_preedit, response.preedit_cursor, popup_converted_prefix,
             response.candidate_revision, static_cast<int>(response.page_current),
             static_cast<int>(response.page_total), popup_focused_start, popup_focused_end,
             decoded.has_syllable_boundaries, decoded.letter_labels,
             popup_preedit.empty() ? 0 : decoded.aux_suffix_bytes, decoded.aux_error,
-            popup_preedit.empty() ? 0 : decoded.corrected_start_bytes,
-            popup_preedit.empty() ? 0 : decoded.corrected_end_bytes);
+            popup_preedit.empty() ? cxxime::KeyRanges() : decoded.corrected_keys);
         _sync_candidate_ui_element_snapshot();
 
         cxxime_tsf::trace_context(trace_input_id(), trace_composition_id(), context, _threadMgr,
@@ -275,7 +287,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
                 ? decoded.display_preedit
                 : decoded.logical_preedit;
             _nextCompositionMarks = {inline_preedit.aux_suffix, decoded.aux_error,
-                                     inline_preedit.corrected_start, inline_preedit.corrected_end};
+                                     inline_preedit.corrected_keys};
             composition_result = apply_composition(
                 inline_preedit.text, inline_preedit.cursor,
                 inline_preedit.converted_prefix, inline_preedit.focused_start,
@@ -284,8 +296,7 @@ bool TextService::_apply_engine_response(ITfContext* context, const cxxime::IPCR
         } else if (decision.start_composition) {
             _update_reading_ui_element(context, decoded.logical_preedit.text);
             _nextCompositionMarks = {decision.inline_aux_suffix, decision.inline_aux_error,
-                                     decision.inline_corrected_start,
-                                     decision.inline_corrected_end};
+                                     decision.inline_corrected_keys};
             composition_result = apply_composition(decision.inline_text, decision.inline_cursor,
                                                    decision.inline_converted_prefix,
                                                    decision.inline_focused_start,

@@ -37,6 +37,8 @@ enum class ControlMessageType : std::uint16_t {
     kMcpResult = 15,
     kMemoryRequest = 16,
     kMemoryResult = 17,
+    kSkinRequest = 18,
+    kSkinPart = 19,
 };
 
 enum class UserConfigMutationKind : std::uint8_t {

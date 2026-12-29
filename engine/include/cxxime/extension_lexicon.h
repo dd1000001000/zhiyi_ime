@@ -8,20 +8,27 @@
 #ifndef CXXIME_EXTENSION_LEXICON_H_
 #define CXXIME_EXTENSION_LEXICON_H_
 
+#include <atomic>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <cxxime/candidate.h>
 #include <cxxime/word_list.h>
 
 namespace cxxime {
+
+namespace lattice {
+class WordIndex;
+}
 
 class ExtensionLexicon {
 public:
@@ -37,12 +44,11 @@ public:
     };
 
     // `syllabary`: the system dictionary's syllables, by id. Words with a syllable it lacks
-    // are left out. `withheld`: words of disabled lists (see is_withheld).
+    // are left out. Null when `give_up` is set meanwhile: a long list takes seconds.
     static std::shared_ptr<const ExtensionLexicon> build_pinyin(
         std::vector<ExtensionWord> words, const std::vector<std::string>& syllabary,
-        std::vector<std::string> withheld = {});
-    static std::shared_ptr<const ExtensionLexicon> build_wubi(std::vector<ExtensionWord> words,
-                                                              std::vector<std::string> withheld = {});
+        const std::atomic<bool>* give_up = nullptr);
+    static std::shared_ptr<const ExtensionLexicon> build_wubi(std::vector<ExtensionWord> words);
 
     std::size_t size() const { return words_.size(); }
     bool empty() const { return words_.empty(); }
@@ -69,13 +75,18 @@ public:
 
     // A word with this text and code (pinyin: syllables or the compact code; Wubi: the code).
     bool contains(std::string_view text, std::string_view code) const;
-    // A word of a disabled list that no enabled list has: what was learned of it stays hidden.
-    bool is_withheld(const std::string& text) const { return withheld_.count(text) != 0; }
+
+    // These words indexed for the candidate search (engine/src/lattice_source.cc), by the index of the dictionary they
+    // stand beside. Kept here: all runtimes share them, and they go with the words.
+    struct SearchIndexes {
+        std::mutex mutex;
+        std::vector<std::pair<std::weak_ptr<const lattice::WordIndex>, std::shared_ptr<const lattice::WordIndex>>> made;
+    };
+    SearchIndexes& search_indexes() const { return search_indexes_; }
 
 private:
     ExtensionLexicon() = default;
-    void build_text_index();
-    void build_key_index();
+    bool build_key_index(const std::atomic<bool>* give_up);  // false: given up
     bool reads_as_syllables(const std::string& key) const;
     // Whether a key reads as whole syllables: worked out once, and only when a score needs it.
     struct KeyIsSyllables {
@@ -94,7 +105,6 @@ private:
     bool pinyin_ = true;
     std::vector<Word> words_;  // pinyin: by syllable ids, then frequency; Wubi: by code
     std::vector<std::uint32_t> ids_;
-    std::vector<std::uint32_t> by_text_;     // indexes by text
     std::vector<std::uint32_t> by_code_;     // pinyin: indexes by code (syllables)
     std::vector<std::uint32_t> by_compact_;  // pinyin: indexes by compact code
     std::unordered_set<std::string> syllables_;  // pinyin: the system syllables
@@ -113,7 +123,7 @@ private:
         int score;
     };
     std::unordered_map<std::string, std::vector<Scored>> short_keys_;
-    std::unordered_set<std::string> withheld_;
+    mutable SearchIndexes search_indexes_;
 };
 
 }  // namespace cxxime

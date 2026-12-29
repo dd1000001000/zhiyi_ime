@@ -679,4 +679,21 @@ void llama_context::set_adapters_lora(llama_adapter_lora ** adapters, size_t n_a
 }
 """),
 ])
+# the list of output tokens comes with an output.bias that forbids the other ids; llama.cpp reads it for Qwen2, not for Qwen3
+edit('src/models/qwen3.cpp', [
+    ("""    // if output is NULL, init from the input tok embed
+""",
+     """    output_b    = create_tensor(tn(LLM_TENSOR_OUTPUT,      "bias"),   {n_vocab}, TENSOR_NOT_REQUIRED); // Zhiyi
+    // if output is NULL, init from the input tok embed
+"""),
+    ("""    cur = build_lora_mm(model.output, cur, model.output_s);
+""",
+     """    cur = build_lora_mm(model.output, cur, model.output_s);
+
+    // Zhiyi: as qwen2.cpp
+    if (model.output_b != nullptr) {
+        cur = ggml_add(ctx0, cur, model.output_b);
+    }
+"""),
+])
 print('patched', sys.argv[1])

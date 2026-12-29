@@ -80,6 +80,8 @@ HANT_PACKAGE_ROLES = frozenset(role for role, _ in OPTIONAL_MANIFEST_FILES)
 # models/ngram as HANT_NGRAM_SOURCE, the installer in the program's ngram folder as HANT_NGRAM.
 HANT_NGRAM_SOURCE = "zh-Hant-free.ngram"
 HANT_NGRAM = "zh-Hant.ngram"
+# The Cantonese word n-gram of jyutping (laya.ngram_yue), under one name in both.
+YUE_NGRAM = "zh-yue.ngram"
 PINYIN_SPELLING_FILES = tuple(
     filename for role, filename in MANIFEST_FILES if role.startswith("pinyin_spellings")
 )

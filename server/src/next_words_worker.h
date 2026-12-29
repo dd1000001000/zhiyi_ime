@@ -41,6 +41,7 @@ public:
         // Issue #78: the built-in model's key (ProfileStats::provider_key) when its time is counted for the
         // Profile page (it alone is asked, not in a private box); empty = not counted.
         std::string profile_provider;
+        bool profile = true;  // a plugin's time counts there too (NextWordsAsk::profile)
         // 高级联想 (next_words_scored.h): the question to the 0.5B without its words, and until when the page waits
         // for the answer; null: not asked.
         std::shared_ptr<const cxxime::PluginRankQuery> second;

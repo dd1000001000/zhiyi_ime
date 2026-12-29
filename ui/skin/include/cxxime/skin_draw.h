@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Skin drawing (library cxxime-ui-skin): the painter of candidate windows, the decoded images and
-// plain pixel buffers. It decodes images, so it is linked only into the programs that show skins,
-// never into the TSF modules.
+// plain pixel buffers. It decodes images, through WIC as a COM object: a program that shows no skin
+// loads no image codec.
 #ifndef CXXIME_SKIN_DRAW_H_
 #define CXXIME_SKIN_DRAW_H_
 
@@ -37,9 +37,14 @@ void composite_skin_bitmap(SkinBitmap* destination, const SkinBitmap& source, in
                            double opacity = 1.0);
 bool save_skin_png(const SkinBitmap& bitmap, const std::wstring& path);
 
+// The most a painter keeps of pictures scaled to the screen.
+constexpr std::size_t kDefaultScaledBytes = 96 * 1024 * 1024;
+
 // Makes create_skin_painter() (candidate windows) return this library's painter.
-void install_skin_painter();
+void install_skin_painter(std::size_t scaled_bytes = kDefaultScaledBytes);
 std::unique_ptr<SkinPainter> make_skin_painter();
+// For a DLL that is unloaded: the class of the windows around the box, once they are gone.
+void unregister_skin_window_class();
 
 // Decodes the package's images into the cache and draws each once, so that no key press waits
 // for it; call it off the UI thread when a package arrives. With a marker path, the crash

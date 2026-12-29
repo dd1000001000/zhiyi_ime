@@ -93,7 +93,27 @@ bool is_complete_normal_path(const SegmentedPath& path, std::size_t input_size) 
                        [](uint8_t type) { return type == kNormalSpelling; });
 }
 
+void add_readings(std::string_view rest, std::size_t count, const std::string& reading, std::vector<std::string>* readings) {
+    constexpr std::size_t kLongestSyllable = 6;  // zhuang
+    if (count == 0) {
+        if (rest.empty()) readings->push_back(reading);
+        return;
+    }
+    if (rest.size() < count || rest.size() > count * kLongestSyllable) return;
+    for (std::size_t size = 1; size <= (std::min)(rest.size(), kLongestSyllable); ++size) {
+        const std::string syllable(rest.substr(0, size));
+        if (!pinyin_segmentor().is_syllable(syllable)) continue;
+        add_readings(rest.substr(size), count - 1, reading.empty() ? syllable : reading + ":" + syllable, readings);
+    }
+}
+
 } // namespace
+
+std::vector<std::string> pinyin_readings_of(std::string_view code, std::size_t syllable_count) {
+    std::vector<std::string> readings;
+    if (syllable_count > 0) add_readings(code, syllable_count, "", &readings);
+    return readings;
+}
 
 bool is_canonical_pinyin_user_code(std::string_view code, std::string_view syllables) {
     const std::string code_string(code);

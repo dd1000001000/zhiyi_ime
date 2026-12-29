@@ -89,9 +89,9 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 选词、组句和联想的模型、词语 n-gram 和离线翻译模型都是知意自己训练的，结构、训练和评测见
 [Hugging Face](https://huggingface.co/zhiyi-ime) 上的模型卡。
 
-- **随安装包提供**：[zhen-feather-1222](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)（选词、组句、联想），简体和繁体各一份词语 n-gram。
+- **随安装包提供**：[zhen-feather-1225](https://huggingface.co/zhiyi-ime/zhiyi-zhen-feather-E25M)（选词、组句、联想），简体、繁体和粤语各一份词语 n-gram。
 - **在设置里下载**：翻译模型 V5（约 360 MB，“学习”页）；语音模型 SenseVoice-Small（约 240 MB）或 Qwen3-ASR-0.6B（约 680 MB，“语音输入”页），这两个不是知意训练的；
-  高级模型（约 710 MB，“实验室”页），由知意在 Qwen2.5-0.5B 上微调。
+  高级模型 0.5B（约 710 MB）或 1.7B（约 1.5 GB，适合独立显卡，“实验室”页），由知意在 Qwen2.5-0.5B 和 Qwen3-1.7B-Base 上微调。
 
 ## 致谢
 
@@ -105,7 +105,7 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 - [Hy-MT2](https://huggingface.co/tencent/Hy-MT2-7B)（腾讯混元）：离线翻译的第 1 版模型（1.8B）和蒸馏用的老师模型（7B，v4 起还有 [30B-A3B](https://huggingface.co/tencent/Hy-MT2-30B-A3B)）（Apache-2.0）
 - [Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B)（通义千问）：1.4V2-Long-L18 起各版模型选词、部分版本组句蒸馏用的老师模型，经 LoRA 微调（Apache-2.0）
 - [Qwen3-1.7B-Base](https://huggingface.co/Qwen/Qwen3-1.7B-Base) 与 [Qwen3-4B-Base](https://huggingface.co/Qwen/Qwen3-4B-Base)（通义千问）：联想蒸馏用的老师模型（Apache-2.0）
-- [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B)（通义千问）：高级模型的底座（Apache-2.0）
+- [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B) 与 [Qwen3-1.7B-Base](https://huggingface.co/Qwen/Qwen3-1.7B-Base)（通义千问）：高级模型 0.5B 和 1.7B 的底座（Apache-2.0）
 - [幽默输入法](https://github.com/Sraw/youmo-ime)：词语 n-gram 的底座（它的拼音语言模型）和混合用的工具（LGPL-2.1-or-later）；其底座来自 [libime](https://github.com/fcitx/libime)（LGPL-2.1-or-later），混入的网页来自 [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By）和 [Common Crawl](https://commoncrawl.org)
 - [CSL](https://github.com/ydli-ai/CSL)（中文科学文献数据集，Apache-2.0）：词语 n-gram 混入的科研文本，以及 zhen-feather 系列的部分训练文本
 - [rime-stroke（五笔画）](https://github.com/rime/rime-stroke)（LGPL-3.0）、开放词典网的[汉语拆字字典](https://github.com/kfcd/chaizi)（CC BY 3.0）、[pinyin-data](https://github.com/mozillazg/pinyin-data)（MIT）：U 模式的笔画、拆字和读音
@@ -114,7 +114,7 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 - [Tatoeba](https://tatoeba.org)（CC BY 2.0 FR）与 [C4](https://huggingface.co/datasets/allenai/c4) 的英、日、韩、法、德、西、俄、越文部分（ODC-BY）：离线翻译模型 v3 的外语原文
 - [SkyPile-150B](https://huggingface.co/datasets/Skywork/SkyPile-150B)（昆仑万维天工 Skywork，Skywork Community License）：长拼音组句的部分训练文本，离线翻译模型 v3 的中文句子，以及 1.4V2-Long-L18 / Long-L12 选词数据和 Long-L12 组句数据的一部分
 - [SODA](https://huggingface.co/datasets/allenai/soda)（CC BY 4.0）、Tatoeba 与 C4 英文部分：1.4V2-Long-L18 / Long-L12 英文选词数据的文本
-- [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) 与 [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By 1.0）：1.4V2-Long-L12 起选词数据里的网页，ML-pumpkin-1026 的繁体中文、粤语、日文、韩文、越南文文本，以及 zhen-feather 系列的训练文本
+- [FineWeb](https://huggingface.co/datasets/HuggingFaceFW/fineweb) 与 [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By 1.0）：1.4V2-Long-L12 起选词数据里的网页，ML-pumpkin-1026 的繁体中文、粤语、日文、韩文、越南文文本，zhen-feather 系列的训练文本，粤语词语 n-gram 的文本
 - [粤语维基百科](https://zh-yue.wikipedia.org)（CC BY-SA 4.0）：ML-pumpkin-1026 粤拼组句的部分文本
 - [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)（Apache-2.0）：五笔 86 码表
 - [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin)（LGPL-3.0）、[libchewing-data](https://github.com/chewing/libchewing-data)（LGPL-2.1-or-later）：繁体的转换表、读音、台湾词语和注音
@@ -123,7 +123,7 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 - [rime-cangjie](https://github.com/rime/rime-cangjie)（GPL）、[ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese)（可自由再分发）、[rime-array](https://github.com/rime/rime-array)（GPL-3.0，行列输入法另有[公众授权](data/licenses/Array-Input-Method-Public-License.txt)）：倉頡五代、倉頡三代和速成、行列 30 的码表
 - [wordfreq](https://github.com/rspeer/wordfreq)：英文词频（CC BY-SA 4.0）
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime)：模型推理（MIT）
-- [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（FunASR 模型许可）、[Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)（Apache-2.0）、[Silero VAD](https://github.com/snakers4/silero-vad)（MIT）：语音输入的模型
+- [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（FunASR 模型许可）、[Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)（Apache-2.0）、[Silero VAD](https://github.com/snakers4/silero-vad)（MIT）、[Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)（OpenMDW-1.1）：语音输入的模型
 - [DirectML](https://github.com/microsoft/DirectML)：语音识别的显卡推理（微软 DirectML 许可，可再分发）
 
 学习模式的语言包由大语言模型（GLM、Gemma）离线生成后经自动检查和人工修订，词表按 GPL-3.0 公开在
@@ -134,7 +134,7 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 知意输入法按 [GPL-3.0-only](LICENSE) 发布。其他部分：
 
 - 知意自己训练的模型（各版上文推荐模型，离线翻译模型 v2、v3、v4、V5）的权重：[Apache-2.0](data/licenses/Apache-2.0.txt)（2026-10-20 前为 GPL-3.0-only）。
-- 词语 n-gram：简体随其底座按 [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt)，繁体按 Apache-2.0。
+- 词语 n-gram：简体随其底座按 [LGPL-2.1-or-later](data/licenses/LGPL-2.1.txt)，繁体按 Apache-2.0，粤语按 [CC BY 4.0](data/licenses/CC-BY-4.0.txt)。
 - 语音模型和 llama.cpp 运行库不是知意的，保持各自的许可，许可证随下载附带。
 
 完整声明见 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。

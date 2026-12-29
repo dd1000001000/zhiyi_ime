@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include <cxxime/key_ranges.h>
+
 namespace cxxime_tsf {
 
 struct PreeditText {
@@ -20,10 +22,7 @@ struct PreeditText {
     size_t focused_end = 0;
     // F1 aux codes: UTF-16 units at the end of text that are the lead key and letters.
     size_t aux_suffix = 0;
-    // Issue #64: the typed keys the highlighted candidate reads as other letters, units
-    // [corrected_start, corrected_end) of text (drawn faded); equal: none.
-    size_t corrected_start = 0;
-    size_t corrected_end = 0;
+    cxxime::KeyRanges corrected_keys;  // issue #64: units of text
 };
 
 struct PreeditDecision {
@@ -37,9 +36,7 @@ struct PreeditDecision {
     // whether they match no candidate (drawn as an input error).
     size_t inline_aux_suffix = 0;
     bool inline_aux_error = false;
-    // Issue #64: units [start, end) of inline_text that are typed keys read as other letters.
-    size_t inline_corrected_start = 0;
-    size_t inline_corrected_end = 0;
+    cxxime::KeyRanges inline_corrected_keys;  // issue #64: units of inline_text
     // Logical text to retain if the host ends a composition containing generated boundaries.
     std::optional<std::wstring> host_termination_text;
     bool show_preedit_in_popup; // Whether candidate window shows raw input
@@ -76,23 +73,18 @@ inline PreeditText normalize_preedit_text(PreeditText preedit) {
                    clamp_preedit_cursor(preedit.focused_end, preedit.text.size()));
     preedit.aux_suffix = clamp_preedit_cursor(preedit.aux_suffix,
                                               preedit.text.size() - preedit.converted_prefix);
-    if (preedit.corrected_start < preedit.converted_prefix ||
-        preedit.corrected_start >= preedit.corrected_end ||
-        preedit.corrected_end > preedit.text.size() - preedit.aux_suffix) {
-        preedit.corrected_start = 0;
-        preedit.corrected_end = 0;
-    }
+    preedit.corrected_keys = cxxime::key_ranges_within(std::move(preedit.corrected_keys), preedit.converted_prefix,
+                                                       preedit.text.size() - preedit.aux_suffix);
     return preedit;
 }
 
 // The marks on the composition text written to the document: the F1 aux suffix (UTF-16 units at
 // the end) and whether it matches nothing (an input error), and issue #64's typed keys read as
-// other letters (units [corrected_start, corrected_end), drawn faded).
+// other letters (units, drawn faded).
 struct CompositionMarks {
     size_t aux_suffix = 0;
     bool aux_error = false;
-    size_t corrected_start = 0;
-    size_t corrected_end = 0;
+    cxxime::KeyRanges corrected_keys;
 };
 
 // style.preedit_type for the text typed now. A line of 混输 or a sentence whose words are edited is never replaced by
@@ -128,8 +120,7 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
                 d.inline_focused_start = logical_preedit.focused_start;
                 d.inline_focused_end = logical_preedit.focused_end;
                 d.inline_aux_suffix = logical_preedit.aux_suffix;
-                d.inline_corrected_start = logical_preedit.corrected_start;
-                d.inline_corrected_end = logical_preedit.corrected_end;
+                d.inline_corrected_keys = logical_preedit.corrected_keys;
                 d.host_termination_text = logical_preedit.text;
             } else if (!candidates.empty()) {
                 const size_t selected =
@@ -150,8 +141,7 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
                 d.inline_focused_start = logical_preedit.focused_start;
                 d.inline_focused_end = logical_preedit.focused_end;
                 d.inline_aux_suffix = logical_preedit.aux_suffix;
-                d.inline_corrected_start = logical_preedit.corrected_start;
-                d.inline_corrected_end = logical_preedit.corrected_end;
+                d.inline_corrected_keys = logical_preedit.corrected_keys;
             }
         } else {
             d.inline_text = display_preedit.text;
@@ -160,8 +150,7 @@ inline PreeditDecision decide_preedit(bool inline_preedit, const std::string& pr
             d.inline_focused_start = display_preedit.focused_start;
             d.inline_focused_end = display_preedit.focused_end;
             d.inline_aux_suffix = display_preedit.aux_suffix;
-            d.inline_corrected_start = display_preedit.corrected_start;
-            d.inline_corrected_end = display_preedit.corrected_end;
+            d.inline_corrected_keys = display_preedit.corrected_keys;
             if (display_has_generated_boundaries &&
                 display_preedit.text != logical_preedit.text) {
                 d.host_termination_text = logical_preedit.text;
@@ -187,7 +176,7 @@ inline bool popup_shows_preedit(bool ui_element_only, bool show_preedit_in_popup
            (pinyin_in_candidates && chinese_mode);
 }
 
-// PR #88: English begun by Shift+letter has nothing to offer (composition_only): no candidate
+// PR #88: English begun by Shift+letter with nothing to offer (composition_only): no candidate
 // window while the document shows the text. Where it does not (the program draws no composition,
 // the preview style's empty inline text) the window still shows it, the only place it is seen.
 inline bool composition_only_hides_window(bool composition_only, bool ui_element_only,

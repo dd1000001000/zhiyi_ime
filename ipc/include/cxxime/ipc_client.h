@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <cxxime/correction_wire.h>
 #include <cxxime/ipc_protocol.h>
@@ -15,6 +16,9 @@
 #include <cxxime/settings_route.h>
 
 namespace cxxime {
+
+enum class PopupId : std::uint32_t;  // popup_views.h
+struct PopupHit;
 
 struct CandidateSelectionCallResult {
     bool transport_success = false;
@@ -41,6 +45,9 @@ public:
     // still carry the request out, and a key sent twice would be typed twice.
     // A request of a session is not sent either while session_lost(): the answer is ERR_INVALID_SESSION.
     bool send_request(const IPCRequest& request, IPCResponse& response, std::string_view tail = {});
+    // What followed the last answer (view_wire.h, popup_wire.h); empty after a failure, for a client without
+    // kClientCapabilityLocalView, and once taken: it can hold the user's text.
+    std::string take_response_view() { return std::exchange(response_view_, {}); }
 
     // The session ended with its pipe (or the server no longer knows it), and start_session has not
     // succeeded since. A restarted server counts its sessions from 1 again: the old number may be
@@ -99,6 +106,8 @@ public:
     // 改错 (correction_wire.h). False: no answer, or a server without it.
     bool correction(uint32_t session_id, CorrectionAction action, uint32_t argument, std::string_view tail,
                     IPCResponse& response);
+    // POPUP: what the mouse did on a popup drawn here, or nothing; the answer carries the popups (popup_wire.h).
+    bool popup(uint32_t session_id, PopupId id, const PopupHit& hit, IPCResponse& response);
 
     bool toggle_chinese(uint32_t session_id, IPCResponse& response);
     bool set_chinese_mode(uint32_t session_id, bool chinese_mode, IPCResponse& response);
@@ -144,6 +153,7 @@ private:
     std::optional<std::chrono::steady_clock::time_point> deadline_;
 
     int64_t last_ipc_us_ = 0;
+    std::string response_view_;
 };
 
 } // namespace cxxime

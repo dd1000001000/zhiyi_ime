@@ -16,7 +16,7 @@
 // voice.model picks the recognizer (voice_files.h). With Qwen3-ASR (qwen_asr.h) the recording so
 // far is recognized again while listening, one step at a time on the worker: the next as soon as
 // the last is done and 0.5 s more was recorded (about every 0.3 s for a sentence of 10 s), and the
-// text goes to the bar (VoiceOverlay::show_partial); when recording ends the whole recording is
+// text goes to the bar (VoiceUi::show_partial); when recording ends the whole recording is
 // recognized once more for the text that goes in.
 //
 // F3 (dev/skin_model_plugin_design/v4/F3_translate_voice_plugins_design.md, 8.8): three seams, so that
@@ -30,6 +30,11 @@
 // goes in exactly as the built-in model's does (N1: a pause commits at once, a key stop gives an underlined
 // composition). The session holds the plugin from the voice key on (plugin::Host::hold): a plugin that
 // fails, cannot run or whose settings change stops the recording at once with a message.
+//
+// "Only my own voice" (issue #118, own_voice.h): with voice.own_voice, the model and a voice sample, VoiceGate mutes
+// what others said once recording has ended, and whoever recognizes gets only that sound; a "stream" plugin therefore
+// gets it all at the end, and Qwen3-ASR's text while speaking is still of the raw sound. When the gate cannot run, the
+// raw recording is recognized as without it. It learns nothing, so it works in private boxes too.
 #ifndef CXXIME_SERVER_VOICE_SERVICE_H_
 #define CXXIME_SERVER_VOICE_SERVICE_H_
 
@@ -47,11 +52,14 @@
 #include <vector>
 
 #include <cxxime/config.h>
+#include <cxxime/own_voice.h>
 #include <cxxime/punct_types.h>
 
 #include "plugin_host.h"
 #include "voice_recorder.h"
 #include "voice_ui.h"
+
+class PopupHost;
 
 // The microphone and its speech detector (VoiceRecorder and Silero VAD in the server).
 class VoiceInput {
@@ -64,6 +72,25 @@ public:
     virtual std::vector<float> stop(bool* heard) = 0;
     virtual std::vector<float> snapshot() = 0;
     virtual bool recording() const = 0;
+    // Someone speaks in `samples` (as stop()'s heard). On the worker, while nothing is recorded.
+    virtual bool heard(const std::vector<float>& samples) = 0;
+};
+
+// "Only my own voice" (issue #118). On the worker only.
+class VoiceGate {
+public:
+    virtual ~VoiceGate() = default;
+    // Before a recording: switched on, the model and the sample are there (the sample is read now).
+    virtual bool prepare(const cxxime::Config& config) = 0;
+    // While the user speaks: the model is loaded.
+    virtual void load() = 0;
+    // As OwnVoiceGate::run, with the sample and options prepare() read.
+    virtual cxxime::voice::GateResult run(const std::vector<float>& samples, const std::function<bool()>& cancelled,
+                                          std::vector<float>* gated) = 0;
+    // From any thread: what run() works on is not wanted any more (its `cancelled` says so already); never waits.
+    virtual void cancel() {}
+    // As VoiceBackend::idle.
+    virtual void idle(std::chrono::steady_clock::time_point now) = 0;
 };
 
 // One recording, as a backend sees it.
@@ -73,9 +100,11 @@ struct VoiceSession {
     std::string language;  // voice.language
     bool itn = true;       // voice.itn
     std::string reason = "user";  // how recording ended: "user", "pause", "max"
+    bool gated = false;           // finish() gets another sound than was recorded (VoiceGate)
     // A plugin's session: its hold and the manifest the hold handed out (never plugin.json read anew).
     cxxime::plugin::Ticket hold = 0;
     cxxime::plugin::VoiceManifest manifest;
+    bool profile = true;  // the plugin's time counts for the Profile page (not in a private box)
 };
 
 // 8.5: E (recording ended), the latest the plugin may be ready by (max(P + L, E + 3 s)) and the budget
@@ -143,19 +172,21 @@ public:
             bool english = false;
         };
         std::function<Punctuation(uint32_t id)> punctuation;
-        // F3 (10.2 rule 5): a voice plugin may hear session `id`: its box is known and not private. Missing
-        // = never (a voice plugin is then refused with kPluginPrivate).
+        // F3 (10.2 rule 5): a voice plugin may hear session `id`: its box is an ordinary one, or the user allowed
+        // the others too (plugins_allowed). Missing = never (a voice plugin is then refused with kPluginPrivate).
         std::function<bool(uint32_t id)> external_allowed;
+        // Its box is known and not private. Missing = it is.
+        std::function<bool(uint32_t id)> ordinary_box;
     };
 
-    // The server's: the bar, the microphone and the built-in model (voice_builtin.cc).
-    VoiceService();
-    // Tests: any of them (none may be null).
+    // The server's: the bar, a popup of `popups`, the microphone and the built-in model (voice_builtin.cc).
+    explicit VoiceService(PopupHost& popups);
+    // Tests: any of them (only the gate may be null: there is none).
     VoiceService(std::unique_ptr<VoiceUi> ui, std::unique_ptr<VoiceInput> input,
-                 std::unique_ptr<VoiceBackend> builtin);
+                 std::unique_ptr<VoiceBackend> builtin, std::unique_ptr<VoiceGate> gate = nullptr);
     ~VoiceService();
 
-    bool start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config);
+    void start(Sessions sessions, const std::shared_ptr<const cxxime::Config>& config);
     void stop();
     void update_config(const std::shared_ptr<const cxxime::Config>& config);
     // F3: the host of the user's plugins (before start; it must outlive the service or be stopped first,
@@ -183,7 +214,8 @@ public:
     };
     // VOICE_STATUS: as state(), and when done the text, once (the session's keys are then free), and who
     // recognized it when `recognizer` is given. text_in_box (kVoiceStatusTextInBox, issue #117): the client
-    // shows the text while speaking in the input box: it is given here, and the bar does not show it.
+    // shows the text while speaking in the input box: it is given here, and the bar does not show it. More text than the
+    // client can take (room_for) is cut; the bar then shows how the text while speaking goes on.
     uint32_t take_status(uint32_t id, std::string* text, Recognizer* recognizer = nullptr, bool text_in_box = false);
 
 private:
@@ -199,9 +231,11 @@ private:
 
     void post(std::function<void()> task);
     void run();
-    // Drops the recording of the owner (mutex_ held); what to let go of afterwards.
+    // Drops the recording of the owner and frees its keys (mutex_ held); what to let go of afterwards.
     Dropped drop_locked();
-    // Outside mutex_: the hold released, the backend's request abandoned.
+    // The recording `generation` ends and nothing is shown any more.
+    void end_silently(uint64_t generation);
+    // Outside mutex_: the hold released, the backend's request abandoned, the microphone stopped.
     void let_go(const Dropped& dropped);
     // Recording of session `id` ends and is recognized (mutex_ held); false when it is not
     // recording. `reason`: "user", "pause" or "max" (sent to a voice plugin).
@@ -209,9 +243,11 @@ private:
     // A pause of voice.auto_stop_ms ended recording `generation`: recognized, and the text goes
     // in at once.
     void finish_after_pause(uint64_t generation);
-    void release_capture(uint32_t id);
     void begin_recording(uint64_t generation);
     void finish_recording(uint64_t generation);
+    // Issue #118: the recording without what others said. False when the session has ended (the user's voice was not
+    // in it, or it was cancelled). *gated: `samples` was changed.
+    bool keep_own_voice(uint64_t generation, std::vector<float>* samples, bool* gated);
     void recording_failed(uint64_t generation, VoiceRecorder::Error error);
     // The text while speaking, on the worker (a backend that streams).
     void stream_step(uint64_t generation);
@@ -224,19 +260,24 @@ private:
     // the backstop, and a "stream" plugin's text while speaking.
     void watch_plugin();
     void show_plugin_partial(uint64_t generation);
+    // That the plugin recognizes, and shown_seconds_ (mutex_ held).
+    void show_plugin_wait_locked();
     // The client of the owner shows the text while speaking, or no longer does: the bar's text goes or
     // comes back (mutex_ held).
     void set_text_in_box_locked(bool text_in_box);
-    // *shortened: set when the end did not fit.
-    std::string tidy(std::string text, uint32_t owner, bool* shortened = nullptr);
-    // Shows it, or for a plugin that does not work what is wrong with it.
-    void show_message(VoiceUi::Message message);
+    // The longest text the client of session `id` takes, in bytes: an older DLL still loaded in a running program takes
+    // less (kClientCapabilityLongVoiceText).
+    std::size_t room_for(uint32_t id) const;
+    std::string tidy(std::string text, uint32_t owner);
+    // For a message about a plugin that does not work: what is wrong with it; "" else. Not with mutex_ held.
+    std::wstring trouble_of(VoiceUi::Message message);
     VoiceSession session_locked() const;
 
     Sessions sessions_;
     std::unique_ptr<VoiceUi> ui_;
     std::unique_ptr<VoiceInput> input_;
     std::unique_ptr<VoiceBackend> builtin_;
+    std::unique_ptr<VoiceGate> gate_;
     std::unique_ptr<VoiceBackend> plugin_backend_;
     std::unique_ptr<VoiceBackend> stream_backend_;  // F3 "stream" plugins
     cxxime::plugin::Host* host_ = nullptr;
@@ -257,6 +298,7 @@ private:
     VoiceBackend* backend_ = nullptr;
     cxxime::plugin::Ticket hold_ = 0;
     cxxime::plugin::VoiceManifest manifest_;
+    bool ordinary_box_ = true;  // when the voice key was pressed
     std::chrono::steady_clock::time_point pressed_{};    // P
     std::chrono::steady_clock::time_point sent_at_{};    // the plugin's recognition was asked for
     std::chrono::steady_clock::time_point give_up_at_ = std::chrono::steady_clock::time_point::max();  // backstop (8.5)
@@ -269,6 +311,8 @@ private:
     std::condition_variable wake_;
     std::deque<std::function<void()>> tasks_;
     bool stopping_ = false;
+    uint64_t recorded_ = 0;  // the generation the microphone was started for last
+    bool gating_ = false;  // this recording goes through gate_
     // The text while speaking: a step is queued or running (set by the recorder's thread).
     std::atomic<bool> step_pending_{false};
 };

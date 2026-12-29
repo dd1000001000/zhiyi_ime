@@ -380,7 +380,8 @@ bool resolve_caret_rect_from_places(TextService* service,
                                     RECT* out,
                                     const char** source_out,
                                     bool* viewport_fallback_out,
-                                    bool* unlaid_out = nullptr) {
+                                    bool* unlaid_out = nullptr,
+                                    cxxime_tsf::CaretSource* caret_source_out = nullptr) {
     constexpr size_t kMaxPlaces = 4;
     RangeCaretResult results[kMaxPlaces];
     cxxime_tsf::CaretChoice choices[kMaxPlaces];
@@ -417,6 +418,8 @@ bool resolve_caret_rect_from_places(TextService* service,
         *viewport_fallback_out = result.viewport_fallback;
     if (unlaid_out)
         *unlaid_out = result.unlaid_composition_start;
+    if (caret_source_out)
+        *caret_source_out = result.source;
     return true;
 }
 
@@ -453,7 +456,8 @@ bool resolve_current_caret_rect(TextService* service,
                                 RECT* out,
                                 const char** source_out = nullptr,
                                 bool* viewport_fallback_out = nullptr,
-                                bool* unlaid_out = nullptr) {
+                                bool* unlaid_out = nullptr,
+                                cxxime_tsf::CaretSource* caret_source_out = nullptr) {
     update_composition_start(service, context, ec);
     ITfRange* selection = default_selection_range(context, ec);
     ITfComposition* composition =
@@ -474,7 +478,8 @@ bool resolve_current_caret_rect(TextService* service,
     const char* source = "none";
     bool unlaid = false;
     const bool resolved = resolve_caret_rect_from_places(
-        service, context, ec, places, ARRAYSIZE(places), &rc, &source, &viewport_fallback, &unlaid);
+        service, context, ec, places, ARRAYSIZE(places), &rc, &source, &viewport_fallback, &unlaid,
+        caret_source_out);
     if (composition_range)
         composition_range->Release();
     if (selection)
@@ -1071,7 +1076,8 @@ STDMETHODIMP EditSession::DoEditSession(TfEditCookie ec) {
         const char* source = "none";
         bool viewport_fallback = false;
         if (resolve_current_caret_rect(_service, _context, ec, &rc, &source,
-                                       &viewport_fallback, &_resultUnlaidCompositionStart)) {
+                                       &viewport_fallback, &_resultUnlaidCompositionStart,
+                                       &_resultSource)) {
             _resultRect = rc;
             _resultValid = true;
             _resultUsesViewportFallback = viewport_fallback;

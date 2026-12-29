@@ -219,8 +219,10 @@ ManifestPlace manifest_place(ManifestKind kind, const Bases& bases) {
     case ManifestKind::kTranslator: return release(kTranslatorReleasePath, "translator.json");
     case ManifestKind::kVoice: return release(kVoiceReleasePath, kVoiceManifestFile);
     case ManifestKind::kQwenVoice: return release(kVoiceReleasePath, kQwenVoiceManifestFile);
+    case ManifestKind::kOwnVoice: return release(kVoiceReleasePath, kOwnVoiceManifestFile);
     case ManifestKind::kGlossary: return release(kGlossaryReleasePath, "glossary.json");
     case ManifestKind::kUni: return release(kUniReleasePath, kUniManifestFile);
+    case ManifestKind::kUniLarge: return release(kUniReleasePath, kUniLargeManifestFile);
     }
     return {};
 }
@@ -704,14 +706,17 @@ TranslatorCheckResult check_translator() {
     return result;
 }
 
-VoiceCheckResult check_voice(bool qwen) {
+VoiceCheckResult check_voice(VoicePart part) {
     VoiceCheckResult result;
     const Bases bases = detail::bases();
     VoiceManifest manifest;
     const detail::ProbeResult probe = detail::probe_signed_manifest(
-        manifest_urls(qwen ? ManifestKind::kQwenVoice : ManifestKind::kVoice, bases),
+        manifest_urls(part == VoicePart::kOwnVoice ? ManifestKind::kOwnVoice
+                      : part == VoicePart::kQwen   ? ManifestKind::kQwenVoice
+                                                   : ManifestKind::kVoice,
+                      bases),
         [&](const std::string& text) {
-            return parse_voice_manifest(text, bases.github_download_prefix, &manifest, qwen,
+            return parse_voice_manifest(text, bases.github_download_prefix, &manifest, part,
                                         bases.mirror_base);
         });
     result.status = probe.status;
@@ -724,13 +729,13 @@ VoiceCheckResult check_voice(bool qwen) {
     return result;
 }
 
-UniCheckResult check_uni() {
+UniCheckResult check_uni(bool large) {
     UniCheckResult result;
     const Bases bases = detail::bases();
     UniManifest manifest;
     const detail::ProbeResult probe = detail::probe_signed_manifest(
-        manifest_urls(ManifestKind::kUni, bases), [&](const std::string& text) {
-            return parse_uni_manifest(text, bases.github_download_prefix, &manifest, bases.mirror_base);
+        manifest_urls(large ? ManifestKind::kUniLarge : ManifestKind::kUni, bases), [&](const std::string& text) {
+            return parse_uni_manifest(text, bases.github_download_prefix, &manifest, bases.mirror_base, large);
         });
     result.status = probe.status;
     if (probe.status != Status::kOk) return result;
@@ -779,10 +784,13 @@ SourceCheck check_source(Source source, ManifestKind kind) {
             return true;
         }
         case ManifestKind::kVoice:
-        case ManifestKind::kQwenVoice: {
+        case ManifestKind::kQwenVoice:
+        case ManifestKind::kOwnVoice: {
             VoiceManifest manifest;
-            if (!parse_voice_manifest(text, prefix, &manifest, kind == ManifestKind::kQwenVoice,
-                                      bases.mirror_base)) {
+            const VoicePart part = kind == ManifestKind::kOwnVoice    ? VoicePart::kOwnVoice
+                                   : kind == ManifestKind::kQwenVoice ? VoicePart::kQwen
+                                                                      : VoicePart::kSenseVoice;
+            if (!parse_voice_manifest(text, prefix, &manifest, part, bases.mirror_base)) {
                 return false;
             }
             version = std::to_string(manifest.version);
@@ -800,9 +808,10 @@ SourceCheck check_source(Source source, ManifestKind kind) {
             }
             return true;
         }
-        case ManifestKind::kUni: {
+        case ManifestKind::kUni:
+        case ManifestKind::kUniLarge: {
             UniManifest manifest;
-            if (!parse_uni_manifest(text, prefix, &manifest, bases.mirror_base)) return false;
+            if (!parse_uni_manifest(text, prefix, &manifest, bases.mirror_base, kind == ManifestKind::kUniLarge)) return false;
             version = std::to_string(manifest.version);
             for (const UniLora& lora : manifest.loras) version += " " + lora.id;
             if (!manifest.min_app_mac.empty()) version += " min_app_mac " + manifest.min_app_mac;

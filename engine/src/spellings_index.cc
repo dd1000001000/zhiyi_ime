@@ -324,6 +324,33 @@ std::vector<SpellingMatch> SpellingsIndex::completion_search(std::string_view pr
     return results;
 }
 
+void SpellingsIndex::visit(const std::function<void(std::string_view keys, const SpellingMatch& match)>& row) const {
+    if (!data_) return;
+    std::vector<std::pair<uint32_t, std::string>> pending = {{0, {}}};  // a node and the keys before it
+    size_t visited = 0;
+    while (!pending.empty() && visited++ < node_count_) {  // a damaged file may name a node twice
+        auto [index, keys] = std::move(pending.back());
+        pending.pop_back();
+        const char* node = nodes_ + node_offsets_[index];
+        keys.append(strings_ + *(const uint32_t*)(node), *(const uint32_t*)(node + 4));
+        const uint8_t spelling_count = *(const uint8_t*)(node + 8);
+        const uint8_t child_count = *(const uint8_t*)(node + 9);
+        const char* at = node + NODE_HEADER_SIZE;
+        for (uint8_t i = 0; i < spelling_count; ++i, at += SPELLING_SIZE) {
+            SpellingMatch match;
+            match.syllable.assign(strings_ + *(const uint32_t*)(at), *(const uint32_t*)(at + 4));
+            match.type = *(const uint8_t*)(at + 8);
+            match.fuzzy_groups = *(const uint16_t*)(at + 9);
+            match.credibility = *(const float*)(at + 11);
+            match.input_key_len = static_cast<uint32_t>(keys.size());
+            row(keys, match);
+        }
+        for (uint8_t i = 0; i < child_count; ++i, at += CHILD_SIZE) {
+            pending.emplace_back(*(const uint32_t*)(at + 4), keys);
+        }
+    }
+}
+
 bool SpellingsIndex::create_test_trie(const std::string& path,
     const std::vector<std::tuple<std::string, std::string, int, float>>& entries) {
 

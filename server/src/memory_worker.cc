@@ -9,6 +9,7 @@
 #include <cxxime/memory_rules.h>
 #include <cxxime/model_provider.h>
 #include <cxxime/text_correction.h>
+#include <cxxime/uni_files.h>
 #include <cxxime/utf8_path.h>
 
 namespace {
@@ -49,6 +50,11 @@ std::string own_model_of(const cxxime::Config& config) {
 
 cxxime::MemoryRules rules_of(const cxxime::Config::UniConfig::Memory& settings) {
     return {settings.sure_add, settings.sure_change, settings.sure_delete, settings.note_chars};
+}
+
+bool may_delete_unasked(bool large) {
+    uni::InstalledModel installed;
+    return uni::find_installed(large, &installed) && installed.can(uni::Lora::kMemory, cxxime::kUniCanDelete);
 }
 
 }  // namespace
@@ -259,7 +265,9 @@ bool MemoryWorker::ask(const std::string& text, const Asked& asked, std::uint64_
     if (given.status == uni::Status::kCancelled) return false;
     // Any other failure drops the text too: it would only be tried again without end.
     if (given.status != uni::Status::kOk) return true;
-    std::vector<cxxime::MemoryEdit> edits = cxxime::checked_edits(given.edits, shown_texts, all, typed, rules_of(settings));
+    cxxime::MemoryRules rules = rules_of(settings);
+    rules.delete_unasked = !asked.own && may_delete_unasked(asked.options.large);
+    std::vector<cxxime::MemoryEdit> edits = cxxime::checked_edits(given.edits, shown_texts, all, typed, rules);
     if (asked.own && edits.empty() && !given.edits.empty()) {
         own_model_.load()->answer_unused(*asked.own, cxxime::AdvancedFunction::kRemember);
     }

@@ -31,9 +31,9 @@ namespace model_install {
 // end always shows. Called on the installing thread.
 using ProgressMb = std::function<void(std::uint64_t done_mb, std::uint64_t total_mb)>;
 
-// <local data>\translator, <local data>\voice (or the Qwen model's folder).
+// <local data>\translator, <local data>\voice (or the Qwen model's or the speaker model's folder).
 std::filesystem::path translator_root();
-std::filesystem::path voice_root(voice::VoiceModel model);
+std::filesystem::path voice_root(update::VoicePart part);
 
 // The model servers (llama-server.exe) of a version under `under` are ended, so its files can be deleted
 // (zhiyi-server starts them). Their exit code is 0, so that zhiyi-server does not take it for a crash.
@@ -47,17 +47,17 @@ update::Status install_translator(const update::TranslatorManifest& manifest, co
 
 // The same for a voice model (voice\v<N>, voice.json).
 update::Status install_voice(const update::VoiceManifest& manifest, const std::atomic<bool>* cancel,
-                             const ProgressMb& progress, voice::VoiceModel model,
+                             const ProgressMb& progress, update::VoicePart part,
                              const update::OfflinePackage* package = nullptr);
 
-// 高级模型 (uni_files.h): <local data>\uni.
-std::filesystem::path uni_root();
+// 高级模型 (uni_files.h): <local data>\uni, the 1.7B's uni-1.7b.
+std::filesystem::path uni_root(bool large);
 // `loras`: ids wanted besides those already installed. Same version: only what is missing is fetched.
 update::Status install_uni(const update::UniManifest& manifest, const std::vector<std::string>& loras,
                            const std::atomic<bool>* cancel, const ProgressMb& progress,
                            const update::OfflinePackage* package = nullptr);
-bool remove_uni();                            // everything; false when some files stay
-bool remove_uni_lora(const std::string& id);  // one function's
+bool remove_uni(bool large);                              // everything; false when some files stay
+bool remove_uni_lora(bool large, const std::string& id);  // one function's
 
 // The median time of three pages of common words on a started translator server, in ms; 0 when a page
 // fails.

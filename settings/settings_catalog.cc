@@ -41,12 +41,13 @@ const std::map<std::string, CatalogValues>& computed_values() {
     return names;
 }
 
-CatalogEntry read_entry(const nlohmann::json& j) {
+CatalogEntry read_entry(const nlohmann::json& j, const nlohmann::json& notes) {
     CatalogEntry entry;
     entry.path = j.at("path").get<std::string>();
     entry.page = j.at("page").get<std::string>();
     entry.title = j.at("title").get<std::string>();
-    entry.method = j.at("ai").get<std::string>();
+    entry.method = j.value("ai", "");
+    if (j.contains("note")) entry.note = notes.at(j["note"].get<std::string>()).get<std::string>();
     entry.group = j.value("group", "");
     entry.description = j.value("description", "");
     entry.blank = j.value("blank", "");
@@ -132,7 +133,8 @@ bool parse_settings_catalog(const std::string& json, SettingsCatalog* catalog, s
     try {
         const nlohmann::json root = nlohmann::json::parse(json);
         SettingsCatalog read;
-        for (const auto& item : root.at("settings")) read.entries.push_back(read_entry(item));
+        const nlohmann::json notes = root.value("notes", nlohmann::json::object());
+        for (const auto& item : root.at("settings")) read.entries.push_back(read_entry(item, notes));
         for (const auto& item : root.at("others")) {
             read.others.push_back({item.at("path").get<std::string>(), item.at("page").get<std::string>(),
                                    item.value("change_with", "")});

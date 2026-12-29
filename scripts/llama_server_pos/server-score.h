@@ -2,9 +2,9 @@
 
 #pragma once
 
-// Zhiyi IME: scoring given texts (POST /score) with its 0.5B model.
-// That model writes only 65,536 of the vocabulary's ids, and most of its LoRAs were trained with
-// just the first 49,152 of them ("shared"). The list is stored in the model's GGUF as metadata
+// Zhiyi IME: scoring given texts (POST /score) with its 0.5B and 1.7B models.
+// They write only 65,536 of the vocabulary's ids, and most LoRAs of the 0.5B were trained with
+// just the first 49,152 of them ("shared"; all of them for the 1.7B). The list is stored in the model's GGUF as metadata
 // (zhiyi.output_tokens, zhiyi.shared_token_count); a file without it runs as it always did.
 
 #include "common.h"

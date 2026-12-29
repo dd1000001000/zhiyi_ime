@@ -79,7 +79,8 @@ struct MixedWords {
 
 // The model's text cut into groups. nullopt: it lost or added a number or too much else (then the caller takes the engine's
 // sentence). A symbol, a number, a link or an English word that looks different is put back as typed.
-// `line`: the typed line the units of `reading` are places of.
+// `line`: the typed line the units of `reading` are places of. The sentence's own reading may be cut finer: Chinese typed
+// right beside an address was read as part of it.
 std::optional<MixedSentence> align_mixed(const MixedReading& reading, const std::string& line, const MixedWritten& written,
                                          MixedScheme scheme, Dict& dict, const CharReadings& readings,
                                          const MixedWords& words, const MixedMarks& marks);

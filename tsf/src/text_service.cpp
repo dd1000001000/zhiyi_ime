@@ -9,6 +9,9 @@
 #include <string>
 
 #include <cxxime/candidate_window.h>
+#include <cxxime/popups/indicator_menu.h>
+#include <cxxime/popups/language_notice.h>
+#include <cxxime/popups/popups.h>
 #include <cxxime/logging.h>
 #include <cxxime/server_launcher.h>
 
@@ -286,11 +289,14 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
     _inputIndicator.set_scheme_name_callback([this](std::wstring* chinese, std::wstring* english) {
         return _sessionId != 0 && _client.get_scheme_name(_sessionId, chinese, english);
     });
+    _inputIndicator.set_show_menu_callback(
+        [this](cxxime::IndicatorMenuView view) { return _show_indicator_menu(std::move(view)); });
     if (!_inputIndicator.initialize(
             _threadMgr, tid, initial_status,
             [this]() {
+                _hide_indicator_menu();
                 if (!_keyboardOpen) {  // closed, shown as English: the click opens it
-                    _open_keyboard("indicator");
+                    _open_keyboard_by_user("indicator");
                     return;
                 }
                 // As the language key: its answer has the text of what is still open.

@@ -33,8 +33,6 @@ add_executable(cxxime-server WIN32
     src/next_words_worker.cc
     src/candidate_preference_save_worker.cc
     src/diagnostic_log_maintenance_worker.cc
-    src/correction_layout.cc
-    src/correction_painter.cc
     src/correction_panel.cc
     src/correction_panel_text.cc
     src/correction_service.cc
@@ -46,21 +44,24 @@ add_executable(cxxime-server WIN32
     src/mixed_session.cc
     src/mixed_session.h
     src/skin_loader.cc
+    src/skin_control_handler.cc
     src/system_lifecycle_monitor.cc
     src/lexicon_control_handler.cc
     src/machine_translator.cc
     src/mcp_service.cc
+    src/popup_host.cc
     src/ui_candidate_page_conversion.cc
     src/ui_presentation_controller.cc
     src/ui_presentation_router.cc
+    src/ui_table.cc
     src/uni_queue.cc
     src/uni_queue.h
     src/memory_store.cc
     src/memory_worker.cc
     src/user_backup_service.cc
+    src/voice_bar.cc
     src/voice_bar_text.cc
     src/voice_builtin.cc
-    src/voice_overlay.cc
     src/voice_plugin_backend.cc
     src/voice_recorder.cc
     src/voice_service.cc
@@ -88,7 +89,6 @@ target_link_libraries(cxxime-server PRIVATE
     wtsapi32
     d2d1
     dwrite
-    shcore
 )
 if(NOT CXXIME_PRODUCTION_BUILD)
     # --test-user-data <folder> (main.cc)

@@ -51,6 +51,7 @@ public:
     const std::string& scheme_id() const { return scheme_id_; }
     PinyinSchemeKind kind() const { return kind_; }
     bool has_spellings() const { return spellings_.has_spellings(); }
+    const SpellingsIndex& spellings() const { return spellings_; }
     // The scheme pack the table was compiled from; null for a table read from a file.
     const ShuangpinPackInfo* pack_info() const { return pack_.get(); }
     // The key that types a final 儿 after a syllable (F8 §6.5): the scheme's r key, 'r' for full

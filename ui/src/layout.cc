@@ -344,7 +344,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
     const HFONT gf = gloss_font.get();
     const int gloss_line_h = get_font_height(hdc, gf);
     const int gloss_wrap_w = gloss_line_h * 10;
-    int gloss_lines = (std::max)(0, min_gloss_lines);
+    int shown_lines = 0;  // of this page's longest translation
 
     int x = cfg.margin_x, y = cfg.margin_y;
 
@@ -401,7 +401,7 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
             cr.gloss_line_height = gloss_line_h;
             const int lines = static_cast<int>(gloss.size());
             cr.gloss_rect = {x, y + rh, x + gloss_w, y + rh + lines * gloss_line_h};
-            gloss_lines = (std::max)(gloss_lines, lines);
+            shown_lines = (std::max)(shown_lines, lines);
         }
         RECT bounds = {cr.label_rect.left, y,
                        (std::max)(content_right + mark_w, static_cast<int>(cr.gloss_rect.right)),
@@ -413,9 +413,18 @@ LayoutResult calculate_horizontal_layout(HDC hdc,
         x += total_w + cfg.candidate_spacing;
     }
 
-    // Every candidate's box takes the page's gloss lines, its own translation at their top.
+    // Every candidate's box takes the page's gloss lines, its own translation at their top. The
+    // lines only kept (min_gloss_lines) are spare height: the row is centred in it.
+    const int gloss_lines = (std::max)(shown_lines, min_gloss_lines);
     const int gloss_h = gloss_lines * gloss_line_h;
-    for (CandidateRect& cr : result.rects) cr.highlight_rect.bottom += gloss_h;
+    const int row_offset = (gloss_lines - shown_lines) * gloss_line_h / 2;
+    for (CandidateRect& cr : result.rects) {
+        cr.highlight_rect.bottom += shown_lines * gloss_line_h;
+        for (RECT* rect : {&cr.label_rect, &cr.text_rect, &cr.comment_rect, &cr.mark_rect,
+                           &cr.gloss_rect, &cr.highlight_rect}) {
+            if (!IsRectEmpty(rect)) OffsetRect(rect, 0, row_offset);
+        }
+    }
     result.gloss_lines = gloss_lines;
 
     // Middle truncation: single candidate that exceeds available width
@@ -737,7 +746,7 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     const HFONT gf = gloss_font.get();
     const int gloss_line_h = get_font_height(hdc, gf);
     std::vector<std::vector<std::wstring>> glosses(static_cast<std::size_t>(cell_count));
-    int gloss_lines = (std::max)(0, request.min_gloss_lines);
+    int shown_lines = 0;  // of the row's longest translation: its boxes reach over these only
     for (int i = 0; i < cell_count; ++i) {
         if (highlight_row < 0 || view.places[i].row != highlight_row || view.cells[i].gloss.empty()) {
             continue;
@@ -746,8 +755,9 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
         const int width = span * cell_w - inner_gap - cfg.hilite_padding_x * 2 - text_slack;
         glosses[i] = wrap_gloss_lines(hdc, gf, all_senses(view.cells[i]),
                                       (std::max)(1, width * 20 / 21));
-        gloss_lines = (std::max)(gloss_lines, static_cast<int>(glosses[i].size()));
+        shown_lines = (std::max)(shown_lines, static_cast<int>(glosses[i].size()));
     }
+    const int gloss_lines = (std::max)(shown_lines, request.min_gloss_lines);
     const int gloss_h = gloss_lines * gloss_line_h;
 
     // Rows on screen: row 0 and `grid_rows` rows under it, fewer when the list has fewer. The
@@ -811,7 +821,7 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
     };
 
     // The rows one pitch apart from the top, the gloss band under the highlighted row (its
-    // boxes reach down over it). Scrolled, the rows start at the top and the panel keeps its
+    // boxes reach down over its translations). Scrolled, the rows start at the top and the panel keeps its
     // height. Row 0's page candidates go by their place on the page (global_index -1, as the
     // closed bar's); every other cell by its global index.
     const int pitch = rh + cfg.hilite_padding_y * 2 + cfg.row_spacing;
@@ -844,7 +854,7 @@ ExpandedLayout calculate_expanded_layout(HDC hdc, const ExpandedLayoutRequest& r
                              gloss_top + static_cast<int>(glosses[static_cast<std::size_t>(i)].size()) *
                                              gloss_line_h};
         }
-        if (place.row == highlight_row) cr.highlight_rect.bottom += gloss_h;
+        if (place.row == highlight_row) cr.highlight_rect.bottom += shown_lines * gloss_line_h;
         if (global == view.highlighted) result.highlighted = static_cast<int>(result.rects.size());
         result.rects.push_back(std::move(cr));
     }

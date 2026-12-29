@@ -19,6 +19,7 @@ Zhiyi runs on your computer and needs no account. This page lists what it reads,
 | User experience improvement program, tiers 1 and 2 | **off** | `logs` folder |
 | Diagnostic log | **off** | `logs` folder |
 | Voice recordings | **off** | in memory only |
+| Voice sample ("Only my own voice") | only once you record one | local data folder |
 | Memory, automatic notes | **off** | user data folder |
 | Model plugins, Let AI change settings | **off** | handed to other programs |
 
@@ -26,8 +27,8 @@ The user data folder is `%USERPROFILE%\zhiyi\` and the local data folder is `%LO
 chosen in Settings > Dictionary, they are `<data location>\zhiyi\` and `<data location>\zhiyi\local\`. `logs` is in the user data
 folder.
 
-Uninstalling with "Delete my settings and dictionary data" ticked deletes all of Zhiyi's data in both folders, including the records above, the
-voice models and what plugins saved, and the diagnostic logs of Store programs. It tells you where something could not be deleted.
+Uninstalling with "Delete my settings and dictionary data" ticked deletes all of Zhiyi's data in both folders, including the records above, your voice
+sample, the voice models and what plugins saved, and the diagnostic logs of Store programs. It tells you where something could not be deleted.
 Without it, only the word-choice model's cache, the translation model and the advanced model are deleted; your notes stay.
 
 ## User experience improvement program
@@ -112,12 +113,20 @@ Some programs let the input method be used in such a box. When the program marks
 
 - the text before the caret is not read, the input is not written to the improvement program's records or counted, and picked words
   and English words are not learned;
-- nothing is sent to plugins, and a voice plugin gets no recording;
+- by default nothing is sent to plugins, and a voice plugin gets no recording;
 - next words come from the built-in model only, from the word just committed, and are not kept; with a next-words plugin chosen
   there are none.
 
-While the [diagnostic log](#diagnostic-log-off-by-default-not-part-of-this-program) is on, it records only times and whether windows
-show in such a box, not the codes or keys.
+With "Use plugins in password boxes and incognito windows too" on (Settings > General, off by default), the plugins you chose work in such boxes too. They
+get the letters you type there, the candidates, the word just committed, the line of mixed typing and your recordings; **a plugin that
+uses an online service sends them there**. A plugin for mixed typing also gets your own words and your notes. The text already around the caret is still not
+read or sent, and neither are program names and window titles. The rest stays as above: nothing typed there, or written there by a
+plugin, is learned, counted or recorded. Correction and automatic notes still do not work there. The switch is for this computer only: backups
+do not carry it. An AI you have given "Change models and plugins" can change it too; see
+[Let AI change settings](#let-ai-change-settings-off-by-default-not-part-of-this-program).
+
+While the [diagnostic log](#diagnostic-log-off-by-default-not-part-of-this-program) is on, it records only times, whether windows
+show, and the results of self-learning and the advanced model (reason codes only) in such a box, not the codes or keys.
 
 When the program does not mark the box, Zhiyi cannot know that it is private. Programs opened before Zhiyi was updated **recognize
 password fields only once reopened**.
@@ -206,8 +215,8 @@ its name.
 | Word choice | the code, pinyin and candidate words of every input, including words you added and words of imported word lists; when you type English words, the letters and the words listed for them. Also the text before the caret |
 | Sentences | every run of pinyin and the sentences the default composer built for it (up to 16), and the text before the caret |
 | Next words | after each commit, the text before the caret, and whether it is Chinese or English |
-| Translation | the candidates in learning mode that the language pack has no translation for (one page at a time at most, words you added included), their language and the target language, and the text before the caret |
-| Voice | the microphone recording: the whole of it when you finish, or while you speak, depending on the plugin. **Not** the text before the caret |
+| Translation | the candidates in learning mode that the language pack has no translation for, or all of them with "Translate everything with the model" on (one page at a time at most, words you added included), their language and the target language, and the text before the caret |
+| Voice | the microphone recording: the whole of it when you finish, or while you speak, depending on the plugin. With "Type only what I say" on, once the speaker model is downloaded and a voice sample recorded: only at the end, with other voices removed; if removing them fails, the whole recording. **Not** the text before the caret, nor your voice sample |
 | Mixed typing | the line you type in it, the text before the caret and at most 128 characters after it, and those of your own words that match its readings (10 at most). With "Memory" on, also your notes (10 at most) |
 | Correct text | the text to correct, at most 128 characters before it and 64 after it, and your own words that sound the same (5 at most). With "Memory" on, also your notes (10 at most) |
 | Automatic notes | at most 512 characters you typed lately with Mixed typing, and at most 8 of the notes there are |
@@ -223,7 +232,8 @@ advanced word choice, 512 for advanced next words and 512 for mixed typing by de
 typed with Zhiyi, and it **includes what you have just committed** (picked candidates, the text of custom phrases).
 
 A plugin does **not** receive program names, window titles, your settings, lexicon files or records, and it is not told which
-candidate you picked. Nothing is sent from a box the program marks as password or private.
+candidate you picked. By default nothing is sent from a box the program marks as password or private; see
+[Password and private input boxes](#password-and-private-input-boxes-not-part-of-this-program).
 
 With a plugin for automatic notes, know this too:
 
@@ -256,17 +266,18 @@ usually send it to their own provider:
 | See its changes | the settings the AI changed, not the ones you changed yourself |
 
 - **Never given through MCP**: what you type, the lexicon, custom words, phrase contents, learning records, statistics,
-  logs, recordings, file paths and user names. Imported tables, shuangpin schemes and aux-code schemes go by a code
+  logs, recordings, the voice sample, file paths and user names. Imported tables, shuangpin schemes and aux-code schemes go by a code
   instead of their name.
 - The AI app starts `zhiyi-mcp.exe`, which talks only to Zhiyi's background service on this computer. It uses no
   network and writes no file.
 - The AI can turn self-learning on or off; while it is on, words you pick are kept on this computer.
-- Seven of the thirteen methods are off by default. Think before you turn on these two:
-  - **Change privacy and logs**: the AI can turn on input collection and the diagnostic log, which keep typed content
-    on this computer. No method reads them, but an AI that can read files can look in the log folder itself.
-  - **Change models and plugins**: the AI can hand word choice, sentences, next words, translation or voice to a plugin
+- The AI cannot change anything on the Privacy and Playground pages.
+- Six of the twelve methods are off by default. Think before you turn on "Change models and plugins":
+  - The AI can hand word choice, sentences, next words, translation or voice to a plugin
     you have confirmed. The plugin receives what the section above lists and may go online. While this method is off, the AI
     cannot switch on something a plugin does; when it is already on, another input method can still let the plugin receive more.
+  - The AI can turn on "Use plugins in password boxes and incognito windows too". Zhiyi tells it to do so only when you ask for
+    exactly this, and to say first what it means, but cannot make sure that it does.
 - The changes are recorded in `ai_changes.json` in the user data folder: time, the name the AI app gives itself, the
   method, what was changed, old and new values. The last 200 are kept; a backup you export has them.
 - The switches only cover an AI that uses MCP. One that can read files or run commands on this computer can read
@@ -274,8 +285,9 @@ usually send it to their own provider:
 
 ## Offline translation (not part of this program)
 
-With "Translation" on in learning mode and Zhiyi's built-in translation model in use, candidates the language pack lacks and the text
-before the caret (32 characters at most) are given to the translation model running on this computer. It is
+With "Translation" on in learning mode and Zhiyi's built-in translation model in use, candidates the language pack lacks (all candidates
+with "Translate everything with the model" on, except in private input boxes) and the text before the caret (32 characters at most) are
+given to the translation model running on this computer. It is
 llama.cpp's `llama-server.exe`, listening on 127.0.0.1 only, with a random key. The text is only processed in this computer's memory
 and video memory, **never sent over the network**; translations are kept in memory only, not in a file.
 
@@ -290,7 +302,7 @@ model running on this computer. It is llama.cpp's `llama-server.exe` too, listen
 - The text is only processed in this computer's memory and video memory, **never sent over the network**, and written to no file or log. If you
   chose a plugin for mixed typing, the plugin gets it; see "Model plugins" above.
 - What you commit with it counts in the profile statistics and is learned as in Chinese input, also when you picked no word yourself.
-- In boxes marked as password or private, the advanced model is not used and the text around the caret is not read.
+- In boxes marked as password or private, the built-in advanced model is not used and the text around the caret is not read.
 
 ## Memory (off by default; not part of this program)
 
@@ -301,12 +313,14 @@ type, the text to correct or the text before the caret, to the advanced model ru
 plugins" above. Plugins for advanced word choice and next words do not get notes.
 
 - "Automatic notes" is a choice of its own, "Read only" by default: the model uses the notes and changes none. With "Add" it can only
-  add new ones; with "Add, change, delete" it can also change and delete the other notes, never the global ones. With either of
+  add new ones; with "Add, change, delete" it can also change and delete the other notes, never the global ones;
+  saying that something is no longer so ("I quit coffee") can delete its note without the word "forget". With either of
   these, Zhiyi keeps the last 512 characters you typed with Mixed typing in memory; after a pause of 30 seconds, if the advanced model is
   running, it turns them into notes on this computer; with a plugin chosen, the plugin gets them. They are then dropped and written to no file or log. It does not look at ordinary
   typing, voice input, the text around the caret, quick phrases or translations. Going back to "Read only" drops them at once.
 - What it changes takes effect directly. The page lists the last 50 changes, with the text before and after.
-- In boxes marked as password or private, nothing is collected and no notes are used. Password boxes without the mark cannot be
+- In boxes marked as password or private, nothing is collected and no notes are used (unless mixed typing uses a plugin and
+  "Use plugins in password boxes and incognito windows too" is on). Password boxes without the mark cannot be
   recognized. What looks like a password, an ID number or a health condition is not noted automatically, but not every case can be
   recognized.
 - AI apps cannot read the notes or change these two settings. A backup you export has the notes. Neither removing the advanced model nor
@@ -322,6 +336,18 @@ With a built-in model, the recording is turned into text in memory, **never save
 written to any log. With a voice plugin chosen, the recording goes to that plugin; see "Model plugins" above. A plugin whose manifest
 declares `cloud` sends it over the network, and the confirmation dialog says so.
 
+**The voice sample**: "Only my own voice" needs a sample of about 10 seconds. It is recorded only when you click "Record" in Settings >
+Voice input; the microphone is closed when you click "Done" or "Cancel", after 15 seconds, or when you leave the page.
+
+- The sample is a sound file, `own-voice-sample.wav`, in the local data folder, not encrypted. Zhiyi uses it only to find
+  your voice, on this computer. It is never uploaded or written to a log, and nothing derived from it is saved.
+- Once recorded, **the recording is in every backup you export, not encrypted**; see [Backups](#backups-not-part-of-this-program).
+- Zhiyi does not hand it to plugins or AI apps. But plugins and other programs run under your account and can read your files themselves, this one included.
+- If you keep Zhiyi's data in a folder that is synchronized, such as a cloud drive, the sample is synchronized with it.
+- "Delete" in the same place deletes the file at once; the copy in a backup you exported stays there. Removing the speaker model does not delete it; uninstalling Zhiyi with "Delete
+  my settings and dictionary data" ticked does.
+- It also works in private input boxes, and saves nothing more because of it.
+
 ## Update check (not part of this program)
 
 Zhiyi goes online only at these times. The Settings program downloads plain files; **no IME data or records are sent**:
@@ -329,7 +355,7 @@ Zhiyi goes online only at these times. The Settings program downloads plain file
 - when Settings opens, to look for new versions of Zhiyi and of installed components such as language packs. Turn off "Tell me when a new version is
   available" in Settings > Updates (on by default, `update.notify`) and it no longer does;
 - when you click "Check now", "Check", "Check for updates" or "Update now";
-- when you click "Download" or "Update" for a language pack, the translation model, a voice model or the advanced model;
+- when you click "Download" or "Update" for a language pack, the translation model, a voice model, the speaker model or the advanced model;
 - when you turn on a function in Settings > Playground > Advanced model that uses the built-in model, and the model is not downloaded yet. The main
   switch "Advanced model" downloads nothing.
 
@@ -348,13 +374,17 @@ Files from either host are used only after their signature and SHA-256 are verif
 ## Backups (not part of this program)
 
 A backup made with "Export…" in Settings > Dictionary holds the settings, the lexicon and the learning records, **so it holds words you
-typed**; also imported schemes, the skins and model plugins you installed, the Profile statistics, the record of AI changes and your
-notes (not encrypted). It is written only to the folder you choose and is never uploaded.
+typed**; also imported schemes, the skins you installed, the Profile statistics, the record of AI changes, your
+notes and, if you recorded a voice sample, **that recording of your voice**. The file is not encrypted: keep it safe. It is written only to the folder you choose and is never uploaded.
+Model plugins and the data they saved are not in it, because they may hold keys: import and confirm them again on a new computer.
 
-The two choices of the improvement program are not in it: importing a backup from another computer does not change this computer's
-choices. The diagnostic log switch and the settings of the Playground page (the main switch of "Let AI change settings" included) are
-in it: after an import they are as on the computer the backup came from. Turn off what you do not want.
-Only the choice for "Automatic notes" stays as it was on this computer.
+The four switches of the Privacy page (the two of the improvement program, the typing statistics and the diagnostic log) are not in it:
+an import does not change this computer's choices, not with a backup of an older version either. A new computer has the defaults: the
+typing statistics on, the other three off. The settings of the Playground page are in it, with the main switch of "Let AI change
+settings" and the choice for "Automatic notes": after an import they are as on the computer the backup came from. Turn off what you do
+not want. While the advanced model is not downloaded on this computer, the functions that use it do nothing; once it is, they work as set.
+
+A voice sample this computer already has is not replaced by an import.
 
 ## Problem log (not part of this program)
 
@@ -368,12 +398,12 @@ itself.
 ## Diagnostic log (off by default; not part of this program)
 
 "Diagnostic log" in Settings > Privacy (`diagnostics.trace_mode`: on = `normal`, off = `off`) helps to track down problems such as slow
-typing or a misplaced candidate window. The user experience improvement program never turns it on; an AI can, when "Change privacy and
-logs" is on in the Playground. While it is on, it writes to the `logs` folder:
+typing or a misplaced candidate window. The user experience improvement program never turns it on, and an AI cannot
+switch it through MCP. While it is on, it writes to the `logs` folder:
 
 | File | Contents |
 |---|---|
-| `server-trace.jsonl` | slow and failed lookups and a few samples: **the typed code** (for example the pinyin `nihao`), the time of each step, the number of candidates; when and where the candidate window shows |
+| `server-trace.jsonl` | slow and failed lookups and a few samples: **the typed code** (for example the pinyin `nihao`), the time of each step, the number of candidates; when and where the candidate window shows; why an answer of the advanced model was not used (the reason and the time only) |
 | `tsf-<process id>-trace.jsonl` | **keys** that were slow or failed, with their times; the program's file name, the window class, the positions of the caret and the candidate window, the connection to the background service |
 
 - Committed text, candidates, the text before the caret and window titles are not recorded.

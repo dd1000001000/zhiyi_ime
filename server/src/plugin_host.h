@@ -98,6 +98,7 @@ struct NextRequest {
     // Behind the caret, its first 128 characters: for 高级联想 only (the field is always there then), else not sent.
     std::optional<std::string> after;
     std::string plugin;   // identity_of; empty = whichever the host has
+    bool profile = true;  // its time counts for the Profile page (issue #78; not in a private box); so in the others below
 };
 
 struct NextResult {
@@ -126,6 +127,7 @@ struct RankRequest {
     std::vector<RankCandidate> candidates;
     std::optional<std::string> after;  // as NextRequest::after, for 高级选词
     std::string plugin;             // identity_of; empty = whichever the host has
+    bool profile = true;
 };
 
 // A sentence a compose plugin wrote itself (the "sentences" of its answer); only checked for its shape here,
@@ -155,6 +157,7 @@ struct TranslateItem {
 struct TranslateRequest {
     std::string context;  // the host cuts it to context.translate (set_context_caps)
     std::vector<TranslateItem> items;  // 1..100, sent in this order
+    bool profile = true;
 };
 
 // A part of speech of a gloss: a UD tag (or CLF, ONOM, NONE); p in [0, 1] (a value that is not a
@@ -254,6 +257,7 @@ struct VoiceRecognizeRequest {
     std::chrono::steady_clock::time_point ended;     // E: recording ended
     std::chrono::steady_clock::time_point ready_by;  // max(P + L, E + 3 s): not sent by then = kLoading
     std::chrono::milliseconds budget{0};             // min(180 s, T + R x D): the deadline is max(E, B) + it
+    bool profile = true;
 };
 
 // F3 voice "stream" (6.4, 7.3): a session for the hold `hold`. voice.begin goes out as soon as the plugin is
@@ -264,11 +268,12 @@ struct VoiceStreamRequest {
     std::optional<bool> itn;  // sent only when set (the manifest says the plugin understands it)
     int max_seconds = 60;     // min(the user's limit, the manifest's): sent, and the most audio taken
     std::chrono::steady_clock::time_point begin_by;  // P + L: not ready by then = kLoading
+    bool profile = true;
 };
 
 struct VoiceResult {
     Outcome outcome;
-    // With kOk: the text, folded (fold_plugin_text) and cut to 2047 bytes; empty = nothing recognized.
+    // With kOk: the text, folded (fold_plugin_text) and cut to kMaxVoiceTextBytes; empty = nothing recognized.
     // kAbstain: the answer was null.
     std::string text;
     bool shortened = false;
@@ -322,8 +327,9 @@ struct HostOptions {
     std::size_t notification_rate = 64 * 1024;
     std::chrono::milliseconds notification_flood{10000};
     // F3 voice (9.2): a hold not released after its longest session is let go (a backstop): registered +
-    // the manifest's max_seconds + load_timeout_ms + hold_extra.
-    std::chrono::milliseconds hold_extra{190000};
+    // the manifest's max_seconds + load_timeout_ms + hold_extra (the longest budget, 180 s, and up to a minute of
+    // "only my own voice" before it, which takes 15 s for the longest recording on a fast PC's single thread).
+    std::chrono::milliseconds hold_extra{250000};
     // Tests only: a bit per VoiceMode this host runs (1 << kFinal, ...); -1 = voice_mode_supported.
     int voice_modes = -1;
     // Tests only: replaces cxxime::plugin_package_digest (to count or slow down the reading).
@@ -453,7 +459,7 @@ public:
     // voice.begin was answered); its deadline is max(ended, begin answered) + budget.
     void voice_stream_end(Ticket session, std::chrono::steady_clock::time_point ended, std::chrono::milliseconds budget,
                           const std::string& reason);
-    // The session's newest voice.partial (folded, cut to 2047 bytes) not handed out yet; nullopt = nothing new,
+    // The session's newest voice.partial (folded, cut to kMaxVoiceTextBytes) not handed out yet; nullopt = nothing new,
     // or the session ended (a partial of another session is never handed out).
     std::optional<std::string> voice_partial(Ticket session) const;
 

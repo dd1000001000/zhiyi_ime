@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -33,6 +34,7 @@ struct QueryDeadline;
 struct UserLookupStats;
 class CandidatePreference;
 struct CandidatePreferenceReceipt;
+struct RecentUse;
 class DisabledSystemLexicon;
 class ExtensionLexicon;
 class ListedWords;
@@ -148,6 +150,8 @@ public:
                                      CandidatePreferenceReceipt* receipt = nullptr);
     // Takes back a record (Backspace right after the commit).
     bool revoke_candidate_preference(const CandidatePreferenceReceipt& receipt);
+    // How much `candidate` was picked for `code` lately (candidate_preference.h).
+    RecentUse recent_use(const Candidate& candidate, const std::string& code) const;
     // add_unlisted = false: a learned word whose recorded reading neither the dictionary nor
     // the user lexicon has is left out instead of shown as a weak candidate.
     void apply_candidate_preferences(const std::string& code, CandidateSource source,
@@ -162,6 +166,12 @@ public:
     bool clear_candidate_preferences_and_save();
     bool clear_candidate_preferences_for_code_and_save(const std::string& code);
     size_t candidate_preference_count() const;
+    // Pinyin: every learned word but the picked English ones, a word once for each way it was typed: its syllables (the
+    // letters typed when the file has none), how much that was lately (RecentUse), whether it is a sentence. `visit` runs under the lock of the learned words: it may not call
+    // this dictionary.
+    using VisitLearned =
+        std::function<void(const std::string& text, const std::string& syllables, double weight, bool sentence)>;
+    void visit_learned(const VisitLearned& visit) const;
     uint64_t candidate_preference_version() const;
     // Fuzzy pinyin: the user's picks per fuzzy group (fuzzy_pinyin.h), kept with the learning above.
     FuzzyPicks& fuzzy_picks() const { return *fuzzy_picks_; }
@@ -226,10 +236,13 @@ public:
 
     // User word lists (word_list.h): the words of the enabled lists, queried beside the system
     // dictionary and ranked as its words of the same frequency (pinyin: codes are syllables;
-    // Wubi: codes). `withheld`: the words of disabled lists, whose learned picks stay hidden.
-    // Safe while other threads query.
-    void set_extension(std::vector<ExtensionWord> words, std::vector<std::string> withheld = {});
+    // Wubi: codes). Safe while other threads query: they get the new words once all is made of them, which takes
+    // seconds for a long list. False when `give_up` was set meanwhile: the words are the old ones then.
+    bool set_extension(std::vector<ExtensionWord> words, const std::atomic<bool>* give_up = nullptr);
     std::shared_ptr<const ExtensionLexicon> extension() const;
+    // The learned words that only disabled lists have: they stay hidden.
+    void set_withheld(std::unordered_set<std::string> words);
+    bool is_withheld(const std::string& text) const;
     // The Chinese words of the enabled lists that are the user's own (listed_words.h). One for all dictionaries.
     void set_listed_words(std::shared_ptr<const ListedWords> words);
     std::shared_ptr<const ListedWords> listed_words() const;  // null: none
@@ -268,6 +281,15 @@ public:
     // word (is_own_word). `visit` runs under the locks of the user's data: it may not call this dictionary.
     using VisitWord = std::function<void(std::string_view text, std::string_view reading)>;
     void visit_user_words(bool learned, const VisitWord& visit) const;
+    // Issue #119, pinyin: a word of `min_characters` or more that the user added (My words, the user dictionary), or with
+    // `learned` committed `min_uses` times or more, among those that `begun` takes; the last committed one. Its reading
+    // begins with one of `first_letters`. `begun` runs under the locks of the user's data, as `visit` above.
+    using BegunWord = std::function<bool(std::string_view text, std::string_view syllables)>;
+    std::optional<Candidate> begun_own_word(std::size_t min_characters, int min_uses, bool learned,
+                                            std::string_view first_letters, const BegunWord& begun) const;
+    // Pinyin: the highest weight (RecentUse) of a learned word that `reads` takes, 0 for none; `first_letters` and
+    // `reads` as above.
+    double highest_recent_use(std::string_view first_letters, const BegunWord& reads) const;
 
     // The system's words by their syllables, one syllable after another: those that begin with the ones so far.
     struct WordRange {
@@ -278,6 +300,7 @@ public:
     WordRange all_words() const { return {0, id_index_.size(), 0}; }
     WordRange narrowed(const WordRange& range, std::uint32_t syllable) const;
     double frequency_of(const WordRange& range) const;             // of the words that end there, together
+    double total_frequency() const { return total_frequency_; }    // of all the system's words
     // The system dictionary's texts of this frequency or more, whatever their readings.
     std::unordered_set<std::string_view> texts_used(int least) const;
     std::vector<Candidate> words_of(const WordRange& range) const;  // these words, as shown; no disabled ones
@@ -308,7 +331,6 @@ private:
                             bool derive_aux_paths,
                             bool use_wubi_prefix_index = false);
     void build_syllabary();
-    void rebuild_table_extension();  // extension_words_mutex_ held
     void build_id_index();
     void unload_id_index();
     void fill_system_candidate(uint32_t entry_index, Candidate& candidate,
@@ -332,6 +354,7 @@ private:
     uint32_t dict_entry_count_ = 0;
     uint32_t dict_string_size_ = 0;
     uint64_t dict_fingerprint_ = 0;
+    double total_frequency_ = 0.0;
 
     // Short-code cache
     ShortCodeCache short_cache_;
@@ -360,14 +383,11 @@ private:
 
     // Read with std::atomic_load, replaced with std::atomic_store (set_extension).
     std::shared_ptr<const ExtensionLexicon> extension_;
+    std::shared_ptr<const ExtensionLexicon> own_words_;  // a table's (set_own_words): small, made again for every new one
+    std::shared_ptr<const std::unordered_set<std::string>> withheld_;
     std::shared_ptr<const ListedWords> listed_words_;
     std::shared_ptr<const std::vector<std::size_t>> text_hashes_;  // sorted; index_texts
     std::atomic<uint64_t> extension_generation_{0};
-    // A code table's word lists and own words, kept to build extension_ from both (WUBI only).
-    mutable std::mutex extension_words_mutex_;
-    std::vector<ExtensionWord> list_words_;
-    std::vector<std::string> list_withheld_;
-    std::vector<ExtensionWord> own_words_;
     std::shared_ptr<TableWords> table_words_;  // std::atomic_load / atomic_store
 };
 

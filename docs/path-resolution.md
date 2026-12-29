@@ -6,7 +6,7 @@
 |---|---|---|
 | 程序目录 | `%ProgramFiles%\ZhiyiIME\` | 程序和出厂数据，只读 |
 | 用户数据 | `%USERPROFILE%\zhiyi\` | 设置、词库、学习记录、皮肤等，更新和重装都保留 |
-| 本机数据 | `%LOCALAPPDATA%\zhiyi\` | 可以重建的缓存和下载的模型，不进备份 |
+| 本机数据 | `%LOCALAPPDATA%\zhiyi\` | 可以重建的缓存、下载的模型和声音样本；只有声音样本进备份 |
 
 后两处可以换位置，见 [数据位置](#数据位置设置--词库)。
 
@@ -41,7 +41,7 @@
 ├── msvcp140*.dll、vcruntime140*.dll           ONNX Runtime 要用的 VC++ 运行库
 ├── silero_vad.onnx                            语音断句
 ├── laya\                                      推荐模型
-├── ngram\                                     zh.ngram（简体）、zh-Hant.ngram（繁体）
+├── ngram\                                     zh.ngram（简体）、zh-Hant.ngram（繁体）、zh-yue.ngram（粤拼）
 ├── data\                                      出厂数据，见下
 ├── licenses\、license.txt、THIRD_PARTY_NOTICES.txt
 ├── collect_diagnostics.ps1                    收集诊断信息
@@ -107,14 +107,15 @@
 |---|---|
 | `laya-cache\` | 推荐模型的缓存，见下 |
 | `tables\` | 导入的码表编译后的文件 |
-| `voice\`、`voice-qwen3-asr\` | 下载的语音模型 |
+| `voice\`、`voice-qwen3-asr\`、`voice-own\` | 下载的语音模型、说话人模型 |
+| `own-voice-sample.wav` | 你的声音样本，见 [只输入我的声音](voice-input.md#只输入我的声音)。导出的备份里有 |
 | `translator\` | 下载的离线翻译模型和 llama.cpp |
-| `uni\` | 下载的高级模型和 llama.cpp |
+| `uni\`、`uni-1.7b\` | 下载的高级模型 0.5B、1.7B 和各自的 llama.cpp |
 | `voice-gpu.json`、`translator-gpu.json` | 显卡的测试结果 |
 | `plugin-data\`、`plugin_consent.json`、`plugin_status.json` | 插件自己的数据、同意运行的记录、运行状态 |
 | `webview2\`、`settings-window.json` | 设置窗口的浏览器数据、位置和大小 |
 
-除了下载的模型和 `plugin-data\`、`plugin_consent.json`，删掉都会自动重建。先退出输入法服务再删。
+除了下载的模型、声音样本和 `plugin-data\`、`plugin_consent.json`，删掉都会自动重建。先退出输入法服务再删。
 
 #### 模型缓存
 

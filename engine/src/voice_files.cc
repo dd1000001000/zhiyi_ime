@@ -34,6 +34,20 @@ bool safe_dir(const std::string& dir) {
            dir.find("..") == std::string::npos;
 }
 
+// Reads <folder>\voice.json in local_data_dir(): the installed version and its folder (ends in '\').
+bool read_installed(const char* folder, std::uint32_t* version, std::wstring* dir) {
+    const std::wstring root = wide(local_data_dir()) + wide(folder) + L"\\";
+    std::ifstream file{std::filesystem::path(root + wide(kVoiceInstalled))};
+    const nlohmann::json state = nlohmann::json::parse(file, nullptr, false);
+    if (!state.is_object() || !state.contains("dir") || !state["dir"].is_string() ||
+        !safe_dir(state["dir"].get<std::string>())) {
+        return false;
+    }
+    *version = state.value("version", 0u);
+    *dir = root + wide(state["dir"].get<std::string>()) + L"\\";
+    return true;
+}
+
 }  // namespace
 
 VoiceModel parse_voice_model(const std::string& name) {
@@ -47,18 +61,10 @@ const char* voice_model_dir(VoiceModel model) { return model == VoiceModel::kQwe
 bool find_installed(InstalledModel* installed) { return find_installed(VoiceModel::kSenseVoice, installed); }
 
 bool find_installed(VoiceModel model, InstalledModel* installed) {
-    const std::wstring root = wide(local_data_dir()) + wide(voice_model_dir(model)) + L"\\";
-    std::ifstream file{std::filesystem::path(root + wide(kVoiceInstalled))};
-    const nlohmann::json state = nlohmann::json::parse(file, nullptr, false);
-    if (!state.is_object() || !state.contains("dir") || !state["dir"].is_string() ||
-        !safe_dir(state["dir"].get<std::string>())) {
-        return false;
-    }
     InstalledModel found;
+    if (!read_installed(voice_model_dir(model), &found.version, &found.dir)) return false;
     found.kind = model;
-    found.dir = root + wide(state["dir"].get<std::string>()) + L"\\";
     found.vad = found.dir + wide(kVoiceVadFile);
-    found.version = state.value("version", 0u);
     if (model == VoiceModel::kQwen) {
         found.model = found.dir + wide(kQwenEncoderFile);
         found.decoder = found.dir + wide(kQwenDecoderFile);
@@ -71,6 +77,32 @@ bool find_installed(VoiceModel model, InstalledModel* installed) {
         found.tokens = found.dir + wide(kVoiceTokensFile);
     }
     if (!file_exists(found.model) || !file_exists(found.tokens) || !file_exists(found.vad)) return false;
+    if (installed) *installed = std::move(found);
+    return true;
+}
+
+std::wstring find_vad(VoiceModel model) {
+    InstalledModel installed;
+    if (find_installed(model, &installed)) return installed.vad;
+    wchar_t path[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+        std::wstring beside(path, length);
+        beside.resize(beside.find_last_of(L'\\') + 1);
+        beside += wide(kVoiceVadFile);
+        if (file_exists(beside)) return beside;
+    }
+    for (const VoiceModel kind : {VoiceModel::kSenseVoice, VoiceModel::kQwen}) {
+        if (find_installed(kind, &installed)) return installed.vad;
+    }
+    return {};
+}
+
+bool find_own_voice_model(InstalledOwnVoice* installed) {
+    InstalledOwnVoice found;
+    if (!read_installed(kOwnVoiceDir, &found.version, &found.dir)) return false;
+    found.model = found.dir + wide(kOwnVoiceModelFile);
+    if (!file_exists(found.model) || !file_exists(found.dir + wide(kOwnVoiceWeightsFile))) return false;
     if (installed) *installed = std::move(found);
     return true;
 }

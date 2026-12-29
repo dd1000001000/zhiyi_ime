@@ -12,7 +12,9 @@
 | `zhiyi-offline-glossary-<日期>.zip` | 全部语言包 | “学习”页 →“语言包” |
 | `zhiyi-offline-voice-sensevoice-v<N>.zip` | 语音模型 SenseVoice-Small | “语音输入”页 →“内置语音模型” |
 | `zhiyi-offline-voice-qwen3-asr-v<N>.zip` | 语音模型 Qwen3-ASR-0.6B | “语音输入”页 →“内置语音模型” |
-| `zhiyi-offline-advanced-v<N>.zip` | 高级模型、它的全部功能和运行库 | “实验室”页 →“高级模型” |
+| `zhiyi-offline-voice-own-v<N>.zip` | 说话人模型 | “语音输入”页 →“只输入我的声音” |
+| `zhiyi-offline-advanced-v<N>.zip` | 高级模型 0.5B、它的全部功能和运行库 | “实验室”页 →“高级模型” |
+| `zhiyi-offline-advanced-1.7b-v<N>.zip` | 高级模型 1.7B、它的全部功能和运行库 | “实验室”页 →“高级模型” |
 
 `installers/windows/` 里是 Windows 安装包。
 
@@ -23,13 +25,13 @@
 
 - 导入时检查签名、每个文件的大小和 SHA-256，只接受知意发布的、完整的包。对不上时请重新下载。
 - 提示需要更新的版本时，先更新知意输入法。
-- 翻译模型和语音模型：和已安装的版本相同时不导入，比已安装的旧时会先问一声。
+- 翻译模型、语音模型和说话人模型：和已安装的版本相同时不导入，比已安装的旧时会先问一声。
 - 语言包：一次导入包里所有没装过的和比本机新的。
-- 高级模型：包里的功能一次全部装上。已装同一版本时，只补上还没装的功能；比已安装的旧时会先问一声。
+- 高级模型：0.5B 和 1.7B 各有各的包，装了哪个就选中哪个，另一个不受影响。包里的功能一次全部装上。已装同一版本时，只补上还没装的功能；比已安装的旧时会先问一声。
 
 ## 不用 zip
 
-也可以把发布的文件一个个下载到同一个文件夹，导入时选其中的清单：`translator.json`、`voice.json`、`voice-qwen3-asr.json`、`glossary.json` 或 `advanced.json`。
+也可以把发布的文件一个个下载到同一个文件夹，导入时选其中的清单：`translator.json`、`voice.json`、`voice-qwen3-asr.json`、`voice-own.json`、`glossary.json`、`advanced.json` 或 `advanced-1.7b.json`。
 同一个文件夹里要有同名的 `.sig` 和清单列出的文件（语言包可以只有一部分）。这些文件在 GitHub 的
 [translator](https://github.com/dd1000001000/zhiyi_ime/releases/tag/translator)、[voice](https://github.com/dd1000001000/zhiyi_ime/releases/tag/voice)、
 [glossary](https://github.com/dd1000001000/zhiyi_ime/releases/tag/glossary) 和 [advanced](https://github.com/dd1000001000/zhiyi_ime/releases/tag/advanced) 四个 Release 里，魔搭的 `releases/` 下也有。

@@ -234,7 +234,7 @@ std::uint64_t VoiceManifest::total_size() const {
 }
 
 bool parse_voice_manifest(const std::string& text, const std::string& download_prefix,
-                          VoiceManifest* manifest, bool qwen, const std::string& mirror_base) {
+                          VoiceManifest* manifest, VoicePart part, const std::string& mirror_base) {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!manifest || !json.is_object()) return false;
     VoiceManifest parsed;
@@ -256,11 +256,16 @@ bool parse_voice_manifest(const std::string& text, const std::string& download_p
         return false;
     }
     // The model's files by name, and licenses: plain names, nothing else.
-    static const char* const kSenseVoice[] = {"model.int8.onnx", "tokens.txt", "silero_vad.onnx"};
-    static const char* const kQwen[] = {"qwen3-asr-encoder.onnx", "qwen3-asr-decoder.onnx", "qwen3-asr-tokens.txt",
-                                        "qwen3-asr-mel.bin",      "qwen3-asr.json",         "silero_vad.onnx"};
-    const std::vector<std::string> required = qwen ? std::vector<std::string>(std::begin(kQwen), std::end(kQwen))
-                                                   : std::vector<std::string>(std::begin(kSenseVoice), std::end(kSenseVoice));
+    std::vector<std::string> required = {"model.int8.onnx", "tokens.txt", "silero_vad.onnx"};
+    std::string mirror_folder = kMirrorVoiceFiles;
+    if (part == VoicePart::kQwen) {
+        required = {"qwen3-asr-encoder.onnx", "qwen3-asr-decoder.onnx", "qwen3-asr-tokens.txt",
+                    "qwen3-asr-mel.bin",      "qwen3-asr.json",         "silero_vad.onnx"};
+        mirror_folder = kMirrorQwenVoiceFiles;
+    } else if (part == VoicePart::kOwnVoice) {
+        required = {"model_quantized.onnx", "model_quantized.onnx_data"};
+        mirror_folder = kMirrorOwnVoiceFiles;
+    }
     auto allowed = [&](const std::string& name) {
         if (std::find(required.begin(), required.end(), name) != required.end()) return true;
         if (name.size() > 64 || name.rfind("LICENSE-", 0) != 0 ||
@@ -285,8 +290,7 @@ bool parse_voice_manifest(const std::string& text, const std::string& download_p
         file.url = download_prefix + kVoiceReleasePath + file.file;
         // The file names carry no version: the mirror keeps each version in its own folder.
         if (!mirror_base.empty()) {
-            file.mirror_url = mirror_base + (qwen ? kMirrorQwenVoiceFiles : kMirrorVoiceFiles) + "v" +
-                              std::to_string(parsed.version) + "/" + file.file;
+            file.mirror_url = mirror_base + mirror_folder + "v" + std::to_string(parsed.version) + "/" + file.file;
         }
         if (!allowed(file.file) || !is_lower_hex(file.sha256, 64) || file.size == 0) return false;
         for (const TranslatorFile& seen : parsed.files) {
@@ -301,7 +305,7 @@ bool parse_voice_manifest(const std::string& text, const std::string& download_p
 }
 
 bool parse_uni_manifest(const std::string& text, const std::string& download_prefix, UniManifest* manifest,
-                        const std::string& mirror_base) {
+                        const std::string& mirror_base, bool large) {
     const nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
     if (!manifest || !json.is_object()) return false;
     auto get_string = [](const nlohmann::json& item, const char* key) {
@@ -312,6 +316,7 @@ bool parse_uni_manifest(const std::string& text, const std::string& download_pre
         return json.contains(key) && json[key].is_array() && json[key].size() <= 16;
     };
     UniManifest parsed;
+    parsed.large = large;
     const auto version = json.find("version");
     if (version == json.end() || !version->is_number_unsigned()) return false;
     parsed.version = version->get<std::uint32_t>();
@@ -324,8 +329,9 @@ bool parse_uni_manifest(const std::string& text, const std::string& download_pre
     }
 
     const std::string url = download_prefix + kUniReleasePath;
-    const std::string mirror = mirror_base.empty() ? "" : mirror_base + kMirrorReleasesPath + kUniReleasePath + "v" +
-                                                              std::to_string(parsed.version) + "/";
+    const std::string mirror_files = large ? kMirrorUniLargeFiles : std::string(kMirrorReleasesPath) + kUniReleasePath;
+    const std::string mirror =
+        mirror_base.empty() ? "" : mirror_base + mirror_files + "v" + std::to_string(parsed.version) + "/";
     std::vector<std::string> names;  // of the files read so far
     auto read = [&](const nlohmann::json& item, const char* extension, TranslatorFile* file) {
         if (!read_file(item, extension, url, mirror, file)) return false;

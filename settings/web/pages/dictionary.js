@@ -74,11 +74,10 @@
     });
   }
 
-  // ---- backup (editor_backup.cc): apply first? -> plugins too? -> folder -> export -> open its folder?
-  // The backup before an import never takes the model plugins (the import keeps this computer's).
+  // ---- backup (editor_backup.cc): apply first? -> folder -> export -> open its folder?
   // -> the answer of C++, null when it was cancelled or failed
-  function exportBackup(forImport, withPlugins) {
-    return B.call("backup.export", { forImport: !!forImport, withPlugins: !!withPlugins }).then(function (r) {
+  function exportBackup() {
+    return B.call("backup.export").then(function (r) {
       return r && r.path ? r : null;
     }, function (e) { failed(e); return null; });
   }
@@ -90,30 +89,16 @@
     too_large: "backup.problem.too_large",
     no_room: "backup.problem.no_room",
     not_written: "backup.problem.not_written",
+    no_plugin: "backup.problem.no_plugin",
   };
   function leftOut(problems) {
     return Object.keys(PROBLEM_TEXTS).filter(function (reason) { return problems && problems[reason]; }).map(function (reason) {
       return named(t(PROBLEM_TEXTS[reason]), { names: problems[reason].join(lang() === "en-US" ? ", " : "、") });
     }).join("\n");
   }
-  // Model plugins can be large: over 50 MB the export asks. -> true / false, null = cancelled
-  var ASK_PLUGINS_BYTES = 50 * 1024 * 1024;
-  function choosePlugins() {
-    return B.call("backup.plugins").then(function (r) {
-      if (!r || r.bytes <= ASK_PLUGINS_BYTES) return true;
-      return ask(named(t("backup.plugins_size"), { size: r.size }), [
-        { id: "with", text: t("backup.plugins_with"), primary: true },
-        { id: "without", text: t("backup.plugins_without") },
-        { id: "cancel", text: t("button.cancel") },
-      ]).then(function (id) { return id === "with" ? true : id === "without" ? false : null; });
-    }, function (e) { failed(e); return null; });
-  }
   function exportFlow() {
     var go = function () {
-      choosePlugins().then(function (withPlugins) {
-        if (withPlugins === null) return null;
-        return exportBackup(false, withPlugins);
-      }).then(function (r) {
+      exportBackup().then(function (r) {
         if (!r) return;
         var problems = leftOut(r.problems);
         ask(named(t("backup.exported"), { path: r.path }) +
@@ -148,7 +133,7 @@
           { id: "cancel", text: t("button.cancel") },
         ]).then(function (id) {
           if (id === "cancel") return;
-          var first = id === "yes" ? exportBackup(true) : Promise.resolve("skipped");
+          var first = id === "yes" ? exportBackup() : Promise.resolve("skipped");
           first.then(function (done) {
             if (!done) return null;  // the backup was cancelled or failed: nothing imported
             var problems = leftOut(done.problems);

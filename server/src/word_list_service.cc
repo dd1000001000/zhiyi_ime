@@ -22,6 +22,7 @@
 #include <cxxime/config.h>
 #include <cxxime/data_path.h>
 #include <cxxime/english_lexicon.h>
+#include <cxxime/freed_aside.h>
 #include <cxxime/listed_words.h>
 #include <cxxime/logging.h>
 #include <cxxime/word_list.h>
@@ -342,63 +343,43 @@ std::vector<cxxime::WordListSkipInfo> skip_infos(const cxxime::WordSkips& skips)
 constexpr std::size_t kMaxNameCharacters = 48;
 constexpr std::size_t kMaxFileNameCharacters = 64;
 
-// Words were added that apply_locked has not given to the dictionaries yet
-// (WordListControlRequest::more). Guarded by store_mutex().
+// Words were added that are not applied yet (WordListControlRequest::more). Guarded by store_mutex().
 bool g_words_waiting = false;
-int g_common_word = cxxime::Config{}.uni.common_word;  // apply_word_lists; guarded too
 
-// Caller holds store_mutex().
-void apply_locked(cxxime::Dict* pinyin, cxxime::Dict* wubi) {
+struct ListFile {
+    cxxime::WordListInfo info;
+    std::string contents;
+};
+
+// The kept lists, the disabled ones first. A change of the lists waits for the reading only, not until they are applied.
+std::vector<ListFile> read_lists(bool with_disabled) {
+    std::lock_guard<std::mutex> lock(store_mutex());
     g_words_waiting = false;
-    cxxime::ExtensionWords words;
-    std::vector<cxxime::ExtensionWord> mine;  // the Chinese words of My words
-    std::vector<std::string> disabled_texts;
-    std::unordered_set<std::string> enabled_texts;
     std::vector<cxxime::WordListInfo> lists;
     if (!load_index(&lists)) {
         CXXIME_LOG(L"%s", L"word lists: index damaged, no list applied");
     }
-    for (const cxxime::WordListInfo& info : lists) {
-        cxxime::ResolvedWordList list;
-        if (!cxxime::load_word_list(list_path(info.id), &list)) {
-            CXXIME_LOG(L"word lists: %S unreadable", info.id.c_str());
-            continue;
+    std::stable_partition(lists.begin(), lists.end(), [](const cxxime::WordListInfo& info) { return !info.enabled; });
+    std::vector<ListFile> files;
+    for (cxxime::WordListInfo& info : lists) {
+        if (!info.enabled && !with_disabled) continue;
+        std::ifstream file(widen(list_path(info.id)), std::ios::binary);
+        std::ostringstream contents;
+        contents << file.rdbuf();
+        files.push_back({std::move(info), std::move(contents).str()});
+    }
+    return files;
+}
+
+// Hides what was learned of these words.
+void withhold(cxxime::Dict& dict, const std::unordered_set<std::string>& texts) {
+    std::unordered_set<std::string> learned;
+    if (!texts.empty()) {
+        for (const auto& entry : dict.query_candidate_preferences({}, 0, SIZE_MAX)) {
+            if (texts.count(entry.text)) learned.insert(entry.text);
         }
-        if (info.enabled) {
-            const auto listed = static_cast<std::ptrdiff_t>(words.listed.size());
-            cxxime::collect_extension_words(list, &words);
-            if (info.id == cxxime::kMyChineseWordListId) mine.assign(words.listed.begin() + listed, words.listed.end());
-            for (const auto& e : list.entries) enabled_texts.insert(e.text);
-        } else {
-            for (const auto& e : list.entries) {
-                if (e.new_to_system()) disabled_texts.push_back(e.text);
-            }
-        }
     }
-    cxxime::deduplicate_extension_words(&words);
-    std::vector<std::string> withheld;
-    for (std::string& text : disabled_texts) {
-        if (!enabled_texts.count(text)) withheld.push_back(std::move(text));
-    }
-    std::sort(withheld.begin(), withheld.end());
-    withheld.erase(std::unique(withheld.begin(), withheld.end()), withheld.end());
-    CXXIME_LOG(L"word lists: applying chinese=%zu pinyin=%zu wubi=%zu english=%zu listed=%zu withheld=%zu",
-               words.listed.size(), words.pinyin.size(), words.wubi.size(), words.english.size(),
-               words.listed_english.size(), withheld.size());
-    // What the user put into My words himself is his own, however common, and is told first.
-    if (pinyin) cxxime::remove_common_words(*pinyin, g_common_word, &words.listed);
-    for (cxxime::ExtensionWord& word : words.listed) word.imported = true;
-    words.listed.insert(words.listed.end(), std::make_move_iterator(mine.begin()), std::make_move_iterator(mine.end()));
-    const auto listed = std::make_shared<const cxxime::ListedWords>(std::move(words.listed));
-    if (pinyin) {
-        pinyin->set_listed_words(listed);
-        pinyin->set_extension(std::move(words.pinyin), withheld);
-    }
-    if (wubi) {
-        wubi->set_listed_words(listed);
-        wubi->set_extension(std::move(words.wubi), withheld);
-    }
-    cxxime::EnglishLexicon::set_extension(std::move(words.english), std::move(words.listed_english));
+    dict.set_withheld(std::move(learned));
 }
 
 // What was learned of these words (picks, sentences), in both dictionaries.
@@ -585,10 +566,101 @@ bool word_matches(const cxxime::WordListEntry& entry, const std::string& query) 
 
 }  // namespace
 
-void apply_word_lists(cxxime::Dict* pinyin, cxxime::Dict* wubi, int common_word) {
-    std::lock_guard<std::mutex> lock(store_mutex());
-    g_common_word = common_word;
-    apply_locked(pinyin, wubi);
+void apply_word_lists(const WordListTarget& target, const std::atomic<bool>& give_up) {
+    cxxime::Dict& pinyin = *target.pinyin;
+    cxxime::Dict& wubi = *target.wubi;
+    cxxime::ExtensionWords words;
+    std::vector<cxxime::ExtensionWord> mine;  // the Chinese words of My words
+    std::unordered_set<std::string> off;      // new words that only disabled lists have
+    // With nothing learned there is nothing of a disabled list to hide.
+    const bool learned = pinyin.candidate_preference_count() + wubi.candidate_preference_count() > 0;
+    for (ListFile& file : read_lists(learned)) {
+        if (give_up) return;
+        cxxime::ResolvedWordList list;
+        if (!cxxime::parse_word_list_contents(file.contents, &list)) {
+            CXXIME_LOG(L"word lists: %S unreadable", file.info.id.c_str());
+            continue;
+        }
+        file.contents = {};
+        if (!file.info.enabled) {
+            for (auto& e : list.entries) {
+                if (e.new_to_system()) off.insert(std::move(e.text));
+            }
+            continue;
+        }
+        const auto listed = static_cast<std::ptrdiff_t>(words.listed.size());
+        cxxime::collect_extension_words(list, &words);
+        if (file.info.id == cxxime::kMyChineseWordListId) mine.assign(words.listed.begin() + listed, words.listed.end());
+        if (!off.empty()) {
+            for (const auto& e : list.entries) off.erase(e.text);
+        }
+    }
+    if (give_up) return;
+    withhold(pinyin, off);
+    withhold(wubi, off);
+    cxxime::deduplicate_extension_words(&words);
+    CXXIME_LOG(L"word lists: applying chinese=%zu pinyin=%zu wubi=%zu english=%zu listed=%zu off=%zu",
+               words.listed.size(), words.pinyin.size(), words.wubi.size(), words.english.size(),
+               words.listed_english.size(), off.size());
+    if (give_up) return;
+    // What the user put into My words himself is his own, however common, and is told first.
+    cxxime::remove_common_words(pinyin, target.common_word, &words.listed);
+    for (cxxime::ExtensionWord& word : words.listed) word.imported = true;
+    words.listed.insert(words.listed.end(), std::make_move_iterator(mine.begin()), std::make_move_iterator(mine.end()));
+    const std::shared_ptr<const cxxime::ListedWords> listed =
+        cxxime::freed_aside(std::make_unique<cxxime::ListedWords>(std::move(words.listed)));
+    if (give_up) return;
+    cxxime::EnglishLexicon::set_extension(std::move(words.english), std::move(words.listed_english));
+    pinyin.set_listed_words(listed);
+    wubi.set_listed_words(listed);
+    if (!wubi.set_extension(std::move(words.wubi), &give_up) || !pinyin.set_extension(std::move(words.pinyin), &give_up)) return;
+    if (off.empty()) return;
+    withhold(pinyin, off);  // a word may have been picked meanwhile
+    withhold(wubi, off);
+}
+
+WordListApplier::~WordListApplier() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ending_ = true;
+        give_up_ = true;
+    }
+    changed_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+void WordListApplier::apply() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    wanted_ = true;
+    give_up_ = true;
+    if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+    changed_.notify_all();
+}
+
+void WordListApplier::wait() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait(lock, [this] { return !wanted_ && !applying_; });
+}
+
+void WordListApplier::run() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);  // the keys first
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (true) {
+        changed_.wait(lock, [this] { return wanted_ || ending_; });
+        if (ending_) return;
+        wanted_ = give_up_ = false;
+        applying_ = true;
+        lock.unlock();
+        try {
+            const WordListTarget target = target_();
+            if (target.pinyin && target.wubi) apply_word_lists(target, give_up_);
+        } catch (const std::exception& e) {  // no memory for them
+            CXXIME_LOG(L"word lists: not applied (%S)", e.what());
+        }
+        lock.lock();
+        applying_ = false;
+        changed_.notify_all();
+    }
 }
 
 namespace {
@@ -772,10 +844,7 @@ void merge_word_lists_backup(SessionManager* sessions, const std::string& conten
         return;
     }
     if (imported) *imported += taken.size();
-    if (sessions) {
-        apply_locked(sessions->dictionary(cxxime::UserDictKind::PINYIN).get(),
-                     sessions->dictionary(cxxime::UserDictKind::WUBI).get());
-    }
+    if (sessions) sessions->apply_word_lists();
 }
 
 bool WordListService::handle_request(const std::string& payload, std::string* response) {
@@ -798,7 +867,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
 
     switch (request.operation) {
     case cxxime::WordListOperation::kList:
-        if (g_words_waiting) apply_locked(pinyin.get(), wubi.get());
+        if (g_words_waiting) sessions_->apply_word_lists();
         result.succeeded = true;
         break;
 
@@ -874,7 +943,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             result.error_code = ERROR_WRITE_FAULT;
             break;
         }
-        apply_locked(pinyin.get(), wubi.get());
+        sessions_->apply_word_lists();
         result.succeeded = true;
         break;
     }
@@ -892,7 +961,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
                 load_index(&lists);
                 break;
             }
-            apply_locked(pinyin.get(), wubi.get());
+            sessions_->apply_word_lists();
         }
         result.succeeded = true;
         break;
@@ -908,8 +977,10 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         std::unordered_set<std::string> texts;
         cxxime::ResolvedWordList removed;
         if (cxxime::load_word_list(list_path(it->id), &removed)) {
+            // An English list's `entries` are all new to the system (the others are existing_english).
+            const bool english = removed.language == cxxime::WordListLanguage::kEnglish;
             for (const auto& e : removed.entries) {
-                if (e.new_to_system()) texts.insert(e.text);
+                if (english || e.new_to_system()) texts.insert(e.text);
             }
         }
         const std::string id = it->id;
@@ -925,11 +996,9 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             break;
         }
         DeleteFileW(widen(list_path(id)).c_str());
-        apply_locked(pinyin.get(), wubi.get());
-        if (removed.language == cxxime::WordListLanguage::kChinese) {
-            forget_learned(pinyin.get(), texts);
-            forget_learned(wubi.get(), texts);
-        }
+        sessions_->apply_word_lists();
+        forget_learned(pinyin.get(), texts);
+        forget_learned(wubi.get(), texts);
         result.succeeded = true;
         break;
     }
@@ -995,7 +1064,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
         if (request.more) {
             g_words_waiting = true;
         } else {
-            apply_locked(pinyin.get(), wubi.get());
+            sessions_->apply_word_lists();
         }
         result.succeeded = true;
         break;
@@ -1062,7 +1131,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             load_index(&lists);
             break;
         }
-        apply_locked(pinyin.get(), wubi.get());
+        sessions_->apply_word_lists();
         result.succeeded = true;
         break;
     }
@@ -1083,7 +1152,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
                         });
                         if (gone) {
                             ++removed;
-                            if (!english && e.new_to_system()) removed_texts.insert(e.text);
+                            if (english ? entries == &mine->entries : e.new_to_system()) removed_texts.insert(e.text);
                         }
                         return gone;
                     });
@@ -1105,7 +1174,7 @@ bool WordListService::handle_request(const std::string& payload, std::string* re
             break;
         }
         for (const std::string& id : emptied) DeleteFileW(widen(list_path(id)).c_str());
-        apply_locked(pinyin.get(), wubi.get());
+        sessions_->apply_word_lists();
         const std::unordered_set<std::string> forgotten = texts_only_removed(lists, std::move(removed_texts));
         forget_learned(pinyin.get(), forgotten);
         forget_learned(wubi.get(), forgotten);

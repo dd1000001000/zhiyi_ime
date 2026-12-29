@@ -186,11 +186,12 @@ void UniQueue::Impl::check_model(std::unique_lock<std::mutex>& lock) {
     const Options options = wanted;
     lock.unlock();
     uni::InstalledModel installed;
-    const bool have = uni::find_installed(&installed);
+    const bool have = uni::find_installed(options.large, &installed);
     lock.lock();
-    // A LoRA that is not installed needs no model.
+    // A LoRA that is not installed needs no model. A job that a worker has taken meanwhile is the worker's.
     for (const JobPtr& job : jobs) {
-        if (!job->answer && !installed.has(job->lora)) job->answer = uni::Status::kUnavailable;
+        const bool waits = std::find(waiting.begin(), waiting.end(), job) != waiting.end();
+        if (waits && !job->answer && !installed.has(job->lora)) job->answer = uni::Status::kUnavailable;
     }
     changed.notify_all();
     if (have && std::all_of(jobs.begin(), jobs.end(), [](const JobPtr& job) { return job->answer.has_value(); })) return;
@@ -227,6 +228,7 @@ void UniQueue::Impl::check_model(std::unique_lock<std::mutex>& lock) {
             start.device = options.device;
             start.threads = options.threads;
             start.cancel = &stopping;
+            start.context_tokens = options.context_tokens;
             std::string error;
             const auto from = Clock::now();
             started = model.start(installed, start, &error);
@@ -475,5 +477,7 @@ bool uni_options(const cxxime::Config& config, UniQueue::Options* options) {
     options->device = config.uni.device;
     options->threads = config.uni.cpu_threads;
     options->idle_seconds = config.uni.idle_seconds;
+    options->large = config.uni.large_model();
+    options->context_tokens = options->large ? config.uni.large.context_tokens : 0;
     return true;
 }

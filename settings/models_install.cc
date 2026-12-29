@@ -20,6 +20,7 @@
 #include <cxxime/data_path.h>
 #include <cxxime/translator_files.h>
 #include <cxxime/uni_files.h>
+#include <cxxime/uni_model.h>
 
 namespace cxxime {
 namespace settings {
@@ -130,8 +131,8 @@ struct UniState {
 };
 
 // False when nothing is installed, or the file cannot be used.
-bool read_uni_state(UniState* state) {
-    std::ifstream in(uni_root() / kUniInstalled, std::ios::binary);
+bool read_uni_state(const fs::path& root, UniState* state) {
+    std::ifstream in(root / kUniInstalled, std::ios::binary);
     const nlohmann::json json = nlohmann::json::parse(in, nullptr, false);
     try {
         UniState read;
@@ -151,7 +152,7 @@ bool read_uni_state(UniState* state) {
 }
 
 // Written beside it and swapped, so uni.json is always a whole one.
-bool write_uni_state(const UniState& state) {
+bool write_uni_state(const fs::path& root, const UniState& state) {
     nlohmann::json loras = nlohmann::json::array();
     for (const UniState::Lora& lora : state.loras) {
         loras.push_back({{"id", lora.id}, {"base", lora.base}, {"file", lora.file}});
@@ -161,7 +162,7 @@ bool write_uni_state(const UniState& state) {
                                  {"dir", state.dir},
                                  {"base", {{"version", state.base_version}, {"file", state.base_file}}},
                                  {"loras", loras}};
-    const std::wstring path = (uni_root() / kUniInstalled).wstring();
+    const std::wstring path = (root / kUniInstalled).wstring();
     std::ofstream out(fs::path(path + L".tmp"), std::ios::binary | std::ios::trunc);
     out << json.dump(2) << "\n";
     out.close();
@@ -172,8 +173,11 @@ bool write_uni_state(const UniState& state) {
 
 fs::path translator_root() { return fs::path(widen(local_data_dir())) / kTranslatorDir; }
 
-fs::path voice_root(voice::VoiceModel model) {
-    return fs::path(widen(local_data_dir())) / voice::voice_model_dir(model);
+fs::path voice_root(update::VoicePart part) {
+    const char* folder = part == update::VoicePart::kOwnVoice ? voice::kOwnVoiceDir
+                         : part == update::VoicePart::kQwen   ? voice::kQwenVoiceDir
+                                                              : voice::kVoiceDir;
+    return fs::path(widen(local_data_dir())) / folder;
 }
 
 void end_model_servers(const fs::path& under) {
@@ -278,8 +282,8 @@ update::Status install_translator(const update::TranslatorManifest& manifest, co
 }
 
 update::Status install_voice(const update::VoiceManifest& manifest, const std::atomic<bool>* cancel,
-                             const ProgressMb& report, voice::VoiceModel model, const update::OfflinePackage* package) {
-    const fs::path root = voice_root(model);
+                             const ProgressMb& report, update::VoicePart part, const update::OfflinePackage* package) {
+    const fs::path root = voice_root(part);
     const fs::path downloads = root / L"download";
     const std::wstring version = L"v" + std::to_wstring(manifest.version);
     const fs::path staging = root / (version + L".new");
@@ -291,9 +295,18 @@ update::Status install_voice(const update::VoiceManifest& manifest, const std::a
 
     Throttle progress{report, manifest.total_size()};
     const update::Progress step = [&progress](std::uint64_t done, std::uint64_t size) { progress(done, size); };
-    voice::InstalledModel installed;
-    const bool have = voice::find_installed(model, &installed);
-    const std::wstring installed_dir = installed.dir;  // wide (voice_files.h)
+    std::wstring installed_dir;  // wide (voice_files.h)
+    bool have = false;
+    if (part == update::VoicePart::kOwnVoice) {
+        voice::InstalledOwnVoice installed;
+        have = voice::find_own_voice_model(&installed);
+        installed_dir = installed.dir;
+    } else {
+        voice::InstalledModel installed;
+        have = voice::find_installed(part == update::VoicePart::kQwen ? voice::VoiceModel::kQwen : voice::VoiceModel::kSenseVoice,
+                                     &installed);
+        installed_dir = installed.dir;
+    }
     for (const update::TranslatorFile& file : manifest.files) {
         const fs::path target = staging / fs::u8path(file.file);
         const fs::path old = have ? fs::path(installed_dir) / fs::u8path(file.file) : fs::path();
@@ -341,7 +354,7 @@ update::Status install_voice(const update::VoiceManifest& manifest, const std::a
     return update::Status::kOk;
 }
 
-fs::path uni_root() { return fs::path(widen(local_data_dir())) / kUniDir; }
+fs::path uni_root(bool large) { return fs::path(widen(local_data_dir())) / uni::model_dir(large); }
 
 update::Status install_uni(const update::UniManifest& manifest, const std::vector<std::string>& loras,
                            const std::atomic<bool>* cancel, const ProgressMb& report,
@@ -352,13 +365,13 @@ update::Status install_uni(const update::UniManifest& manifest, const std::vecto
             return update::Status::kInvalid;
         }
     }
-    const fs::path root = uni_root();
+    const fs::path root = uni_root(manifest.large);
     const fs::path downloads = root / L"download";
     std::error_code error;
     auto has_size = [&error](const fs::path& path, std::uint64_t size) { return fs::file_size(path, error) == size; };
 
     UniState old;
-    const bool have = read_uni_state(&old);
+    const bool have = read_uni_state(root, &old);
     const fs::path old_dir = root / fs::u8path(old.dir);
     // The same version, and whole: only LoRAs are added to it. The base is not hashed again.
     const bool same = have && old.version == manifest.version &&
@@ -434,7 +447,7 @@ update::Status install_uni(const update::UniManifest& manifest, const std::vecto
         fs::rename(target, final_dir, error);
         if (error) return update::Status::kDisk;
     }
-    if (!write_uni_state(state)) return update::Status::kDisk;
+    if (!write_uni_state(root, state)) return update::Status::kDisk;
     // Older versions and the downloads go. zhiyi-server may still run the previous model: it is ended,
     // and zhiyi-server starts the new one for its next request (uni_queue.cc).
     fs::remove_all(downloads, error);
@@ -446,9 +459,9 @@ update::Status install_uni(const update::UniManifest& manifest, const std::vecto
     return update::Status::kOk;
 }
 
-bool remove_uni() {
+bool remove_uni(bool large) {
     // uni.json first, so that nothing starts the model again.
-    const fs::path root = uni_root();
+    const fs::path root = uni_root(large);
     std::error_code error;
     fs::remove(root / kUniInstalled, error);
     if (error) return false;
@@ -462,15 +475,16 @@ bool remove_uni() {
     return false;
 }
 
-bool remove_uni_lora(const std::string& id) {
+bool remove_uni_lora(bool large, const std::string& id) {
+    const fs::path root = uni_root(large);
     UniState state;
-    if (!read_uni_state(&state)) return true;
+    if (!read_uni_state(root, &state)) return true;
     const UniState::Lora* lora = state.find(id);
     if (!lora) return true;
-    const fs::path dir = uni_root() / fs::u8path(state.dir);
+    const fs::path dir = root / fs::u8path(state.dir);
     const fs::path file = dir / fs::u8path(lora->file);
     state.loras.erase(state.loras.begin() + (lora - state.loras.data()));
-    if (!write_uni_state(state)) return false;
+    if (!write_uni_state(root, state)) return false;
     end_model_servers(dir / L"");  // it has the file open
     std::error_code error;
     fs::remove(file, error);

@@ -70,7 +70,13 @@ struct LayaTyped {
     std::string text;
 };
 
-using SecondScores = std::function<std::vector<Score>(const std::vector<std::string>& texts)>;
+// Another model's scores of the words of a page, and its share in the average (average_scores).
+struct SecondScores {
+    std::function<std::vector<Score>(const std::vector<std::string>& texts)> scores;  // empty: there is none
+    double weight = 0.5;
+    explicit operator bool() const { return static_cast<bool>(scores); }
+    std::vector<Score> operator()(const std::vector<std::string>& texts) const { return scores(texts); }
+};
 
 struct LayaApplyOptions {
     // The typed pinyin goes to the model as slots (a unified model reads it); off for Wubi
@@ -90,6 +96,10 @@ struct LayaApplyOptions {
     // them. Empty: no constraint. Quick (slots off): a character with exactly the code typed; with fewer than
     // two of them the model does nothing.
     std::function<bool(const Candidate&)> spells_exactly;
+    // A word goes before the first one compared only when this model scores it higher by more than this
+    // (laya.table_margin); 0: no such margin. It counts in this model's score alone, before second_scores: they are on
+    // another scale. A first word that only the margin keeps there is not recommended.
+    double first_stays_by = 0.0;
     // Set when spells_exactly is not: the same question, for laya.unfinished_penalty.
     std::function<bool(const Candidate&)> finished;
     // When given, receives the model's score (as combined with the prior and the n-gram) of each
@@ -127,7 +137,7 @@ struct LayaRerankStats {
     bool ngram_ready = false;  // laya.ngram loaded with the model
     bool ngram_hant_ready = false;  // laya.ngram_hant loaded (issue #62: while Traditional is ticked or in use)
     bool unloaded = false;     // no scenario uses the model (LayaRerank::configure): it is not loaded
-    // The loaded model's name (its ONNX graph's name, zhiyi_feather_1222; else the graph file's name): the
+    // The loaded model's name (its ONNX graph's name, zhiyi_feather_1225; else the graph file's name): the
     // provider the profile page (issue #78) counts its picks for. Empty while no model is loaded.
     std::string model_name;
 };
@@ -235,6 +245,35 @@ public:
                                         size_t k, bool chinese_punctuation = false,
                                         std::vector<ProposedWord>* pool = nullptr, int propose = 0);
     bool has_next_words() const;  // the loaded model has the decoder
+
+    // The two below are for the candidate search (engine/src/engine_lattice.cc), which adds the scores up itself: they
+    // only score, nothing is marked or moved.
+    //
+    // The word choice: ln P of each of `texts`. The model is shown the letters typed when `syllables` ("ni:hao") says
+    // how `input` reads, else only the context. Empty: the model is not loaded yet, or there is nothing to
+    // go on. Whether the model may choose words here is the caller's to ask (Engine::stage_active). `context_read` gets the text before the caret it read.
+    std::vector<double> word_scores(const Config& config, const std::string& context, const std::string& input,
+                                    const std::string& syllables, const std::vector<std::string>& texts, bool profile,
+                                    std::string* context_read);
+    // The sentence model: for each path, ln P of the sentences it writes for it and of path.texts, of which those it
+    // cannot write are left out. A path it has not read yet is empty and goes to `work` (compute_continuation), or, not
+    // in the background, is read now.
+    struct SentencePath {
+        std::vector<std::string> syllables;
+        std::string letters;  // typed, the slips put right
+        std::vector<std::string> texts;
+        std::vector<std::uint8_t> tones;  // zhuyin: 1-5 by syllable, 0 none
+    };
+    struct PathSentence {
+        std::string text;
+        double ln_p;
+        bool written;  // by the model itself
+    };
+    std::vector<std::vector<PathSentence>> sentence_scores(const Config& config, const std::string& context,
+                                                           const std::vector<SentencePath>& paths,
+                                                           std::shared_ptr<const ContinuationWork>* work);
+    // The word n-gram of these settings as a full path; empty: none.
+    static std::string ngram_file(const Config& config);
     // Starts loading the model in the background (no-op when already loaded or loading, or when no
     // scenario needs it: laya_needs(config).any()).
     void preload(const Config& config);

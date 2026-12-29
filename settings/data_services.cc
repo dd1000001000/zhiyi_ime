@@ -21,6 +21,7 @@
 #include <cxxime/data_path.h>
 #include <cxxime/glossary.h>
 #include <cxxime/lexicon_control.h>
+#include <cxxime/machine_translation.h>
 #include <cxxime/server_launcher.h>
 #include <cxxime/user_backup.h>
 #include <cxxime/user_backup_control.h>
@@ -119,28 +120,16 @@ public:
         return dictionary::backup_file_path(folder, prefix, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
                                             [](const std::wstring& path) { return exists(path); });
     }
-    ExportResult export_backup(const std::wstring& path, bool with_plugins) override {
-        const std::uint32_t components =
-            with_plugins ? kPortableUserBackupComponents
-                         : kPortableUserBackupComponents &
-                               ~user_backup_component_flag(UserBackupComponent::kPlugins);
+    ExportResult export_backup(const std::wstring& path) override {
         UserBackupControlResult result;
         ExportResult out;
         out.succeeded =
-            UserBackupControlClient(kBackupTimeoutMs).export_backup(utf8_of(path), components, &result) &&
+            UserBackupControlClient(kBackupTimeoutMs)
+                .export_backup(utf8_of(path), kPortableUserBackupComponents, &result) &&
             result.succeeded;
         out.error_code = result.error_code;
         out.problems = std::move(result.problems);
         return out;
-    }
-    std::uint64_t plugins_size() override {
-        std::uint64_t size = 0;
-        std::error_code error;
-        fs::recursive_directory_iterator it(fs::path(wide_of(user_data_path("plugins"))), error), end;
-        for (; !error && it != end; it.increment(error)) {
-            if (it->is_regular_file(error)) size += it->file_size(error);
-        }
-        return size;
     }
     BackupSummary inspect_backup(const std::wstring& path) override {
         UserBackupControlResult result;
@@ -282,6 +271,7 @@ public:
                                         const std::wstring& path) override {
         return update::extract_offline_file(package, pack.file, pack.size, pack.sha256, path, {}, nullptr);
     }
+    bool translator_installed() override { return mt::find_installed(nullptr); }
     bool translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) override {
         return plugin_translate_targets(config, source, targets);
     }
@@ -305,7 +295,7 @@ class TestDataServices final : public RealDataServices {
 public:
     bool ensure_server() override { return true; }
     bool clear_learning() override { return true; }
-    ExportResult export_backup(const std::wstring& path, bool) override {
+    ExportResult export_backup(const std::wstring& path) override {
         std::ofstream file(fs::path(path), std::ios::binary | std::ios::trunc);
         file << "zhiyi settings test-mode backup\n";
         ExportResult result;

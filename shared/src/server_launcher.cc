@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <cxxime/logging.h>
+#include <cxxime/process_integrity.h>
 
 #include "settings_launcher_util.h"
 
@@ -35,25 +36,12 @@ bool process_may_start_server() {
     }
     DWORD app_container = 0;
     DWORD size = 0;
-    bool allowed = GetTokenInformation(token, TokenIsAppContainer, &app_container,
-                                       sizeof(app_container), &size) &&
-                   app_container == 0;
-    if (allowed) {
-        alignas(TOKEN_MANDATORY_LABEL) BYTE buffer[sizeof(TOKEN_MANDATORY_LABEL) +
-                                                  SECURITY_MAX_SID_SIZE] = {};
-        auto* label = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer);
-        allowed = GetTokenInformation(token, TokenIntegrityLevel, label, sizeof(buffer), &size) !=
-                  FALSE;
-        if (allowed) {
-            PSID sid = label->Label.Sid;
-            const DWORD level =
-                *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
-            allowed = level >= SECURITY_MANDATORY_MEDIUM_RID &&
-                      level < SECURITY_MANDATORY_HIGH_RID;
-        }
-    }
+    const bool outside = GetTokenInformation(token, TokenIsAppContainer, &app_container,
+                                             sizeof(app_container), &size) &&
+                         app_container == 0;
     CloseHandle(token);
-    return allowed;
+    const DWORD level = process_integrity(GetCurrentProcess());
+    return outside && level >= SECURITY_MANDATORY_MEDIUM_RID && level < SECURITY_MANDATORY_HIGH_RID;
 }
 
 std::wstring registered_server_path() {

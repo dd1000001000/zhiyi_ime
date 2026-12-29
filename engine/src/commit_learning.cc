@@ -33,7 +33,9 @@ const CandidateCanonicalVariant* primary_variant(const TextSelectionAction& acti
 
 void append_preference(CommitLearningPlan& plan, const std::string& text,
                        const std::string& typed_code, const CandidateCanonicalVariant* variant) {
+    // An English word is learned only as the whole input (append_english_word).
     if (!variant || variant->learning_target == LearningTarget::kNone ||
+        variant->learning_target == LearningTarget::kEnglish ||
         variant->provenance.origin == CandidateOrigin::kComposed) {
         return;
     }
@@ -48,6 +50,19 @@ void append_preference(CommitLearningPlan& plan, const std::string& text,
     event.candidate.source_frequency = variant->source_frequency;
     event.candidate.source = variant->provenance.source;
     event.candidate.origin = variant->provenance.origin;
+    plan.candidate_preferences.push_back(std::move(event));
+}
+
+// The English word `action` is, picked for the whole input.
+void append_english_word(CommitLearningPlan& plan, const TextSelectionAction& action) {
+    const CandidateCanonicalVariant* variant = primary_variant(action);
+    if (!variant || variant->learning_target != LearningTarget::kEnglish) return;
+    CandidatePreferenceLearningEvent event;
+    event.target = LearningTarget::kEnglish;
+    event.typed_code = variant->input_code;
+    event.candidate.text = action.text;
+    event.candidate.code = variant->input_code;
+    event.candidate.source = CandidateSource::kEnglish;
     plan.candidate_preferences.push_back(std::move(event));
 }
 
@@ -119,7 +134,9 @@ CommitLearningPlan make_learning_plan(const CompositionState& state, const TextS
 
 CommitLearningPlan make_candidate_learning_plan(const CompositionState& state,
                                                 const TextSelectionAction& final_action) {
-    return make_learning_plan(state, &final_action, true);
+    CommitLearningPlan plan = make_learning_plan(state, &final_action, true);
+    if (state.converted_segments().empty()) append_english_word(plan, final_action);
+    return plan;
 }
 
 CommitLearningPlan make_raw_learning_plan(const CompositionState& state) {

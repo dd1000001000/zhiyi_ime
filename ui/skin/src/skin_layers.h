@@ -22,6 +22,8 @@ namespace skin {
 // The last resampled pictures, so a key press that changes nothing about them costs nothing.
 class ScaledImages {
 public:
+    // More than `max_bytes` of pictures: the oldest go (the newest stays whatever its size).
+    explicit ScaledImages(std::size_t max_bytes = kDefaultScaledBytes) : max_bytes_(max_bytes) {}
     // `source` resampled to width x height; null on failure.
     std::shared_ptr<const SkinBitmap> scaled(const std::shared_ptr<const SkinBitmap>& source,
                                              int width, int height);
@@ -33,6 +35,7 @@ private:
         int width = 0, height = 0;
     };
     std::list<Entry> entries_;  // most recently used first
+    std::size_t max_bytes_;
 };
 
 // The box's background picture as the box shows it: nine-sliced to width x height, laid on `fill`

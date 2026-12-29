@@ -6,6 +6,7 @@
 #define CXXIME_SPELLINGS_INDEX_H_
 
 #include <cstdint>
+#include <functional>
 #include <cxxime/letter_units.h>
 #include <cxxime/mapped_file.h>
 #include <memory>
@@ -115,6 +116,10 @@ public:
     std::vector<SpellingMatch> completion_search(std::string_view prefix,
                                                  bool enable_fuzzy = true,
                                                  uint16_t fuzzy_groups = kAllFuzzyGroups) const;
+
+    // Every row of the table: the keys typed and what they spell (input_key_len: the keys' count). The candidate
+    // search makes its own table of them (lattice/spelling_rules.h).
+    void visit(const std::function<void(std::string_view keys, const SpellingMatch& match)>& row) const;
 
     // For tests: create a v3 trie binary file from entries (input, syllable, type, credibility);
     // FuzzyGroup bits go in bits 8-23 of the type.

@@ -21,6 +21,7 @@
 #include "../../engine/src/zhuyin_layout.h"
 #include "../../engine/src/zhuyin_processor.h"
 #include "memory_store.h"
+#include "model_trace.h"
 
 namespace {
 
@@ -150,6 +151,7 @@ void MixedSession::prepare(const Setup& setup) {
     if (composing()) {
         setup_.use_model = setup.use_model && !setup_.ordinary;
         setup_.model_loaded = setup.model_loaded;
+        setup_.no_model = setup.no_model;
         setup_.own_model = setup.own_model;
         setup_.can_refresh = setup.can_refresh;
         return;
@@ -157,7 +159,7 @@ void MixedSession::prepare(const Setup& setup) {
     const std::shared_ptr<const cxxime::EnglishLexicon> english = cxxime::EnglishLexicon::shared();
     const bool same = setup.resources.runtime == setup_.resources.runtime && setup.script == setup_.script &&
                       setup.method == setup_.method && setup.long_text == setup_.long_text && english == english_ &&
-                      setup.ordinary == setup_.ordinary;
+                      setup.ordinary == setup_.ordinary && setup.reads_code == setup_.reads_code;
     setup_ = setup;
     setup_.use_model = setup.use_model && !setup.ordinary;
     if (same) return;
@@ -191,6 +193,7 @@ void MixedSession::prepare(const Setup& setup) {
     const bool mandarin = scheme_ == cxxime::MixedScheme::kPinyin || scheme_ == cxxime::MixedScheme::kShuangpin;
     cxxime::MixedOptions options{config.mixed.english_bias, config.mixed.unknown_english, config.mixed.unknown_english_letter,
                                  config.mixed.tie_band};
+    options.code = setup.reads_code;
     if (mandarin && policy.enable_fuzzy) options.fuzzy_groups = policy.fuzzy_groups;
     reader_ = std::make_unique<cxxime::MixedKeyReader>(
         scheme_, setup.engine->active_pinyin_resources(), &setup.resources.runtime->pinyin_dict(), english_.get(), layout_,
@@ -396,7 +399,7 @@ MixedSession::Outcome MixedSession::take_due_commit(const cxxime::KeyEvent* even
         if (typed && !typed->text.empty()) use_engine_sentence(task(), MixedInput::Notice::kNotUsed);
     }
     Outcome outcome = input_.take_due_commit();
-    if (outcome.handled) work_.reset();
+    if (outcome.handled) drop_work();
     return outcome;
 }
 
@@ -408,13 +411,13 @@ MixedSession::Outcome MixedSession::take_shown() {
     const std::string text = shown().text;
     Outcome outcome = input_.take_shown();
     outcome.commit = text;
-    work_.reset();
+    drop_work();
     return outcome;
 }
 
 void MixedSession::clear() {
     input_.clear(false);
-    work_.reset();
+    drop_work();
     read_ahead_due_ = false;
     swallowed_key_ = 0;  // its key-up may go to another window
 }
@@ -703,12 +706,24 @@ void MixedSession::add_notes(const MixedReading& all, cxxime::uni::Prompt* promp
     prompt->recalled = notes.recalled;
 }
 
+void MixedSession::trace_unused(const char* reason, Clock::time_point asked) const {
+    trace_model_unused("convert", reason, asked, setup_.session_id);
+}
+
+void MixedSession::drop_work() {
+    if (work_) trace_unused("cancelled", work_->asked);
+    work_.reset();
+}
+
 void MixedSession::convert() {
     // Tab: the letters wait for the sentence. Else the rest behind a picked word is written again while the old one stands.
     const bool waiting = input_.state() == MixedInput::State::kConverting;
     Task task = this->task();
-    work_.reset();
-    if (!task.parts.empty() && setup_.use_model && setup_.can_refresh) work_ = work_on(task);
+    drop_work();
+    if (!task.parts.empty() && !setup_.ordinary) {
+        if (setup_.use_model && setup_.can_refresh) work_ = work_on(task);
+        else trace_unused(setup_.use_model ? "old_client" : setup_.no_model);
+    }
     if (!waiting) {
         // The user's own model takes a while: said here too.
         if (work_ && work_->own) {
@@ -751,7 +766,10 @@ std::optional<MixedSession::Work> MixedSession::work_on(Task task) {
     if (!part.was.empty()) work.prompt.after = part.after;
     set_input(all, work.own, &work.prompt);
     if (work.rest.reading.units.empty()) return std::nullopt;
-    if (!work.own && code_points(work.prompt.input) > kModelInputChars) return std::nullopt;
+    if (!work.own && code_points(work.prompt.input) > kModelInputChars) {
+        trace_unused("too_long");
+        return std::nullopt;
+    }
     // For every question about this line the same ones: they stand before the input, which is then all that is read anew.
     work.prompt.words = setup_.engine->mixed_told_words(all, static_cast<std::size_t>(config().mixed.user_words),
                                                         static_cast<std::size_t>(config().mixed.dictionary_words));
@@ -767,7 +785,7 @@ bool MixedSession::asking() const { return work_ && work_->generation == input_.
 
 std::optional<MixedSession::Ask> MixedSession::take_ask() {
     if (!asking()) {
-        work_.reset();
+        drop_work();
         return std::nullopt;
     }
     if (!work_->due) return std::nullopt;
@@ -799,7 +817,7 @@ std::optional<cxxime::uni::Prompt> MixedSession::take_read_ahead() {
 bool MixedSession::answered(std::uint64_t request, const cxxime::uni::Written& written) {
     if (!work_ || work_->request != request) return false;
     if (!asking()) {
-        work_.reset();
+        drop_work();
         return false;
     }
     Work& work = *work_;
@@ -814,7 +832,15 @@ bool MixedSession::answered(std::uint64_t request, const cxxime::uni::Written& w
             work.best = std::move(sentence);
             work.best_ln_p = ln_p;
             work.best_flipped = work.flipped;
+        } else if (sentence) {
+            trace_unused("worse", work.asked);
         }
+    }
+    if (!work.asked_again) {  // the first answer's: the others get only tie_ms
+        const bool empty = written.text.find_first_not_of(' ') == std::string::npos;
+        work.unused = usable                                         ? empty ? "empty" : "unfit"
+                      : written.status == cxxime::uni::Status::kOk ? "cut"
+                                                                     : unused_reason(written.status);
     }
     if (usable && (ask_next_doubt(work) || ask_standard(work))) return false;
     if (written.status == cxxime::uni::Status::kTimeout && !work.best && ask_without_notes(work, written.waited_ms)) return false;
@@ -898,6 +924,8 @@ void MixedSession::finish(Work work, MixedInput::Notice not_used) {
         }
         work_ = work_on(task);
         if (work_) return;
+    } else {
+        trace_unused(work.unused, work.asked);
     }
     if (input_.state() == MixedInput::State::kConverting) {
         use_engine_sentence(std::move(task), not_used);
@@ -929,8 +957,8 @@ std::optional<MixedSentence> MixedSession::sentence_of(const Work& work, const c
     const bool no_context = work.part.was.empty() ? before_caret_for_model().empty() : work.prompt.before.empty();
     std::optional<MixedSentence> sentence =
         aligned(work.part, work.rest, text, {no_context ? numbers.unsure_no_context : numbers.unsure, numbers.max_marks});
-    // Nothing Chinese was typed: the letters stay as they are.
-    if (sentence && work.prompt.tag == cxxime::uni::kTagEnglish &&
+    // Nothing Chinese was typed: the letters stay as they are. (align_mixed finds the Chinese the keys alone did not show.)
+    if (sentence && work.prompt.tag == cxxime::uni::kTagEnglish && !cxxime::has_chinese(sentence->reading) &&
         std::any_of(sentence->groups.begin(), sentence->groups.end(), [](const MixedGroup& group) { return has_han(group.text); })) {
         return std::nullopt;
     }
@@ -1014,8 +1042,10 @@ void MixedSession::use_engine_sentence(Task task, MixedInput::Notice notice) {
             continue;
         }
         std::string text;
-        task.sentence = engine_sentence(part, read_rest(part, {}), &text);
-        as_typed = as_typed && without_spaces(text) == without_spaces(input_.line().substr(part.begin, part.end - part.begin));
+        const Rest rest = read_rest(part, {});
+        task.sentence = engine_sentence(part, rest, &text);
+        const std::vector<MixedUnit>& units = rest.reading.units;
+        as_typed = as_typed && without_spaces(text) == without_spaces(cxxime::typed_text(units, 0, units.size(), input_.line(), scheme_));
     }
     // Nothing was converted (3.5, a name): that the model is missing is no news.
     if ((as_typed || setup_.ordinary) && notice != MixedInput::Notice::kLoading) notice = MixedInput::Notice::kNone;
@@ -1055,7 +1085,7 @@ MixedSentence MixedSession::engine_sentence(const Part& part_of_line, const Rest
             }
             part.text = setup_.engine->mixed_sentence(run_of(units, i, end), before + written.text, soon);
         } else {
-            part.text = input_.line().substr(units[i].begin, units[i].end - units[i].begin);
+            part.text = cxxime::typed_text(units, i, i + 1, input_.line(), scheme_);
             part.symbol = units[i].kind == Kind::kSymbol;
         }
         const std::string& left = written.text.empty() && !kept.empty() ? kept.back().text : written.text;

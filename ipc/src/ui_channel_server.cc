@@ -137,7 +137,7 @@ public:
 
         const std::shared_ptr<UiClientContext> client = find_client(endpoint);
         return client && enqueue_write(client, std::move(packet),
-                                       command.type == UiCommandType::kRefreshInputIndicator);
+                                       is_session_command(command.type));
     }
 
     std::size_t endpoint_count() const {

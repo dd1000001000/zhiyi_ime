@@ -59,14 +59,11 @@ public:
         std::uint32_t error_code = 0;
         UserBackupProblems problems;  // what is not in the backup, by reason
     };
-    // Everything that moves to another computer; the model plugins only `with_plugins`.
-    virtual ExportResult export_backup(const std::wstring& path, bool with_plugins) {
+    // Everything that moves to another computer.
+    virtual ExportResult export_backup(const std::wstring& path) {
         (void)path;
-        (void)with_plugins;
         return {};
     }
-    // The bytes of the model plugins the user installed (asked about before a large export).
-    virtual std::uint64_t plugins_size() { return 0; }
     struct BackupSummary {
         bool ok = false;
         std::string app_version;
@@ -199,6 +196,7 @@ public:
         (void)path;
         return update::Status::kInvalid;
     }
+    virtual bool translator_installed() { return false; }  // the built-in translation model is downloaded
     // The chosen translation plugin's targets for `source` (data_services.cc plugin_translate_targets).
     virtual bool translate_targets(const Config& config, const std::string& source, std::vector<std::string>* targets) {
         (void)config;

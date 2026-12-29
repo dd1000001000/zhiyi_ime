@@ -111,12 +111,13 @@
       (method === "shuangpin" ?
         row({ anchor: "aux-direct", cls: "child", attrs: on("aux_direct"), title: esc(label("input.aux_direct")),
           desc: esc(t("input.aux_direct_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct") }) +
-        // Issue #96: the letter may also follow a syllable inside the sentence.
-        row({ anchor: "aux-direct-sentence", cls: "child", attrs: on("aux_direct_sentence"), title: esc(label("input.aux_direct_sentence")),
-          desc: esc(t("input.aux_direct_sentence_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct_sentence") }) +
         // Issue #116: before the usual first candidate instead of after it.
         row({ anchor: "aux-direct-first", cls: "child", attrs: on("aux_direct_first"), title: esc(label("input.aux_direct_first")),
           desc: esc(t("input.aux_direct_first_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct_first") }) +
+        // Issue #96: the letter may also follow a syllable inside the sentence. The switch above includes it: then this
+        // row is hidden (update), and a search for it goes to that switch (app.js goTo).
+        row({ anchor: "aux-direct-sentence", cls: "child", attrs: on("aux_direct_sentence") + ' data-instead="aux-direct-first"', title: esc(label("input.aux_direct_sentence")),
+          desc: esc(t("input.aux_direct_sentence_hint")), descCls: "in-long", ctl: U.sw(p + ".aux_direct_sentence") }) +
         row({ anchor: "aux-gather", cls: "child", attrs: on("aux_gather_key"), title: esc(label("input.aux_gather_key")),
           desc: esc(t("input.aux_gather_key_hint")), ctl: U.sel(p + ".aux_gather_key", "wide") }) : "") +
       row({ anchor: "aux-user", cls: "child", attrs: on("aux_code_scheme"), title: esc(label("advanced.aux_code_user")),
@@ -264,6 +265,7 @@
     if (k === "shuangpin") {
       keyboardFor(p + ".shuangpin_scheme").update(view, true);
       schemeBlockFor("shuangpin", p + ".shuangpin_scheme").update(view, true);
+      document.querySelector('[data-on="' + CSS.escape(p) + '.aux_direct_sentence"]').hidden = !!view.values[p + ".aux_direct_first"];
     }
     schemeBlockFor("aux", p + ".aux_code_scheme").update(view, !!view.values[p + ".aux_code"]);
     var status = document.querySelector('[data-in-aux-status="' + CSS.escape(p) + '"]');

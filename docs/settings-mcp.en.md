@@ -41,36 +41,40 @@ If the file already has `mcpServers`, add only the `"zhiyi": {…}` entry to it.
 ## Methods
 
 Each method has a switch on the card; the AI neither sees nor can use one that is off. With the main switch on, the first
-six are on by default; turn on the other seven yourself when you want them.
+six are on by default; turn on the other six yourself when you want them.
 
 | Method | Name on the page | Default | What it covers |
 |---|---|---|---|
 | `list_settings` | See settings | on | the settings, what they mean, their possible and current values, and whether they can be changed now |
 | `list_skins` | See skins | on | the installed skins and the one in use |
 | `list_changes` | See its changes | on | what the AI changed and what it was before |
-| `change_appearance` | Change the look | on | font size, layout, pinyin in candidates, the expanded list (↓), candidates per page; theme and language of the Settings window |
+| `change_appearance` | Change the look | on | font size, layout, pinyin in candidates, the expanded list (↓), candidates per page, showing the language at the caret after a switch; theme and language of the Settings window |
 | `use_skin` | Switch skins | on | only to an installed skin, also separately for light and dark mode; it cannot import or delete any |
 | `change_typing` | Change typing options | on | the input method in use, the options of each input method, emoji, symbols, built-in phrases, U/V modes, and the switches for word choice, sentences, next words and self-learning |
 | `change_keys` | Change keys | off | the keys that switch language, input method, punctuation and width, the page keys, the keys for the 2nd and 3rd candidate, what Shift and Caps Lock do |
 | `change_languages` | Change languages and input methods | off | the languages in rotation and their order, the input methods of each language, Traditional character forms |
 | `change_voice` | Change voice input | off | on or off, the voice key and how it is pressed, showing the text in the input box while you speak, the language spoken, number formatting, the device |
-| `change_translation` | Change learning translations | off | on or off, the target language, typing translations with number keys, the device |
-| `change_models` | Change models and plugins | off | the built-in model or a plugin for word choice, sentences, next words, translation and voice, and how much text before the caret they get |
-| `change_privacy` | Change privacy and logs | off | typing statistics, the improvement program, collecting input, the diagnostic log |
+| `change_translation` | Change learning translations | off | on or off, the target language, the model instead of the language packs, typing translations with number keys, the device |
+| `change_models` | Change models and plugins | off | the built-in model or a plugin for word choice, sentences, next words, translation and voice, how much text before the caret they get, and whether plugins work in password boxes and incognito windows |
 | `change_system` | Change startup and updates | off | starting with Windows, telling about new versions |
 
-Think before you turn on two of these:
+Think before you turn on "Change models and plugins":
 
-- **Change models and plugins**: a plugin receives what you type, the text before the caret or your recordings, and may
-  go online. While this method is off, the AI cannot use another method to switch on something a plugin does: if you
-  chose a next-words plugin but keep next words off, the AI cannot turn next words on. When it is already on, whether
+- A plugin receives what you type, the text before the caret or your recordings, and may go online. While
+  this method is off, the AI cannot use another method to switch on something a plugin does: if you chose a next-words
+  plugin but keep next words off, the AI cannot turn next words on.
+- When the function is already on, whether
   the plugin gets what you type also depends on the input method, which the AI can change: for example, a word-choice
-  plugin gets nothing in Jyutping, but does in full pinyin. The AI cannot choose the plugins of the advanced model. If you
+  plugin gets nothing in Jyutping, but does in full pinyin.
+- The AI cannot choose the plugins of the advanced model. If you
   chose one for advanced word choice or next words, turning on word choice or next words counts as switching on something a
   plugin does, too.
-- **Change privacy and logs**: input collection and the diagnostic log keep typed content on this computer, where an AI
-  that can read files can see it. Turning them off again keeps what was recorded; delete it with "Delete all records"
-  in Settings > Privacy.
+- The AI can turn on "Use plugins in password boxes and incognito windows too". What you type and say there then goes to the
+  plugin, and a plugin that uses an online service sends it out.
+
+Zhiyi tells the AI to choose a plugin, give it more of the text before the caret or turn on this switch only when you ask for
+it, and to say first what the plugin receives. It is also told to turn on self-learning only when you ask. Zhiyi cannot make
+an AI follow this; if you are not sure, leave "Change models and plugins" off.
 
 ## How changes take effect
 
@@ -83,10 +87,14 @@ Think before you turn on two of these:
 
 Some things the AI cannot do; you do them in Settings:
 
-- turn on methods for it. When a setting belongs to a method that is off, the AI tells you which one to turn on;
+- change anything on the Playground page, which includes turning on methods for it. When a setting
+  belongs to a method that is off, the AI tells you which one to turn on. It cannot give the shortcut of "Correct text" to
+  another function either, even while "Correct text" is off;
+- change anything on the Privacy page: typing statistics, the improvement program, collecting input and the diagnostic log. It
+  can see whether they are on;
 - confirm a plugin, the first time or after its files changed;
 - download, delete, import, export;
-- turn on "Memory", change what "Automatic notes" may do, or see or change your notes;
+- see or change your notes;
 - choose a graphics card that has not been tried for translation or voice. The AI can choose a card that worked in Settings, or one
   that was in use when the AI changed it, but not after a later try in Settings failed;
 - replace Traditional quote and bracket keys you changed yourself (Settings shows "Custom punctuation"), because the record

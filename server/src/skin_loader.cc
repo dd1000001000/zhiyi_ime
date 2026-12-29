@@ -37,6 +37,18 @@ cxxime::SkinColor base_background(const cxxime::Config& config,
             static_cast<std::uint8_t>(value >> 16), 255};
 }
 
+// What the TSF modules ask for this package by (Config::skin_version). None for a skin without its
+// images, whose colors they have already, for one over the limit, and where no images are drawn.
+std::string version_to_offer(const cxxime::SkinPackage& package, const cxxime::Config& config) {
+    std::uint64_t bytes = 0;
+    for (const cxxime::SkinFile& file : package.files) bytes += file.size;
+    if (package.images_disabled || package.files.empty() || config.render_backend == "gdi" ||
+        bytes > std::uint64_t(config.local_skin_max_kb) * 1024) {
+        return {};
+    }
+    return cxxime::skin_files_version(package);
+}
+
 // The crash guard: colors and geometry only, in an opaque box. Without a signature, so whoever
 // draws leaves the marker alone.
 std::shared_ptr<const cxxime::SkinPackage> without_images(const cxxime::SkinPackage& package,
@@ -152,7 +164,8 @@ void SkinLoader::apply(cxxime::Config* config) {
                      "the last start did not finish drawing this skin's images; only its colors "
                      "and geometry are used until the images change or it is chosen again"});
             }
-            cxxime::apply_skin_to_config(config, std::move(package));
+            cxxime::apply_skin_to_config(config, package);
+            config->skin_version = version_to_offer(*package, *config);
         }
 
         // One line in problems.log for each new problem, not for every configuration change.

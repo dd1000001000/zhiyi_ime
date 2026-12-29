@@ -21,6 +21,7 @@
 
 #include "chinese_candidate.h"
 #include "later_pages.h"
+#include "learning_trace.h"
 #include "reading_match.h"
 
 namespace cxxime {
@@ -210,7 +211,7 @@ std::string Engine::mixed_sentence(const MixedRun& run, const std::string& befor
 
 std::vector<std::string> Engine::mixed_told_words(const MixedReading& reading, std::size_t own, std::size_t dictionary) {
     std::vector<std::string> words;
-    if (!runtime_ || private_input_) return words;
+    if (!runtime_ || !may_use_plugins()) return words;
     std::vector<ReadPlace> places;
     for (std::size_t i = 0; i < reading.units.size(); ++i) {
         const MixedUnit& unit = reading.units[i];
@@ -283,7 +284,10 @@ bool Engine::mixed_segments(const MixedPart& part, std::vector<ConvertedSegment>
 
 void Engine::learn_mixed(const std::vector<std::vector<MixedPart>>& runs) {
     last_learning_ = {};  // of the commit before this one: Backspace no longer takes it back
-    if (!may_learn()) return;
+    if (!may_learn()) {
+        trace_learning(may_record() ? "off" : "private", trace_.session_id);
+        return;
+    }
     CommitLearningSession learned;
     for (const std::vector<MixedPart>& run : runs) {
         std::vector<ConvertedSegment> segments;

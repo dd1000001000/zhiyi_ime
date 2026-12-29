@@ -385,6 +385,7 @@ html.sb-overlay .sidebar {
 .row-desc { font-size: 12.5px; color: var(--text-2); margin-top: 2px; line-height: 1.45; }
 .row-desc.mono { font-variant-numeric: tabular-nums; }
 .row-ctl { display: flex; align-items: center; gap: 8px; justify-self: end; flex-wrap: wrap; justify-content: flex-end; }
+.row[hidden] { display: none; }
 .row.child { padding-left: 44px; }
 .row.child::before { left: 44px !important; }
 .row.child .row-title::before {

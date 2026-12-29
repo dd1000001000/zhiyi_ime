@@ -50,8 +50,10 @@ inline constexpr wchar_t kTestBaseVariable[] = L"ZHIYI_UPDATE_TEST_BASE";
 //   releases/translator/v<N>/<file>                   the translator's files of manifest version N
 //   releases/voice/v<N>/<file>                        SenseVoice's files
 //   releases/voice-qwen3-asr/v<N>/<file>              Qwen3-ASR's files
+//   releases/voice-own/v<N>/<file>                    the speaker model's files
 //   releases/glossary/<id>.v<N>.gloss                 language packs (versioned names)
-//   releases/advanced/v<N>/<file>                     the files of 高级模型
+//   releases/advanced/v<N>/<file>                     the files of 高级模型 0.5B
+//   releases/advanced-1.7b/v<N>/<file>                the files of 高级模型 1.7B
 inline constexpr char kMirrorBase[] =
     "https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/resolve/master/";
 inline constexpr char kMirrorLatestPath[] = "releases/latest/";
@@ -60,6 +62,7 @@ inline constexpr char kMirrorInstallerPath[] = "installers/windows/";
 inline constexpr char kMirrorTranslatorFiles[] = "releases/translator/";    // + v<N>/<file>
 inline constexpr char kMirrorVoiceFiles[] = "releases/voice/";              // + v<N>/<file>
 inline constexpr char kMirrorQwenVoiceFiles[] = "releases/voice-qwen3-asr/";  // + v<N>/<file>
+inline constexpr char kMirrorOwnVoiceFiles[] = "releases/voice-own/";       // + v<N>/<file>
 // Development only, with kTestBaseVariable: a second (mirror) base with the mirror's layout. When
 // either test variable is set, a source without one is not used (no real host is contacted).
 inline constexpr wchar_t kTestMirrorVariable[] = L"ZHIYI_UPDATE_TEST_MIRROR";
@@ -250,9 +253,14 @@ Status download_translator_file(const TranslatorFile& file, const std::wstring& 
 // (+ .sig, the same format): qwen3-asr-encoder.onnx, qwen3-asr-decoder.onnx, qwen3-asr-tokens.txt,
 // qwen3-asr-mel.bin, qwen3-asr.json and silero_vad.onnx (all six required; the VAD is the same
 // file as SenseVoice's) and its license. Older versions read only voice.json.
+// The speaker model of "only my own voice" (from 1.9.5, own_voice.h) too, voice-own.json (+ .sig, the
+// same format): model_quantized.onnx, model_quantized.onnx_data (both required) and its license.
 inline constexpr char kVoiceReleasePath[] = "voice/";  // under kDownloadPrefix
 inline constexpr char kVoiceManifestFile[] = "voice.json";
 inline constexpr char kQwenVoiceManifestFile[] = "voice-qwen3-asr.json";
+inline constexpr char kOwnVoiceManifestFile[] = "voice-own.json";
+// Which of the three.
+enum class VoicePart { kSenseVoice, kQwen, kOwnVoice };
 
 struct VoiceManifest {
     std::uint32_t version = 0;
@@ -263,9 +271,9 @@ struct VoiceManifest {
     std::uint64_t total_size() const;
 };
 
-// qwen: voice-qwen3-asr.json's files instead of voice.json's.
+// part: whose files it must list.
 bool parse_voice_manifest(const std::string& text, const std::string& download_prefix,
-                          VoiceManifest* manifest, bool qwen = false,
+                          VoiceManifest* manifest, VoicePart part = VoicePart::kSenseVoice,
                           const std::string& mirror_base = {});
 
 struct VoiceCheckResult {
@@ -274,9 +282,8 @@ struct VoiceCheckResult {
     Source source = Source::kGitHub;
 };
 
-// Downloads and verifies voice.json, or voice-qwen3-asr.json with qwen (blocking; run on a worker
-// thread).
-VoiceCheckResult check_voice(bool qwen = false);
+// Downloads and verifies the manifest of `part` (blocking; run on a worker thread).
+VoiceCheckResult check_voice(VoicePart part = VoicePart::kSenseVoice);
 
 // 高级模型 (uni_files.h, uni_model.h), in the release tagged "advanced" (not marked latest):
 //   advanced.json      {"version": 1, "min_app": "1.9.3", "min_app_mac" (optional),
@@ -291,6 +298,10 @@ VoiceCheckResult check_voice(bool qwen = false);
 // "can": ["wubi", ...] (uni_files.h), written into uni.json as it is.
 inline constexpr char kUniReleasePath[] = "advanced/";  // under kDownloadPrefix
 inline constexpr char kUniManifestFile[] = "advanced.json";
+// The 1.7B (from 1.9.5): the same schema, with versions of its own. Its files have other names than the 0.5B's: they lie
+// side by side in the release.
+inline constexpr char kUniLargeManifestFile[] = "advanced-1.7b.json";
+inline constexpr char kMirrorUniLargeFiles[] = "releases/advanced-1.7b/";  // + v<N>/<file>
 
 struct UniLora {
     std::string id;  // uni_model.h lora_id()
@@ -299,6 +310,7 @@ struct UniLora {
 };
 
 struct UniManifest {
+    bool large = false;  // the 1.7B's
     std::uint32_t version = 0;
     std::string min_app;      // the oldest program version that runs it ("" = any)
     std::string min_app_mac;  // for the macOS app only, never read here ("" = same as min_app)
@@ -310,7 +322,7 @@ struct UniManifest {
 };
 
 bool parse_uni_manifest(const std::string& text, const std::string& download_prefix, UniManifest* manifest,
-                        const std::string& mirror_base = {});
+                        const std::string& mirror_base = {}, bool large = false);
 
 struct UniCheckResult {
     Status status = Status::kNetwork;
@@ -318,12 +330,12 @@ struct UniCheckResult {
     Source source = Source::kGitHub;
 };
 
-// Downloads and verifies advanced.json (blocking; run on a worker thread). Its files come through
+// Downloads and verifies advanced.json or advanced-1.7b.json (blocking; run on a worker thread). Its files come through
 // download_translator_file.
-UniCheckResult check_uni();
+UniCheckResult check_uni(bool large);
 
 // Diagnosis (zhiyi-update-tool sources): one signed manifest from one source only, no fallback.
-enum class ManifestKind { kLatest, kTranslator, kVoice, kQwenVoice, kGlossary, kUni };
+enum class ManifestKind { kLatest, kTranslator, kVoice, kQwenVoice, kOwnVoice, kGlossary, kUni, kUniLarge };
 struct SourceCheck {
     Status status = Status::kNetwork;
     std::string url;      // the manifest's address
@@ -336,22 +348,22 @@ SourceCheck check_source(Source source, ManifestKind kind);
 // Offline packages (docs/offline-packages.md, issue #52): for a computer that cannot download from
 // GitHub, each downloadable part also comes as one zip, zhiyi-offline-<part>-v<N>.zip (on ModelScope,
 // kOfflinePackagesUrl): the release's signed manifest (translator.json,
-// voice.json, voice-qwen3-asr.json, glossary.json or advanced.json, with its .sig) and the files it
+// voice.json, voice-qwen3-asr.json, voice-own.json, glossary.json, advanced.json or advanced-1.7b.json, with its .sig) and the files it
 // lists, stored uncompressed. Settings' "Import from file" reads one: the manifest's signature as for a download,
 // then each file's size and SHA-256 as it is copied out. The files of a release, downloaded one by
 // one into a folder, are read the same way from that folder (the manifest chosen).
 inline constexpr wchar_t kOfflinePackagesUrl[] = L"https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/files";
 
-enum class PackageKind { kNone, kTranslator, kVoice, kQwenVoice, kGlossary, kUni };
+enum class PackageKind { kNone, kTranslator, kVoice, kQwenVoice, kOwnVoice, kGlossary, kUni };
 
 struct OfflinePackage {
     PackageKind kind = PackageKind::kNone;
     std::wstring path;  // the zip, or the folder of the chosen manifest
     bool zip = false;
     TranslatorManifest translator;          // kTranslator
-    VoiceManifest voice;                    // kVoice, kQwenVoice
+    VoiceManifest voice;                    // kVoice, kQwenVoice, kOwnVoice
     std::vector<GlossaryPack> glossaries;   // kGlossary: those the package holds
-    UniManifest uni;                        // kUni
+    UniManifest uni;                        // kUni, of either model
 };
 
 // Opens a package (a .zip, or a manifest .json with its .sig and files beside it): finds its manifest,

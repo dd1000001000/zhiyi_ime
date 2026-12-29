@@ -6,6 +6,8 @@
 #include <cmath>
 #include <utility>
 
+#include "model_trace.h"
+
 namespace cxxime::plugin {
 
 namespace {
@@ -51,6 +53,7 @@ PluginRankQuery documented_question(const PluginRankQuery& query) {
     asked.context = query.context;
     asked.after = query.after;
     asked.candidates = query.candidates;
+    asked.profile = query.profile;
     return asked;
 }
 
@@ -114,6 +117,7 @@ bool Ranking::ask_plugin(const PluginRankQuery& asked) {
     request.input = query.input;
     request.pinyin = query.pinyin;
     request.context = query.context;
+    request.profile = query.profile;
     for (const PluginRankCandidate& candidate : query.candidates) {
         request.candidates.push_back({candidate.text, candidate.sentence});
     }
@@ -121,8 +125,12 @@ bool Ranking::ask_plugin(const PluginRankQuery& asked) {
         request.after = query.after;
         request.plugin = identity;
     }
+    const auto sent = std::chrono::steady_clock::now();
     RankResult result = capability_ == Capability::kCompose ? host_.compose_blocking(std::move(request))
                                                             : host_.rank_blocking(std::move(request), capability_);
+    if (capability_ == Capability::kAdvancedRank && result.status != Status::kOk) {
+        trace_model_unused("choice", unused_reason(result.status), sent);
+    }
     const bool failed = result.status == Status::kFailed || result.status == Status::kTimeout;
     const std::string failure = failed ? failure_key(asked) : std::string();
     {
@@ -158,24 +166,26 @@ std::vector<ProposedWord> proposed_words(const NextResult& result) {
     return words;
 }
 
-NextRequest next_request(const std::string& context, const std::string& lang, std::size_t count, double min_probability) {
+NextRequest next_request(const std::string& context, const std::string& lang, std::size_t count, double min_probability,
+                         bool profile) {
     NextRequest request;
     request.lang = lang;
     request.context = context;
     request.count = static_cast<int>(count);
     request.min_probability = min_probability;
+    request.profile = profile;
     return request;
 }
 
 std::optional<std::vector<std::string>> next_words_from_plugin(Host& host, const std::string& context,
                                                               const std::string& lang, std::size_t count,
                                                               double min_probability,
-                                                              std::vector<ProposedWord>* pool) {
+                                                              std::vector<ProposedWord>* pool, bool profile) {
     if (!host.ready(Capability::kNext)) {
         host.start(Capability::kNext);
         return std::nullopt;
     }
-    NextResult result = host.next_blocking(next_request(context, lang, count, min_probability));
+    NextResult result = host.next_blocking(next_request(context, lang, count, min_probability, profile));
     if (result.status != Status::kOk) return std::nullopt;
     if (pool) *pool = proposed_words(result);
     return std::move(result.words);

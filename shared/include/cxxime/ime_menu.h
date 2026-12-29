@@ -308,6 +308,23 @@ inline std::vector<ImeMenuItem> ime_menu_items(const ImeMenuChoices& choices,
     return items;
 }
 
+// The menu ready to be shown.
+struct ImeMenuRow {
+    ImeMenuCommand command;
+    std::wstring label;
+    bool checked;
+    bool starts_group;
+};
+inline std::vector<ImeMenuRow> ime_menu_rows(const ImeMenuChoices& choices, const ImeStatus& status,
+                                             bool chinese, std::wstring_view imported_name = {}) {
+    std::vector<ImeMenuRow> rows;
+    for (const ImeMenuItem& item : ime_menu_items(choices, status)) {
+        rows.push_back({item.command, ime_menu_item_label(item, chinese, status, imported_name),
+                        ime_menu_command_checked(item.command, status), item.starts_group});
+    }
+    return rows;
+}
+
 } // namespace cxxime
 
 #endif // CXXIME_IME_MENU_H_

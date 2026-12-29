@@ -51,7 +51,7 @@ int calculate_auto_candidate_window_max_width(int work_area_width, float dpi_sca
 // page_total: when > 1, reserve space for page nav buttons in horizontal layout
 // Learning mode translations go under their candidates, wrapped onto more lines when long; the
 // page gets the lines its longest one needs, at least `min_gloss_lines` (the window keeps the
-// height while typing). No translation on the page and min_gloss_lines 0: no gloss lines.
+// height while typing; the row is centred in lines it does not need). No translation on the page and min_gloss_lines 0: no gloss lines.
 // expand_button_width > 0 (issue #69): room for the expanded panel's open / close button after
 // the page arrows, kept like theirs.
 LayoutResult calculate_horizontal_layout(HDC hdc,

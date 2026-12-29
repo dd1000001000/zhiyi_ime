@@ -20,6 +20,7 @@
 namespace cxxime {
 
 constexpr int kSkinSchemaVersion = 1;
+constexpr char kSkinDocumentName[] = "skin.json";
 constexpr std::size_t kSkinMaxJsonBytes = 64 * 1024;
 constexpr std::uint64_t kSkinMaxImageBytes = 4 * 1024 * 1024;
 constexpr int kSkinMaxImageSide = 2048;  // source pixels
@@ -110,6 +111,17 @@ struct SkinImage {
     int orientation = 1;
     // With `file`, the key for caches of decoded pixels.
     std::uint64_t file_size = 0;
+    std::uint64_t write_time = 0;  // FILETIME
+    // The file itself, of a skin that did not come from a folder (load_skin_files): `file` is only
+    // a name for the caches then.
+    std::shared_ptr<const std::string> bytes;
+};
+
+// A file the skin is made of.
+struct SkinFile {
+    std::string path;   // inside the skin folder, '/' separated
+    std::wstring file;  // absolute; of load_skin_files a name for the caches
+    std::uint64_t size = 0;
     std::uint64_t write_time = 0;  // FILETIME
 };
 
@@ -212,6 +224,8 @@ struct SkinPackage {
     std::string image_signature;
     // The crash guard took the images, decorations and shadow out: colors and geometry only.
     bool images_disabled = false;
+    // skin.json, then each image once.
+    std::vector<SkinFile> files;
 
     const SkinCandidate& candidate(const std::string& layout) const {
         return layout == "vertical" ? vertical : horizontal;
@@ -267,6 +281,19 @@ std::string find_skin_folder(const SkinRoots& roots, const std::string& id);
 
 // Loads and validates the skin in `folder` (any folder; its name is the id). Never throws.
 SkinLoadResult load_skin_folder(const std::string& folder, const SkinLoadOptions& options = {});
+// The same for a skin whose files are not in a folder here (the TSF modules get them from the
+// server): `read` gives the bytes of a file by its path in the skin, false when there is none. Every
+// image is checked completely. `name` tells this version of the skin from others in the caches of
+// decoded images.
+using SkinFileReader = std::function<bool(const std::string& path, std::string* bytes)>;
+SkinLoadResult load_skin_files(const std::string& id, const std::string& name, const SkinFileReader& read);
+
+// Names this version of the skin's files, by their sizes and times: changes when one of them does.
+std::string skin_files_version(const SkinPackage& package);
+// `count` bytes of the file from `offset` on, only while it still is the one the package was loaded
+// from (size and time).
+bool read_skin_file(const SkinFile& file, std::uint64_t offset, std::size_t count, std::string* bytes);
+
 // The same for the skin `id` of the roots.
 SkinLoadResult load_skin(const SkinRoots& roots, const std::string& id,
                          const SkinLoadOptions& options = {});

@@ -35,6 +35,9 @@ constexpr int64_t kHeadDim = 128;
 // they keep up rather than every 2 s.
 constexpr std::size_t kUnfixedSamples = 2 * 2 * 16000;
 constexpr std::size_t kUnfixedTokens = 5;
+// More tokens than anyone says in that time: a model that repeats itself without end stops there.
+std::size_t most_tokens(std::size_t samples) { return 16 + 8 * (samples / kSampleRate + 1); }
+
 // An encoder window: 8 chunks of 100 frames, 13 rows each.
 constexpr std::size_t kWindowFrames = 800;
 constexpr std::size_t kWindowRows = 104;
@@ -528,9 +531,9 @@ bool QwenRecognizer::transcribe(const float* samples, std::size_t count, Languag
     std::vector<int64_t> ids = m.prefix;
     const std::vector<int64_t> tail = m.prompt_tail(rows, forced, {});
     ids.insert(ids.end(), tail.begin(), tail.end());
-    const std::size_t max_new = 16 + 8 * (count / kSampleRate + 1);
+    const std::size_t max_new = most_tokens(count);
     std::vector<int64_t> out;
-    if (!m.decode(ids, audio.data(), rows, nullptr, 0, (std::min<std::size_t>)(max_new, 1024), &out, error)) return false;
+    if (!m.decode(ids, audio.data(), rows, nullptr, 0, max_new, &out, error)) return false;
     *text = m.text_of(out, forced != nullptr);
     return true;
 }
@@ -594,9 +597,9 @@ bool QwenRecognizer::step(const float* samples, std::size_t count, bool final, s
     const int64_t keep = whole > m.kv.windows
                              ? static_cast<int64_t>(m.prefix.size() + whole * kWindowRows)
                              : 0;
-    const std::size_t max_new = 16 + 8 * (count / kSampleRate + 1);
+    const std::size_t max_new = most_tokens(count);
     std::vector<int64_t> out;
-    if (!m.decode(ids, audio.data(), rows, &m.kv, keep, (std::min<std::size_t>)(max_new, 1024), &out, error)) {
+    if (!m.decode(ids, audio.data(), rows, &m.kv, keep, max_new, &out, error)) {
         m.kv = Impl::KvCache();
         return false;
     }

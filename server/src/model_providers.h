@@ -44,6 +44,7 @@ struct NextWordsAsk {
     // words the built-in model should look for then; a plugin is asked for `count` as always.
     std::vector<ProposedWord>* pool = nullptr;
     int propose = 0;
+    bool profile = true;  // a plugin's time counts for the Profile page (not in a private box)
 };
 
 class NextWordsProvider {
@@ -100,7 +101,7 @@ public:
     std::optional<std::vector<std::string>> words(const NextWordsAsk& ask) override {
         if (!host_) return std::nullopt;
         return plugin::next_words_from_plugin(*host_, ask.context, ask.lang, ask.count,
-                                              ask.config->laya.next_min_probability, ask.pool);
+                                              ask.config->laya.next_min_probability, ask.pool, ask.profile);
     }
 
 private:

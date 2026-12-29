@@ -68,7 +68,9 @@
     return lang === "en" ? (value ? "words" : "letters") : value;
   }
   function now(v) { return (v && v.input && v.input.now) || { language: "zh_hans", method: "full" }; }
-  // 混输 is not on this page: while it is in use (now.mixed), none of these languages is.
+  // 混输 is the last of the switch key's cycle while it is on (its switch and settings: 实验室 > 高级模型). While it is
+  // in use (now.mixed), none of the languages is.
+  function mixedOn(v) { return !!(v && v.input && v.input.mixedOn); }
   function inUse(v, lang) { return lang === now(v).language && !now(v).mixed; }
   function inCycle(v, lang) { return cycle(v).indexOf(lang) >= 0; }
 
@@ -92,8 +94,7 @@
     var key = nowKey();
     if (key === lastNow) return;
     lastNow = key;
-    if (n.mixed) return;
-    announce(t("input.now_is", pairName(n.language, n.method)));
+    announce(t("input.now_is", n.mixed ? t("playground.uni.mixed") : pairName(n.language, n.method)));
   }
 
   function announce(text) {
@@ -107,9 +108,12 @@
   function keyText(v, path) { return window.ZhiyiKeyBoxes.choiceText(values(v)[path]); }
   function chips(v, order) {
     var list = order.filter(function (lang) { return inCycle(v, lang); });
-    var html = list.map(function (lang) {
-      return '<span class="in-chip' + (inUse(v, lang) ? " now" : "") + '" title="' + esc(langName(lang)) + '">' + esc(badge(lang)) + "</span>";
-    }).join('<span class="in-arrow" aria-hidden="true">→</span>');
+    var chip = function (used, name, text) {
+      return '<span class="in-chip' + (used ? " now" : "") + '" title="' + esc(name) + '">' + esc(text) + "</span>";
+    };
+    list = list.map(function (lang) { return chip(inUse(v, lang), langName(lang), badge(lang)); });
+    if (mixedOn(v)) list.push(chip(now(v).mixed, t("playground.uni.mixed"), t("input.badge_mixed")));
+    var html = list.join('<span class="in-arrow" aria-hidden="true">→</span>');
     if (list.length > 1) html += '<span class="in-arrow" aria-hidden="true">→ …</span>';
     return '<span class="in-chips" id="in-chips">' + html + "</span>";
   }
@@ -117,7 +121,7 @@
     var n = now(v);
     var hint = function (text) { return '<span class="in-hint">' + esc(text) + "</span>"; };
     return row({ anchor: "switch-lang", title: esc(t("input.switch_lang")),
-      desc: cycle(v).length > 1 ? esc(t("input.switch_lang_hint")) : hint(t("input.only_one_lang")),
+      desc: cycle(v).length > 1 || mixedOn(v) ? esc(t("input.switch_lang_hint")) : hint(t("input.only_one_lang")),
       ctl: '<span class="in-kbox">' + esc(keyText(v, "shortcuts.ascii_toggle")) + "</span>" + chips(v, langOrder(v)) }) +
       row({ anchor: "switch-method", title: esc(t("input.switch_method")),
         desc: ticked(v, n.language).length > 1 ? esc(t("input.switch_method_hint")) : hint(t("input.only_one_method", langName(n.language))),
@@ -204,7 +208,18 @@
     return '<div class="in-mfoot in-import"' + (lang === "zh_hans" ? ' data-anchor="table-import"' : "") + '><button type="button" class="link" data-in-import="' + esc(lang) + '" data-in-key="import|' + esc(lang) + '">' +
       esc(t("tables.import_link")) + '</button><span class="in-grow">' + esc(t("tables.import_link_hint", langName(lang))) + "</span></div>";
   }
-  function listHtml(v) { return langOrder(v).map(function (lang) { return langRow(v, lang); }).join(""); }
+  // 混输 (only while it is on): no tick or handle, it is always the last. Its name and › open its settings.
+  function mixedRow(v) {
+    var name = t("playground.uni.mixed"), title = esc(t("input.open_settings", name));
+    var open = function (cls, key, inner) {
+      return '<button type="button" class="' + cls + '" data-in-go="mixed" data-in-key="' + key + '|mixed" aria-label="' + title + '" title="' + title + '">' + inner + "</button>";
+    };
+    return '<div class="in-lang on in-mixed" data-lang="mixed"><div class="in-lang-head"><span class="in-grip-gap"></span><span class="in-cb-gap"></span>' +
+      '<div class="in-lang-text"><div class="in-lang-name"><span class="in-badge">' + esc(t("input.badge_mixed")) + "</span>" +
+        open("in-pick", "pick", esc(name)) + (now(v).mixed ? tag(t("input.now_using"), true) : "") + "</div>" +
+      '<div class="in-lang-sum">' + esc(t("playground.uni.mixed_desc")) + "</div></div>" + open("in-open", "open", '<span aria-hidden="true">›</span>') + "</div></div>";
+  }
+  function listHtml(v) { return langOrder(v).map(function (lang) { return langRow(v, lang); }).join("") + (mixedOn(v) ? mixedRow(v) : ""); }
   // The settings the list sets (the self-test's "every setting has a control").
   function listPaths(v) {
     var out = ["languages.order", "languages.cycle", "engine.input_style", "english.word_mode"];
@@ -469,7 +484,8 @@
       show(a[0], a[1], true);
     } else if ((el = e.target.closest("[data-in-go]"))) {
       var page = el.getAttribute("data-in-go");
-      app().goTo(page, page === "keys" ? "switch-ascii" : "");
+      if (page === "mixed") app().goTo("playground", "uni-mixed-hans");
+      else app().goTo(page, page === "keys" ? "switch-ascii" : "");
     } else if ((el = e.target.closest("[data-act]"))) {
       var act = el.getAttribute("data-act");
       if (act === "in-copy") copyMenu(el);
@@ -635,10 +651,10 @@
     { id: "aux-show", title: "advanced.aux_code_show", path: "methods.zh_hans.full.aux_code_show", keywords: "辅助码 显示编码 aux show auxiliary code" },
     { id: "aux-direct", title: "input.aux_direct", desc: "input.aux_direct_hint", path: "methods.zh_hans.shuangpin.aux_direct",
       keywords: "辅助码 直接辅助码 双拼 万象 direct aux code shuangpin" },
-    { id: "aux-direct-sentence", title: "input.aux_direct_sentence", desc: "input.aux_direct_sentence_hint", path: "methods.zh_hans.shuangpin.aux_direct_sentence",
-      keywords: "辅助码 直接辅助码 句中 句子 整句 双拼 万象 direct aux code sentence shuangpin" },
     { id: "aux-direct-first", title: "input.aux_direct_first", desc: "input.aux_direct_first_hint", path: "methods.zh_hans.shuangpin.aux_direct_first",
       keywords: "辅助码 直接辅助码 带辅码 首选 排第一 双拼 万象 direct aux code first shuangpin" },
+    { id: "aux-direct-sentence", title: "input.aux_direct_sentence", desc: "input.aux_direct_sentence_hint", path: "methods.zh_hans.shuangpin.aux_direct_sentence",
+      keywords: "辅助码 直接辅助码 句中 句子 整句 双拼 万象 direct aux code sentence shuangpin" },
     { id: "aux-gather", title: "input.aux_gather_key", desc: "input.aux_gather_key_hint", path: "methods.zh_hans.shuangpin.aux_gather_key",
       options: ["advanced.aux_code_key_backtick", "advanced.aux_code_key_slash", "advanced.aux_code_key_comma"], keywords: "辅助码 聚拢键 斜杠 反引号 逗号 双拼 gather key aux code" },
     { id: "aux-user", title: "advanced.aux_code_user", options: ["advanced.aux_code_user_open"], keywords: "辅助码 我的码表 码表 aux_user.tsv auxiliary code" },

@@ -33,6 +33,8 @@ enum class LearningTarget {
     kNone,
     kPinyin,
     kWubi,
+    // An English word that is the whole input, offered among Chinese candidates (AI for "ai").
+    kEnglish,
 };
 
 struct CandidateProvenance {

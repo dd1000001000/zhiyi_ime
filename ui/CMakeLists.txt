@@ -8,6 +8,14 @@ add_library(cxxime-ui STATIC
     src/gdi_renderer.cc
     src/layout.cc
     src/mixed_layout.cc
+    src/popups/correction_layout.cc
+    src/popups/correction_popup.cc
+    src/popups/indicator_menu.cc
+    src/popups/language_notice.cc
+    src/popups/popup_canvas.cc
+    src/popups/popup_window.cc
+    src/popups/popups.cc
+    src/popups/voice_popup.cc
     src/skin_painter.cc
     src/theme.cc
     src/window_position.cc
@@ -26,9 +34,9 @@ target_link_libraries(cxxime-ui PUBLIC
     msimg32
 )
 
-# Skin images: decoding, drawing and the offscreen preview. Linked by the programs that show
-# skins, never by cxxime-ui: that one goes into the TSF modules, which load into every process
-# and must not take the image codecs with them.
+# Skin images: decoding, drawing and the offscreen preview. Also in the TSF modules, which load into
+# every process: the image codecs must stay a COM object (CoCreateInstance), so that only a program
+# whose candidate window they draw loads them. No function of windowscodecs.dll may be called directly.
 add_library(cxxime-ui-skin STATIC EXCLUDE_FROM_ALL
     skin/src/skin_images.cc
     skin/src/skin_layers.cc

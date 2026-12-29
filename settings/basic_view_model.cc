@@ -41,6 +41,9 @@ auto bool_member(ConfigT& config, const std::string& path) -> decltype(&config.a
     if (path == "profile.enabled") return &config.profile.enabled;
     if (path == "update.notify") return &config.update_notify;
     if (path == "voice.text_in_box") return &config.voice_text_in_box;
+    if (path == "voice.own_voice") return &config.voice_own_voice;
+    if (path == "style.language_notice") return &config.language_notice;
+    if (path == "plugins.in_private_boxes") return &config.plugins.in_private_boxes;
     return nullptr;
 }
 
@@ -111,10 +114,10 @@ const std::vector<std::string>& paths() {
     static const std::vector<std::string> list = {
         "voice.key_mode",          "shortcuts.page_up",          "shortcuts.page_down",
         "advanced.u_mode",         "advanced.v_mode",            "privacy.experience_program",
-        "privacy.collect_input",   "update.notify",              "punctuation.auto_pair",
+        "privacy.collect_input",   "update.notify",              "punctuation.auto_pair", "style.language_notice",
         "engine.fuzzy_presets",    "ascii_composer.shift_action", "ascii_composer.caps_action",
         "profile.enabled",         "diagnostics.trace_mode",     "shortcuts.select_second_third",
-        "voice.text_in_box",
+        "voice.text_in_box",       "voice.own_voice",            "plugins.in_private_boxes",
     };
     return list;
 }

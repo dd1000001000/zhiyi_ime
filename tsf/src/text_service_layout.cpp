@@ -301,6 +301,7 @@ STDMETHODIMP TextService::OnLayoutChange(ITfContext* pic,
         _enqueue_event_trace("layout_change", detail);
     }
     _request_candidate_position_update(pic, "layout_change", true);
+    _place_language_notice_later();
     return S_OK;
 }
 

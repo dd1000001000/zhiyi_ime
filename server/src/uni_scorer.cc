@@ -17,6 +17,7 @@
 #include <cxxime/uni_files.h>
 #include <cxxime/word_scores.h>
 
+#include "model_trace.h"
 #include "steady_notes.h"
 
 using cxxime::Config;
@@ -97,6 +98,7 @@ struct UniScorer::State {
     std::string start;                                          // steady_text's
     SteadyNotes notes;                                          // those of the last prompt
     Clock::time_point unavailable_until{};
+    Status last_status = Status::kOk;  // of the last answer that came, for the trace
 
     bool choice() const { return lora == Lora::kChoice; }
 
@@ -107,10 +109,11 @@ struct UniScorer::State {
     }
 
     // Under the mutex.
-    bool on() const {
+    bool wanted() const {
         return config && model.score && config->uni.enable && !config->uni.device.empty() && !replaced() &&
-               (choice() ? config->uni.choice.enable : config->uni.predict.enable) && Clock::now() >= unavailable_until;
+               (choice() ? config->uni.choice.enable : config->uni.predict.enable);
     }
+    bool on() const { return wanted() && Clock::now() >= unavailable_until; }
 
     // Under the mutex: the answers so far were for other settings or another LoRA.
     void start_again() {
@@ -140,6 +143,7 @@ struct UniScorer::State {
             std::lock_guard<std::mutex> lock(mutex);
             if (asked_under == generation) {
                 waiting.erase(key);
+                last_status = scores.status;
                 if (scores.status == Status::kOk && scores.ln_p.size() == count) {
                     PluginRankAnswer answer;
                     for (const double ln_p : scores.ln_p) {
@@ -224,9 +228,9 @@ void UniScorer::follow(const std::shared_ptr<const Config>& config) {
     if (!config) return;
     const Config::UniConfig& uni = config->uni;
     std::vector<std::string> can;
-    if (state_->model.can && uni.enable) can = state_->model.can(state_->lora);
+    if (state_->model.can && uni.enable) can = state_->model.can(*config, state_->lora);
     // What an answer depends on: the device decides nothing about it, but a change there is a new try.
-    const std::string settings = std::to_string(uni.enable) + uni.device + '|' + std::to_string(uni.choice.enable) + '|' +
+    const std::string settings = std::to_string(uni.enable) + uni.model + '|' + uni.device + '|' + std::to_string(uni.choice.enable) + '|' +
                                  std::to_string(uni.choice.context_chars) + '|' + std::to_string(uni.predict.enable) + '|' +
                                  std::to_string(uni.predict.context_chars);
     {
@@ -247,7 +251,7 @@ void UniScorer::follow_installed() {
         config = state_->config;
     }
     if (!config || !config->uni.enable || !state_->model.can) return;
-    std::vector<std::string> can = state_->model.can(state_->lora);
+    std::vector<std::string> can = state_->model.can(*config, state_->lora);
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
         // New settings came while the file was read: follow() has read it for them.
@@ -262,9 +266,16 @@ bool UniScorer::reads(const std::string& scheme) const {
     return (scheme != cxxime::kUniCanWubi && scheme != cxxime::kUniCanHantWubi) || state_->learned(scheme);
 }
 
+bool UniScorer::word_units() const { return state_->learned(cxxime::kUniCanWordUnits); }
+
 bool UniScorer::active() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
     return state_->on();
+}
+
+bool UniScorer::paused() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->wanted() && !state_->on();
 }
 
 bool UniScorer::ready() const { return state_->model.ready && state_->model.ready(); }
@@ -281,14 +292,21 @@ UniScorer::Reading UniScorer::read(const PluginRankQuery& query) { return state_
 
 std::optional<PluginRankAnswer> UniScorer::ask(const PluginRankQuery& query, Clock::time_point until, const Reading* reading) {
     const std::string key = state_->key_of(query);
+    const auto unused = [this, asked = Clock::now()](const char* reason) {
+        trace_model_unused(state_->choice() ? "choice" : "next", reason, asked);
+        return std::nullopt;
+    };
+    const bool loaded = ready();
     std::uint64_t asked_under = 0;
-    if (!State::put(state_, query, key, reading, &asked_under)) return std::nullopt;
+    if (!State::put(state_, query, key, reading, &asked_under)) return unused("unavailable");
     std::unique_lock<std::mutex> lock(state_->mutex);
     state_->changed.wait_until(lock, until, [&] {
         return state_->generation != asked_under || state_->waiting.count(key) == 0;
     });
     const auto found = state_->answers.find(key);
-    if (state_->generation != asked_under || found == state_->answers.end()) return std::nullopt;
+    if (state_->generation != asked_under) return unused("cancelled");
+    if (state_->waiting.count(key) != 0) return unused(loaded ? "timeout" : "loading");
+    if (found == state_->answers.end()) return unused(unused_reason(state_->last_status));
     return found->second;
 }
 

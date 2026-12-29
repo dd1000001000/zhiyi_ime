@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// What 改错 shows: the window under the text in the server (CorrectionPanel), a recorder of calls in tests.
+// What 改错 shows: the window under the text (CorrectionPanel), a recorder of calls in tests.
 #ifndef CXXIME_SERVER_CORRECTION_UI_H_
 #define CXXIME_SERVER_CORRECTION_UI_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -12,8 +13,10 @@
 
 #include <cxxime/config.h>
 #include <cxxime/correction_wire.h>
+#include <cxxime/popup_views.h>
 
-struct CorrectionView {
+// As the service sees it; the panel makes the cxxime::CorrectionView of it.
+struct CorrectionState {
     enum class Notice {
         kNone,
         kWorking,
@@ -32,38 +35,32 @@ struct CorrectionView {
         kLost,        // the program's text is another one now
         kNotWritten,  // the program refused the changes
     };
-    struct Change {
-        std::size_t start = 0, length = 0;  // UTF-16 units of CorrectionView::text
-        std::wstring text;
-        bool on = true;
-    };
+    using Change = cxxime::CorrectionView::Change;
     std::wstring text;                      // empty: only the notice, as a small box that goes away by itself
-    std::vector<Change> changes;            // in order; the first nine have a number
+    std::vector<Change> changes;
     Notice notice = Notice::kNone;
     int count = 0;
     std::wstring trouble;                   // of the user's own model (plugin_trouble.h): says more than kUnavailable and kFailed
-    std::size_t done = 0;                   // the text up to here has been looked at, the rest is drawn grey
+    std::size_t done = 0;
     bool can_apply = false, can_copy = false;
-    int current = -1;                       // index into `changes`: the one the arrow keys are at; -1: none yet
-    bool reveal = false;                    // a key was pressed for it: it is scrolled into sight
+    int current = -1;
+    bool reveal = false;
 };
 // The text with the changes that are on.
-std::wstring corrected_text(const CorrectionView& view);
+std::wstring corrected_text(const CorrectionState& state);
 
-class CorrectionUi {                        // calls return at once, any thread
+// Calls return at once. They come one at a time, from any thread.
+class CorrectionUi {
 public:
-    struct Events {                         // on the window's thread, no lock held
-        std::function<void(std::size_t change)> toggled;
-        std::function<void()> apply;
-        std::function<void()> closed;       // the time of a message is over, or another window came to the front
-    };
+    using Clicked = std::function<void(std::uint32_t session, cxxime::PopupHit hit)>;  // on any thread, no lock held
     virtual ~CorrectionUi() = default;
-    virtual bool start(Events events) = 0;
-    virtual void stop() = 0;
+    virtual void start(Clicked clicked) = 0;
+    virtual void stop() = 0;                // `clicked` is not called any more when it returns
     virtual void update_config(const std::shared_ptr<const cxxime::Config>& config) = 0;
-    virtual void open(const cxxime::CorrectionStart& place) = 0;  // where; show() follows
-    virtual void show(const CorrectionView& view) = 0;
+    virtual void open(std::uint32_t session, const cxxime::CorrectionStart& place) = 0;  // where; show() follows
+    virtual void show(const CorrectionState& state) = 0;
     virtual void hide() = 0;
+    virtual void copy(const std::wstring& text) = 0;  // to the clipboard
 };
 
 #endif  // CXXIME_SERVER_CORRECTION_UI_H_

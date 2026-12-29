@@ -9,8 +9,8 @@
   python scripts/fetch_deps.py --list             # what the lock file pins
 
 Where the files go (all ignored by git):
-  models/laya, models/ngram      the word-choice model and the word n-grams (zh, and zh-Hant for the
-                                 Traditional data)
+  models/laya, models/ngram      the word-choice model and the word n-grams (zh; zh-Hant and zh-yue for
+                                 the Traditional data)
   models/voice, models/glossary  Silero VAD and the two built-in language packs
   third_party/onnxruntime        ONNX Runtime and DirectML.dll
   third_party/webview2           the WebView2 SDK (headers + static loader)

@@ -29,6 +29,10 @@ struct PreparedConfigUpdate {
     std::string user_config_json;
 };
 
+// Takes the chosen plugins that are not on this computer (their folder under plugins\ is not there) out
+// of `config`, so that the built-in models serve in their place. Their ids.
+std::vector<std::string> take_out_missing_plugins(cxxime::Config* config);
+
 class ConfigStore {
 public:
     // How the skin's images are checked (skin_loader.h); set before initialize.

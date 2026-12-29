@@ -4,6 +4,32 @@
 #include "globals.h"
 #include "resource_loader.h"
 
+#include <iterator>
+
+namespace {
+
+// Never TF_ATTR_TARGET_*: Qt programs (WeChat) invert such text, black in a light window (issue #127).
+constexpr struct {
+    const GUID* guid;
+    TF_DA_ATTR_INFO attribute;
+} kAttributes[] = {
+    {&c_guidDisplayAttribute, TF_ATTR_INPUT},
+    {&c_guidConvertedDisplayAttribute, TF_ATTR_CONVERTED},
+    {&c_guidFocusedDisplayAttribute, TF_ATTR_INPUT},
+    {&c_guidFocusedConvertedDisplayAttribute, TF_ATTR_CONVERTED},
+    {&c_guidAuxErrorDisplayAttribute, TF_ATTR_INPUT_ERROR},
+    {&c_guidCorrectedDisplayAttribute, TF_ATTR_INPUT},
+};
+
+}  // namespace
+
+DisplayAttributeInfo* create_display_attribute_info(REFGUID guid) {
+    for (const auto& known : kAttributes) {
+        if (IsEqualGUID(guid, *known.guid)) return new (std::nothrow) DisplayAttributeInfo(guid, known.attribute);
+    }
+    return nullptr;
+}
+
 // DisplayAttributeInfo
 DisplayAttributeInfo::DisplayAttributeInfo(REFGUID guid, TF_DA_ATTR_INFO attribute)
     : _guid(guid), _attribute(attribute) {
@@ -128,26 +154,8 @@ STDMETHODIMP EnumDisplayAttributeInfo::Next(ULONG ulCount, ITfDisplayAttributeIn
         return E_INVALIDARG;
 
     ULONG fetched = 0;
-    while (_index < 6 && fetched < ulCount) {
-        const GUID* guid = &c_guidDisplayAttribute;
-        TF_DA_ATTR_INFO attribute = TF_ATTR_INPUT;
-        if (_index == 1) {
-            guid = &c_guidConvertedDisplayAttribute;
-            attribute = TF_ATTR_CONVERTED;
-        } else if (_index == 2) {
-            guid = &c_guidFocusedDisplayAttribute;
-            attribute = TF_ATTR_TARGET_NOTCONVERTED;
-        } else if (_index == 3) {
-            guid = &c_guidFocusedConvertedDisplayAttribute;
-            attribute = TF_ATTR_TARGET_CONVERTED;
-        } else if (_index == 4) {
-            guid = &c_guidAuxErrorDisplayAttribute;
-            attribute = TF_ATTR_INPUT_ERROR;
-        } else if (_index == 5) {
-            guid = &c_guidCorrectedDisplayAttribute;
-            attribute = TF_ATTR_TARGET_NOTCONVERTED;
-        }
-        auto* info = new (std::nothrow) DisplayAttributeInfo(*guid, attribute);
+    while (_index < std::size(kAttributes) && fetched < ulCount) {
+        auto* info = create_display_attribute_info(*kAttributes[_index].guid);
         if (!info) {
             break;
         }

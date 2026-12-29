@@ -7,8 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
-#include <fstream>
-#include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -19,16 +18,17 @@
 #include <windows.h>
 #include <objbase.h>
 
-#include <json.hpp>
-
 #include <cxxime/candidate_presentation.h>
 #include <cxxime/candidate_window.h>
-#include <cxxime/data_path.h>
+#include <cxxime/ime_menu.h>
+#include <cxxime/popups/language_notice.h>
+#include <cxxime/render_context.h>
 #include <cxxime/ui_language.h>
 #include <cxxime/ui_presentation_trace.h>
 #include <cxxime/window_position.h>
 
 #include "ui_candidate_page_conversion.h"
+#include "ui_table.h"
 
 namespace {
 
@@ -78,60 +78,6 @@ HWND local_candidate_window(const cxxime::UiPresentationSnapshot& snapshot) {
     }
     // With no TSF view HWND, the local presenter may have used GetFocus as owner.
     return candidate;
-}
-
-bool transform_caret_to_physical(std::uint64_t source_window, RECT* caret) {
-    if (!source_window) {
-        // Some views have no window (the chat box of classic QQ 9.7, #50). The TSF side then
-        // places the caret against the foreground window, so convert by the same window. If
-        // that fails too, show the caret as it came (screen coordinates; exact at 100% scale)
-        // rather than no candidate window at all.
-        if (!caret) {
-            return false;
-        }
-        RECT transformed = {};
-        const HWND foreground = GetForegroundWindow();
-        if (foreground &&
-            cxxime::logical_screen_rect_to_physical(foreground, *caret, &transformed)) {
-            *caret = transformed;
-        }
-        return true;
-    }
-    const HWND hwnd = reinterpret_cast<HWND>(source_window);
-    RECT transformed = {};
-    if (caret && cxxime::logical_screen_rect_to_physical(hwnd, *caret, &transformed)) {
-        *caret = transformed;
-        return true;
-    }
-
-    // UWP input sites can reject cross-process DPI conversion even while their
-    // foreground root remains a valid screen-coordinate conversion target.
-    const HWND root = hwnd ? GetAncestor(hwnd, GA_ROOT) : nullptr;
-    if (root == hwnd || !caret ||
-        !cxxime::logical_screen_rect_to_physical(root, *caret, &transformed)) {
-        return false;
-    }
-    *caret = transformed;
-    return true;
-}
-
-std::wstring wide(const std::string& text) {
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    std::wstring result(static_cast<std::size_t>((std::max)(length, 0)), L'\0');
-    if (length > 0) {
-        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &result[0], length);
-    }
-    return result;
-}
-
-// The words of the UI table `code` ("zh-CN", ...), read when 混输 is first used (UI thread).
-const cxxime::MixedTexts& mixed_texts(const std::string& code) {
-    static std::unordered_map<std::string, cxxime::MixedTexts> read;
-    const auto found = read.find(code);
-    if (found != read.end()) return found->second;
-    std::ifstream file(wide(cxxime::data_path(("ui." + code + ".json").c_str())), std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return read.emplace(code, mixed_texts_from(text)).first->second;
 }
 
 std::string packet_text(const char* text, std::uint32_t length, std::size_t capacity) {
@@ -224,6 +170,7 @@ public:
         rendered_presentation_.reset();
         pending_expanded_.clear();
         pending_mixed_.clear();
+        late_glosses_ = {};
         pending_candidate_placement_cycle_ = 0;
         applied_candidate_placement_cycle_ = 0;
         clear_visible_candidate_count();
@@ -246,6 +193,7 @@ public:
                 trace_enabled_.load(std::memory_order_relaxed)
                     ? cxxime::ui_presentation_timestamp_100ns()
                     : 0};
+            fill_late_glosses(pending_snapshot_->snapshot, late_glosses_);
         } else {
             pending_snapshot_.reset();
         }
@@ -254,41 +202,18 @@ public:
         SetEvent(update_event_);
     }
 
-    void add_glosses(const std::vector<std::pair<std::string, std::string>>& glosses) {
+    void add_glosses(LateGlosses late) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!running_ || !pending_snapshot_) {
-            return;
-        }
+        if (!running_) return;
+        late_glosses_ = std::move(late);
+        // Issue #69: that session's expanded panel, its highlighted row's cells (the only ones with translations).
+        const auto found = pending_expanded_.find(late_glosses_.session);
+        const bool panel = found != pending_expanded_.end() && fill_late_row(found->second);
+        if (!pending_snapshot_) return;
         // The latest snapshot stays in pending_snapshot_ after it is shown: filling it and
         // counting a new revision shows it again.
-        cxxime::UiPresentationSnapshot& snapshot = pending_snapshot_->snapshot;
-        bool changed = false;
-        const std::uint32_t count = (std::min)(snapshot.candidate_page.count,
-                                               static_cast<std::uint32_t>(cxxime::kCandidateCapacity));
-        for (std::uint32_t i = 0; i < count; ++i) {
-            cxxime::UiCandidateGloss& gloss = snapshot.candidate_glosses[i];
-            if (gloss.length != 0) continue;
-            const cxxime::UiCandidate& candidate = snapshot.candidate_page.candidates[i];
-            const std::string text = packet_text(candidate.text, candidate.text_length,
-                                                 sizeof(candidate.text));
-            for (const auto& [source, translation] : glosses) {
-                if (source != text) continue;
-                const std::string fitted = cxxime::fit_candidate_gloss(translation, sizeof(gloss.text));
-                std::memcpy(gloss.text, fitted.data(), fitted.size());
-                gloss.text[fitted.size()] = '\0';
-                gloss.length = static_cast<std::uint32_t>(fitted.size());
-                changed = true;
-                break;
-            }
-        }
-        // Issue #69: the shown session's expanded panel, its highlighted row's cells (the only
-        // ones with translations).
-        const auto found = pending_expanded_.find(snapshot.session_id);
-        if (found != pending_expanded_.end() &&
-            fill_expanded_glosses(found->second, glosses)) {
-            changed = true;
-        }
-        if (changed) {
+        const bool page = fill_late_glosses(pending_snapshot_->snapshot, late_glosses_);
+        if (page || (panel && pending_snapshot_->snapshot.session_id == late_glosses_.session)) {
             ++presentation_revision_;
             SetEvent(update_event_);
         }
@@ -331,7 +256,8 @@ public:
             if (found == pending_expanded_.end()) return;
             pending_expanded_.erase(found);
         } else {
-            pending_expanded_[session_id] = view;
+            cxxime::ExpandedCandidateView& kept = pending_expanded_[session_id] = view;
+            if (late_glosses_.session == session_id) fill_late_row(kept);
         }
         // No redraw for the same view (the next snapshot's draw takes it, with its candidate
         // revision) or for a session the window does not show.
@@ -340,6 +266,15 @@ public:
         }
         ++presentation_revision_;
         SetEvent(update_event_);
+    }
+
+    cxxime::MixedTexts mixed_texts() {
+        std::shared_ptr<const cxxime::Config> config;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            config = pending_config_;
+        }
+        return config ? words_of_table(cxxime::ime_ui_table(config->ui_language), mixed_texts_from) : cxxime::MixedTexts{};
     }
 
     void set_mixed_view(std::uint32_t session_id, const cxxime::MixedView& view) {
@@ -382,6 +317,10 @@ public:
     }
 
 private:
+    bool fill_late_row(cxxime::ExpandedCandidateView& view) const {
+        return view.candidate_revision == late_glosses_.revision && fill_expanded_glosses(view, late_glosses_.glosses);
+    }
+
     void close_events() {
         if (update_event_) {
             CloseHandle(update_event_);
@@ -461,6 +400,7 @@ private:
             candidate_window_.reset_placement();
             applied_candidate_placement_cycle_ = candidate_placement_cycle;
         }
+        apply_language_notice(presentation);
         if (!presentation) {
             candidate_window_.hide();
             clear_visible_candidate_count();
@@ -481,7 +421,7 @@ private:
         applied.candidate_visible = applied.candidate_requested;
         if (applied.candidate_visible) {
             applied.caret_transformed =
-                transform_caret_to_physical(current.target_window, &applied.caret);
+                cxxime::transform_caret_to_physical(reinterpret_cast<HWND>(current.target_window), &applied.caret);
             applied.candidate_visible = applied.caret_transformed;
         }
         if (!applied.candidate_visible) {
@@ -544,8 +484,7 @@ private:
             (current.preedit_presentation_flags &
              cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::AuxError)) != 0);
         const bool has_preedit = has_flag(current, cxxime::UiSnapshotFlag::kHasPreedit);
-        candidate_window_.set_corrected_keys(has_preedit ? current.corrected_preedit_start_bytes : 0,
-                                             has_preedit ? current.corrected_preedit_end_bytes : 0);
+        candidate_window_.set_corrected_keys(has_preedit ? cxxime::corrected_keys_of(current) : cxxime::KeyRanges());
         // Issue #69: the expanded panel of this very session and page; else the plain bar.
         const cxxime::ExpandedCandidateView expanded = expanded_view_for_snapshot(
             applied_expanded_session_, applied_expanded_, shown_expanded_session_,
@@ -559,7 +498,7 @@ private:
         shown_mixed_session_ = current.session_id;
         shown_mixed_ = mixed_view_for_snapshot(applied_mixed_, shown_mixed_, current.candidate_revision);
         candidate_window_.set_mixed(
-            shown_mixed_, shown_mixed_.open ? mixed_texts(cxxime::ime_ui_table(current_config_->ui_language))
+            shown_mixed_, shown_mixed_.open ? words_of_table(cxxime::ime_ui_table(current_config_->ui_language), mixed_texts_from)
                                             : cxxime::MixedTexts{});
         candidate_window_.update(cxxime::candidate_page_from_snapshot(current));
         candidate_window_.show();
@@ -574,6 +513,20 @@ private:
         rendered_presentation_ = presentation;
         store_visible_candidate_count(current);
         trace_presentation(*presentation, applied);
+    }
+
+    // Issue #128: the language just switched to, by the caret, for what is left of its time.
+    void apply_language_notice(const std::optional<RoutedPresentation>& presentation) {
+        if (!presentation || presentation->snapshot.language_notice_tick == 0 ||
+            presentation->snapshot.ownership == cxxime::UiOwnership::kHost ||
+            has_flag(presentation->snapshot, cxxime::UiSnapshotFlag::kCandidateVisible)) {
+            language_notice_->hide();
+            return;
+        }
+        const cxxime::UiPresentationSnapshot& snapshot = presentation->snapshot;
+        language_notice_->show(nullptr, reinterpret_cast<HWND>(snapshot.target_window), snapshot.language_notice_caret,
+                               cxxime::ime_status_language(snapshot.ime_status), *current_config_,
+                               snapshot.language_notice_tick);
     }
 
     void trace_presentation(const RoutedPresentation& presentation,
@@ -696,6 +649,7 @@ private:
             initial_config_revision = config_revision_;
         }
 
+        language_notice_ = std::make_unique<cxxime::LanguageNotice>();
         const bool candidate_created =
             initial_config && candidate_window_.create(nullptr, *initial_config);
         if (candidate_created) {
@@ -739,6 +693,7 @@ private:
         }
 
         candidate_window_.destroy();
+        language_notice_.reset();  // its window ends on its own thread
         current_config_.reset();
         if (SUCCEEDED(com_result)) {
             CoUninitialize();
@@ -770,6 +725,7 @@ private:
     // The one the window draws now (expanded_view_for_snapshot; UI thread).
     std::uint64_t shown_expanded_session_ = 0;
     cxxime::ExpandedCandidateView shown_expanded_;
+    LateGlosses late_glosses_;  // the last ones; under mutex_
     // 混输: each session's open line (set_mixed_view; under mutex_).
     std::unordered_map<std::uint32_t, cxxime::MixedView> pending_mixed_;
     // The one of the snapshot's session and the one the window draws (mixed_view_for_snapshot; UI thread).
@@ -792,6 +748,7 @@ private:
     std::uint64_t visible_candidate_presentation_generation_ = 0;
     std::uint32_t visible_candidate_count_ = 0;
     cxxime::CandidateWindow candidate_window_;
+    std::unique_ptr<cxxime::LanguageNotice> language_notice_;  // UI thread
 
 };
 
@@ -824,9 +781,29 @@ bool UiPresentationController::make_command(std::uint32_t session_id, cxxime::Ui
     return impl_->make_command(session_id, type, endpoint, command);
 }
 
-void UiPresentationController::add_glosses(
-    const std::vector<std::pair<std::string, std::string>>& glosses) {
-    impl_->add_glosses(glosses);
+void UiPresentationController::add_glosses(LateGlosses late) { impl_->add_glosses(std::move(late)); }
+
+bool fill_late_glosses(cxxime::UiPresentationSnapshot& snapshot, const LateGlosses& late) {
+    if (snapshot.session_id != late.session || snapshot.candidate_revision != late.revision) return false;
+    bool changed = false;
+    const std::uint32_t count = (std::min)(snapshot.candidate_page.count,
+                                           static_cast<std::uint32_t>(cxxime::kCandidateCapacity));
+    for (std::uint32_t i = 0; i < count; ++i) {
+        cxxime::UiCandidateGloss& gloss = snapshot.candidate_glosses[i];
+        if (gloss.length != 0) continue;
+        const cxxime::UiCandidate& candidate = snapshot.candidate_page.candidates[i];
+        const std::string text = packet_text(candidate.text, candidate.text_length, sizeof(candidate.text));
+        for (const auto& [source, translation] : late.glosses) {
+            if (source != text || translation.empty()) continue;
+            const std::string fitted = cxxime::fit_candidate_gloss(translation, sizeof(gloss.text));
+            std::memcpy(gloss.text, fitted.data(), fitted.size());
+            gloss.text[fitted.size()] = '\0';
+            gloss.length = static_cast<std::uint32_t>(fitted.size());
+            changed = true;
+            break;
+        }
+    }
+    return changed;
 }
 
 bool fill_expanded_glosses(cxxime::ExpandedCandidateView& view,
@@ -880,23 +857,18 @@ cxxime::MixedView mixed_view_for_snapshot(const cxxime::MixedView& latest, const
 }
 
 cxxime::MixedTexts mixed_texts_from(const std::string& json_text) {
-    const nlohmann::json table = nlohmann::json::parse(json_text, nullptr, false);
-    cxxime::MixedTexts texts;
-    const auto read = [&](const char* key, std::wstring* text) {
-        if (!table.is_object()) return;
-        const auto found = table.find(key);
-        if (found != table.end() && found->is_string()) *text = wide(found->get<std::string>());
-    };
-    read("mixed.hint_convert", &texts.convert);
-    read("mixed.hint_commit", &texts.commit);
-    read("mixed.hint_change", &texts.change);
-    read("mixed.hint_correct", &texts.correct);
-    read("mixed.hint_letters", &texts.letters);
-    read("mixed.hint_done", &texts.done);
-    read("mixed.hint_cancel", &texts.cancel);
-    read("mixed.notice_loading", &texts.loading);
-    read("mixed.notice_not_used", &texts.not_used);
-    read("mixed.notice_starting", &texts.starting);
+    const UiTable table(json_text);
+    cxxime::MixedTexts texts;  // English
+    texts.convert = table.word("mixed.hint_convert", texts.convert);
+    texts.commit = table.word("mixed.hint_commit", texts.commit);
+    texts.change = table.word("mixed.hint_change", texts.change);
+    texts.correct = table.word("mixed.hint_correct", texts.correct);
+    texts.letters = table.word("mixed.hint_letters", texts.letters);
+    texts.done = table.word("mixed.hint_done", texts.done);
+    texts.cancel = table.word("mixed.hint_cancel", texts.cancel);
+    texts.loading = table.word("mixed.notice_loading", texts.loading);
+    texts.not_used = table.word("mixed.notice_not_used", texts.not_used);
+    texts.starting = table.word("mixed.notice_starting", texts.starting);
     return texts;
 }
 
@@ -908,6 +880,8 @@ void UiPresentationController::set_expanded_view(std::uint32_t session_id,
 void UiPresentationController::set_mixed_view(std::uint32_t session_id, const cxxime::MixedView& view) {
     impl_->set_mixed_view(session_id, view);
 }
+
+cxxime::MixedTexts UiPresentationController::mixed_texts() const { return impl_->mixed_texts(); }
 
 std::uint32_t UiPresentationController::visible_candidate_count(
     std::uint32_t session_id, const cxxime::CandidateUiContext& context) const {

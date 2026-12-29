@@ -89,7 +89,8 @@ bool is_blank_custom_phrase(std::string_view text);
 // `text` with the date and time filled in when it starts with # (the # dropped); else as it is.
 // "#[+N]" / "#[-N]" right after the # (N 0 .. kMaxCustomPhraseDayOffset) fills them for N days
 // later / earlier and is dropped too; a malformed or larger offset stays in the text as typed.
-std::string expand_custom_phrase(const std::string& text, const std::tm& now);
+// `filled`: set to whether the phrase holds a variable.
+std::string expand_custom_phrase(const std::string& text, const std::tm& now, bool* filled = nullptr);
 // The built-in date, time and weekday.
 enum class BuiltinTime { kNone, kDate, kTime, kWeek };
 // Which one the pinyin letters read as: 日期 ri qi, 时间 shi jian, 星期 xing qi, each syllable

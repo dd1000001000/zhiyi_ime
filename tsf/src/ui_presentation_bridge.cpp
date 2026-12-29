@@ -4,9 +4,14 @@
 
 #include <algorithm>
 #include <cstring>
+#include <new>
 
 #include <cxxime/candidate_window.h>
 #include <cxxime/ime_menu.h>
+#include <cxxime/popups/indicator_menu.h>
+#include <cxxime/popups/language_notice.h>
+#include <cxxime/popups/popups.h>
+#include <cxxime/window_position.h>
 
 #include "config_coordinator.h"
 
@@ -44,6 +49,8 @@ void copy_packet_text(char* destination, std::size_t capacity, std::uint32_t* le
     *length = static_cast<std::uint32_t>(copied);
 }
 
+// By UAC, above the user's other programs and zhiyi-server. Without UAC, or for the built-in Administrator, all of them
+// are elevated alike (TokenElevationTypeDefault).
 bool current_process_is_elevated() {
     static const bool elevated = []() {
         HANDLE token = nullptr;
@@ -51,11 +58,11 @@ bool current_process_is_elevated() {
             return false;
         }
 
-        TOKEN_ELEVATION elevation = {};
+        TOKEN_ELEVATION_TYPE type = TokenElevationTypeDefault;
         DWORD returned_size = 0;
-        const bool result = GetTokenInformation(token, TokenElevation, &elevation,
-                                                sizeof(elevation), &returned_size) != FALSE &&
-            elevation.TokenIsElevated != 0;
+        const bool result = GetTokenInformation(token, TokenElevationType, &type, sizeof(type),
+                                                &returned_size) != FALSE &&
+            type == TokenElevationTypeFull;
         CloseHandle(token);
         return result;
     }();
@@ -63,6 +70,33 @@ bool current_process_is_elevated() {
 }
 
 } // namespace
+
+// The server's window cannot stand over an immersive program's or an elevated one's.
+bool TextService::_draws_candidate_window() const {
+    return is_immersive_mode() || current_process_is_elevated();
+}
+
+// Not in an elevated program: the server's popups stay there as they always were.
+bool TextService::_draws_popups() const { return is_immersive_mode(); }
+
+HWND TextService::_local_window_owner() const {
+    const HWND view = reinterpret_cast<HWND>(_effectiveEditTarget.view_window);
+    const HWND owner = IsWindow(view) ? view : GetFocus();
+    return IsWindow(owner) ? owner : nullptr;
+}
+
+void TextService::_show_local_language_notice(const cxxime::ImeStatus& status) {
+    const HWND owner = _local_window_owner();
+    if (!owner) {
+        _localLanguageNotice.reset();
+        return;
+    }
+    if (!_localLanguageNotice) _localLanguageNotice.reset(new (std::nothrow) cxxime::LanguageNotice());
+    if (!_localLanguageNotice) return;
+    // The caret goes by the owner, as the candidate window's: the view's own window may be gone.
+    _localLanguageNotice->show(owner, owner, _languageNotice.caret, cxxime::ime_status_language(status), _config,
+                               _languageNotice.since);
+}
 
 bool TextService::_present_local_candidate_window(const cxxime::CandidatePresentationPage& page,
                                                   int page_current, int page_total,
@@ -74,11 +108,8 @@ bool TextService::_present_local_candidate_window(const cxxime::CandidatePresent
         _localCandidateWindow->reset_placement();
     }
     _localCandidatePlacementTargetGeneration = _uiTargetGeneration;
-    HWND owner = reinterpret_cast<HWND>(_effectiveEditTarget.view_window);
-    if (!owner || !IsWindow(owner)) {
-        owner = GetFocus();
-    }
-    if (!owner || !IsWindow(owner)) {
+    const HWND owner = _local_window_owner();
+    if (!owner) {
         return false;
     }
 
@@ -99,6 +130,12 @@ bool TextService::_present_local_candidate_window(const cxxime::CandidatePresent
                 navigate_candidate_page_from_ui(
                     direction == cxxime::CandidatePageDirection::Previous);
             });
+        _localCandidateWindow->set_expanded_selection_callback([this](std::size_t index) {
+            select_global_candidate_from_ui(static_cast<uint32_t>(index),
+                                            _candidatePresentation.candidate_revision());
+        });
+        _localCandidateWindow->set_expanded_action_callback(
+            [this](cxxime::ExpandedPanelAction action) { expanded_panel_from_ui(action); });
         _localCandidateWindow->set_layout_changed_callback([this]() {
             if (!_localCandidateWindow || !_localCandidateWindow->is_visible() ||
                 _candidatePresentation.presenter() !=
@@ -123,16 +160,36 @@ bool TextService::_present_local_candidate_window(const cxxime::CandidatePresent
         _candidatePresentation.focused_preedit_start(),
         _candidatePresentation.focused_preedit_end(),
         _candidatePresentation.has_syllable_boundaries());
-    _localCandidateWindow->move_to_caret(caret);
+    _localCandidateWindow->set_caret_reliable(!_caret_is_guess());
+    // As the server does: the caret of a program that is not aware of the screen's scale.
+    RECT physical_caret = caret;
+    cxxime::logical_screen_rect_to_physical(owner, caret, &physical_caret);
+    _localCandidateWindow->move_to_caret(physical_caret);
     _localCandidateWindow->set_letter_labels(_candidatePresentation.letter_labels());
     _localCandidateWindow->set_aux_code(_candidatePresentation.aux_suffix_bytes(),
                                         _candidatePresentation.aux_error());
-    _localCandidateWindow->set_corrected_keys(_candidatePresentation.corrected_start(),
-                                              _candidatePresentation.corrected_end());
+    _localCandidateWindow->set_corrected_keys(_candidatePresentation.corrected_keys());
+    // 混输's line and the expanded panel, if they came with this page (0: they go with any).
+    const auto of_this_page = [&](std::uint64_t revision) {
+        return revision == 0 || revision == _candidatePresentation.candidate_revision();
+    };
+    cxxime::ExpandedCandidateView expanded = _localView.expanded;
+    if (!of_this_page(expanded.candidate_revision) || expanded.row0_offset != page.page_offset) {
+        expanded = {};
+        expanded.allowed = _localView.expanded.allowed;  // the bar keeps the button's room
+    }
+    _localCandidateWindow->set_expanded(expanded);
+    _localCandidateWindow->set_mixed(
+        of_this_page(_localView.mixed.candidate_revision) ? _localView.mixed : cxxime::MixedView{}, _localView.texts);
     _localCandidateWindow->update(page);
     _localCandidateWindow->show();
     if (!_localCandidateWindow->is_visible()) {
         return false;
+    }
+    const HWND window = _localCandidateWindow->native_handle();
+    if (_announcedCandidateWindow != window && _draws_popups()) {  // for accessibility, as PopupWindow does
+        NotifyWinEvent(EVENT_OBJECT_IME_SHOW, window, OBJID_WINDOW, CHILDID_SELF);
+        _announcedCandidateWindow = window;
     }
     _candidatePresentation.set_presenter(cxxime_tsf::CandidatePresenter::kLocal);
     _candidatePresentation.set_local_visible_candidate_count(
@@ -144,6 +201,10 @@ void TextService::_hide_local_candidate_window() {
     _candidatePresentation.set_local_visible_candidate_count(0);
     if (_localCandidateWindow) {
         _localCandidateWindow->hide();
+    }
+    if (_announcedCandidateWindow) {
+        NotifyWinEvent(EVENT_OBJECT_IME_HIDE, _announcedCandidateWindow, OBJID_WINDOW, CHILDID_SELF);
+        _announcedCandidateWindow = nullptr;
     }
 }
 
@@ -160,11 +221,16 @@ bool TextService::_start_ui_presentation_channel() {
 
 void TextService::_stop_ui_presentation_channel() {
     _hide_local_candidate_window();
+    _localLanguageNotice.reset();
+    _hide_popups();
+    _popups.reset();
+    _indicatorMenu.reset();
     _stop_input_indicator_refresh_retry();
     _uiChannel.stop();
     std::lock_guard<std::mutex> lock(_uiCommandMutex);
     _uiCommands.clear();
     _pendingInputIndicatorRefreshCommand.reset();
+    _pendingPopupsCommand.reset();
 }
 
 void TextService::_publish_ui_presentation() {
@@ -291,8 +357,8 @@ void TextService::_publish_ui_presentation() {
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::NoHighlight);
     }
     // Issue #64: the faded keys of the popup preedit.
-    snapshot.corrected_preedit_start_bytes = in_preedit(_candidatePresentation.corrected_start());
-    snapshot.corrected_preedit_end_bytes = in_preedit(_candidatePresentation.corrected_end());
+    cxxime::put_corrected_keys(cxxime::key_ranges_within(_candidatePresentation.corrected_keys(), 0, snapshot.preedit_length),
+                               &snapshot);
 
     bool candidate_visible = snapshot.ownership == cxxime::UiOwnership::kExternal &&
                              _candidatePresentation.should_show_external_window(_composing || _predicting) &&
@@ -322,10 +388,8 @@ void TextService::_publish_ui_presentation() {
             snapshot.flags |= cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kCandidateVisible);
         }
     }
-    const bool local_candidate_preferred =
-        is_immersive_mode() || current_process_is_elevated();
     const bool local_candidate_visible =
-        candidate_visible && local_candidate_preferred &&
+        candidate_visible && _draws_candidate_window() &&
         _present_local_candidate_window(
             page, static_cast<int>(snapshot.candidate_page.page_current),
             static_cast<int>(snapshot.candidate_page.page_total),
@@ -346,6 +410,15 @@ void TextService::_publish_ui_presentation() {
         _hide_local_candidate_window();
         _candidatePresentation.set_presenter(cxxime_tsf::CandidatePresenter::kNone);
     }
+    const bool notice_visible = !candidate_visible && _language_notice_wanted() && !IsRectEmpty(&_languageNotice.caret);
+    if (notice_visible && _draws_popups()) {
+        _show_local_language_notice(snapshot.ime_status);
+    } else if (_localLanguageNotice) {
+        _localLanguageNotice->hide();
+    } else if (notice_visible) {
+        snapshot.language_notice_tick = _languageNotice.since;
+        snapshot.language_notice_caret = _languageNotice.caret;
+    }
     snapshot.presentation_generation = _candidatePresentation.presentation_generation();
     if (_typedMayBeLogged) {
         snapshot.flags |= cxxime::ui_snapshot_flag(cxxime::UiSnapshotFlag::kTypedMayBeLogged);
@@ -360,6 +433,9 @@ void TextService::_publish_ui_presentation() {
 
 void TextService::_publish_ui_session_ended() {
     _hide_local_candidate_window();
+    if (_localLanguageNotice) _localLanguageNotice->hide();
+    _hide_popups();
+    _hide_indicator_menu();
     if (_localCandidateWindow) {
         _localCandidateWindow->reset_placement();
     }
@@ -382,6 +458,8 @@ void TextService::_queue_ui_command(const cxxime::UiCommand& command) {
         std::lock_guard<std::mutex> lock(_uiCommandMutex);
         if (command.type == cxxime::UiCommandType::kRefreshInputIndicator) {
             _pendingInputIndicatorRefreshCommand = command;
+        } else if (command.type == cxxime::UiCommandType::kPopupsChanged) {
+            _pendingPopupsCommand = command;  // many are one question
         } else {
             if (_uiCommands.size() >= kMaxPendingUiCommands) {
                 return;
@@ -399,7 +477,7 @@ bool TextService::_is_current_ui_command(const cxxime::UiCommand& command) const
         command.session_generation != _uiSessionGeneration) {
         return false;
     }
-    if (command.type == cxxime::UiCommandType::kRefreshInputIndicator) {
+    if (cxxime::is_session_command(command.type)) {
         return command.target_generation == 0 && command.composition_generation == 0 &&
                command.presentation_generation == 0;
     }
@@ -483,6 +561,9 @@ void TextService::_handle_ui_command(const cxxime::UiCommand& command) {
         _stop_input_indicator_refresh_retry();
         _refresh_input_indicator();
         return;
+    case cxxime::UiCommandType::kPopupsChanged:
+        if (_draws_popups()) _ask_popups(cxxime::PopupId::kCorrection, {});
+        return;
     case cxxime::UiCommandType::kCommitComposition:
         finalize_exact_candidate_ui_from_tsf();
         break;
@@ -503,14 +584,18 @@ void TextService::_handle_ui_command(const cxxime::UiCommand& command) {
 
 void TextService::_drain_ui_commands() {
     std::deque<cxxime::UiCommand> commands;
-    std::optional<cxxime::UiCommand> indicator_refresh;
+    std::optional<cxxime::UiCommand> indicator_refresh, popups_changed;
     {
         std::lock_guard<std::mutex> lock(_uiCommandMutex);
         commands.swap(_uiCommands);
         indicator_refresh.swap(_pendingInputIndicatorRefreshCommand);
+        popups_changed.swap(_pendingPopupsCommand);
     }
     if (indicator_refresh) {
         _handle_ui_command(*indicator_refresh);
+    }
+    if (popups_changed) {
+        _handle_ui_command(*popups_changed);
     }
     for (const cxxime::UiCommand& command : commands) {
         _handle_ui_command(command);

@@ -85,8 +85,8 @@ bool is_candidate_command(cxxime::UiCommandType type) {
 bool command_is_allowed(const cxxime::UiPresentationSnapshot& snapshot,
                         cxxime::UiCommandType type) {
     // A refresh asks the client to fetch its page: next words come after the window closed at
-    // the commit (the client checks it is still current). 改错's window belongs to no candidate page.
-    if (type == cxxime::UiCommandType::kRefreshCandidates || type == cxxime::UiCommandType::kApplyCorrection) {
+    // the commit (the client checks it is still current).
+    if (type == cxxime::UiCommandType::kRefreshCandidates) {
         return true;
     }
     if (!is_candidate_command(type)) {
@@ -199,32 +199,19 @@ public:
     bool make_session_command(std::uint64_t session_id, cxxime::UiCommandType type, cxxime::UiEndpointId* endpoint,
                               cxxime::UiCommand* command) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!running_ || session_id == 0 || !endpoint || !command) {
-            return false;
-        }
-        const RoutedSnapshot* latest = nullptr;
-        cxxime::UiEndpointId latest_endpoint = 0;
-        for (const auto& entry : sessions_) {
-            if (entry.first.session_id != session_id) continue;
-            if (!latest || entry.second.received_revision > latest->received_revision) {
-                latest = &entry.second;
-                latest_endpoint = entry.first.endpoint;
+        return endpoint && command && make_session_command_locked(session_id, type, endpoint, command);
+    }
+
+    bool notify_session(std::uint64_t session_id, cxxime::UiCommandType type) {
+        cxxime::UiEndpointId endpoint = 0;
+        cxxime::UiCommand command;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!make_session_command_locked(session_id, type, &endpoint, &command)) {
+                return false;
             }
         }
-        if (!latest) {
-            return false;
-        }
-        const cxxime::UiPresentationSnapshot& snapshot = latest->snapshot;
-        *endpoint = latest_endpoint;
-        *command = cxxime::UiCommand{};
-        command->session_id = snapshot.session_id;
-        command->session_generation = snapshot.session_generation;
-        command->target_generation = snapshot.target_generation;
-        command->composition_generation = snapshot.composition_generation;
-        command->presentation_generation = snapshot.presentation_generation;
-        command->candidate_revision = snapshot.candidate_revision;
-        command->type = type;
-        return true;
+        return channel_.send_command(endpoint, command);
     }
 
     bool send_command(cxxime::UiEndpointId endpoint, const cxxime::UiCommand& command) {
@@ -284,6 +271,40 @@ public:
     }
 
 private:
+    // For the session's latest snapshot. With the lock.
+    bool make_session_command_locked(std::uint64_t session_id, cxxime::UiCommandType type,
+                                     cxxime::UiEndpointId* endpoint, cxxime::UiCommand* command) const {
+        if (!running_ || session_id == 0) {
+            return false;
+        }
+        const RoutedSnapshot* latest = nullptr;
+        cxxime::UiEndpointId latest_endpoint = 0;
+        for (const auto& entry : sessions_) {
+            if (entry.first.session_id != session_id) continue;
+            if (!latest || entry.second.received_revision > latest->received_revision) {
+                latest = &entry.second;
+                latest_endpoint = entry.first.endpoint;
+            }
+        }
+        if (!latest) {
+            return false;
+        }
+        const cxxime::UiPresentationSnapshot& snapshot = latest->snapshot;
+        *endpoint = latest_endpoint;
+        *command = cxxime::UiCommand{};
+        command->session_id = snapshot.session_id;
+        command->session_generation = snapshot.session_generation;
+        command->type = type;
+        if (cxxime::is_session_command(type)) {
+            return true;
+        }
+        command->target_generation = snapshot.target_generation;
+        command->composition_generation = snapshot.composition_generation;
+        command->presentation_generation = snapshot.presentation_generation;
+        command->candidate_revision = snapshot.candidate_revision;
+        return true;
+    }
+
     static void CALLBACK foreground_event(HWINEVENTHOOK, DWORD event, HWND, LONG, LONG, DWORD,
                                           DWORD) {
         if (event == EVENT_SYSTEM_FOREGROUND) {
@@ -301,7 +322,8 @@ private:
         SessionKey selected_key;
         for (const auto& entry : sessions_) {
             const cxxime::UiPresentationSnapshot& snapshot = entry.second.snapshot;
-            if (!requests_visible_ui(snapshot) || !belongs_to_foreground(snapshot)) {
+            const bool shows = requests_visible_ui(snapshot) || snapshot.language_notice_tick != 0;
+            if (!shows || !belongs_to_foreground(snapshot)) {
                 continue;
             }
             if (!selected || entry.second.received_revision > selected->received_revision) {
@@ -466,6 +488,10 @@ bool UiPresentationRouter::send_command(cxxime::UiEndpointId endpoint,
 bool UiPresentationRouter::make_session_command(std::uint64_t session_id, cxxime::UiCommandType type,
                                                 cxxime::UiEndpointId* endpoint, cxxime::UiCommand* command) {
     return impl_->make_session_command(session_id, type, endpoint, command);
+}
+
+bool UiPresentationRouter::notify_session(std::uint64_t session_id, cxxime::UiCommandType type) {
+    return impl_->notify_session(session_id, type);
 }
 
 void UiPresentationRouter::reconcile_system_ui(bool clear_presentation) {

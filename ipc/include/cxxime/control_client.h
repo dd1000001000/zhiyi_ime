@@ -49,10 +49,13 @@ bool patch_user_config(const std::string& merge_patch_json, ConfigGeneration* ge
                        unsigned long* error_code = nullptr, int timeout_ms = 1500,
                        const std::wstring& pipe_name = L"", int response_timeout_ms = 0);
 
+// `stop_event` (a HANDLE, optional): the request ends when it is set. A program run as administrator takes no answer
+// from a sandboxed one: any program may serve a pipe of this name.
 bool send_control_request(ControlMessageType request_type, const std::string& request_payload,
                           ControlMessageType response_type, ControlMessage* response,
                           unsigned long* error_code = nullptr, int timeout_ms = 1500,
-                          const std::wstring& pipe_name = L"", int response_timeout_ms = 0);
+                          const std::wstring& pipe_name = L"", int response_timeout_ms = 0,
+                          void* stop_event = nullptr);
 
 } // namespace cxxime
 

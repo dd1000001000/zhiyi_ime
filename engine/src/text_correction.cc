@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The rules were measured in Python (re, difflib, unicodedata); test/engine/correction_cases.json holds its results, and
-// this file gives the same ones. So the classes, the order of the token kinds and the way of comparing are Python's.
-// Only here: the later rules for contrasts, rare characters, columns and texts with too little in them.
+// The rules were first measured in Python (re, difflib, unicodedata), so the classes, the order of the token kinds and the
+// way of comparing are Python's.
 #include <cxxime/text_correction.h>
 
 #include <windows.h>
@@ -116,59 +115,6 @@ std::u32string plain(std::u32string_view text) {
     return out;
 }
 
-// ---- words and phrases ----
-
-// Whether `word` (lowercase) stands at `at`, with no \w character on either side of it.
-bool word_at(std::u32string_view text, std::size_t at, std::u32string_view word) {
-    return text.substr(at, word.size()) == word && (at == 0 || !is_word_char(text[at - 1])) &&
-           (at + word.size() == text.size() || !is_word_char(text[at + word.size()]));
-}
-
-// The speaker takes something back: 整理 may then drop a number or a name.
-bool has_correction_phrase(std::u32string_view text) {
-    static constexpr std::u32string_view kChinese[] = {
-        U"不对", U"不對", U"说错", U"說錯", U"讲错", U"講錯", U"打错", U"打錯", U"写错", U"寫錯", U"看错", U"看錯", U"记错",
-        U"記錯", U"搞错", U"搞錯", U"口误", U"口誤", U"反了", U"更正", U"纠正", U"糾正", U"改成", U"算了", U"不是", U"等等",
-        U"等一下", U"等下", U"应该是", U"應該是", U"哦不", U"啊不", U"还是", U"還是", U"哦是", U"我是说", U"我是說", U"呸", U"不不", U"改口"};
-    static constexpr std::u32string_view kEnglish[] = {U"no", U"wait", U"sorry", U"actually", U"i mean", U"scratch that",
-                                                       U"rather", U"correction", U"oops", U"mistake", U"make that"};
-    for (const std::u32string_view phrase : kChinese) {
-        if (text.find(phrase) != std::u32string_view::npos) return true;
-    }
-    const std::u32string low = lower(text);
-    for (const std::u32string_view phrase : kEnglish) {
-        for (std::size_t at = low.find(phrase); at != std::u32string::npos; at = low.find(phrase, at + 1)) {
-            if (word_at(low, at, phrase)) return true;
-        }
-    }
-    return false;
-}
-
-// `text` with every English filler replaced by a space.
-std::u32string without_fillers(std::u32string_view text) {
-    static constexpr std::u32string_view kFillers[] = {U"um", U"uh", U"er", U"ah", U"oh", U"like", U"you know", U"i mean",
-                                                       U"so", U"well", U"basically", U"okay", U"anyway"};
-    const std::u32string low = lower(text);
-    if (low.size() != text.size()) return std::u32string(text);
-    std::u32string out;
-    for (std::size_t at = 0; at < text.size();) {
-        std::size_t length = 0;
-        for (const std::u32string_view filler : kFillers) {
-            std::u32string word(filler);
-            if (filler == U"um" || filler == U"uh" || filler == U"er") {  // ummm
-                while (at + word.size() < low.size() && low[at + word.size()] == word.back()) word += word.back();
-            }
-            if (word_at(low, at, word)) {
-                length = word.size();
-                break;
-            }
-        }
-        out += length ? U' ' : text[at];
-        at += length ? length : 1;
-    }
-    return out;
-}
-
 // `text` is some words said again and again: the length of those words, else 0.
 std::size_t repeated_length(std::u32string_view text) {
     for (std::size_t length = 1; 2 * length <= text.size(); ++length) {
@@ -177,41 +123,9 @@ std::size_t repeated_length(std::u32string_view text) {
     return 0;
 }
 
-// What `end - start` characters at `start` say stands beside them too, as in 我|我想, 那个那个|那个人 and 他|他说|说.
-bool said_twice(std::u32string_view text, std::size_t start, std::size_t end) {
-    const std::u32string_view cut = text.substr(start, end - start);
-    if (cut.empty()) return false;
-    const std::size_t repeated = repeated_length(cut), length = repeated ? repeated : cut.size();
-    std::size_t before = 0, after = 0;
-    while (before < length && before < start && text[start - 1 - before] == text[start - 1 - before + length]) ++before;
-    while (after < length && end + after < text.size() && text[end + after] == text[end + after - length]) ++after;
-    return before + after >= length;
-}
-
-bool has_chinese_filler(std::u32string_view text) {
-    static constexpr std::u32string_view kFillers[] = {
-        U"呃", U"嗯", U"额", U"啊", U"唉", U"诶", U"誒", U"欸", U"哎", U"嗐", U"哦", U"噢", U"那个", U"那個", U"这个", U"這個", U"就是", U"怎么说",
-        U"怎麼說", U"然后", U"然後", U"反正", U"对吧", U"對吧", U"其实", U"其實", U"你知道", U"的话", U"的話", U"那什么", U"那什麼", U"呢", U"嘛",
-        U"吧", U"呀"};
-    return std::any_of(std::begin(kFillers), std::end(kFillers), [&](std::u32string_view filler) { return text.find(filler) != text.npos; });
-}
-
-std::ptrdiff_t negatives(std::u32string_view text) {
-    return std::count_if(text.begin(), text.end(), [](char32_t c) { return one_of(c, U"不没沒未无無"); });
-}
-
-// 不是 at `at` denies what comes next (不是蓝的), and is no slip of the tongue (啊不是; 不是，; 不是不是; 不是是).
-bool denies_next(std::u32string_view text, std::size_t at) {
-    constexpr std::u32string_view kNot = U"不是";
-    const std::size_t next = at + kNot.size();
-    if (text.substr(at, kNot.size()) != kNot || next >= text.size() || is_space(text[next]) || one_of(text[next], U"，,。.！!？?…、；;：:是")) return false;
-    if (text.substr(next, kNot.size()) == kNot || (at >= kNot.size() && text.substr(at - kNot.size(), kNot.size()) == kNot)) return false;
-    return at == 0 || !one_of(text[at - 1], U"不啊阿哦喔噢哎唉呃额嗯诶欸呀");
-}
-
 // ---- tokens: link | number | word | operator of code | spaces | one character ----
 
-enum class Kind { kPlain, kLink, kNumber, kWord, kSymbol };  // all but kPlain may neither appear nor vanish
+enum class Kind { kPlain, kLink, kNumber, kWord, kSymbol };  // all but kPlain may not appear, and 改错 may not lose one
 struct Token {
     std::u32string text;
     Kind kind = Kind::kPlain;
@@ -374,7 +288,7 @@ std::size_t different_bytes(std::string_view a, std::string_view b) {
 
 bool has_chinese(std::u32string_view text) { return std::any_of(text.begin(), text.end(), is_chinese); }
 
-// The tokens that may neither appear nor vanish.
+// The tokens that are not plain (Kind).
 std::vector<Token> kept_tokens(const std::vector<Token>& from, std::size_t first, std::size_t last) {
     std::vector<Token> out;
     std::copy_if(from.begin() + first, from.begin() + last, std::back_inserter(out), [](const Token& token) { return token.kind != Kind::kPlain; });
@@ -402,7 +316,7 @@ std::vector<std::u32string> columns(const std::vector<Token>& from, std::size_t 
 class Checker {
 public:
     Checker(const std::u32string& piece, const std::u32string& answer, bool tidy, const CorrectionRules& rules)
-        : tidy_(tidy), rules_(rules), piece_(piece), written_(answer), a_(tokens(piece)), b_(tokens(answer)), takes_back_(has_correction_phrase(piece)) {
+        : tidy_(tidy), rules_(rules), a_(tokens(piece)), b_(tokens(answer)) {
         for (const Token& token : a_) in_piece_.insert(lower(token.text));
         for (const Token& token : b_) in_answer_.insert(lower(token.text));
         const std::vector<Token> behind = tokens(code_points(rules.follows));
@@ -436,27 +350,11 @@ private:
         return true;
     }
 
-    // 整理 cut something out of `text` that is neither a filler nor said again elsewhere.
-    bool loses_something(const std::u32string& text) const {
-        const std::vector<Token> left = tokens(without_fillers(text));
-        return std::any_of(left.begin(), left.end(),
-                           [this](const Token& token) { return token.kind != Kind::kPlain && !in_answer_.count(lower(token.text)); });
-    }
-
-    // 整理 cut out one side of "A，不是 B", which the speaker meant, or the 不是 itself. In English loses_something sees it.
-    bool loses_contrast(const Edit& edit, const std::u32string& old_text) const {
-        const std::size_t start = join(a_, 0, edit.a).size(), end = start + old_text.size();
-        for (std::size_t at = start; at + 2 <= end; ++at) {
-            if (denies_next(piece_, at) && written_.find(piece_.substr(at, 3)) == std::u32string::npos) return true;
-        }
-        return false;
-    }
-
-    // 改错 took out or put in a negative word. One written for another character (周未, 下无) is a typo it may correct.
-    bool changes_negation(const Edit& edit, const std::u32string& old_text, const std::u32string& new_text) const {
-        if (old_text.size() == new_text.size() || negatives(old_text) == negatives(new_text) || negatives(piece_) == negatives(written_)) return false;
-        const std::size_t start = join(a_, 0, edit.a).size();
-        return !said_twice(piece_, start, start + old_text.size());  // 不不
+    // 整理 may cut out words and numbers, but no link, sign or operator of code that the answer does not have elsewhere.
+    bool loses_link_or_sign(const std::vector<Token>& old_ones) const {
+        return std::any_of(old_ones.begin(), old_ones.end(), [this](const Token& token) {
+            return (token.kind == Kind::kLink || token.kind == Kind::kSymbol) && !in_answer_.count(lower(token.text));
+        });
     }
 
     // The model hardly knows the rare characters and writes others for them.
@@ -481,7 +379,7 @@ private:
         return false;
     }
 
-    // Nothing but signs would go: that is no filler, and nothing the speaker took back.
+    // Nothing but signs would go.
     bool only_signs(const Edit& edit) const {
         bool sign = false;
         for (std::size_t i = edit.a; i < edit.a_end; ++i) {
@@ -496,8 +394,7 @@ private:
         const std::u32string old_text = join(a_, edit.a, edit.a_end), new_text = join(b_, edit.b, edit.b_end);
         if (std::any_of(new_text.begin(), new_text.end(), is_line_break)) return false;  // a piece is within one line
         if (columns(a_, edit.a, edit.a_end) != columns(b_, edit.b, edit.b_end)) return false;
-        if (tidy_ ? loses_contrast(edit, old_text)
-                  : loses_rare_character(old_text, new_text) || changes_negation(edit, old_text, new_text)) return false;
+        if (!tidy_ && loses_rare_character(old_text, new_text)) return false;
         const std::vector<Token> old_ones = kept_tokens(a_, edit.a, edit.a_end), new_ones = kept_tokens(b_, edit.b, edit.b_end);
         if (spelling(old_ones, new_ones)) return true;
         const bool becomes_chinese = has_chinese(new_text) && !has_chinese(old_text);
@@ -505,7 +402,7 @@ private:
             if (!in_piece_.count(lower(token.text))) return false;
         }
         if (tidy_) {
-            if ((!takes_back_ || becomes_chinese) && loses_something(old_text)) return false;
+            if (loses_link_or_sign(old_ones)) return false;
         } else if (!std::equal(old_ones.begin(), old_ones.end(), new_ones.begin(), new_ones.end(),
                                [](const Token& x, const Token& y) { return x.text == y.text; })) {
             return false;
@@ -518,9 +415,7 @@ private:
 
     const bool tidy_;
     const CorrectionRules& rules_;
-    const std::u32string piece_, written_;
     const std::vector<Token> a_, b_;
-    const bool takes_back_;
     std::set<std::u32string> in_piece_, in_answer_;
     std::vector<std::u32string> follows_;  // the tokens behind the piece
 };
@@ -773,16 +668,8 @@ std::vector<CorrectionChange> all_changes(std::wstring_view piece, std::wstring_
 }
 
 bool tidy_wins(std::wstring_view piece, const std::vector<CorrectionChange>& changes, const CorrectionRules& rules) {
-    const std::u32string text = lower(code_points(piece));
-    const std::size_t after = code_points(apply_changes(piece, changes)).size();
-    if (text.size() < after + static_cast<std::size_t>((std::max)(rules.tidy_shorter, 1))) return false;
-    // Something was there to tidy: a filler, words said twice, or what the speaker takes back.
-    return std::any_of(changes.begin(), changes.end(), [&](const CorrectionChange& change) {
-        const std::u32string cut = code_points(piece.substr(change.start, change.length));
-        const std::size_t start = code_points(piece.substr(0, change.start)).size();
-        return cut.size() > code_points(change.text).size() && (has_correction_phrase(cut) || has_chinese_filler(cut) ||
-               without_fillers(cut) != cut || said_twice(text, start, start + cut.size()));
-    });
+    const std::size_t before = code_points(piece).size(), after = code_points(apply_changes(piece, changes)).size();
+    return before >= after + static_cast<std::size_t>((std::max)(rules.tidy_shorter, 1));
 }
 
 std::wstring apply_changes(std::wstring_view text, const std::vector<CorrectionChange>& changes) {

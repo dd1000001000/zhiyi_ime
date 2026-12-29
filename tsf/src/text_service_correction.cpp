@@ -24,6 +24,13 @@ bool moves_in_correction(WPARAM key) { return key == VK_LEFT || key == VK_RIGHT 
 
 }  // namespace
 
+// Every answer says what the popups show now.
+bool TextService::_send_correction(CorrectionAction action, uint32_t argument, std::string_view tail, cxxime::IPCResponse& response) {
+    const bool answered = _client.correction(_sessionId, action, argument, tail, response);
+    _show_popups(_client.take_response_view());
+    return answered;
+}
+
 void TextService::_start_correction() {
     if (_close_correction()) return;  // pressed again
     if (_voiceComposition) _commit_voice_text(nullptr);
@@ -41,7 +48,7 @@ void TextService::_start_correction() {
         busy.read = cxxime::CorrectionRead::kBusy;
         place_at_caret(&busy);
         cxxime::IPCResponse response = {};
-        _client.correction(_sessionId, CorrectionAction::kStart, 0, cxxime::encode_correction_start(busy), response);
+        _send_correction(CorrectionAction::kStart, 0, cxxime::encode_correction_start(busy), response);
         return;
     }
     _close_next_words("hide:correction");
@@ -63,7 +70,7 @@ void TextService::_start_correction() {
     context->Release();
     if (start.bottom == start.top) place_at_caret(&start);
     cxxime::IPCResponse response = {};
-    _correcting = _client.correction(_sessionId, CorrectionAction::kStart, 0, cxxime::encode_correction_start(start), response);
+    _correcting = _send_correction(CorrectionAction::kStart, 0, cxxime::encode_correction_start(start), response);
     _correctionTargetGeneration = _uiTargetGeneration;
     if (_correcting) {
         _publish_ui_presentation();  // a click in the window comes back for this input box
@@ -77,7 +84,7 @@ bool TextService::_close_correction() {
     _correcting = false;
     _correctionTarget.clear();
     cxxime::IPCResponse response = {};
-    return _sessionId && _client.is_connected() && _client.correction(_sessionId, CorrectionAction::kClose, 0, {}, response) &&
+    return _sessionId && _client.is_connected() && _send_correction(CorrectionAction::kClose, 0, {}, response) &&
            response.highlighted == static_cast<uint32_t>(CorrectionAnswer::kClosed);
 }
 
@@ -110,7 +117,7 @@ bool TextService::_handle_correction_key(WPARAM key, LPARAM lParam) {
 bool TextService::_ask_correction(uint32_t key) {
     if (!_correcting) return false;
     cxxime::IPCResponse response = {};
-    const bool answered = _client.correction(_sessionId, CorrectionAction::kKey, key, {}, response);
+    const bool answered = _send_correction(CorrectionAction::kKey, key, {}, response);
     const auto answer = answered ? static_cast<CorrectionAnswer>(response.highlighted) : CorrectionAnswer::kNone;
     if (answer == CorrectionAnswer::kTake) {
         _apply_correction();
@@ -126,7 +133,7 @@ void TextService::_apply_correction() {
     std::size_t all = 0;
     do {
         cxxime::IPCResponse response = {};
-        if (!_client.correction(_sessionId, CorrectionAction::kTake, static_cast<uint32_t>(bytes.size()), {}, response)) return;
+        if (!_send_correction(CorrectionAction::kTake, static_cast<uint32_t>(bytes.size()), {}, response)) return;
         const std::string_view part = cxxime::correction_part(response, &all);
         if (part.empty()) return;
         bytes += part;
@@ -135,7 +142,7 @@ void TextService::_apply_correction() {
     const CorrectionWrite result =
         cxxime::decode_text_edits(bytes, &edits) ? _correctionTarget.write(_clientId, edits) : CorrectionWrite::kFailed;
     cxxime::IPCResponse response = {};
-    _client.correction(_sessionId, CorrectionAction::kResult, static_cast<uint32_t>(result), {}, response);
+    _send_correction(CorrectionAction::kResult, static_cast<uint32_t>(result), {}, response);
     if (result == CorrectionWrite::kDone) {
         _correcting = false;
         _correctionTarget.clear();

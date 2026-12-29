@@ -88,24 +88,34 @@ EnglishLanePlace english_lane_place(const EnglishLaneResult& lane, double margin
 
 // The lane's candidates for the first page (design §4.3): `first` at `slot` (1 or
 // english.sentence_ambiguous_position; rule S, user 2026-12-08: a whole input of two letters read as one English word
-// alone, no Chinese, is never at 1), the others for the next page in `later` (the first sentence when it
+// alone, no Chinese, is never at 1 unless the user picks it: take_picked_word), the others for the next page in `later` (the first sentence when it
 // goes there, then the English word it starts with as a candidate of its own when `partial` allows parts, then
 // the other sentences). `whole_input_word`: the whole input is the English word the page already offers
 // (english.mixed_in_chinese): the lane's readings made of English words alone go, and none goes on page 1.
 // `taken(text)`: a candidate of the page or at a fixed place has that text; the lane's then goes (the page's
 // stays) and nothing takes its place on page 1. Every entry is an English, composed candidate of the whole input
-// (the word: of its letters); none is learned. A sentence with Chinese in it is a mixed_sentence (learning mode
+// (the word: of its letters); only one that is one English word alone is learned (LearningTarget::kEnglish). A sentence more than english.sentence_later_margin below the reading
+// without English is not offered, nor the word it starts with. A sentence with Chinese in it is a mixed_sentence (learning mode
 // reads it as Chinese); every entry carries the sentence's preedit boundaries and whether it starts and ends with
 // an English word (TextSelectionAction). `spaced`: the English word alone keeps a user's spaces (New York).
 struct EnglishLaneEntries {
     std::optional<CandidateEntry> first;
     int slot = 0;
     std::vector<CandidateEntry> later;
+    std::optional<SlotRequest> picked;  // take_picked_word
 };
 EnglishLaneEntries english_lane_entries(const EnglishLaneResult& lane, const std::string& input,
                                         const Config::EnglishConfig& config, const EnglishLexicon& lexicon,
                                         bool whole_input_word, bool partial,
                                         const std::function<bool(const std::string&)>& taken, bool spaced = false);
+
+// Picking `entry` counts as picking an English word for the letters typed (commit_learning.h).
+void mark_english_word(CandidateEntry& entry);
+bool is_english_word(const CandidateEntry& entry);  // so marked
+
+// The one English word that is the whole input goes to the place the user's picks give it (`picked_slot` of its
+// text; 0: never picked), unless it already has a better one.
+void take_picked_word(EnglishLaneEntries& lane, const std::function<int(const CandidateEntry&)>& picked_slot);
 
 // The same words: equal with the ASCII spaces left out, ASCII case ignored (卡拉 ok 吧 and 卡拉OK吧; review v2
 // item 7: a sentence spaced by engine.auto_space is still the page's candidate without the spaces).
@@ -116,15 +126,22 @@ bool same_words(const std::string& a, const std::string& b);
 // lane's letters). `requests`: the page's fixed-place requests (an English word request = the whole input is a
 // word); texts of `result.entries` and of `requests` are taken (compared without spaces, case ignored: 卡拉 ok 吧 is
 // 卡拉OK吧).
+// `correction`: the page's first candidate reads wrong keys, which the lane does not: its letters as meant, less its
+// price, are a reference too.
+struct EnglishLaneCorrection {
+    std::string letters;
+    double price = 0.0;  // ln
+};
 std::optional<EnglishLaneEntries> english_lane_for_page(const std::string& input, const Config& config,
                                                         const PinyinResourceSet* resources, const Dict& dict,
                                                         bool partial, const TranslationResult& result,
-                                                        const std::vector<SlotRequest>& requests);
+                                                        const std::vector<SlotRequest>& requests,
+                                                        const std::optional<EnglishLaneCorrection>& correction = {});
 
 // place_slot_requests with the lane's first sentence as the lowest request, then the cut to `limit`: what the
 // cut and the lane's other entries leave go first in result.set_aside (the next pages), and the extent then
 // says there is more. A failed query showing the lane's sentence is kStableDegraded. The sentence never comes
-// between a word and its emoji (keep_followers_with_their_word).
+// between a word and its emoji (keep_followers_with_their_word); a word the user picked does (its place is second).
 void place_with_english_lane(std::vector<SlotRequest> requests, EnglishLaneEntries lane, int limit,
                              TranslationResult& result);
 

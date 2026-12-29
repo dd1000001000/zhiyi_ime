@@ -10,6 +10,7 @@
 #include <windows.h>
 #include "machine_translator.h"
 #include "mixed_session.h"
+#include "model_trace.h"
 #include "own_model.h"
 #include "word_list_service.h"
 
@@ -400,7 +401,8 @@ void advance_candidate_revision(SessionEntry& entry, const CandidateStateToken& 
 bool next_words_settings_differ(const cxxime::Config& before, const cxxime::Config& after) {
     return before.laya.next_words != after.laya.next_words ||
            before.plugins.enable != after.plugins.enable || before.plugins.next != after.plugins.next ||
-           before.uni.enable != after.uni.enable || before.uni.device != after.uni.device ||
+           before.uni.enable != after.uni.enable || before.uni.model != after.uni.model ||
+           before.uni.device != after.uni.device ||
            before.uni.predict.enable != after.uni.predict.enable ||
            before.plugins.advanced_next != after.plugins.advanced_next ||
            before.page_size != after.page_size;
@@ -431,10 +433,9 @@ MachineTranslator::Provider translator_provider(const cxxime::Config& config, bo
     return provider;
 }
 
-// F3 (5.1): a plugin may get the page only from a box that reported its context and is not private (the
-// offline model on this computer may).
-bool may_ask_translator(const cxxime::Config& config, bool context_reported, bool private_input) {
-    return !cxxime::translate_plugin_chosen(config) || (context_reported && !private_input);
+// F3 (5.1): a plugin may get the page only where plugins may be used (the offline model on this computer may anywhere).
+bool may_ask_translator(const cxxime::Config& config, const SessionEntry& entry) {
+    return !cxxime::translate_plugin_chosen(config) || entry.may_use_plugins(config);
 }
 
 cxxime::mt::PosLabels pos_labels(const cxxime::Config& config) {
@@ -457,28 +458,117 @@ std::string language_pack_word(const cxxime::Config& config, const cxxime::Candi
     return cxxime::ScriptConverter::shared()->convert(candidate.text, cxxime::ConvertDirection::kToSimplified);
 }
 
-// The translation the candidate window shows for `candidate`: from the language pack, or else
-// one the offline translation model (machine_translator.h) has made for it after `context`, with
-// the part of speech its head found. `asked` tells whether the model was asked already (it may
-// have found nothing).
-std::string shown_gloss(const cxxime::Config& config, const cxxime::Candidate& candidate,
-                        const std::string& context, bool* asked = nullptr) {
-    if (asked) *asked = false;
+// Where a box's translations come from: the language pack first and the translator for the words it lacks,
+// or, with learning.translator_only (issue #125) and text before the caret, the translator for every word.
+struct GlossRules {
+    const cxxime::Config& config;
+    std::string context;            // the text before the caret, for the translator
+    bool translator = false;        // its answers are shown
+    bool may_ask = false;           // and it may be asked for more
+    bool translator_first = false;  // learning.translator_only
+    bool ready = false;             // ... and it can answer now; else the pack is shown
+};
+
+GlossRules gloss_rules(const SessionEntry& entry, const cxxime::Config& config) {
+    GlossRules rules{config};
+    // A private box with learning.translator_only keeps to the language pack, unless a plugin may be used there.
+    const bool plugin_here = cxxime::translate_plugin_chosen(config) && entry.may_use_plugins(config);
+    rules.translator = translator_enabled(config) && !(config.mt_only && entry.private_input && !plugin_here);
+    if (!rules.translator) return rules;
+    rules.context = entry.engine->laya_context(translation_context_chars(config));
+    rules.may_ask = may_ask_translator(config, entry);
+    rules.translator_first = config.mt_only && rules.may_ask && !rules.context.empty();
+    rules.ready = rules.translator_first && MachineTranslator::instance().ready(translator_provider(config, false));
+    return rules;
+}
+
+// What the candidate window shows beside a candidate.
+struct ShownGloss {
+    std::string text;           // empty: nothing (yet)
+    bool by_translator = false;
+    bool ask = false;           // the translator was not asked for it yet
+    std::string pack;           // `ask`: the language pack's translation
+};
+
+// The translation of `candidate`: from the language pack, or one the translator (machine_translator.h) has
+// made for it after the context, with the part of speech its head found.
+ShownGloss shown_gloss(const GlossRules& rules, const cxxime::Candidate& candidate) {
+    ShownGloss shown;
     if (candidate.source == cxxime::CandidateSource::kSymbol ||
         candidate.source == cxxime::CandidateSource::kPhrase) {
-        return {};
+        return shown;
     }
-    std::string gloss = cxxime::candidate_gloss(
+    const cxxime::Config& config = rules.config;
+    std::string pack = cxxime::candidate_gloss(
         config.chinese_gloss_target, config.english_gloss_target, language_pack_word(config, candidate),
         candidate.syllables, cxxime::candidate_reads_as_english(candidate));
     const std::string& target = gloss_target(config, candidate);
-    if (gloss.empty() && translator_enabled(config) && !target.empty() &&
-        MachineTranslator::instance().cached(target, context, candidate.text, pos_labels(config),
-                                             translate_plugin(config), &gloss) &&
-        asked) {
-        *asked = true;
+    if (!rules.translator || target.empty() || (!rules.translator_first && !pack.empty())) {
+        shown.text = std::move(pack);
+        return shown;
     }
-    return gloss;
+    if (MachineTranslator::instance().cached(target, rules.context, candidate.text, pos_labels(config),
+                                             translate_plugin(config), &shown.text)) {
+        shown.by_translator = !shown.text.empty();
+        if (!shown.by_translator) shown.text = std::move(pack);  // it has none
+        return shown;
+    }
+    shown.ask = rules.may_ask && cxxime::mt::translatable(candidate.text);
+    // Nothing while the answer is on its way: the pack's translation would change under the user's eyes.
+    if (!shown.ask || !rules.ready) shown.text = pack;
+    if (shown.ask) shown.pack = std::move(pack);
+    return shown;
+}
+
+// The translation Ctrl+number types: the first sense the window shows; empty when it shows none. A word not
+// asked yet shows none, or the page was left to the pack and says so (MachineTranslator::leave_to_pack).
+std::string typed_gloss(const GlossRules& rules, const cxxime::Candidate& candidate, bool* by_translator) {
+    const ShownGloss shown = shown_gloss(rules, candidate);
+    if (shown.ask) return {};
+    *by_translator = shown.by_translator;
+    const auto senses = cxxime::decode_candidate_gloss(shown.text);
+    return senses.empty() ? std::string() : senses.front().text;
+}
+
+// The words of a page the translator is still to be asked for.
+struct MissingGlosses {
+    std::vector<cxxime::mt::Item> items;
+    MachineTranslator::Glosses packs;  // the language pack's translations of them
+};
+
+// `candidate`'s translation for the page; the translator's words still to be asked for go to `missing`.
+std::string page_gloss(const GlossRules& rules, const cxxime::Candidate& candidate, MissingGlosses* missing) {
+    ShownGloss shown = shown_gloss(rules, candidate);
+    if (shown.ask) {
+        missing->items.push_back({gloss_target(rules.config, candidate), candidate.text,
+                                  cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
+        missing->packs.emplace_back(candidate.text, std::move(shown.pack));
+    }
+    return std::move(shown.text);
+}
+
+void ask_translator(const SessionEntry& entry, const GlossRules& rules, MissingGlosses missing) {
+    if (missing.items.empty()) return;
+    MachineTranslator& translator = MachineTranslator::instance();
+    MachineTranslator::Provider provider = translator_provider(rules.config, entry.profile() != nullptr);
+    if (rules.translator_first && !rules.ready) {
+        translator.leave_to_pack(missing.items, rules.context, std::move(provider));
+        return;
+    }
+    std::optional<MachineTranslator::Glosses> packs;
+    if (rules.translator_first) packs = std::move(missing.packs);
+    translator.request(std::move(missing.items), rules.context, std::move(provider), pos_labels(rules.config),
+                       std::move(packs), {entry.id, entry.candidate_revision});
+}
+
+// Before the translations of `words` (a page, a row) are looked up: what is to be asked again by now is asked again,
+// but not for the words on display, which keep what they show: Ctrl, the key before a digit, makes their page again.
+void forget_expired_for(const SessionEntry& entry, const std::vector<std::string>& words) {
+    std::string page = entry.engine->laya_context(translation_context_chars(entry.resources.runtime->config()));
+    for (const std::string& word : words) page += '\x1F' + word;
+    if (page == entry.gloss_page) return;
+    entry.gloss_page = std::move(page);
+    MachineTranslator::instance().forget_expired();
 }
 
 // Learning mode (docs/learning-mode.md): the translation of each candidate on the page, shown
@@ -487,32 +577,22 @@ void add_glosses(const SessionEntry& entry, cxxime::CandidatePresentationPage& p
     if (!entry.resources.runtime) return;
     const cxxime::Config& config = entry.resources.runtime->config();
     if (!learning_mode_shown(config)) return;
-    const auto& entries = entry.engine->context().translation().entries;
-    const std::string context =
-        translator_enabled(config)
-            ? entry.engine->laya_context(translation_context_chars(config))
-            : std::string();
-    std::vector<cxxime::mt::Item> missing;
-    for (std::size_t i = 0; i < page.items.size() && i < entries.size(); ++i) {
-        const cxxime::Candidate& candidate = entries[i].candidate;
-        bool asked = false;
-        page.items[i].gloss = shown_gloss(config, candidate, context, &asked);
-        // Not in the language pack nor asked yet: to the model, when on.
-        const std::string& target = gloss_target(config, candidate);
-        if (page.items[i].gloss.empty() && !asked &&
-            candidate.source != cxxime::CandidateSource::kSymbol &&
-            candidate.source != cxxime::CandidateSource::kPhrase && translator_enabled(config) && !target.empty() &&
-            cxxime::mt::translatable(candidate.text)) {
-            missing.push_back({target, candidate.text, cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
-        }
-    }
     // Issue #69: the open panel shows the highlighted row's translations only, and asks for
     // those (add_expanded_glosses): one page for the translator, the one shown.
-    if (!missing.empty() && !entry.engine->expanded_panel_open() &&
-        may_ask_translator(config, entry.context_reported, entry.private_input)) {
-        MachineTranslator::instance().request(std::move(missing), context,
-                                              translator_provider(config, entry.profile() != nullptr), pos_labels(config));
+    const bool panel_open = entry.engine->expanded_panel_open();
+    if (page.items.empty() && !entry.next_words.empty()) return;  // fill_next_words_presentation has the page
+    if (!panel_open) {
+        std::vector<std::string> words;
+        for (const cxxime::CandidatePresentationItem& item : page.items) words.push_back(item.text);
+        forget_expired_for(entry, words);
     }
+    const GlossRules rules = gloss_rules(entry, config);
+    const auto& entries = entry.engine->context().translation().entries;
+    MissingGlosses missing;
+    for (std::size_t i = 0; i < page.items.size() && i < entries.size(); ++i) {
+        page.items[i].gloss = page_gloss(rules, entries[i].candidate, &missing);
+    }
+    if (!panel_open) ask_translator(entry, rules, std::move(missing));
 }
 
 // Issue #69, learning mode: the translations of the expanded panel's highlighted row, whichever
@@ -525,33 +605,23 @@ void add_expanded_glosses(SessionEntry& entry, cxxime::ExpandedCandidateView& vi
     if (!learning_mode_shown(config)) return;
     const int row = cxxime::expanded_view_highlight_row(view);
     if (row < 0) return;
-    const std::string context =
-        translator_enabled(config)
-            ? entry.engine->laya_context(translation_context_chars(config))
-            : std::string();
-    std::vector<cxxime::mt::Item> missing;
+    const std::pair revision(view.revision, view.candidate_revision);
+    const bool asked = entry.expanded_gloss_revision == revision;
     const std::size_t count = (std::min)(view.cells.size(), view.places.size());
+    std::vector<std::string> words;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (view.places[i].row == row) words.push_back(view.cells[i].text);
+    }
+    forget_expired_for(entry, words);
+    const GlossRules rules = gloss_rules(entry, config);
+    MissingGlosses missing;
     for (std::size_t i = 0; i < count; ++i) {
         if (view.places[i].row != row) continue;
-        cxxime::Candidate& candidate = view.cells[i];
-        bool asked = false;
-        candidate.gloss = shown_gloss(config, candidate, context, &asked);
-        const std::string& target = gloss_target(config, candidate);
-        if (candidate.gloss.empty() && !asked &&
-            candidate.source != cxxime::CandidateSource::kSymbol &&
-            candidate.source != cxxime::CandidateSource::kPhrase && translator_enabled(config) &&
-            !target.empty() && cxxime::mt::translatable(candidate.text)) {
-            missing.push_back({target, candidate.text,
-                               cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
-        }
+        view.cells[i].gloss = page_gloss(rules, view.cells[i], &missing);
     }
-    if (missing.empty() || entry.expanded_gloss_revision == view.revision ||
-        !may_ask_translator(config, entry.context_reported, entry.private_input)) {
-        return;
-    }
-    entry.expanded_gloss_revision = view.revision;
-    MachineTranslator::instance().request(std::move(missing), context,
-                                          translator_provider(config, entry.profile() != nullptr), pos_labels(config));
+    if (missing.items.empty() || asked) return;
+    entry.expanded_gloss_revision = revision;
+    ask_translator(entry, rules, std::move(missing));
 }
 
 // Next words: a word of the page as a candidate (its translation: learning mode's Chinese or
@@ -594,25 +664,13 @@ void fill_next_words_presentation(const SessionEntry& entry, ProcessKeyResult& r
         page.items.push_back(std::move(item));
     }
     if (!config || !learning_mode_shown(*config)) return;
-    const std::string context =
-        translator_enabled(*config)
-            ? entry.engine->laya_context(translation_context_chars(*config))
-            : std::string();
-    std::vector<cxxime::mt::Item> missing;
+    forget_expired_for(entry, entry.next_words);
+    const GlossRules rules = gloss_rules(entry, *config);
+    MissingGlosses missing;
     for (cxxime::CandidatePresentationItem& item : page.items) {
-        const cxxime::Candidate candidate = next_word_candidate(entry, item.text);
-        bool asked = false;
-        item.gloss = shown_gloss(*config, candidate, context, &asked);
-        const std::string& target = gloss_target(*config, candidate);
-        if (item.gloss.empty() && !asked && translator_enabled(*config) && !target.empty() &&
-            cxxime::mt::translatable(candidate.text)) {
-            missing.push_back({target, candidate.text, cxxime::candidate_reads_as_english(candidate) ? "en" : "zh"});
-        }
+        item.gloss = page_gloss(rules, next_word_candidate(entry, item.text), &missing);
     }
-    if (!missing.empty() && may_ask_translator(*config, entry.context_reported, entry.private_input)) {
-        MachineTranslator::instance().request(std::move(missing), context,
-                                              translator_provider(*config, entry.profile() != nullptr), pos_labels(*config));
-    }
+    ask_translator(entry, rules, std::move(missing));
 }
 
 // A modifier key alone: it keeps the next words (Ctrl comes before Ctrl+digit).
@@ -716,7 +774,10 @@ void add_scheme_notice(const SessionEntry& entry, cxxime::CandidatePresentationP
 
 // A plugin asked about this composition, or about the next words before it, does not work.
 void add_plugin_notice(const SessionEntry& entry, cxxime::CandidatePresentationPage& page) {
-    if (page.items.empty() || !entry.resources.runtime || !entry.plugin_notices || !entry.may_use_model()) return;
+    if (page.items.empty() || !entry.resources.runtime || !entry.plugin_notices ||
+        !entry.may_use_plugins(entry.resources.runtime->config())) {
+        return;
+    }
     const cxxime::Engine& engine = *entry.engine;
     const bool pinyin = engine.context().composition_scheme() == cxxime::CompositionScheme::kPinyin;
     const std::string notice = entry.plugin_notices->text(entry.resources.runtime->config(), pinyin && !engine.jyutping_input(),
@@ -824,8 +885,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     result.converted_prefix_bytes = composition.display_converted_prefix_bytes;
     result.focused_preedit_start_bytes = composition.focused_preedit_start_bytes;
     result.focused_preedit_end_bytes = composition.focused_preedit_end_bytes;
-    result.corrected_preedit_start_bytes = composition.corrected_start_bytes;
-    result.corrected_preedit_end_bytes = composition.corrected_end_bytes;
+    result.corrected_keys = std::move(composition.corrected_keys);
     result.preedit_presentation_flags = decorate_pinyin_preedit
             ? cxxime::preedit_presentation_flag(
                 cxxime::PreeditPresentationFlag::SyllableBoundaries)
@@ -834,7 +894,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         result.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::LetterLabels);
     }
-    // PR #88: English begun by Shift+letter has no candidate window (an older DLL: as before).
+    // PR #88: English begun by Shift+letter without candidates has no window (an older DLL: as before).
     if (entry.engine->composition_only() &&
         (entry.client_capabilities & cxxime::kClientCapabilityCompositionOnly) != 0) {
         result.preedit_presentation_flags |=
@@ -1053,8 +1113,6 @@ bool load_dictionary_resources(const std::string& manifest_path, const std::stri
         return false;
     }
     CXXIME_LOG(L"SharedResources: wubi dict loaded");
-    // The user's enabled word lists (word_list_service.h).
-    apply_word_lists(loaded_dict.get(), loaded_wubi_dict.get(), config.uni.common_word);
     // Wubi 86's own words (造词, table_words.h).
     {
         auto words = std::make_shared<cxxime::TableWords>(
@@ -1114,13 +1172,13 @@ std::shared_ptr<cxxime::Dict> load_jyutping_dict(const cxxime::DictionaryManifes
     return dict;
 }
 
-// The 字形 of `variant_id` (languages.zh_hant.variant) with the manifest's regional weights.
+// The 字形 of `variant_id` (languages.zh_hant.variant) with the manifest's regional weights. The converter for 通用
+// too: the language model knows words in Taiwan's forms only (HantForms::taiwan).
 std::shared_ptr<const cxxime::HantForms> load_hant_forms(const cxxime::DictionaryManifest& manifest,
                                                          const std::string& variant_id) {
     const cxxime::Variant variant = cxxime::parse_variant(variant_id).value_or(cxxime::Variant::kGeneric);
     return cxxime::HantForms::load(variant, manifest_role_path(manifest, "pinyin_hant_regions"),
-                                   variant == cxxime::Variant::kGeneric ? nullptr
-                                                                        : cxxime::ScriptConverter::shared());
+                                   cxxime::ScriptConverter::shared());
 }
 
 // The punctuation table with Settings' custom punctuation (issue #43); none without the table.
@@ -1234,7 +1292,7 @@ SharedResourceSnapshot SharedResources::snapshot_for(cxxime::Language chinese,
     const bool hant_table = chinese == cxxime::Language::kHant && table != nullptr;
     const std::shared_ptr<cxxime::Dict> hant = hant_pinyin || hant_table ? hant_pinyin_dict(method) : nullptr;
     const std::shared_ptr<cxxime::Dict> jyutping_words = jyutping ? jyutping_pinyin_dict() : nullptr;
-    std::lock_guard<std::mutex> lock(mutex);
+    std::unique_lock<std::mutex> lock(mutex);
     SharedResourceSnapshot s;
     s.runtime = runtime;
     // Traditional's punctuation is its own table (issue #62).
@@ -1249,27 +1307,34 @@ SharedResourceSnapshot SharedResources::snapshot_for(cxxime::Language chinese,
     if (hant_pinyin && !hant) return s;  // Traditional not usable: never switched to
     if (jyutping && (!jyutping_words || !jyutping_resources)) return s;  // as above
     const std::shared_ptr<cxxime::Dict> words = jyutping ? jyutping_words : hant;
-    std::shared_ptr<const cxxime::EngineRuntimeState>& made =
-        method_runtimes[std::string(cxxime::language_id(chinese)) + "/" + method];
+    const std::string key = std::string(cxxime::language_id(chinese)) + "/" + method;
+    std::shared_ptr<const cxxime::EngineRuntimeState> made = method_runtimes[key];
     if (made && table && made->wubi_dict_ptr() != table->dict) made.reset();  // the table was opened again
     if (made && words && made->pinyin_dict_ptr() != words) made.reset();  // the dictionary was opened again
     if (!made) {
-        cxxime::Config config = table ? cxxime::table_method_config(runtime->config(), chinese, method, *table)
-                                      : cxxime::method_config(runtime->config(), chinese, method);
+        const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = runtime;
+        const std::shared_ptr<const cxxime::PinyinResourceSet> spellings =
+            jyutping ? jyutping_resources : loaded->pinyin_resources_ptr();
+        const std::string current_manifest_path = manifest_path;
+        lock.unlock();
+        cxxime::Config config = table ? cxxime::table_method_config(loaded->config(), chinese, method, *table)
+                                      : cxxime::method_config(loaded->config(), chinese, method);
         // The loaded spellings are those of Simplified's shuangpin scheme; Traditional can have its own.
-        std::shared_ptr<const cxxime::PinyinResourceSet> shuangpin = runtime->shuangpin_resources_ptr();
+        std::shared_ptr<const cxxime::PinyinResourceSet> shuangpin = loaded->shuangpin_resources_ptr();
         const std::string scheme = cxxime::normalize_shuangpin_scheme_ref(config.shuangpin_scheme);
         cxxime::DictionaryManifest manifest;
         if (chinese == cxxime::Language::kHant && method == "shuangpin" &&
-            scheme != cxxime::normalize_shuangpin_scheme_ref(runtime->config().shuangpin_scheme) &&
-            cxxime::load_dictionary_manifest(manifest_path, manifest, nullptr)) {
+            scheme != cxxime::normalize_shuangpin_scheme_ref(loaded->config().shuangpin_scheme) &&
+            cxxime::load_dictionary_manifest(current_manifest_path, manifest, nullptr)) {
             shuangpin = load_shuangpin_resources(manifest, scheme);
         }
         made = cxxime::EngineRuntimeState::create(
-            std::move(config),
-            words ? words : runtime->pinyin_dict_ptr(), table ? table->dict : runtime->wubi_dict_ptr(),
-            jyutping ? jyutping_resources : runtime->pinyin_resources_ptr(), runtime->symbol_table_ptr(),
-            std::move(shuangpin));
+            std::move(config), words ? words : loaded->pinyin_dict_ptr(),
+            table ? table->dict : loaded->wubi_dict_ptr(), spellings, loaded->symbol_table_ptr(), std::move(shuangpin));
+        lock.lock();
+        // Other settings were loaded meanwhile: this one belongs to them no more, but the session that asked gets it (the
+        // new settings are applied to every session).
+        if (made && runtime == loaded) method_runtimes[key] = made;
     }
     if (made) s.runtime = made;  // else (never expected) the loaded settings
     return s;
@@ -1562,6 +1627,7 @@ bool SessionManager::initialize(const std::string& dict_path,
     if (!shared_.load(dict_path, config)) {
         return false;
     }
+    apply_word_lists();
     cxxime::set_diagnostics_config(config->diagnostics);
     cxxime::QueryTrace::set_enabled(config->diagnostics.trace_mode !=
                                     cxxime::DiagnosticTraceMode::kOff);
@@ -1863,6 +1929,7 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
     std::lock_guard<std::mutex> lock(mutex_);
     uint32_t id = next_id_++;
     auto entry = std::make_shared<SessionEntry>();
+    entry->id = id;
     entry->engine = std::move(engine);
     entry->last_activity = std::chrono::steady_clock::now();
     entry->resources = std::move(resources);
@@ -1882,7 +1949,10 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityLongText |
                                cxxime::kClientCapabilityCorrection |
                                cxxime::kClientCapabilityWordEditing |
-                               cxxime::kClientCapabilityMethodCommit);
+                               cxxime::kClientCapabilityMethodCommit |
+                               cxxime::kClientCapabilityLongVoiceText |
+                               cxxime::kClientCapabilityLocalView |
+                               cxxime::kClientCapabilityLocalPopups);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
     const bool segmented_selection =
@@ -1890,6 +1960,7 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
     entry->candidate_revision = segmented_selection ? 1 : 0;
     entry->engine->set_partial_selection_enabled(segmented_selection);
     align_session_to_global(*entry);  // a new program takes the current shared state
+    update_plugin_access(*entry);     // before the client reports a box: plugins.in_private_boxes
     sessions_[id] = entry;
     return id;
 }
@@ -2008,7 +2079,13 @@ void SessionManager::set_score_model(ScoreModel model, const std::shared_ptr<con
     predict_scorer_.follow(config);
 }
 
-bool SessionManager::external_provider_allowed(const SessionEntry& entry) {
+bool SessionManager::external_provider_allowed(const SessionEntry& entry) const {
+    const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+    return runtime && entry.may_use_plugins(runtime->config()) &&
+           (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
+}
+
+bool SessionManager::advanced_model_allowed(const SessionEntry& entry) {
     return entry.may_use_model() &&
            (entry.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
 }
@@ -2020,11 +2097,14 @@ cxxime::ModelProviderInfo SessionManager::provider_info(cxxime::ModelScenario sc
 }
 
 void SessionManager::update_plugin_access(SessionEntry& entry) {
-    const bool allowed = plugin_ranking_ && external_provider_allowed(entry);
+    const bool plugins = external_provider_allowed(entry);
+    const bool allowed = plugin_ranking_ && plugins;
     entry.engine->set_plugin_ranker(allowed ? plugin_ranking_.get() : nullptr);
     entry.engine->set_plugin_composer(allowed ? plugin_composing_.get() : nullptr);
     const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
-    entry.engine->set_choice_scorer(runtime && external_provider_allowed(entry) ? choice_ranker(runtime->config()) : nullptr);
+    cxxime::PluginRanker* choice = runtime ? choice_ranker(runtime->config()) : nullptr;
+    const bool choice_allowed = choice == &choice_scorer_ ? advanced_model_allowed(entry) : plugins;
+    entry.engine->set_choice_scorer(choice_allowed ? choice : nullptr);
 }
 
 cxxime::PluginRanker* SessionManager::choice_ranker(const cxxime::Config& config) {
@@ -2745,6 +2825,7 @@ cxxime::IPCStatus SessionManager::reload_dictionaries() {
 
     if (!shared_.reload_dictionaries())
         return cxxime::IPCStatus::ERR_ENGINE_NOT_INITIALIZED;
+    apply_word_lists();
 
     for (auto& entry : entries) {
         const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
@@ -3040,6 +3121,7 @@ std::vector<cxxime::Language> SessionManager::usable_mixed_scripts(const cxxime:
 void SessionManager::update_mixed_ready() {
     const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
     mixed_ready_ = runtime && mixed_model_.installed(runtime->config());
+    mixed_reads_code_ = !runtime || !mixed_model_.reads_code || mixed_model_.reads_code(runtime->config());
 }
 
 bool SessionManager::switch_language(GlobalVisibleState& state, cxxime::Language to,
@@ -3327,9 +3409,10 @@ bool SessionManager::mixed_view(uint32_t id, cxxime::MixedView* view) {
     if (entry->closing) return false;
     *view = entry->mixed->composing() || !entry->engine ? entry->mixed->view(entry->candidate_revision)
                                                         : zhuyin_line(*entry, entry->candidate_revision);
+    view->private_box = entry->private_input;
     // The settings of now, as ask_mixed_model: an open line keeps its runtime.
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
-    if (entry->mixed_line() && entry->may_use_model() && loaded && loaded->config().uni.enable &&
+    if (entry->mixed_line() && loaded && entry->may_use_plugins(loaded->config()) && loaded->config().uni.enable &&
         own_model_writes(loaded->config())) {
         view->trouble = cxxime::plugin::trouble_text(plugin_host_, cxxime::plugin::Capability::kConvert, loaded->config());
     }
@@ -3391,6 +3474,17 @@ bool may_write(const cxxime::Config& config, UniQueue::Options* options) {
     return own_model_writes(config) ? config.uni.enable : uni_options(config, options);
 }
 
+// Why a box is closed to 高级模型, for the trace (model_trace.h).
+const char* closed_box(const SessionEntry& s) {
+    return s.private_input ? "private" : s.context_reported ? "old_client" : "unknown_box";
+}
+
+// And this box does.
+bool may_write_in(const SessionEntry& s, const cxxime::Config& config, UniQueue::Options* options) {
+    const bool allowed = own_model_writes(config) ? s.may_use_plugins(config) : s.may_use_model();
+    return allowed && may_write(config, options);
+}
+
 }  // namespace
 
 void SessionManager::prepare_mixed(SessionEntry& s, bool ordinary) {
@@ -3403,8 +3497,11 @@ void SessionManager::prepare_mixed(SessionEntry& s, bool ordinary) {
     setup.engine = s.engine.get();
     setup.resources = s.resources;
     UniQueue::Options options;
-    setup.use_model = s.may_use_model() && loaded && may_write(loaded->config(), &options);
+    setup.use_model = loaded && may_write_in(s, loaded->config(), &options);
+    if (loaded && may_write(loaded->config(), &options)) setup.no_model = closed_box(s);
+    setup.session_id = s.id;
     setup.own_model = loaded && own_model_writes(loaded->config());
+    setup.reads_code = mixed_reads_code_;
     setup.model_loaded = mixed_model_.ready();
     setup.can_refresh = (s.client_capabilities & cxxime::kClientCapabilityCandidateRefresh) != 0;
     setup.long_text = (s.client_capabilities & cxxime::kClientCapabilityLongText) != 0;
@@ -3558,7 +3655,7 @@ void SessionManager::ask_mixed_model(uint32_t id, SessionEntry& s) {
     if (!s.mixed->asking()) cancel_request(s.mixed_ticket);
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     UniQueue::Options options;
-    const bool allowed = s.may_use_model() && loaded && may_write(loaded->config(), &options);
+    const bool allowed = loaded && may_write_in(s, loaded->config(), &options);
     const bool own = allowed && own_model_writes(loaded->config());
     while (std::optional<MixedSession::Ask> ask = s.mixed->take_ask()) {
         cancel_request(s.mixed_ticket);
@@ -3876,14 +3973,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         const cxxime::Candidate* candidate = read.empty() ? nullptr : &read.front().candidate;
         if (candidate && resources.runtime) {
             const cxxime::Config& config = resources.runtime->config();
-            const std::string context =
-                translator_enabled(config)
-                    ? engine.laya_context(translation_context_chars(config))
-                    : std::string();
-            bool asked = false;
-            const auto senses = cxxime::decode_candidate_gloss(shown_gloss(config, *candidate, context, &asked));
-            if (!senses.empty()) translation = senses.front().text;
-            if (asked && !translation.empty()) translated_by = translator_provider_key(config);
+            bool by_translator = false;
+            translation = typed_gloss(gloss_rules(s, config), *candidate, &by_translator);
+            if (by_translator) translated_by = translator_provider_key(config);
             const auto& languages = config.translation_space_languages;
             spaced = std::find(languages.begin(), languages.end(),
                                gloss_target(config, *candidate)) != languages.end();
@@ -4092,7 +4184,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     s.plugin_refreshes = 0;
     schedule_plugin_rank(id, s);
     if (!next_lang.empty()) schedule_next_words(id, s, next_lang, ret.commit_text);
-    if (!was_composing && s.engine->context().is_composing()) read_ahead_for_next_words(id, s);
+    if (!was_composing && s.engine->context().is_composing()) {
+        trace_choice_not_asked(s);
+        read_ahead_for_next_words(id, s);
+    }
     return ret;
 }
 
@@ -4116,7 +4211,15 @@ bool SessionManager::voice_plugin_allowed(uint32_t id) {
     std::shared_ptr<SessionEntry> entry = lookup_session(id);
     if (!entry) return false;
     std::lock_guard<std::mutex> lock(entry->mutex);
-    return !entry->closing && entry->may_use_model();
+    const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
+    return !entry->closing && runtime && entry->may_use_plugins(runtime->config());
+}
+
+bool SessionManager::ordinary_box(uint32_t id) {
+    std::shared_ptr<SessionEntry> entry = lookup_session(id);
+    if (!entry) return false;
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    return entry->may_use_model();
 }
 
 void SessionManager::count_typing(const SessionEntry& entry, const GlobalVisibleState& typed, const char* method,
@@ -4420,14 +4523,27 @@ SessionManager::SessionManager()
                        return UniQueue::instance().write(options, priority, lora, std::move(prompt), max_tokens,
                                                          timeout_ms, std::move(done));
                    },
-                   [](UniQueue::Ticket ticket) { UniQueue::instance().cancel(ticket); }} {}
+                   [](UniQueue::Ticket ticket) { UniQueue::instance().cancel(ticket); },
+                   [](const cxxime::Config& config) { return cxxime::uni::mixed_reads_code(config); }},
+      word_lists_(std::make_unique<WordListApplier>([this] {
+          const auto runtime = shared_.snapshot().runtime;
+          return runtime ? WordListTarget{runtime->pinyin_dict_ptr(), runtime->wubi_dict_ptr(), runtime->config().uni.common_word}
+                         : WordListTarget{};
+      })) {}
 
 void SessionManager::set_mixed_model(MixedModel model) {
     mixed_model_ = std::move(model);
     update_mixed_ready();
 }
 
-SessionManager::~SessionManager() { stop_background_continuation(); }
+SessionManager::~SessionManager() {
+    word_lists_.reset();
+    stop_background_continuation();
+}
+
+void SessionManager::apply_word_lists() { word_lists_->apply(); }
+
+void SessionManager::wait_for_word_lists() { word_lists_->wait(); }
 
 void SessionManager::start_background_continuation(RefreshNotifier notifier) {
     std::lock_guard<std::mutex> lock(continuation_mutex_);
@@ -4477,8 +4593,9 @@ void SessionManager::start_background_continuation(RefreshNotifier notifier) {
         [this, builtin = *next_words_builtin_, plugin = *next_words_plugin_](
             const NextWordsWorker::Request& request) mutable {
             if (request.late) return request.late->page();
-            const cxxime::NextWordsAsk ask{request.context, request.lang, request.count,
-                                           &request.runtime->config(), request.chinese_punctuation};
+            cxxime::NextWordsAsk ask{request.context, request.lang, request.count,
+                                     &request.runtime->config(), request.chinese_punctuation};
+            ask.profile = request.profile;
             std::vector<cxxime::NextWordsProvider*> chain;
             if (request.plugin) chain.push_back(&plugin);
             if (request.builtin) chain.push_back(&builtin);
@@ -4563,6 +4680,18 @@ void SessionManager::schedule_continuation(uint32_t id, SessionEntry& entry) {
     if (!continuation_worker_) return;
     continuation_worker_->submit(id, std::move(key), std::move(work), std::move(runtime), delay,
                                  entry.profile() != nullptr);
+}
+
+void SessionManager::trace_choice_not_asked(const SessionEntry& entry) {
+    const bool paused = choice_scorer_.paused();
+    if (!entry.ime_status.chinese_mode() || (!paused && !choice_scorer_.active())) return;
+    if (!advanced_model_allowed(entry)) {
+        trace_model_unused("choice", closed_box(entry), {}, entry.id);
+    } else if (entry.engine->laya_context(1).find_first_not_of(" \t\r\n") == std::string::npos) {
+        trace_model_unused("choice", "no_text", {}, entry.id);
+    } else if (paused) {
+        trace_model_unused("choice", "unavailable", {}, entry.id);
+    }
 }
 
 bool SessionManager::schedule_choice(uint32_t id, SessionEntry& entry, bool refresh) {
@@ -4664,7 +4793,7 @@ void SessionManager::plugins_reconfigured() {
     for (auto& [id, entry] : entries) {
         {
             std::lock_guard<std::mutex> lock(entry->mutex);
-            // A private box, or a client that cannot fetch a page without a key: no plugin is asked.
+            // A box plugins are not allowed in, or a client that cannot fetch a page without a key: none is asked.
             if (entry->closing || !entry->engine->context().is_composing() || !external_provider_allowed(*entry)) {
                 continue;
             }
@@ -4703,14 +4832,14 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     const bool builtin = next_words_builtin_->available(external_allowed, config);
     if (!config.laya.next_words) return note("off in the settings");
     if (!plugin && !builtin) {
-        // A chosen plugin never hands over to the built-in model: no words (private box, no host).
+        // A chosen plugin never hands over to the built-in model: no words (not allowed in this box, no host).
         return note(cxxime::plugin_chosen(config, cxxime::ModelScenario::kNext)
                         ? "a plugin is chosen but not allowed here"
                         : "off in the settings");
     }
-    // 高级联想: Chinese only (English gained nothing), and never in a private box.
+    // 高级联想: Chinese only (English gained nothing).
     std::shared_ptr<const cxxime::plugin::NextRequest> own;
-    if (lang == "zh") own = own_next_question(entry, config);
+    if (lang == "zh") own = own_next_question(entry, config, committed);
     if (builtin && !own) {  // the user's own model has words without it
         bool has_source = false;
         {
@@ -4728,7 +4857,7 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     // F4: the "next words" number. A plugin gets at most that many characters (plugin_host.cc cuts them with
     // steady_text). The built-in model gets the word just committed whole, whatever the number (0 too: D5, user
     // 2026-12-07), and before it the text up to the number's last characters (at most its cap, 512; the decoder then
-    // takes its last tokens): the last max(commit, N) characters. A private box: the committed word alone, never more (no plugin there).
+    // takes its last tokens): the last max(commit, N) characters. A private box: the committed word alone, never more.
     const int next_chars = cxxime::role_chars(config, cxxime::ContextRole::kNext);
     const std::size_t builtin_chars = static_cast<std::size_t>(
         (std::min)(next_chars, cxxime::approx_builtin_cap(cxxime::ContextRole::kNext)));
@@ -4742,7 +4871,15 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
                                        committed);
     }
     request.context = plain_line_breaks(context);
-    if (lang == "zh") request.second = next_words_question(entry, config, committed);
+    if (lang == "zh") {
+        request.second = next_words_question(entry, config, committed);
+        const bool paused = predict_scorer_.paused();
+        if ((paused || predict_scorer_.active()) && !advanced_model_allowed(entry)) {
+            trace_model_unused("next", closed_box(entry), {}, entry.id);
+        } else if (paused) {
+            trace_model_unused("next", "unavailable", {}, entry.id);
+        }
+    }
     request.own = std::move(own);
     if (request.second || request.own) {
         request.until = std::chrono::steady_clock::now() + std::chrono::milliseconds(config.uni.predict.wait_ms);
@@ -4750,7 +4887,8 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
     request.lang = lang;
     request.plugin = plugin;
     request.builtin = builtin;
-    if (!plugin && entry.profile()) request.profile_provider = entry.next_provider;
+    request.profile = entry.profile() != nullptr;
+    if (!plugin && request.profile) request.profile_provider = entry.next_provider;
     request.count = static_cast<size_t>((std::max)(1, (std::min)(config.page_size, 10)));
     // Punctuation marks in the list (user 2026-12-12) as the punctuation keys would type them: full-width with
     // Chinese punctuation, half-width with English punctuation or in English mode. Switching the punctuation closes
@@ -4763,7 +4901,7 @@ void SessionManager::schedule_next_words(uint32_t id, SessionEntry& entry, const
 
 std::shared_ptr<cxxime::PluginRankQuery> SessionManager::next_words_question(
     SessionEntry& entry, const cxxime::Config& config, const std::string& committed) {
-    if (!external_provider_allowed(entry) || !predict_scorer_.active()) return nullptr;
+    if (!advanced_model_allowed(entry) || !predict_scorer_.active()) return nullptr;
     const std::size_t chars = static_cast<std::size_t>(config.uni.predict.context_chars);
     auto question = std::make_shared<cxxime::PluginRankQuery>();
     question->scheme = next_scheme(config);
@@ -4778,7 +4916,8 @@ std::shared_ptr<cxxime::PluginRankQuery> SessionManager::next_words_question(
 }
 
 std::shared_ptr<const cxxime::plugin::NextRequest> SessionManager::own_next_question(SessionEntry& entry,
-                                                                                     const cxxime::Config& config) {
+                                                                                     const cxxime::Config& config,
+                                                                                     const std::string& committed) {
     constexpr int kMostWords = 10;  // as many as the protocol has: the more, the more words both sides know
     const bool chosen = !cxxime::own_model(config.plugins, cxxime::AdvancedFunction::kNext).empty() &&
                         !cxxime::asked_already(config.plugins, cxxime::AdvancedFunction::kNext);
@@ -4787,8 +4926,11 @@ std::shared_ptr<const cxxime::plugin::NextRequest> SessionManager::own_next_ques
     }
     const cxxime::AroundCaret chars = cxxime::advanced_chars(config, cxxime::AdvancedFunction::kNext);
     // No smallest probability: the page's cut-off is for the merged one.
-    auto question = std::make_shared<cxxime::plugin::NextRequest>(cxxime::plugin::next_request(
-        plain_line_breaks(entry.engine->laya_context(static_cast<std::size_t>(chars.before))), "zh", kMostWords, 0.0));
+    // A private box: the committed word alone, as for the other models. The host cuts it to the number.
+    const std::string context =
+        entry.private_input ? committed : entry.engine->laya_context(static_cast<std::size_t>(chars.before));
+    auto question = std::make_shared<cxxime::plugin::NextRequest>(
+        cxxime::plugin::next_request(plain_line_breaks(context), "zh", kMostWords, 0.0, entry.profile() != nullptr));
     question->after = entry.engine->text_after_caret(chars.after);
     question->plugin = cxxime::plugin::identity_of(config.plugins, cxxime::plugin::Capability::kAdvancedNext);
     return question;
@@ -4852,19 +4994,14 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     const cxxime::Config* config = s.resources.runtime ? &s.resources.runtime->config() : nullptr;
     const std::string word = s.next_words[index];
     std::string text = word;
-    bool asked = false;  // issue #78: the translation is the model's (not the language pack's)
+    bool by_translator = false;  // issue #78: the translation is the model's (not the language pack's)
     if (translation) {
         // Learning mode: the first sense of the translation the window shows.
         std::string gloss;
         bool spaced = false;
         if (config) {
             const cxxime::Candidate candidate = next_word_candidate(s, word);
-            const std::string context =
-                translator_enabled(*config)
-                    ? s.engine->laya_context(translation_context_chars(*config))
-                    : std::string();
-            const auto senses = cxxime::decode_candidate_gloss(shown_gloss(*config, candidate, context, &asked));
-            if (!senses.empty()) gloss = senses.front().text;
+            gloss = typed_gloss(gloss_rules(s, *config), candidate, &by_translator);
             const auto& languages = config->translation_space_languages;
             spaced = std::find(languages.begin(), languages.end(), gloss_target(*config, candidate)) !=
                      languages.end();
@@ -4894,7 +5031,7 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     count_typing(s, snapshot_global_state(), translation ? "translate" : "next", ret.commit_text);
     if (cxxime::ProfileStats* stats = s.profile()) {
         if (!s.next_provider.empty()) stats->count_next_taken(s.next_provider, index == 0);
-        if (translation && asked && config) stats->count_translation(translator_provider_key(*config));
+        if (translation && by_translator && config) stats->count_translation(translator_provider_key(*config));
     }
     s.engine->note_committed_text(text);
     ++s.candidate_revision;

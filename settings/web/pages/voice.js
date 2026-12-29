@@ -4,6 +4,8 @@
 // remove, "use this"; one download at a time) and the recognition settings shared by both models and the
 // plugins (device, language, numbers). Everything is decided in C++ (settings/web_api_models.cc): the switch
 // never changes the choice and a download never chooses (user decision, DESIGN section 8).
+// 只输入我的声音 (issue #118, settings/web_api_own_voice.cc): its switch, the speaker model and the voice sample, with
+// the sentence to read. Leaving the page drops a recording.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;
@@ -21,6 +23,7 @@
 
   var root = null;
   var last = null;      // view.models
+  var own = null;       // view.ownVoice
   var listeners = [];
 
   function render(p) {
@@ -41,6 +44,17 @@
       U.block({ anchor: "voice-offline", cls: "sub-links" }, C.link(t("offline.link"), "offline-link") +
         '<span class="models-grow"></span>' + U.btn(t("offline.import"), "voice-import"))
     );
+    var ownVoice = U.card(
+      row({ anchor: "voice-own", title: esc(t("voice.own")), desc: esc(t("voice.own_desc")), ctl: U.sw("voice.own_voice") }) +
+      '<div class="vp-own-missing warn-text" id="vp-own-missing" hidden></div>' +
+      U.block({ anchor: "voice-own-model" }, '<div class="sub"><div class="sub-panel">' + C.head("own", "voice") +
+        '<div class="sub-note">' + esc(t("voice.own_model_hint")) + "</div></div></div>") +
+      row({ anchor: "voice-own-sample", title: esc(t("voice.own_sample")), desc: esc(t("voice.own_sample_hint")),
+        ctl: '<span class="vp-sample-state" id="vp-sample-state" role="status"></span><span class="row-ctl" id="vp-sample-actions"></span>' }) +
+      '<div class="vp-sentence" id="vp-sentence"><p>' + esc(t("voice.own_sentence")) + '</p><div class="vp-level" id="vp-level" aria-hidden="true" hidden><i></i></div></div>' +
+      U.block({ anchor: "voice-own-offline", cls: "sub-links" }, C.link(t("offline.link"), "offline-link") +
+        '<span class="models-grow"></span>' + U.btn(t("offline.import"), "own-import"))
+    );
     var recognize = U.card(
       '<div class="sub-note vp-provided" id="vp-provided" hidden></div>' +
       row({ anchor: "voice-device", attrs: ' data-on="voice.device"', title: esc(label("voice.device")), desc: esc(t("voice.device_hint")), descAttrs: ' id="vp-device-hint"', ctl: U.sel("voice.device", "wide") }) +
@@ -51,6 +65,7 @@
     return U.pageHead(p) +
       U.section(t("voice.card"), main) +
       U.section(t("voice.card_builtin"), models, t("voice.card_builtin_hint")) +
+      U.section(t("voice.card_own"), ownVoice) +
       U.section(t("voice.card_recognize"), recognize);
   }
 
@@ -62,8 +77,36 @@
     return list.map(function (o) { return { v: o.v, text: o.text }; });
   }
 
+  function updateOwn(view) {
+    own = (view && view.ownVoice) || null;
+    if (!own) return;
+    C.paintHead(root, "own", own.model, "own");
+    var missing = root.querySelector("#vp-own-missing");
+    var lines = own.missing.map(function (m) { return "<div>" + esc(m) + "</div>"; }).join("");
+    if (missing.innerHTML !== lines) missing.innerHTML = lines;
+    missing.hidden = !lines;
+    var imp = root.querySelector('[data-act="own-import"]');
+    imp.disabled = !own.model.importEnabled;
+    var s = own.sample;
+    var state = s.saving ? t("voice.own_saving") : s.recording ? t("voice.own_recording", "0") : t(s.there ? "voice.own_sample_there" : "voice.own_sample_none");
+    var line = root.querySelector("#vp-sample-state");
+    // The seconds go on in onProgress.
+    if (line.dataset.state !== state) { line.dataset.state = state; line.textContent = state; }
+    var html = s.saving ? ""
+      : s.recording ? U.btn(t("learning.cancel"), "own-sample-cancel") + '<button type="button" class="btn small primary" data-act="own-sample-done">' + esc(t("voice.own_record_done")) + "</button>"
+      : U.btn(t(s.there ? "voice.own_record_again" : "voice.own_record"), "own-record") +
+        (s.there ? '<button type="button" class="btn small danger" data-act="own-sample-delete">' + esc(t("voice.own_delete")) + "</button>" : "");
+    var actions = root.querySelector("#vp-sample-actions");
+    if (actions.innerHTML !== html) actions.innerHTML = html;
+    var level = root.querySelector("#vp-level");
+    level.hidden = !s.recording || s.saving;
+    if (level.hidden) level.querySelector("i").style.width = "0";
+    root.querySelector("#vp-sentence").classList.toggle("recording", s.recording);
+  }
+
   function update(view) {
     boxes.update(view);
+    if (root) updateOwn(view);
     var m = view && view.models;
     if (!m || !root) return;
     last = m;
@@ -111,6 +154,23 @@
         // "Use this": only the choice (R7); the switch stays as it is.
         B.call("models.choose", { row: "voice", value: qwen ? "@qwen" : "@sensevoice" }).then(C.showResult).catch(C.failed);
         break;
+      case "own-import": C.importOffline("ownVoice.importOffline"); break;
+      case "own-download": B.call("ownVoice.download").then(C.showResult).catch(C.failed); break;
+      case "own-check": B.call("ownVoice.check").then(C.showResult).catch(C.failed); break;
+      case "own-cancel": if (own && own.model.job) B.call("job.cancel", { job: own.model.job }).catch(function () {}); break;
+      case "own-remove":
+        U.confirm(t("window.title"), t("voice.own_remove_confirm"), { ok: t("learning.remove"), danger: true }).then(function (yes) {
+          if (yes) B.call("ownVoice.remove").then(C.showResult).catch(C.failed);
+        });
+        break;
+      case "own-record": B.call("ownVoice.record").then(C.showResult).catch(C.failed); break;
+      case "own-sample-done": B.call("ownVoice.stopRecord").catch(function () {}); break;
+      case "own-sample-cancel": dropRecording(); break;
+      case "own-sample-delete":
+        U.confirm(t("window.title"), t("voice.own_delete_confirm"), { ok: t("voice.own_delete"), danger: true }).then(function (yes) {
+          if (yes) B.call("ownVoice.deleteSample").then(C.showResult).catch(C.failed);
+        });
+        break;
       case "voice0-remove":
       case "voice1-remove":
         U.confirm(t("window.title"), t("voice.remove_model_confirm", a.closest(".sub-panel").querySelector(".model-name").textContent),
@@ -121,8 +181,32 @@
     }
   }
 
+  function dropRecording() {
+    if (own && own.sample.job) B.call("job.cancel", { job: own.sample.job }).catch(function () {});
+  }
+
+  function onOwnProgress(d) {
+    if (d.job === own.sample.job) {
+      if (own.sample.saving) return;
+      root.querySelector("#vp-sample-state").textContent = t("voice.own_recording", String(d.seconds));
+      root.querySelector("#vp-level i").style.width = Math.round(100 * Math.min(1, d.level)) + "%";
+    } else if (d.job === own.model.job) {
+      C.setBar(root, "#own-bar", { done: d.done, total: d.total });
+      root.querySelector("#own-state").innerHTML = '<span class="dot"></span><span>' + esc(d.text) + "</span>";
+    }
+  }
+  function onOwnDone(d) {
+    if (d.job !== own.sample.job && d.job !== own.model.job) return;
+    if (!d.ok) {
+      if (d.error.code !== "cancelled" && d.error.text) U.toast(d.error.text, "error");
+    } else if (d.job === own.sample.job) {
+      U.toast(t("voice.own_saved"));
+    }
+  }
+
   // Download progress between the views.
   function onProgress(d) {
+    if (root && own && d && d.job) onOwnProgress(d);
     if (!last || !d || !last.voice || last.voice.job !== d.job) return;
     var i = last.voice.jobQwen ? 1 : 0;
     C.setBar(root, "#vm" + i + "-bar", { done: d.done, total: d.total });
@@ -131,6 +215,7 @@
   }
   // A download's end: the lists change, never the choice (section 8): say where to choose it.
   function onDone(d) {
+    if (own && d && d.job) onOwnDone(d);
     if (!last || !d || !last.voice || last.voice.job !== d.job) return;
     if (!d.ok) {
       if (d.error && d.error.code !== "cancelled" && d.error.text) U.toast(d.error.text, "error");
@@ -149,7 +234,9 @@
     ]).then(function (id) { if (id === "go") app().goTo("models", "model-voice"); });
   }
   function onActive(d) {
-    if (d && d.active) B.call("models.state").then(function (r) { app().setView(r.view); }).catch(function () {});
+    if (!d || !d.active) return;
+    B.call("models.state").then(function (r) { app().setView(r.view); }).catch(function () {});
+    B.call("ownVoice.state").then(function (r) { app().setView(r.view); }).catch(function () {});
   }
   function listen(type, fn) { B.on(type, fn); listeners.push([type, fn]); }
 
@@ -162,14 +249,16 @@
     listen("app.active", onActive);
     // The models and cards again (another program may have changed them).
     B.call("models.state").then(function (r) { if (root === el) app().setView(r.view); }).catch(function () {});
+    B.call("ownVoice.state").then(function (r) { if (root === el) app().setView(r.view); }).catch(function () {});
   }
   function unmount() {
     boxes.unmount();
+    dropRecording();
     if (root) root.removeEventListener("click", onClick);
     listeners.forEach(function (l) { B.off(l[0], l[1]); });
     listeners = [];
     root = null;
-    last = null;
+    last = own = null;
   }
 
   // Settings search (search.js): one entry per row, `id` = the row's anchor (U.row({anchor})).
@@ -179,6 +268,9 @@
     { id: "voice-text-in-box", title: "voice.text_in_box", desc: "voice.text_in_box_hint", path: "voice.text_in_box", keywords: "语音 实时 上屏 边说边出字 输入框 光标 语音条 voice live text streaming caret input box" },
     { id: "voice-models", title: "voice.card_builtin", desc: "voice.card_builtin_hint", options: ["models.row_sensevoice", "models.row_qwen", "learning.download", "voice.use_this"], keywords: "语音模型 下载 识别 SenseVoice Qwen ASR voice model download" },
     { id: "voice-offline", title: "offline.link", options: ["offline.import"], keywords: "离线包 离线 导入 语音 offline package import" },
+    { id: "voice-own", title: "voice.own", desc: "voice.own_desc", path: "voice.own_voice", keywords: "语音 只识别我 自己的声音 别人 旁边 噪音 说话人 声纹 voice only mine others background speaker" },
+    { id: "voice-own-model", title: "voice.own_model", desc: "voice.own_model_hint", options: ["learning.download"], keywords: "语音 说话人模型 下载 Nemotron speaker model download" },
+    { id: "voice-own-sample", title: "voice.own_sample", desc: "voice.own_sample_hint", options: ["voice.own_record", "voice.own_delete"], keywords: "语音 声音样本 录音 声纹 重录 voice sample record" },
     { id: "voice-device", title: "voice.device", desc: "voice.device_hint", path: "voice.device", keywords: "语音 显卡 GPU DirectML 设备 device" },
     { id: "voice-language", title: "voice.language", desc: "voice.language_hint", path: "voice.language", options: ["voice.lang_auto", "voice.lang_zh", "voice.lang_en", "voice.lang_yue"], keywords: "语音 粤语 普通话 英语 cantonese language" },
     { id: "voice-itn", title: "voice.itn", desc: "voice.itn_hint", path: "voice.itn", keywords: "语音 数字 阿拉伯数字 日期 numbers" },

@@ -24,6 +24,8 @@ public:
         std::string device;
         int threads = 4;
         int idle_seconds = 300;
+        bool large = false;      // the 1.7B
+        int context_tokens = 0;  // Model::Options
     };
     // kBackground runs only while nothing else does, and is ended with kCancelled as soon as another request comes: its
     // caller asks again later. kReadAhead: only of read_ahead().

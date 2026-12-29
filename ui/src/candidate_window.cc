@@ -16,10 +16,12 @@
 #include <cxxime/config.h>
 #include <cxxime/renderer.h>
 #include <cxxime/skin_painter.h>
+#include <cxxime/window_module.h>
 #include <cxxime/window_position.h>
 
 #include "dpi_awareness.h"
 #include "gdi_renderer.h"
+#include "high_contrast.h"
 #include "sparkle.h"
 
 namespace cxxime {
@@ -29,6 +31,7 @@ class CandidateWindow::D2DRenderer : public cxxime::D2DRenderer {};
 
 namespace {
 
+constexpr wchar_t kWindowClass[] = L"ZhiyiIMECandidateWindow";
 constexpr int kPreeditCursorMinimumWidthDips = 2;
 constexpr int kPreeditCursorMaximumWidthDips = 20;
 constexpr int kPreeditCursorHeightPercent = 80;
@@ -47,12 +50,6 @@ constexpr int kGlassCornerDips = 8;
 constexpr int kGlassEdgeDips = 6;
 // A taller caret rectangle is a whole view or window, not a caret (DIP).
 constexpr int kMaximumCaretHeightDips = 256;
-
-bool system_high_contrast_enabled() {
-    HIGHCONTRASTW high_contrast = {sizeof(high_contrast)};
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(high_contrast), &high_contrast, 0) &&
-           (high_contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-}
 
 DWORD system_caret_width() {
     DWORD width = 1;
@@ -304,6 +301,8 @@ CandidateWindow::~CandidateWindow() {
     destroy();
 }
 
+void CandidateWindow::unregister_class() { UnregisterClassW(kWindowClass, own_module()); }
+
 void CandidateWindow::set_skin_painter(std::unique_ptr<SkinPainter> painter) {
     if (hwnd_) return;
     painter_ = std::move(painter);
@@ -324,7 +323,7 @@ UINT CandidateWindow::effective_dpi() const {
 }
 
 bool CandidateWindow::high_contrast_enabled() const {
-    return high_contrast_override_ ? *high_contrast_override_ : system_high_contrast_enabled();
+    return high_contrast_override_ ? *high_contrast_override_ : high_contrast_on();
 }
 
 void CandidateWindow::select_skin() {
@@ -487,7 +486,7 @@ bool CandidateWindow::draws_with_d2d() const {
     return backend_ == RenderBackend::D2D && d2d_renderer_ != nullptr;
 }
 
-// Also where there is no painter (the TSF modules): the geometry comes with the configuration.
+// Also where there is no painter: the geometry comes with the configuration.
 bool CandidateWindow::skin_corners() const {
     return config_ && config_->skin_applied;
 }
@@ -549,15 +548,15 @@ bool CandidateWindow::create(HWND owner, const Config& config) {
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = WndProc;
-    wc.hInstance = GetModuleHandle(nullptr);
-    wc.lpszClassName = L"ZhiyiIMECandidateWindow";
+    wc.hInstance = own_module();
+    wc.lpszClassName = kWindowClass;
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassExW(&wc);
     ScopedDpiAwarenessContext dpi_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                                 (per_pixel_window() ? WS_EX_LAYERED : 0),
-                            L"ZhiyiIMECandidateWindow", L"", WS_POPUP, 0, 0, 300, 30,
-                            owner, nullptr, GetModuleHandle(nullptr), this);
+                            kWindowClass, L"", WS_POPUP, 0, 0, 300, 30,
+                            owner, nullptr, own_module(), this);
     if (hwnd_) {
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         render_ctx_.high_contrast = high_contrast_enabled();
@@ -1475,9 +1474,9 @@ void CandidateWindow::set_mixed(const MixedView& view, const MixedTexts& texts) 
     }
 }
 
-// Screen readers: the window's name is the sentence of 混输.
+// Screen readers: the window's name is the sentence of 混输, but not what is typed in a private box.
 void CandidateWindow::name_window() {
-    std::wstring name = mixed_view_.open ? utf8_to_wstring(mixed_view_.text) : std::wstring();
+    std::wstring name = mixed_view_.open && !mixed_view_.private_box ? utf8_to_wstring(mixed_view_.text) : std::wstring();
     if (!hwnd_ || name == window_name_) return;
     window_name_ = std::move(name);
     SetWindowTextW(hwnd_, window_name_.c_str());
@@ -1910,10 +1909,8 @@ void CandidateWindow::update_content(const CandidatePage& page) {
                             preedit_has_syllable_boundaries_, false, text_top, text_height, x);
         const std::size_t aux_suffix =
             aux_suffix_bytes_ <= preedit_text_.size() - converted ? aux_suffix_bytes_ : 0;
-        if (converted <= corrected_start_ && corrected_start_ < corrected_end_ &&
-            corrected_end_ <= preedit_text_.size() - aux_suffix) {
-            mark_preedit_runs(render_ctx_, hdc, hf, corrected_start_, corrected_end_,
-                              PreeditRunKind::Corrected);
+        for (const KeyRange& keys : key_ranges_within(corrected_keys_, converted, preedit_text_.size() - aux_suffix)) {
+            mark_preedit_runs(render_ctx_, hdc, hf, keys.begin, keys.end, PreeditRunKind::Corrected);
         }
         if (aux_suffix != 0) {
             mark_preedit_runs(render_ctx_, hdc, hf, preedit_text_.size() - aux_suffix,

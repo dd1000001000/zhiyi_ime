@@ -2,6 +2,7 @@
 
 #include "config_store.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -10,7 +11,11 @@
 
 #include <json.hpp>
 
+#include <cxxime/data_path.h>
+#include <cxxime/machine_translation.h>
+#include <cxxime/model_provider.h>
 #include <cxxime/problem_log.h>
+#include <cxxime/uni_model.h>
 
 namespace {
 
@@ -112,8 +117,9 @@ bool atomic_write_file(const std::wstring& path, const std::string& contents,
 // who used an earlier version (settings or learned words in the user folder) and never chose
 // the pairs keeps the old ones: they are written into the user's settings once. For a new user
 // "none" is written, so the files typing makes do not pass for an earlier version's at the next
-// start. False: the settings have the pairs already.
-bool settle_fuzzy_pairs(const std::wstring& user_path, nlohmann::json* user_config) {
+// start; so are the keys for punctuation and full/half width, which a file without them has from
+// before 1.9.5 (Config::load_user). False: the settings have the pairs already.
+bool settle_first_settings(const std::wstring& user_path, nlohmann::json* user_config) {
     if (user_config->contains("engine") && (*user_config)["engine"].is_object() &&
         (*user_config)["engine"].contains("fuzzy_groups")) {
         return false;
@@ -130,10 +136,34 @@ bool settle_fuzzy_pairs(const std::wstring& user_path, nlohmann::json* user_conf
     }
     (*user_config)["engine"]["fuzzy_groups"] =
         earlier_user ? nlohmann::json::array({"en_eng", "in_ing"}) : nlohmann::json::array();
+    if (!earlier_user) {
+        (*user_config)["shortcuts"] = {{"punct_toggle", "disabled"}, {"shape_toggle", "disabled"}};
+    }
     return true;
 }
 
 } // namespace
+
+std::vector<std::string> take_out_missing_plugins(cxxime::Config* config) {
+    cxxime::Config::PluginsConfig& plugins = config->plugins;
+    const bool plugin_translated = cxxime::translate_plugin_chosen(*config);
+    std::vector<std::string> missing;
+    for (std::string* id : {&plugins.rank, &plugins.compose, &plugins.next, &plugins.translate,
+                            &plugins.translate_paused, &plugins.voice, &plugins.voice_paused, &plugins.convert,
+                            &plugins.correct, &plugins.remember, &plugins.advanced_rank, &plugins.advanced_next}) {
+        if (!cxxime::valid_plugin_id_syntax(*id)) continue;
+        const DWORD attributes = GetFileAttributesW(utf8_to_wide(cxxime::user_data_path("plugins") + "\\" + *id).c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+        if (std::find(missing.begin(), missing.end(), *id) == missing.end()) missing.push_back(*id);
+        id->clear();
+    }
+    // Settings switches the built-in translator off when a plugin is chosen, and it may never have had a device.
+    if (plugin_translated && plugins.translate.empty()) {
+        config->mt_enable = true;
+        if (config->mt_device.empty()) config->mt_device = cxxime::mt::kCpuDevice;
+    }
+    return missing;
+}
 
 bool ConfigStore::initialize(const std::string& base_config_path,
                              const std::string& user_config_path, const std::string& themes_path,
@@ -184,10 +214,10 @@ bool ConfigStore::initialize(const std::string& base_config_path,
             }
             return false;
         }
-        const bool settled_fuzzy_pairs = settle_fuzzy_pairs(user_path, &parsed);
+        const bool settled = settle_first_settings(user_path, &parsed);
         user_json = parsed.dump(4);
         unsigned long write_error = ERROR_SUCCESS;
-        if (settled_fuzzy_pairs && !atomic_write_file(user_path, user_json + "\n", &write_error)) {
+        if (settled && !atomic_write_file(user_path, user_json + "\n", &write_error)) {
             cxxime::log_problem("config", "cannot write " + user_config_path + ": " +
                                               cxxime::windows_error_text(write_error));
         }
@@ -346,6 +376,11 @@ bool ConfigStore::build_effective_config(const std::string& user_config_json,
         }
         return false;
     }
+    // The user's file keeps the choice: the plugin serves again once it is imported and confirmed.
+    take_out_missing_plugins(candidate.get());
+    // The text services take this key from the program in front: not while 改错 cannot work. Settings has the
+    // configuration built again when a model comes or goes.
+    if (!cxxime::uni::correct_ready(*candidate)) candidate->correct_shortcut = {};
     skin_loader_.apply(candidate.get());  // never fails a save
     set_failure(failure, ConfigStoreFailure::kNone);
     *config = std::move(candidate);

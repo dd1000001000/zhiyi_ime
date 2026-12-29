@@ -9,7 +9,7 @@ A plugin is a program you install yourself. It can replace Zhiyi's built-in mode
 | Word choice | `rank` | puts candidate words and English word completions in order |
 | Sentences | `compose` | scores the whole sentences for long pinyin, or writes them itself |
 | Next words | `next` | suggests the words likely to follow |
-| Translation | `translate` | translates candidates in learning mode that the language pack lacks |
+| Translation | `translate` | translates candidates in learning mode that the language pack lacks, or all of them with "Translate everything with the model" on |
 | Voice | `voice` | recognizes the recordings of voice input |
 | Mixed typing | `convert` | writes a whole line of pinyin and English as text |
 | Correct text | `correct` | sets a piece of text right |
@@ -49,19 +49,24 @@ The rows are independent: each uses either the built-in model or one plugin. Wor
   answer, mixed typing keeps the sentence Zhiyi composed itself, and nothing is corrected or noted.
 - **The switch of each feature still counts.** Those for word choice, sentences and next words are on the General page, for
   translation on the Learning page, for voice on the Voice input page. While it is off, the plugin is not called.
+- **With "Type only what I say" on** (Voice input page, off by default), a voice plugin gets the sound only after the user has finished, with other
+  voices muted. This goes for `"stream"` plugins too, so they show no text while the user speaks. It needs the speaker model and a voice sample:
+  without them the plugin gets the recording as if the switch were off. If the muting fails, it gets the whole recording at the end.
 - **"Context"** is how many characters before the caret go to the plugin at most; you can also send none. With 64 or more, and enough text there, the plugin
   gets three quarters to all of that number, for the reason given under [Protocol 0](#protocol-0). An old number in the config file that is not one of
   the choices goes down to the nearest one; 1–31 becomes 0. The built-in models always use the default
   numbers, which cannot be changed. Correction has a fixed number and automatic notes no context, see [Privacy](privacy.en.md#model-plugins-off-by-default-not-part-of-this-program).
 - **You see when a plugin has a problem**: typing goes on, and the candidate window shows a line "⚠ plugin name: reason", such as a wrong key, no
   connection or out of credit. It goes with the next proper answer. For automatic notes it is in Settings only.
-- When the chosen plugin is gone or cannot be used, its row is marked "(missing)"; "Fix" goes back to a built-in model.
+- While the chosen plugin is not on this computer, the built-in model is used and Settings says so; once the plugin is imported and confirmed again, it
+  serves again. A plugin that is there but cannot be used is not replaced by the built-in model. For translation and voice, "Fix" goes back to a built-in model.
 
 ### Confirmation
 
 A confirmation covers the whole plugin folder: when any file is added, removed, renamed or changed, or the program's path changes, you
-are asked again. Only folders named `__pycache__` do not count. It holds on this computer only: a backup carries the plugins, but on
-another computer you confirm them again.
+are asked again. Only folders named `__pycache__` do not count. It holds on this computer only. An exported backup has neither the
+plugins nor their data, because they may hold keys. On another computer import the same plugin again and click "Reload" to confirm it: what had it
+chosen uses it again.
 
 Zhiyi checks the folder before each start of the plugin, which takes a little longer with a big model. If files change while the plugin
 runs, it keeps running, and the next reload or restart of Zhiyi asks for the confirmation.
@@ -214,7 +219,9 @@ It is not called with fewer than two words to compare, nor when the first candid
 
 The request:
 
-- `scheme` is `"pinyin"` (full pinyin, shuangpin, Zhuyin), `"wubi"` (Wubi and other code tables) or `"english"`.
+- `scheme` is `"pinyin"` (full pinyin, shuangpin, Zhuyin), `"wubi"` (Wubi and other code tables) or `"english"`. In the code tables of
+  Simplified Chinese only a word whose code is exactly `input` can go first (any word when none has it); with a single such word, or a
+  word on the page the user picked before, the plugin is not called.
 - `input` is the typed code. `pinyin` is the full pinyin of the first candidate covering the whole code, syllables separated by `'`; it is
   empty for `wubi` and absent for `english`.
 - `context` has at most the number of characters the user picked (128 by default); its line breaks may be `\r\n` or `\r`.
@@ -230,7 +237,7 @@ The answer:
 - For advanced word choice the request also has `after`: the text behind the caret, 16 characters by default, `""` when there is none.
 - The candidate with the highest score moves to first place; the others keep their order, and so do ties. When the user has set "Put the
   pick" to Second, it goes second.
-- When the user has turned on "Only lift exact pinyin matches to the top" and some candidates spell the input in full, only those can win.
+- When the user has turned on "Only fully typed words go first" and some candidates spell the input in full, only those can win.
 - The default order is shown at once and refreshed by the answer. If the user has typed on, paged or moved the highlight, the answer is not
   used. Space always commits the first candidate shown at that moment.
 - The same input, context and candidates are answered from a cache. `null` is kept too, so a passing problem, such as a service that cannot be reached,
@@ -310,7 +317,7 @@ default composer. The plugin may score these sentences, write sentences itself, 
 
 - `op` is `"add"`, `"change"` or `"delete"`; 16 are read at most. A note has 4 to 256 characters and no line breaks; a `locked` one may not be touched.
   `null` when there is nothing to note.
-- Zhiyi checks each edit and drops the unsuitable ones. Copy what was typed; use `change` only when it mentions the old note, else `add`.
+- Zhiyi checks each edit and drops the unsuitable ones. Copy what was typed; use `change` only when it mentions the old note, else `add`, and `delete` only when it asks to forget or delete that note.
 
 All three are due after 30 seconds (`playground.uni.own_model.timeout_ms`). Then, or when the answer is no longer needed, Zhiyi sends the notification
 `{"jsonrpc":"2.0","method":"cancel","params":{"id":5}}`. The request must still be answered once within 10 seconds, error `-32800` will do; otherwise the
@@ -331,7 +338,9 @@ was typed.
 
 ## When a plugin is not called
 
-- in boxes a program marks as password or private; nothing is sent there;
+- in boxes a program marks as password or private; by default nothing is sent there. With "Use plugins in password boxes and incognito windows too"
+  on (Settings > General) plugins are called as usual, but without the text around the caret; next words get only the word just committed.
+  Advanced word choice needs text before the caret, and correction and automatic notes do not work there, so these three are still not called;
 - in programs opened before Zhiyi was updated, until they are reopened;
 - for symbol input, U / V mode and the English candidates mixed into Chinese typing;
 - for Jyutping (word choice, sentences and advanced word choice); advanced word choice is not used for imported code tables either, and advanced next

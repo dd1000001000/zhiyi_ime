@@ -35,6 +35,8 @@ void register_lists_handlers(WebApi& api);
 void register_data_handlers(WebApi& api);
 // web_api_models.cc: models (plugins and their consent, translator, voice).
 void register_models_handlers(WebApi& api);
+// web_api_own_voice.cc: the Voice page's 只输入我的声音; called by register_models_handlers.
+void register_own_voice_handlers(WebApi& api);
 // web_api_input.cc: languages and input (issue #62), the languages and each method's settings.
 void register_input_handlers(WebApi& api);
 // web_api_tables.cc: the shape-code tables (issue #76): import, rename, reimport, export, delete,

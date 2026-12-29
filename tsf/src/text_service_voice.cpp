@@ -10,8 +10,6 @@
 // It is not final: no key keeps it, and whatever ends the recording without a text removes it.
 #include "text_service.h"
 
-#include <cstring>
-
 #include "config_coordinator.h"
 #include "text_before_caret.h"
 
@@ -19,10 +17,6 @@ namespace {
 
 constexpr UINT kVoicePollMs = 100;
 constexpr int kMaxFocusGapPolls = 10;  // about 1 s; Excel opening a cell takes a few ms (#45)
-
-std::string voice_text_of(const cxxime::IPCResponse& response) {
-    return std::string(response.voice_text, strnlen_s(response.voice_text, sizeof(response.voice_text)));
-}
 
 }  // namespace
 
@@ -43,7 +37,10 @@ void TextService::_stop_voice_poll(bool cancel, bool keep_live) {
     if (!_voicePolling) return;
     _voicePolling = false;
     if (_configWindow) KillTimer(_configWindow, cxxime_tsf::TIMER_CXXIME_VOICE_POLL);
-    if (cancel && _sessionId && _client.is_connected()) _client.voice_cancel(_sessionId);
+    if (cancel && _sessionId && _client.is_connected()) {
+        _client.voice_cancel(_sessionId);
+        _show_popups(_client.take_response_view());
+    }
 }
 
 void TextService::_poll_voice() {
@@ -59,7 +56,9 @@ void TextService::_poll_voice() {
         return;
     }
     cxxime::IPCResponse response = {};
-    if (!_client.voice_status(_sessionId, response, _voiceLive)) {
+    const bool answered = _client.voice_status(_sessionId, response, _voiceLive);
+    _show_popups(_client.take_response_view());
+    if (!answered) {
         _stop_voice_poll(false);
         return;
     }

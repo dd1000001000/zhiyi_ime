@@ -38,9 +38,11 @@ assert GRAPH in FILES
 OLD_FILES = ["laya_decoder.int8.onnx", "laya_decoder_memory.int8.onnx", "laya_decoder_step.int8.onnx",
              "laya.one.next.slim.onnx", "laya.one.w4.onnx", "laya.next.head.w4.onnx", "laya.next.step.w4.onnx",
              "rl_agent_config.json"]
-# The model: 知意 zhen-feather-1222 (= -1212 trained one more round as a whole, then averaged with it 0.7 / 0.3: it also
+# The model: 知意 zhen-feather-1225 (= -1222 trained two more rounds as a whole on long candidates and hard long rows,
+# averaged 0.7 / 0.3 with its start after each; the same inputs, outputs, tokenizer, rows and vocabulary files as
+# -1222). Before: -1222 (1.9.3-1.9.4; = -1212 trained one more round as a whole, then averaged with it 0.7 / 0.3: it also
 # reads Simplified pinyin with typed tones, and Array 30 / Dayi codes behind the marks "array:" / "dayi:", none of which
-# the engine sends; the same inputs, outputs, tokenizer, rows and vocabulary files as -1212). Before: -1212 (1.8.2-1.9.2;
+# the engine sends; the same files as -1212 but for the graph). Before: -1212 (1.8.2-1.9.2;
 # = -1206 with its next-word decoder retrained to offer punctuation marks, next_rows.json marks_zh / marks_en). All are
 # Feather in Mini's structure (pre-trained, then trained jointly): word choice and next words as before
 # (next words with a Chinese word-list start vector, dec_word), composition by the decoder (one encoder run, a beam

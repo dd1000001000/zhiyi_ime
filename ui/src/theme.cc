@@ -39,7 +39,7 @@ static int preedit_font_size(const Config& cfg) {
 // 混输's dotted line on a dark background; a light one keeps Theme's own amber.
 static constexpr Color kUnsureOnDark{255, 184, 77, 255};
 
-static bool is_dark(const Color& c) { return c.r * 299 + c.g * 587 + c.b * 114 < 128000; }
+bool is_dark(const Color& c) { return c.r * 299 + c.g * 587 + c.b * 114 < 128000; }
 
 static Theme theme_from_scheme(const Config& cfg, const std::string& name) {
     const Config::SchemeColors* s = find_scheme(cfg, name);

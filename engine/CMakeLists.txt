@@ -46,6 +46,7 @@ add_library(cxxime-engine STATIC
     src/reading_match.cc
     src/pinyin_composer.cc
     src/pinyin_path_filter.cc
+    src/composition_aux.cc
     src/slot_aux.cc
     src/direct_aux.cc
     src/pinyin_partial_candidates.cc
@@ -78,6 +79,7 @@ add_library(cxxime-engine STATIC
     src/glossary.cc
     src/candidate_placement.cc
     src/method_traits.cc
+    src/table_choice.cc
     src/zhuyin_layout.cc  # issue #62 Z1 (data line)
     src/zhuyin_input.cc
     src/zhuyin_processor.cc
@@ -161,7 +163,27 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         src/voice_recognizer.cc
         src/qwen_asr.cc
         src/voice_files.cc
+        src/own_voice.cc
+        # The candidate search (lattice/lattice.h); with the n-gram, so 64-bit only.
+        src/lattice/syllables.cc
+        src/lattice/word_index.cc
+        src/lattice/keyboard.cc
+        src/lattice/spelling_table.cc
+        src/lattice/spelling_rules.cc
+        src/lattice/zhuyin_spellings.cc
+        src/lattice/word_chart.cc
+        src/lattice/sentence_search.cc
+        src/lattice/readings.cc
+        src/lattice/page_order.cc
+        src/lattice/lattice.cc
+        # ... and the candidate pages made from it.
+        src/lattice_source.cc
+        src/lattice_page.cc
+        src/engine_lattice.cc
+        src/engine_lattice_models.cc
+        src/engine_lattice_zhuyin.cc
     )
+    target_include_directories(cxxime-engine PRIVATE src)
     # Offline translation (machine_translation.h) and 高级模型 (uni_model.h; normaliz: its text as NFC):
     # llama-server.exe over HTTP on 127.0.0.1.
     target_link_libraries(cxxime-engine PUBLIC winhttp ws2_32 bcrypt normaliz)
@@ -174,6 +196,6 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         ${LAYA_ORT_DIR}/lib/DirectML.dll
         CACHE INTERNAL "ONNX Runtime DLLs shipped next to cxxime-server.exe")
 else()
-    target_sources(cxxime-engine PRIVATE src/laya_rerank_stub.cc)
+    target_sources(cxxime-engine PRIVATE src/laya_rerank_stub.cc src/engine_lattice_stub.cc)
     set(LAYA_ORT_RUNTIME_FILES "" CACHE INTERNAL "ONNX Runtime DLLs shipped next to cxxime-server.exe")
 endif()

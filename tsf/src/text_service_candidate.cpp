@@ -152,6 +152,7 @@ bool TextService::_publish_candidate_ui_element() {
             _prepare_host_candidate_compatibility();
         }
         show_external = _candidateUiElement->begin(_threadMgr, _effectiveDocumentMgr);
+        _hostDrawsCandidates = !show_external;
         _candidatePresentation.set_ownership(
             show_external ? cxxime_tsf::CandidateOwnership::kExternal
                           : cxxime_tsf::CandidateOwnership::kHost);
@@ -175,6 +176,7 @@ bool TextService::_publish_candidate_ui_element() {
 }
 
 bool TextService::set_candidate_ui_element_shown(bool show) {
+    _hostDrawsCandidates = !show;
     if (!show) {
         _candidatePresentation.set_ownership(cxxime_tsf::CandidateOwnership::kHost);
         _hide_external_candidate_window("hide:ui_element_show");
@@ -344,7 +346,7 @@ bool TextService::select_global_candidate_from_ui(uint32_t global_index,
     if (!_candidatePresentation.has_candidates()) {
         return false;
     }
-    // Known here only when it is on the page: the server draws the panel.
+    // Known here only when it is on the page: the rest of the panel is the server's.
     const cxxime::CandidatePresentationPage& page = _candidatePresentation.page();
     const size_t on_page = static_cast<size_t>(global_index) - static_cast<size_t>(page.page_offset);
     const std::string text = on_page < page.items.size() ? page.items[on_page].text : std::string();

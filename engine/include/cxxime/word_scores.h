@@ -14,6 +14,7 @@
 namespace cxxime {
 
 struct Config;
+class Dict;
 
 // ln P of a word up to a constant the whole list shares; nullopt: no opinion.
 using Score = std::optional<double>;
@@ -27,7 +28,10 @@ std::vector<Score> average_scores(const std::vector<Score>& a, const std::vector
 std::vector<std::size_t> order_by_score(const std::vector<Score>& scores);
 
 // What the choice LoRA reads as the typed input, in the units it was trained with, joined by spaces.
-std::string pinyin_units(const std::string& keys);     // "woshizh" -> "wo shi zh"; ' separates
+std::string pinyin_units(const std::string& keys);     // "woshizh" -> "wo shi zh"; ' separates; the longest syllable first
+// Typed full pinyin, cut where the words of `dict` are most likely (issue #106): "keneng" -> "ke neng", not "ken eng". Only
+// the system's words count, so that the training data can be cut by the same code. What is one syllable stays one (xian).
+std::string pinyin_units(const std::string& keys, const Dict& dict);
 std::string zhuyin_units(const std::string& symbols);  // "ㄋㄧˇ ㄏㄠˇ" -> "su3 cl3" (the 大千 keys, whatever the layout)
 // "pc" with "pin:cap" -> "p c": how much of each of the word's syllables was typed. Keys that are not their
 // beginnings (the lazy sounds): the syllables in full. `syllables` are joined by ' or :.

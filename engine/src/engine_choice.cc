@@ -23,9 +23,15 @@
 namespace cxxime {
 namespace {
 
+// Full pinyin in the units the LoRA learned: `dict` is null for one that learned the longest syllables.
+std::string full_pinyin_units(const std::string& keys, const Dict* dict) {
+    return dict ? pinyin_units(keys, *dict) : pinyin_units(keys);
+}
+
 // The syllables the keys of 双拼 spell, the half-typed one as typed: "nih" with "ni'hui" -> "ni h", "niv" with "ni'zhong" ->
-// "ni zh". Keys that do not spell `syllables`: these in full.
-std::string shuangpin_units(const std::string& keys, const std::string& syllables, const PinyinResourceSet& resources) {
+// "ni zh". Keys that do not spell `syllables`: these in full, or the full pinyin typed (Candidate::shuangpin_bridge).
+std::string shuangpin_units(const std::string& keys, const std::string& syllables, const PinyinResourceSet& resources,
+                            const Dict* dict) {
     std::string units;
     std::size_t typed = 0;
     for (std::size_t at = 0; at < syllables.size() && typed < keys.size();) {
@@ -43,7 +49,7 @@ std::string shuangpin_units(const std::string& keys, const std::string& syllable
         units += whole ? syllable : one_key_initial ? syllable.substr(0, 2) : std::string(1, keys[typed]);
         typed += whole ? 2 : 1;
     }
-    return typed == keys.size() ? units : pinyin_units(syllables);
+    return typed == keys.size() ? units : full_pinyin_units(syllables, dict);
 }
 
 std::size_t characters(const std::string& text) {
@@ -72,6 +78,7 @@ std::string Engine::choice_scheme(CompositionScheme scheme) const {
         case InputMethod::kJyutping:
             return "jyutping";
         case InputMethod::kWubi:
+        case InputMethod::kHantTable:
             return table_scheme(config);
         case InputMethod::kNone:
             break;
@@ -79,11 +86,18 @@ std::string Engine::choice_scheme(CompositionScheme scheme) const {
     return "";
 }
 
+bool Engine::choice_active() const {
+    if (!choice_scorer_ || !runtime_) return false;
+    // The 0.5B is never asked in a private box; the user's own model is a plugin like the others.
+    const bool allowed = own_choice_model(runtime_->config()) ? may_use_plugins() : !private_input_;
+    return allowed && choice_scorer_->active();
+}
+
 bool Engine::choice_ranks_alone(CompositionScheme scheme) const {
     const Config& config = runtime_->config();
     return scheme == CompositionScheme::kWubi && config.script == Language::kHant && config.laya.rank &&
-           !stage_active(ModelScenario::kRank, /*plugin=*/false, scheme) && choice_scorer_ && !private_input_ &&
-           choice_scorer_->active() && !choice_scheme(scheme).empty() && choice_scorer_->reads(choice_scheme(scheme));
+           !stage_active(ModelScenario::kRank, /*plugin=*/false, scheme) && choice_active() &&
+           !choice_scheme(scheme).empty() && choice_scorer_->reads(choice_scheme(scheme));
 }
 
 std::vector<std::string> Engine::own_words(CompositionScheme scheme, const TranslationResult& result) const {
@@ -98,7 +112,7 @@ std::vector<std::string> Engine::own_words(CompositionScheme scheme, const Trans
 SecondScores Engine::choice_for_page(const CompositionState& state, const TranslationResult& result,
                                      const std::string& zhuyin, const std::string& syllables) {
     // The pieces of a zhuyin sentence and the direct aux codes' own reading are no pages: not asked.
-    if (!choice_scorer_ || private_input_ || direct_aux_pass_ || zhuyin_span_text_ || !choice_scorer_->active()) return {};
+    if (direct_aux_pass_ || zhuyin_span_text_ || !choice_active()) return {};
     PluginRankQuery query;
     query.scheme = choice_scheme(state.active().scheme);
     if (query.scheme.empty() || !choice_scorer_->reads(query.scheme)) return {};
@@ -115,31 +129,38 @@ SecondScores Engine::choice_for_page(const CompositionState& state, const Transl
         for (const char key : input) query.input += static_cast<char>(std::tolower(static_cast<unsigned char>(key)));
     } else {
         const PinyinResourceSet* resources = shuangpin_input() && !syllables.empty() ? active_pinyin_resources() : nullptr;
-        query.input = resources ? shuangpin_units(input, syllables, *resources) : pinyin_units(input);
+        const Dict* dict = choice_scorer_->word_units() ? &runtime_->pinyin_dict() : nullptr;
+        query.input = resources ? shuangpin_units(input, syllables, *resources, dict) : full_pinyin_units(input, dict);
         query.pinyin = query.input;
     }
     if (query.input.empty()) return {};
     if (!own_choice_model(runtime_->config())) query.user_words = own_words(state.active().scheme, result);
-    return [this, &state, query = std::move(query)](const std::vector<std::string>& words) {
-        return choice_scores(state, query, words);
-    };
+    return second_scores(state, std::move(query));
+}
+
+SecondScores Engine::second_scores(const CompositionState& state, PluginRankQuery query) {
+    const Config::UniConfig::Choice& choice = runtime_->config().uni.choice;
+    return {[this, &state, query = std::move(query)](const std::vector<std::string>& words) {
+                return choice_scores(state, query, words);
+            },
+            choice_scorer_->word_units() ? choice.weight : choice.other_weight};
 }
 
 SecondScores Engine::choice_for_english(const CompositionState& state, const std::string& typed) {
-    if (!choice_scorer_ || private_input_ || !choice_scorer_->active()) return {};
+    if (!choice_active()) return {};
     PluginRankQuery query;
     query.scheme = "english";
     query.input = query.keys = typed;
-    return [this, &state, query = std::move(query)](const std::vector<std::string>& words) {
-        return choice_scores(state, query, words);
-    };
+    return second_scores(state, std::move(query));
 }
 
 std::vector<Score> Engine::choice_scores(const CompositionState& state, PluginRankQuery query,
                                          const std::vector<std::string>& words) {
     const AroundCaret chars = advanced_chars(runtime_->config(), AdvancedFunction::kRank);
     query.context = text_before(state, static_cast<std::size_t>(chars.before));
+    if (query.context.find_first_not_of(" \t\r\n") == std::string::npos) return {};  // it chooses by the text before
     query.after = text_after_caret(chars.after);
+    query.profile = may_record();
     const bool only_characters = characters_only(query.scheme) && !own_choice_model(runtime_->config());
     // Of the user's words those that are compared, in the order of the page.
     std::vector<std::string> own;
@@ -166,16 +187,13 @@ std::vector<Score> Engine::choice_scores(const CompositionState& state, PluginRa
     return {};
 }
 
-// As Quick's page (LayaRerank::apply): text before the caret is needed; where candidates have exactly the code typed, only
-// one of those may go first, and a single one stays where it is.
+// As Quick's page (LayaRerank::apply): where candidates have exactly the code typed, only one of those may go first, and a
+// single one stays where it is.
 void Engine::rank_with_choice(const CompositionState& state, TranslationResult& result, const SecondScores& second_scores,
                               const std::function<bool(const Candidate&)>& spells_exactly) {
     const Config& config = runtime_->config();
     const std::string& input = state.active().input;
     const bool table = state.active().scheme == CompositionScheme::kWubi;
-    const std::string before =
-        text_before(state, static_cast<std::size_t>(advanced_chars(config, AdvancedFunction::kRank).before));
-    if (before.find_first_not_of(" \t\r\n") == std::string::npos) return;
     const std::vector<std::size_t> compared = plugin_rank_entries(
         result, input, static_cast<std::size_t>((std::max)(2, config.laya_candidate_count())));
     if (compared.size() < 2) return;

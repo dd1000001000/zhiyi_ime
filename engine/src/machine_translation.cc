@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
-#include <mutex>
 #include <thread>
 
 #include <json.hpp>
@@ -305,18 +304,9 @@ std::string student_prompt(const Item& item, const std::string& context) {
 
 struct LlamaServer::Impl {
     LlamaProcess process;
-    std::mutex page_mutex;
-    std::string last_page;  // the context and languages of the last page (page_key)
 };
 
 namespace {
-
-// What the prompts of a page share besides the instruction: its context and its languages.
-std::string page_key(const std::vector<Item>& items, const std::string& context) {
-    std::string key = context;
-    for (const Item& item : items) key += "\x1f" + item.source + ">" + item.target;
-    return key;
-}
 
 // A /completion answer (the student prompt) into a translation, with its parts of speech.
 void read_completion(const nlohmann::json& answer, const Item& item, Translation* out) {
@@ -342,11 +332,7 @@ bool LlamaServer::running() const { return impl_->process.running(); }
 
 const std::string& LlamaServer::device() const { return impl_->process.device(); }
 
-void LlamaServer::stop() {
-    impl_->process.stop();
-    std::lock_guard<std::mutex> lock(impl_->page_mutex);
-    impl_->last_page.clear();  // a new server holds no context
-}
+void LlamaServer::stop() { impl_->process.stop(); }
 
 bool LlamaServer::start(const InstalledModel& installed, const std::string& device_key,
                         std::string* error) {
@@ -385,36 +371,26 @@ std::vector<Translation> LlamaServer::translate(const std::vector<Item>& items,
         {"stop", {"<|im_end|>"}},
         {"pos", true},  // the parts of speech, from a runtime that knows them
     };
-    // The first page of a new context on the processor: one request with all the prompts and
-    // "shared_prefix" (the patched runtime, scripts/llama_server_pos): the instruction and the
-    // context they start with are computed once, not once per candidate (Ryzen 9600X, 4 threads,
-    // 7 candidates: 272 -> 202 ms). The next pages of the same context go one request each: the
-    // server gives each the slot that already holds that prefix (169 ms; shared, the prefix step
-    // costs one more round, 184). On a graphics card the prompt is cheap and the extra round is
-    // not (60 -> 80 ms): one request each there too. A runtime without the patch answers the
-    // shared request all the same.
+    // On the processor a page is one request with all the prompts and "shared_prefix" (the patched
+    // runtime, scripts/llama_server_pos): the instruction and the context they start with are computed
+    // once, not once per candidate, and kept by the first slot for the next page of the same context.
+    // The other slots drop theirs, so a next page with one request each computed it again for every
+    // candidate (issue #125). On a graphics card the prompt is cheap and the extra round is not
+    // (60 -> 80 ms): one request each there. A runtime without the patch answers the shared request
+    // all the same.
     if (prompt_ == kStudentPrompt && device() == kCpuDevice && items.size() > 1) {
-        const std::string key = page_key(items, context);
-        bool fresh = false;
-        {
-            std::lock_guard<std::mutex> lock(impl_->page_mutex);
-            fresh = key != impl_->last_page;
-            impl_->last_page = key;
+        nlohmann::json body = student_body;
+        body["prompt"] = nlohmann::json::array();
+        for (const Item& item : items) body["prompt"].push_back(student_prompt(item, context));
+        body["shared_prefix"] = true;
+        const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        int status = 0;
+        const std::string response = impl_->process.request(L"/completion", &text, timeout_ms, &status);
+        const nlohmann::json answers = nlohmann::json::parse(response, nullptr, false);
+        if (status == 200 && answers.is_array() && answers.size() == items.size()) {
+            for (size_t i = 0; i < items.size(); ++i) read_completion(answers[i], items[i], &results[i]);
         }
-        if (fresh) {
-            nlohmann::json body = student_body;
-            body["prompt"] = nlohmann::json::array();
-            for (const Item& item : items) body["prompt"].push_back(student_prompt(item, context));
-            body["shared_prefix"] = true;
-            const std::string text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-            int status = 0;
-            const std::string response = impl_->process.request(L"/completion", &text, timeout_ms, &status);
-            const nlohmann::json answers = nlohmann::json::parse(response, nullptr, false);
-            if (status == 200 && answers.is_array() && answers.size() == items.size()) {
-                for (size_t i = 0; i < items.size(); ++i) read_completion(answers[i], items[i], &results[i]);
-            }
-            return results;
-        }
+        return results;
     }
     std::vector<std::thread> threads;
     for (size_t i = 0; i < items.size(); ++i) {

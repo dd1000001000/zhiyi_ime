@@ -40,8 +40,9 @@ Linked pages whose name does not end in `.en.md` are in Chinese.
 - **Traditional Chinese**: a native Traditional dictionary with Taiwan, Hong Kong or general glyphs; pinyin, shuangpin,
   [Zhuyin](docs/zhuyin.md), [Jyutping](docs/jyutping.md), Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick and Array 30.
 - **English**: word completion with spelling correction, or a plain English keyboard. A complete English word typed in
-  Chinese mode is offered among the candidates too. In shuangpin and Wubi, Shift+U and Shift+V open U and V mode.
-  To type `U`, `V` or a word such as `Video`, press Enter to keep the letters exactly as typed.
+  Chinese mode is offered among the candidates too. In shuangpin, Shift+U and Shift+V open U and V mode; to
+  type `U`, `V` or a word such as `Video` there, press Enter to keep the letters exactly as typed. In Wubi 86, Shift+U and
+  Shift+V type English: for U and V mode press the temporary-pinyin key (`` ` `` by default), then `u` or `v`.
 - **[Shape-code tables](docs/shape-tables.md)**: import your own table (Rime `.dict.yaml`, `.cin`, plain text and more); new words are made automatically.
 - A tap on Shift switches between the languages you tick, Ctrl + Space between input methods; the keys can be changed.
   Every input method has its own settings.

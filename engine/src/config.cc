@@ -1114,6 +1114,11 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
             real("sure_add", -20, 0, memory.sure_add);
             real("sure_change", -20, 0, memory.sure_change);
             real("sure_delete", -20, 0, memory.sure_delete);
+            // Schema 1.7: -1 was the default up to 1.9.4, written into every saved file without a control for it. It
+            // lets the newer memory model delete too easily.
+            if (config_schema_before(j, 1, 7) && memory.sure_delete == -1.0) {
+                memory.sure_delete = Config::UniConfig::Memory().sure_delete;
+            }
         }
         if (u.contains("choice") && u["choice"].is_object()) {
             auto& c = u["choice"];
@@ -1518,7 +1523,8 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     // 1.3: laya.next_min_probability 0.01 -> 0.001 (Chinese 联想 in any mode, 2026-12-08).
     // 1.4: a voice plugin kept while voice input was off is no longer chosen (the Models page's voice row, 2026-12-08).
     // 1.6: playground.uni.choice.weight 0.5 -> 0.55 (1.9.5).
-    j["schema"]["version"] = "1.6";
+    // 1.7: playground.uni.memory.sure_delete -1 -> -0.2 (1.9.6; the default since 1.9.5).
+    j["schema"]["version"] = "1.7";
     j["schema"]["description"] = "Zhiyi IME default configuration";
 
     j["engine"]["page_size"] = config.page_size;

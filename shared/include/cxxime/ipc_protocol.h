@@ -81,8 +81,8 @@ enum class ImeStatusFlag : uint32_t {
     // 混输 is the language typed (CHINESE_MODE set too, TRADITIONAL its script). Older clients ignore it and show
     // 中 / 繁. Not InputMode::MIXED, an old Wubi + pinyin mode.
     MIXED_TYPING = 1u << 16,
-    // 混输 can be used, ticked or not (uni::mixed_ready: 高级模型 is on and its file for 混输 is installed): the menu
-    // lists it when it is ticked too.
+    // 混输 can be used: it is ticked, its keys lead in and out (active_mixed_shortcut), and 高级模型 is on with its file
+    // for 混输 (or a plugin) installed. The menu lists it.
     MIXED_READY = 1u << 17,
     // With MIXED_TYPING: its lines are 英文, whatever is typed.
     MIXED_ENGLISH = 1u << 18,

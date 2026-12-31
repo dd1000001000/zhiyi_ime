@@ -2,16 +2,20 @@
 #include "lattice_source.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
+#include <cxxime/aux_code.h>
 #include <cxxime/extension_lexicon.h>
 #include <cxxime/hant_forms.h>
 #include <cxxime/laya_rerank.h>
 #include <cxxime/pinyin_scheme.h>
 #include <cxxime/pinyin_user_code.h>
+#include <cxxime/word_gap.h>
 
 #include "candidate_tiers.h"
 #include "laya/ngram.h"
@@ -163,6 +167,7 @@ static LatticeConfig numbers_of(const Config& config, const MethodTraits& method
     if (method.initials_kept) numbers.initial = numbers.initial_shuangpin;
     if (types_zhuyin(config)) numbers.initial = numbers.initial_zhuyin;
     numbers.initial_next = method.initials_kept ? numbers.initial_next_shuangpin : numbers.initial;
+    if (config.advanced.aux_direct_first) numbers.aux_letter = numbers.aux_letter_first;
     if (config.script == Language::kHant) numbers.sentence_lead = numbers.sentence_lead_hant;
     if (config.method == "jyutping") {
         numbers.fuzzy = config.jyutping_lazy_penalty;
@@ -212,12 +217,19 @@ std::shared_ptr<LatticeSource> LatticeSource::make(const Config& config, std::sh
         if (method.erhua) options.erhua_key = pinyin.erhua_key();
         tables->spellings = lattice::spelling_table_of(pinyin.spellings(), index->words->syllables(), options, tables->config);
     }
+    tables->initials_apart = method.initials_kept;
+    tables->letters_before_initials = config.advanced.aux_direct_first;
     tables->ngram = index->ngram;
     tables->forms = index->forms;
     // The file the index points into, and the index itself for the next runtime (indexed).
     tables->dictionary = std::make_shared<std::pair<std::shared_ptr<Dict>, std::shared_ptr<const void>>>(dictionary, index);
 
     std::shared_ptr<LatticeSource> source(new LatticeSource(config, dictionary, index, pinyin, layout != nullptr));
+    if (method.mixed_aux_gather && config.advanced.aux_code && config.advanced.aux_direct && config.advanced.aux_direct_slots > 0) {
+        source->aux_scheme_ = config.advanced.aux_code_scheme;
+        source->letters_inside_ = config.advanced.aux_direct_sentence || config.advanced.aux_direct_first;
+        source->spellings_ = tables->spellings;
+    }
     auto words = std::make_shared<LatticeWords>();
     words->tables = std::move(tables);
     words->dictionary = index->store;
@@ -236,7 +248,12 @@ std::shared_ptr<const LatticeWords> LatticeSource::words() {
     const std::uint64_t learned = dictionary_->candidate_preference_version();
     const std::uint64_t disabled = dictionary_->disabled_system_entry_version();
     const std::shared_ptr<const ZhuyinTones> tones = zhuyin_ ? ZhuyinTones::shared() : nullptr;
-    if (added == added_version_ && disabled == disabled_version_ && learned == learned_version_ && tones == tones_) return words_;
+    std::shared_ptr<const AuxCodeTable> codes = aux_scheme_.empty() ? nullptr : AuxCodeTable::shared(aux_scheme_);
+    if (codes && !codes->ready_for(aux_scheme_)) codes = nullptr;
+    if (added == added_version_ && disabled == disabled_version_ && learned == learned_version_ && tones == tones_ &&
+        codes == codes_) {
+        return words_;
+    }
 
     auto tables = std::make_shared<LatticeTables>(*words_->tables);
     auto words = std::make_shared<LatticeWords>(*words_);
@@ -248,6 +265,7 @@ std::shared_ptr<const LatticeWords> LatticeSource::words() {
         tables->hidden = std::move(hidden);
     }
     if (tones != tones_) tables->mark_price = tone_prices(tones, tables->config);
+    if (codes != codes_) set_code_letters(codes.get(), *tables);
     // Another list is another object. It may be long, so it is not made again for a deleted word: `hidden` has that one.
     if (std::shared_ptr<const ExtensionLexicon> lists = dictionary_->extension(); lists != words_->lists) {
         tables->words[kListedLayer] =
@@ -266,7 +284,44 @@ std::shared_ptr<const LatticeWords> LatticeSource::words() {
     learned_version_ = learned;
     disabled_version_ = disabled;
     tones_ = tones;
+    codes_ = std::move(codes);
     return words_;
+}
+
+void LatticeSource::set_code_letters(const AuxCodeTable* codes, LatticeTables& tables) const {
+    tables.spellings = spellings_;
+    tables.mark_price = {};
+    AuxScheme scheme = AuxScheme::kComponents;
+    if (codes == nullptr || !parse_aux_scheme(aux_scheme_, &scheme)) return;
+    // The first letters of the codes, bit 0 = a: of each character, and of all characters of a syllable.
+    const WordIndex& dictionary = *tables.words[kDictionaryLayer];
+    std::unordered_map<std::string, std::uint32_t> of_character;
+    std::vector<std::uint32_t> of_syllable(dictionary.syllables().size());
+    for (std::size_t id = 0; id < of_syllable.size(); ++id) {
+        const WordIndex::Node node = dictionary.next(WordIndex::kRoot, static_cast<lattice::SyllableId>(id));
+        if (node == WordIndex::kRoot) continue;
+        for (const lattice::IndexedWord& character : dictionary.words(node)) {
+            const std::string text(dictionary.text(character));
+            const auto [known, added] = of_character.emplace(text, 0);
+            if (added) {
+                std::size_t at = 0;
+                for (const std::string_view code : codes->codes(utf8_code_point_at(text, &at), scheme)) {
+                    if (code.front() >= 'a' && code.front() <= 'z') known->second |= 1u << (code.front() - 'a');
+                }
+            }
+            of_syllable[id] |= known->second;
+        }
+    }
+    auto spellings = std::make_shared<lattice::SpellingTable>(*spellings_);
+    spellings->add_code_letters([&](lattice::SyllableId id) { return of_syllable[id]; }, tables.config.aux_letter, !letters_inside_);
+    tables.spellings = std::move(spellings);
+    tables.mark_price = [of_character = std::move(of_character)](std::string_view character, std::string_view, std::uint16_t mark) {
+        const char letter = lattice::code_letter(mark);
+        if (letter == 0) return 0.0;
+        const auto known = of_character.find(std::string(character));
+        const bool has_it = known != of_character.end() && (known->second >> (letter - 'a') & 1u) != 0;
+        return has_it ? 0.0 : std::numeric_limits<double>::infinity();
+    };
 }
 
 std::shared_ptr<const WordIndex> LatticeSource::added_words() const {

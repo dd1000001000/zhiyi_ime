@@ -125,6 +125,7 @@ QQ 群“知意输入法交流群”，群号 **477643111**，扫码或搜索群
 - [jieba](https://github.com/fxsjy/jieba) 与 [jieba-tw](https://github.com/APCLab/jieba-tw)（[MIT](data/licenses/jieba-MIT.txt)）：混输分词用的简体、繁体词表
 - [rime-cangjie](https://github.com/rime/rime-cangjie)（GPL）、[ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese)（可自由再分发）、[rime-array](https://github.com/rime/rime-array)（GPL-3.0，行列输入法另有[公众授权](data/licenses/Array-Input-Method-Public-License.txt)）：倉頡五代、倉頡三代和速成、行列 30 的码表
 - [wordfreq](https://github.com/rspeer/wordfreq)：英文词频（CC BY-SA 4.0）
+- [万象拼音](https://github.com/amzxyz/rime-wanxiang)、水杉输入法、青简输入法：双拼三码辅助码和聚拢键的规则参考（没有使用它们的代码）
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime)：模型推理（MIT）
 - [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（FunASR 模型许可）、[Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)（Apache-2.0）、[Silero VAD](https://github.com/snakers4/silero-vad)（MIT）、[Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)（OpenMDW-1.1）：语音输入的模型
 - [DirectML](https://github.com/microsoft/DirectML)：语音识别的显卡推理（微软 DirectML 许可，可再分发）

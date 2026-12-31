@@ -30,9 +30,14 @@ bool Lattice::update(const std::string& context, std::string_view input, const s
 std::vector<Reading> Lattice::sentences() const {
     if (!read_) return {};
     std::vector<Reading> readings = readings_of(search_->sentences(), *search_, search_->chart(), typed_);
+    if (!search_->initials_inside()) {
+        readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading& reading) {
+            return reading.words.size() > 1 && reading.has(ReadAs::kInitial);
+        }), readings.end());
+    }
     // Keys that are one syllable as typed are no sentence: 皮饿 for "pie" would stand before 皮.
     const bool one_syllable = std::any_of(readings.begin(), readings.end(), [](const Reading& reading) {
-        return reading.syllables.size() == 1 && reading.is_word_in_full();
+        return reading.syllables.size() == 1 && reading.is_word_in_full() && reading.code_letters().empty();
     });
     if (one_syllable) {
         readings.erase(std::remove_if(readings.begin(), readings.end(),

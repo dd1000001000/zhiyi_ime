@@ -25,7 +25,9 @@ struct Sentence {
     std::uint16_t words = 0;
     std::uint8_t slips = 0;
     bool initials = false;
+    bool by_initials = true;  // only the initial of every syllable
     bool letters = false;  // a word with letters among them
+    bool coded = false;    // a word with a letter of an aux code
     // The last two words for the language model (-1: none, or not known to it) and what it keeps about them.
     std::int32_t u = -1;
     std::int32_t v = -1;
@@ -58,6 +60,10 @@ public:
     // the later pages.
     std::vector<Sentence> all_first_words(WordChart* chart) const;
 
+    // Whether syllables may be typed by their initial anywhere. If not, a sentence is so only from end to end, to make a
+    // word of the same text as likely as it is (readings_of); it is none to show.
+    bool initials_inside() const { return initials_inside_; }
+
     const Sentence& at(std::int32_t index) const { return kept_[index]; }
     const WordChart& chart() const { return chart_; }
     const LatticeTables& tables() const { return *tables_; }
@@ -65,6 +71,7 @@ public:
 private:
     void cut(std::size_t keys);
     void add_key(const Key& key, bool last);
+    bool reads_whole_syllables(const std::vector<Key>& keys, bool closed) const;
     void extend(Place from, const std::vector<FoundWord>& words, std::vector<Sentence>* sentences) const;
     std::vector<bool> readable_rests() const;
     void count_whole_bonus(std::vector<Sentence>* sentences) const;
@@ -83,6 +90,7 @@ private:
     std::vector<std::size_t> marks_;               // by the number of keys: how many were kept before it
     std::vector<Sentence> sentences_;
     bool closed_ = false;
+    bool initials_inside_ = true;  // LatticeTables::initials_apart: not for these keys
     bool slips_ = true;  // whether the result has readings with slips
 };
 

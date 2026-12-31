@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -44,6 +45,16 @@ inline bool is_initial(ReadAs read_as) { return read_as == ReadAs::kInitial || r
 // The mark of "er" typed as r (huar): the character is 儿.
 inline constexpr std::uint16_t kErhuaMark = 0xFFFF;
 
+// The marks of a letter of an aux code typed right after the syllable (vfj: vf + j): a code of the character begins with
+// it. `code_letter`: 0 for another mark.
+inline constexpr std::uint16_t kCodeLetterMarks = 0xFE00;
+inline std::uint16_t code_letter_mark(char letter) { return static_cast<std::uint16_t>(kCodeLetterMarks + letter); }
+inline char code_letter(std::uint16_t mark) {
+    return mark > kCodeLetterMarks && mark != kErhuaMark ? static_cast<char>(mark - kCodeLetterMarks) : '\0';
+}
+
+inline bool is_in_full(ReadAs read_as) { return read_as == ReadAs::kFull || read_as == ReadAs::kFuzzy; }
+
 struct Spelling {
     SyllableId syllable = kNoSyllable;
     ReadAs read_as = ReadAs::kFull;
@@ -67,6 +78,9 @@ public:
 
     // The keys that type a syllable in full, the first way where there are several; empty: none.
     const std::string& keys_of(SyllableId syllable) const;
+    // Every syllable typed in full may have one of its letters behind it: bit 0 of `letters_of` is a. `last`: only the last
+    // syllable of an input.
+    void add_code_letters(const std::function<std::uint32_t(SyllableId)>& letters_of, double price, bool last);
     void set_keys_of(SyllableId syllable, std::string keys) { keys_of_[syllable] = std::move(keys); }
 
     std::size_t size() const { return size_; }

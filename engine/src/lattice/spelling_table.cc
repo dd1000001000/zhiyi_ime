@@ -2,6 +2,7 @@
 #include "lattice/spelling_table.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace cxxime::lattice {
 
@@ -16,6 +17,24 @@ void SpellingTable::add(std::string_view keys, const Spelling& spelling, bool la
     }
     rows.push_back(spelling);
     ++size_;
+}
+
+void SpellingTable::add_code_letters(const std::function<std::uint32_t(SyllableId)>& letters_of, double price, bool last) {
+    std::vector<std::pair<std::string, Spelling>> whole;
+    for (const auto& [keys, ways] : anywhere_) {
+        for (const Spelling& way : ways) {
+            if (is_in_full(way.read_as) && way.mark == 0) whole.emplace_back(keys, way);
+        }
+    }
+    for (auto& [keys, way] : whole) {
+        const std::uint32_t letters = letters_of(way.syllable);
+        way.price += static_cast<float>(price);
+        for (char letter = 'a'; letter <= 'z'; ++letter) {
+            if ((letters >> (letter - 'a') & 1u) == 0) continue;
+            way.mark = code_letter_mark(letter);
+            add(keys + letter, way, last);
+        }
+    }
 }
 
 const std::string& SpellingTable::keys_of(SyllableId syllable) const {

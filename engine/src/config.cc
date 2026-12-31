@@ -235,6 +235,7 @@ static const std::pair<const char*, double LatticeConfig::*> kLatticePrices[] = 
     {"open", &LatticeConfig::open}, {"unfinished", &LatticeConfig::unfinished}, {"fuzzy", &LatticeConfig::fuzzy},
     {"slip", &LatticeConfig::slip}, {"slip_diagonal", &LatticeConfig::slip_diagonal},
     {"slip_first_key", &LatticeConfig::slip_first_key}, {"word", &LatticeConfig::word}, {"mark", &LatticeConfig::mark},
+    {"aux_letter", &LatticeConfig::aux_letter}, {"aux_letter_first", &LatticeConfig::aux_letter_first},
     {"letter_word", &LatticeConfig::letter_word},
     {"left_over", &LatticeConfig::left_over},
     {"unknown_word", &LatticeConfig::unknown_word}, {"unknown_word_use", &LatticeConfig::unknown_word_use},

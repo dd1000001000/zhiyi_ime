@@ -35,6 +35,10 @@ struct LatticeConfig {
     double letter_word = 1.6;     // a word with letters, once: other words of the same keys stay before it (空格, K歌)
     double word = 1.0;            // each word after the first: one long word before several short ones
     double mark = 6.0;            // a character that does not take the tone or code typed for it
+    // Shuangpin's direct aux codes (vfj: vf + j), once a word however many of its characters have one; and where they come
+    // first (advanced.aux_direct_first).
+    double aux_letter = 3.0;
+    double aux_letter_first = 1.0;
 
     double left_over = 2.0;       // each key a word leaves for later, where it stands before the words that take more
 
@@ -101,7 +105,7 @@ struct LatticeConfig {
     void clamp() {
         for (double* price : {&initial, &initial_shuangpin, &initial_next_shuangpin, &initial_zhuyin, &no_tone,
                               &any_order, &alike, &space_tone, &initial_once, &open, &unfinished, &fuzzy, &slip, &slip_diagonal,
-                              &slip_first_key, &letter_word, &word, &mark, &left_over, &unknown_word_use, &learn_once, &learn_twice,
+                              &slip_first_key, &letter_word, &word, &mark, &aux_letter, &aux_letter_first, &left_over, &unknown_word_use, &learn_once, &learn_twice,
                               &learn_most, &second_sentence, &word_model, &language, &word_model_jyutping, &language_jyutping, &sentence_model, &sentence_lead, &sentence_lead_hant, &most_below, &not_read}) {
             *price = std::clamp(*price, 0.0, 100.0);
         }

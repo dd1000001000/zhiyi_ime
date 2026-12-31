@@ -76,6 +76,9 @@ std::string keys_meant(const Reading& reading, const std::string& input, const l
         keys += syllable.read_as == ReadAs::kSlip
                     ? tables.spellings->keys_of(tables.words[kDictionaryLayer]->syllables().id(syllable.syllable))
                     : input.substr(begin, syllable.end - begin);
+        if (lattice::code_letter(syllable.mark) != 0) {  // of an aux code: no key of the syllable
+            keys.erase(keys.find_last_not_of('\''));
+        }
         begin = syllable.end;
     }
     keys.erase(std::remove(keys.begin(), keys.end(), '\''), keys.end());
@@ -277,10 +280,11 @@ CandidateEntry lattice_entry(const Reading& reading, const Reading* whole, const
     candidate.code = candidate.syllables;
     candidate.code.erase(std::remove(candidate.code.begin(), candidate.code.end(), ':'), candidate.code.end());
     set_origin(candidate, reading, words, dict);
+    const std::string letters = reading.code_letters();
     // What a pick is learned under, where it is not the keys: the letters a slip was for; of shuangpin the full pinyin.
     if (!words.pinyin_keys) {
         candidate.input_code = candidate.code;
-    } else if (!reading.corrected_keys.empty()) {
+    } else if (!reading.corrected_keys.empty() || !letters.empty()) {
         candidate.input_code = keys_meant(reading, input, *words.tables);
     }
 
@@ -306,7 +310,9 @@ CandidateEntry lattice_entry(const Reading& reading, const Reading* whole, const
     if (characters == ends.size()) candidate.typed_ends = std::move(ends);
 
     CandidateEntry entry = make_text_candidate_entry(std::move(candidate), reading.consumed);
-    entry.hint = std::move(hint);
+    entry.hint = letters.empty() ? std::move(hint) : aux_code_hint_with(hint, letters);  // 镇(j)
+    entry.aux_reading = !letters.empty();
+    entry.aux_longer = entry.aux_reading && reading.longer;
     auto& action = std::get<TextSelectionAction>(entry.selection);
     action.preedit_boundaries = std::move(cuts);
     action.corrected_keys = reading.corrected_keys;
@@ -346,7 +352,10 @@ std::vector<CandidateEntry> lattice_list(const LatticeFound& found, std::vector<
     const auto group = [&](const Reading& reading) {
         if (is_rare(reading, words)) return is_sentence(reading) ? 3 : 4;
         if (reading.longer) return 2;
-        return reading.syllables.size() == 1 && reading.consumed == input.size() && reading.is_word_in_full() ? 0 : 1;
+        return reading.syllables.size() == 1 && reading.consumed == input.size() && reading.is_word_in_full() &&
+                       reading.code_letters().empty()
+                   ? 0
+                   : 1;
     };
     std::stable_sort(order.begin(), order.end(), [&](const Reading* a, const Reading* b) {
         return group(*a) != group(*b) ? group(*a) < group(*b) : a->place() > b->place();

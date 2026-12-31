@@ -76,6 +76,14 @@ bool Reading::has(ReadAs read_as) const {
                        [read_as](const ReadSyllable& syllable) { return syllable.read_as == read_as; });
 }
 
+std::string Reading::code_letters() const {
+    std::string letters;
+    for (const ReadSyllable& syllable : syllables) {
+        if (const char letter = code_letter(syllable.mark)) letters += letter;
+    }
+    return letters;
+}
+
 bool Reading::is_word_by_initials() const {
     return words.size() == 1 && syllables.size() > 1 && !longer &&
            std::all_of(syllables.begin(), syllables.end(),

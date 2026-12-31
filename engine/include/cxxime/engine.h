@@ -532,6 +532,10 @@ private:
     lattice::Lattice& lattice_search();  // with the words as they are now
     // The first page; with `paging` or a `page_offset` the list the later pages come from.
     TranslationResult translate_lattice(const CompositionState& state, int page_offset, int paging);
+    // Whether the keys read with letters of aux codes among them come first, not as whole syllables: with
+    // advanced.aux_direct_first as the user last picked for these keys, else the likelier; without it only before a
+    // correction.
+    bool code_letters_lead(const std::string& input, const lattice::Reading& plain, const lattice::Reading& coded) const;
     // The same after an aux code: the candidates that have it first, then the others. `typed`: read without it.
     TranslationResult translate_lattice_aux(const CompositionState& state, const AuxConstraint& aux,
                                             const LatticeFound& typed, int page_offset, int paging);

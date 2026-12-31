@@ -67,9 +67,13 @@ bool any_likely(const std::vector<Reading>& readings, std::size_t input_size) {
         for (std::size_t i = 0; i + 1 < reading.syllables.size(); ++i) {
             alone |= reading.syllables[i].end - (i > 0 ? reading.syllables[i - 1].end : 0) == 1;
         }
-        return reading.consumed == input_size && reading.corrected_keys.empty() && (!is_sentence(reading) || !alone);
+        return reading.consumed == input_size && reading.corrected_keys.empty() && reading.code_letters().empty() &&
+               (!is_sentence(reading) || !alone);
     });
 }
+
+// No letter of an aux code typed after a syllable.
+bool is_plain(const Reading& reading) { return reading.code_letters().empty(); }
 
 bool reads_whole(const std::vector<Reading>& readings, const std::string& input) {
     return !readings.empty() && readings.front().consumed == input.size();
@@ -86,10 +90,49 @@ const Reading* best_beginning(const Reading& whole, const std::vector<Reading>& 
     return found == parts.end() ? nullptr : &*found;
 }
 
-// The words the user put in an order by hand, before the others.
-void put_pinned_first(const Dict& dict, const std::string& input, std::vector<CandidateEntry>& entries) {
-    const std::string key = without_separators(input);
-    if (dict.manual_candidate_order(key).empty()) return;
+// One order the user made by hand: the letters it is kept under, and the syllables its words must have here, if only some
+// readings of those letters are meant ("xian" is 先 and 西安).
+struct PinnedOrder {
+    std::string letters, syllables;
+};
+
+// The orders for the keys. They are kept under pinyin letters: the keys as typed, or for shuangpin the pinyin of every
+// way the keys are whole syllables.
+std::vector<PinnedOrder> pinned_orders(const LatticeWords& words, const std::string& input, const std::vector<Reading>& readings) {
+    if (words.pinyin_keys) return {{without_separators(input), {}}};
+    std::vector<PinnedOrder> orders;
+    for (const Reading& reading : readings) {
+        if (reading.consumed != input.size() || reading.longer || !reading.corrected_keys.empty() ||
+            !std::all_of(reading.syllables.begin(), reading.syllables.end(),
+                         [](const lattice::ReadSyllable& syllable) { return lattice::is_in_full(syllable.read_as); })) {
+            continue;
+        }
+        PinnedOrder order;
+        for (const lattice::ReadSyllable& syllable : reading.syllables) {
+            order.letters += syllable.syllable;
+            order.syllables += (order.syllables.empty() ? "" : ":") + syllable.syllable;
+        }
+        const auto same = [&](const PinnedOrder& other) { return other.syllables == order.syllables; };
+        if (std::none_of(orders.begin(), orders.end(), same)) orders.push_back(std::move(order));
+    }
+    return orders;
+}
+
+bool any_pinned(const Dict& dict, const std::vector<PinnedOrder>& orders) {
+    return std::any_of(orders.begin(), orders.end(), [&](const PinnedOrder& order) {
+        const auto entries = dict.manual_candidate_order(order.letters);
+        return std::any_of(entries.begin(), entries.end(), [&](const ManualCandidateOrderEntry& entry) {
+            return (order.syllables.empty() || entry.syllables == order.syllables) &&
+                   dict.can_resolve_manual_candidate(entry, CandidateSource::kPinyin);
+        });
+    });
+}
+
+// The words the user put in an order by hand, before the others. `coded`: read with letters of aux codes, which a word
+// that is not listed does not have.
+void put_order_first(const Dict& dict, const PinnedOrder& order, const std::string& input, bool coded,
+                     std::vector<CandidateEntry>& entries) {
+    if (dict.manual_candidate_order(order.letters).empty()) return;
     const auto is_whole = [&](const CandidateEntry& entry) {
         return std::get<TextSelectionAction>(entry.selection).consumed_input_bytes == input.size();
     };
@@ -97,14 +140,16 @@ void put_pinned_first(const Dict& dict, const std::string& input, std::vector<Ca
     for (const CandidateEntry& entry : entries) {
         if (is_whole(entry)) candidates.push_back(entry.candidate);
     }
-    dict.apply_manual_candidate_order(key, CandidateSource::kPinyin, candidates, static_cast<int>(entries.size() + 1000));
+    dict.apply_manual_candidate_order(order.letters, CandidateSource::kPinyin, candidates, static_cast<int>(entries.size() + 1000));
     std::vector<CandidateEntry> pinned;
     for (Candidate& candidate : candidates) {
         if (!candidate.pinned) break;
+        if (!order.syllables.empty() && candidate.syllables != order.syllables) continue;
         const auto listed = std::find_if(entries.begin(), entries.end(), [&](const CandidateEntry& entry) {
             return entry.candidate.text == candidate.text && is_whole(entry);
         });
         if (listed == entries.end()) {
+            if (coded) continue;
             pinned.push_back(make_text_candidate_entry(std::move(candidate), input.size()));
             continue;
         }
@@ -113,6 +158,11 @@ void put_pinned_first(const Dict& dict, const std::string& input, std::vector<Ca
         entries.erase(listed);
     }
     entries.insert(entries.begin(), std::make_move_iterator(pinned.begin()), std::make_move_iterator(pinned.end()));
+}
+
+void put_pinned_first(const Dict& dict, const std::vector<PinnedOrder>& orders, const std::string& input, bool coded,
+                      std::vector<CandidateEntry>& entries) {
+    for (auto order = orders.rbegin(); order != orders.rend(); ++order) put_order_first(dict, *order, input, coded, entries);
 }
 
 // A page of the entries. What it has no room for opens the next one, when `held_back` says so: the others come there in
@@ -265,6 +315,10 @@ LatticeFound Engine::read_lattice(const std::string& context, const CompositionS
         search.update(context, input);
         found.whole = search.sentences();
         found.parts = search.first_words();
+        // Keys at the end that spell nothing: the letter before them is no last one, which alone may be of an aux code.
+        const auto coded = std::stable_partition(found.whole.begin(), found.whole.end(), is_plain);
+        if (!reads_whole(found.whole, input) && coded != found.whole.begin()) found.whole.erase(coded, found.whole.end());
+        std::stable_sort(found.whole.begin(), found.whole.end(), [](const Reading& a, const Reading& b) { return a.place() > b.place(); });
         if (runtime_->learning_dict().typo_suppressions().contains(input)) {  // the user took a correction back before
             drop_corrected(found.whole);
             drop_corrected(found.parts);
@@ -286,12 +340,23 @@ TranslationResult Engine::read_letters_by_lattice(const std::string& letters, co
     if (!state.set_active_input(letters, letters.size())) return result;
     LatticeFound found = read_lattice({}, state, slots);
     drop_corrected(found.whole);  // nothing marks one here: the letters stay as typed
+    const auto coded = std::stable_partition(found.whole.begin(), found.whole.end(), is_plain);
+    if (coded != found.whole.begin()) found.whole.erase(coded, found.whole.end());
     if (found.code_error) result.set_aux_error();
     if (!reads_whole(found.whole, letters)) return result;
     LatticeListing listing(first_of(found.whole), *lattice_->words, dict, letters);
     listing.add(found.whole);
     result.entries = std::move(listing.entries);
     return result;
+}
+
+bool Engine::code_letters_lead(const std::string& input, const Reading& plain, const Reading& coded) const {
+    const bool better = coded.place() > plain.place();
+    if (!runtime_->config().advanced.aux_direct_first) return better && !plain.corrected_keys.empty();
+    const TypoSuppressions& picked = runtime_->learning_dict().typo_suppressions();
+    if (picked.contains(input, TypoSuppressions::Kind::kAuxFirst)) return true;
+    if (picked.contains(input, TypoSuppressions::Kind::kUsualFirst)) return false;
+    return better && !any_pinned(runtime_->pinyin_dict(), pinned_orders(*lattice_->words, input, {plain}));
 }
 
 TranslationResult Engine::translate_lattice(const CompositionState& state, int page_offset, int paging) {
@@ -327,6 +392,17 @@ TranslationResult Engine::translate_lattice(const CompositionState& state, int p
     std::vector<Reading> parts = partial ? found.parts : std::vector<Reading>();
     const bool whole = reads_whole(readings, input);  // else keys at the end that spell nothing
     if (!whole && !partial) readings.clear();
+    // Shuangpin's direct aux codes: the keys read with letters of codes among them, and without. The page is of one of
+    // them, which the models are asked about; the best of the other stands right behind its first.
+    std::vector<Reading> other_way;
+    const auto coded_ones = std::stable_partition(readings.begin(), readings.end(), is_plain);
+    if (coded_ones != readings.begin() && coded_ones != readings.end()) {
+        other_way.assign(std::make_move_iterator(coded_ones), std::make_move_iterator(readings.end()));
+        readings.erase(coded_ones, readings.end());
+        if (code_letters_lead(input, readings.front(), other_way.front())) readings.swap(other_way);
+    }
+    const bool letters_lead = !readings.empty() && !readings.front().code_letters().empty();
+    const std::vector<PinnedOrder> pinned = pinned_orders(*lattice_->words, input, readings);
     const std::string found_first = whole ? readings.front().text : std::string();
 
     const MethodTraits& method = method_traits_for(state.active().scheme);
@@ -350,18 +426,23 @@ TranslationResult Engine::translate_lattice(const CompositionState& state, int p
     std::unordered_set<std::string> in_place;
     for (std::size_t i = scored; i < readings.size(); ++i) in_place.insert(readings[i].text);
     for (const Reading& part : parts) in_place.insert(part.text);
+    for (const Reading& reading : other_way) in_place.insert(reading.text);
 
     // The keys are an English word as they are: no correction of them stands under it.
     std::vector<Reading> corrected;
     std::vector<SlotRequest> requests;
     const auto chinese = method.english_words == EnglishWords::kWhereKeysReadNoPinyin ? any_likely : any_as_typed;
-    if (!coded) requests = fixed_requests(input, method, chinese(readings, input.size()));
+    if (!coded) {
+        const bool own = any_pinned(dict, pinned_orders(*lattice_->words, input, found.whole));
+        requests = fixed_requests(input, method, own || chinese(found.whole, input.size()));
+    }
     const auto is_english = [](const SlotRequest& request) { return request.priority == PlacementPriority::kEnglish; };
     if (std::any_of(requests.begin(), requests.end(), is_english)) {
         std::copy_if(readings.begin(), readings.end(), std::back_inserter(corrected),
                      [](const Reading& reading) { return !reading.corrected_keys.empty(); });
         drop_corrected(readings);
         drop_corrected(parts);
+        drop_corrected(other_way);
     }
 
     // Few sentences, the words, then the parts to pick one by one.
@@ -406,13 +487,26 @@ TranslationResult Engine::translate_lattice(const CompositionState& state, int p
     result.entries = std::move(listing.entries);
 
     // Whose choice is first: the user's by hand, the models', a plugin's.
-    put_pinned_first(dict, input, result.entries);
+    put_pinned_first(dict, pinned, input, letters_lead, result.entries);
     TranslationRequest request;
     request.scheme = state.active().scheme;
     request.input = input;
     request.slots = found.slots;
     request.tones = zhuyin_span_tones_ ? *zhuyin_span_tones_ : zhuyin_active_tones(context_.zhuyin, state);
     if (whole) recommend_first(state, found_first, judged, second_scores, request, result);
+    if (!other_way.empty() && !result.entries.empty()) {
+        const std::size_t most = letters_lead ? 1 : static_cast<std::size_t>(config.advanced.aux_direct_slots);
+        LatticeListing behind_first(first_of(readings), *lattice_->words, dict, input);
+        behind_first.add(other_way);
+        put_pinned_first(dict, pinned_orders(*lattice_->words, input, other_way), input, !letters_lead, behind_first.entries);
+        behind_first.entries.resize((std::min)(behind_first.entries.size(), most));
+        for (const CandidateEntry& entry : behind_first.entries) in_place.erase(entry.candidate.text);
+        // Behind the first, and behind all that the user put first.
+        const auto is_pinned = [](const CandidateEntry& entry) { return entry.candidate.pinned; };
+        const auto place = std::find_if_not(result.entries.begin() + 1, result.entries.end(), is_pinned);
+        result.entries.insert(place, std::make_move_iterator(behind_first.entries.begin()),
+                              std::make_move_iterator(behind_first.entries.end()));
+    }
     for (const PluginPageMemory* plugin : {&rank_plugin_, &compose_plugin_}) {
         for (const std::string& text : plugin->shown) in_place.erase(text);
     }
@@ -569,13 +663,14 @@ TranslationResult Engine::translate_lattice_aux(const CompositionState& state, c
     list.rest.insert(list.rest.begin(), std::make_move_iterator(coded_rest), std::make_move_iterator(others.rest.end()));
     others.rest.erase(coded_rest, others.rest.end());
     const std::string found_first = readings.empty() ? std::string() : readings.front().text;
+    const std::vector<PinnedOrder> pinned = pinned_orders(*lattice_->words, input, readings);
     SecondScores second_scores;
     std::size_t scored = 0;
     const bool judged = page && !readings.empty() && rank_readings(state, !direct_aux_pass_, readings, &scored, &second_scores);
     std::vector<Reading> behind_all;
     block.entries = entries_of(std::move(readings), std::move(list.rest), &behind_all);
     if (page && !block.entries.empty()) {
-        put_pinned_first(dict, input, block.entries);
+        put_pinned_first(dict, pinned, input, /*coded=*/false, block.entries);
         // The plugins choose among the first ones, with room for the sentences they write.
         std::vector<CandidateEntry> behind;
         if (const std::size_t first = (std::max)(page_size, kWaitingForPlugins); block.entries.size() > first) {
@@ -597,7 +692,8 @@ TranslationResult Engine::translate_lattice_aux(const CompositionState& state, c
     LatticeListing tail(nullptr, *lattice_->words, dict, input);
     tail.go_on_behind(entries_of(std::move(without), std::move(others.rest), &behind_all));
     tail.add(behind_all);
-    TranslationResult result = join_aux_lists(input, aux, slots.on(), page, any_as_typed(typed.whole, input.size()), std::move(block),
+    const bool own = any_pinned(dict, pinned_orders(*lattice_->words, input, typed.whole));
+    TranslationResult result = join_aux_lists(input, aux, slots.on(), page, own || any_as_typed(typed.whole, input.size()), std::move(block),
                                               std::move(tail.entries));
     if (result.aux_block_size == 0 && !(result.entries.empty() && aux.aux.empty())) result.set_aux_error();
     lead_with_gathered_phrases(state, page ? config.page_size : 0, result);
@@ -611,14 +707,8 @@ std::vector<SlotRequest> Engine::fixed_requests(const std::string& input, const 
     std::vector<SlotRequest> requests = phrase_requests(input, method.builtin_dates);
     SlotRequest english;
     english.priority = PlacementPriority::kEnglish;
-    // What the user pinned stays before the word.
-    const Dict& dict = runtime_->pinyin_dict();
-    const auto order = dict.manual_candidate_order(without_separators(input));
-    const bool pinned = std::any_of(order.begin(), order.end(), [&](const ManualCandidateOrderEntry& entry) {
-        return dict.can_resolve_manual_candidate(entry, CandidateSource::kPinyin);
-    });
     if (method.english_words != EnglishWords::kNever &&
-        english_candidate(input, chinese || pinned, &english.entry, &english.slot)) {
+        english_candidate(input, chinese, &english.entry, &english.slot)) {
         requests.push_back(std::move(english));
     }
     return requests;

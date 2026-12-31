@@ -60,6 +60,11 @@ void SentenceSearch::cut(std::size_t keys) {
 
 bool SentenceSearch::read(const std::vector<Key>& keys, bool closed, HasCode has_code, const std::atomic<bool>* cancel) {
     if (!has_code != !has_code_) cut(0);  // slips are read without codes only
+    if (const bool inside = !tables_->initials_apart || !reads_whole_syllables(keys, closed); inside != initials_inside_) {
+        cut(0);
+        initials_inside_ = inside;
+        chart_.set_initials_inside(inside);
+    }
     has_code_ = has_code;
     chart_.set_codes(std::move(has_code));
     std::size_t same = 0;
@@ -86,6 +91,29 @@ bool SentenceSearch::read(const std::vector<Key>& keys, bool closed, HasCode has
     return true;
 }
 
+// Whether the keys are syllables typed in full, the last one maybe only begun.
+bool SentenceSearch::reads_whole_syllables(const std::vector<Key>& keys, bool closed) const {
+    const SpellingTable& spellings = *tables_->spellings;
+    std::string typed;
+    for (const Key& key : keys) typed += key.key;
+    const auto whole = [&](const Spelling& way) {
+        return is_in_full(way.read_as) && !way.inside && (way.mark == 0 || tables_->letters_before_initials);
+    };
+    const auto begun = [&](const Spelling& way) { return way.read_as == ReadAs::kOpen || whole(way); };
+    std::vector<bool> reached(keys.size() + 1);
+    reached[0] = true;
+    for (std::size_t from = 0; from < keys.size(); ++from) {
+        for (std::size_t to = from + 1; reached[from] && to <= (std::min)(keys.size(), from + spellings.most_keys()); ++to) {
+            if (to > from + 1 && keys[to - 1].wall) break;
+            const std::string_view part = std::string_view(typed).substr(from, to - from);
+            const Run<Spelling> ways = spellings.anywhere(part);
+            const Run<Spelling> last = to == keys.size() && !closed ? spellings.last_only(part) : Run<Spelling>{};
+            if (std::any_of(ways.begin(), ways.end(), whole) || std::any_of(last.begin(), last.end(), begun)) reached[to] = true;
+        }
+    }
+    return reached.back();
+}
+
 void SentenceSearch::add_key(const Key& key, bool last) {
     marks_.push_back(kept_.size());
     keys_.push_back(key);
@@ -99,6 +127,11 @@ void SentenceSearch::add_key(const Key& key, bool last) {
     for (Place from = 0; from < place_after(count); ++from) {
         if (ends_[from].empty()) continue;
         chart_.find(from, &words, &across_words, begun ? &last_words : nullptr);
+        if (!initials_inside_ && from == 0) {
+            const auto only_a_part = [](const FoundWord& word) { return word.initials && !word.by_initials; };
+            words.erase(std::remove_if(words.begin(), words.end(), only_a_part), words.end());
+            last_words.erase(std::remove_if(last_words.begin(), last_words.end(), only_a_part), last_words.end());
+        }
         extend(from, words, &here);
         extend(from, across_words, &across);
         if (begun) extend(from, last_words, &whole);
@@ -126,9 +159,15 @@ void SentenceSearch::extend(Place from, const std::vector<FoundWord>& words, std
             if (before.words > 0 && chart_.left_out_key_is(before.found.last_step, chart_.first_syllable_end(found))) continue;
             const int slips = before.slips + found.slip;
             const bool initials = before.initials || found.initials;
+            const bool by_initials = before.by_initials && found.by_initials;
+            if (!initials_inside_ && before.words > 0 && initials && !by_initials) continue;
+            // The one key of a letter would shift the syllables behind its word (D级升高 for dan chu g c).
+            if (!initials_inside_ && before.letters) continue;
             const bool letters = before.letters || found.letter;
             // Not both, as in one word. Nor a slip beside a word with letters, which is for keys that spell just that.
             if (slips > config.sentence_slips || (slips > 0 && (initials || letters))) continue;
+            const bool coded = before.coded || found.coded;
+            if (coded && (slips > 0 || initials)) continue;
             const IndexedWord& word = *found.word;
             const float bonus = static_cast<float>(tables_->words[found.layer]->bonus(word));
             double language = word.score - bonus;
@@ -148,7 +187,9 @@ void SentenceSearch::extend(Place from, const std::vector<FoundWord>& words, std
             next.words = static_cast<std::uint16_t>(before.words + 1);
             next.slips = static_cast<std::uint8_t>(slips);
             next.initials = initials;
+            next.by_initials = by_initials;
             next.letters = letters;
+            next.coded = coded;
             next.language = before.language + static_cast<float>(language);
             next.price = before.price + static_cast<float>(price);
             next.bonus = before.bonus + bonus * static_cast<float>(config.learn_inside);

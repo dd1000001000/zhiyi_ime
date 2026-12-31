@@ -52,6 +52,8 @@ struct FoundWord {
     bool longer = false;  // it goes on after the keys: only its first syllables were typed
     float price = 0.0f;
     std::int32_t last_step = -1;
+    bool by_initials = false;  // only the initial of every syllable
+    bool coded = false;        // with a letter of an aux code after a syllable
 };
 
 class WordChart {
@@ -61,6 +63,8 @@ public:
 
     // Codes are binding, and an input that has any is read as typed: no slips. Before the first key.
     void set_codes(HasCode has_code) { has_code_ = std::move(has_code); }
+    // Whether a word that is not the first may have some syllables typed by their initial, not all. Before the first key.
+    void set_initials_inside(bool allowed) { initials_inside_ = allowed; }
     // Takes one more key.
     void add_key(const Key& key);
     void cut(std::size_t keys);  // back to the first `keys` keys
@@ -93,9 +97,11 @@ private:
         bool whole = true;      // every syllable typed in full
         bool letter = false;    // a letter of a letter word was read
         bool initials = false;
+        bool by_initials = true;  // every syllable by its initial
         bool marked = false;
         float price = 0.0f;
         std::int32_t last_step = -1;
+        std::uint64_t codes = 0;  // the letters of aux codes, by syllable; 0: none
     };
     struct NewToken {
         Token token;
@@ -130,6 +136,7 @@ private:
     std::shared_ptr<const LatticeTables> tables_;
     const bool complete_;
     HasCode has_code_;
+    bool initials_inside_ = true;
     std::string keys_;
     std::vector<std::vector<std::string>> codes_;  // by the number of keys
     std::vector<bool> in_full_;                    // by the number of keys: they can be read as typed in full
@@ -142,6 +149,7 @@ private:
     std::vector<Ending> endings_, endings_across_, endings_last_;
     TokenRange begun_;  // from the first key, the last syllable only begun
     std::vector<Token> roots_;
+    Place start_ = 0;  // of the words being read
     std::vector<NewToken> new_tokens_;
 };
 

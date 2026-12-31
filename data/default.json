@@ -309,6 +309,8 @@
         "slip_first_key": 2.0,
         "word": 1.0,
         "mark": 6.0,
+        "aux_letter": 3.0,
+        "aux_letter_first": 1.0,
         "left_over": 2.0,
         "unknown_word": -17.0,
         "unknown_word_use": 0.3,

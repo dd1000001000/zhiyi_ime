@@ -147,6 +147,7 @@ Zhiyi IME is a modified version of [CxxIME](https://github.com/deanxyuan/cxx-ime
 - [jieba](https://github.com/fxsjy/jieba) and [jieba-tw](https://github.com/APCLab/jieba-tw) ([MIT](data/licenses/jieba-MIT.txt)): the Simplified and Traditional word lists that split mixed typing into words
 - [rime-cangjie](https://github.com/rime/rime-cangjie) (GPL), [ibus-table-chinese](https://github.com/mike-fabian/ibus-table-chinese) (freely redistributable) and [rime-array](https://github.com/rime/rime-array) (GPL-3.0; the Array input method also has its own [public license](data/licenses/Array-Input-Method-Public-License.txt)): the tables of Cangjie 5, of Cangjie 3 and Quick, and of Array 30
 - [wordfreq](https://github.com/rspeer/wordfreq): English word frequencies (CC BY-SA 4.0)
+- [Wanxiang Pinyin](https://github.com/amzxyz/rime-wanxiang), Shuishan and Qingjian input methods: reference for the rules of shuangpin aux codes and the gather key (none of their code is used)
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): model inference (MIT)
 - [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (FunASR model license), [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) (Apache-2.0), [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) and [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) (OpenMDW-1.1): the voice input models
 - [DirectML](https://github.com/microsoft/DirectML): voice recognition on graphics cards (Microsoft DirectML

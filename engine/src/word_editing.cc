@@ -453,7 +453,10 @@ std::optional<WordEditing> Engine::begin_word_editing(int visible_candidate_coun
     if (!context_.only_converted()) {
         const CandidateEntry* highlighted = context_.highlighted_entry();
         const auto* action = highlighted ? std::get_if<TextSelectionAction>(&highlighted->selection) : nullptr;
-        if (!action || action->consumed_input_bytes != input.size() || highlighted->candidate.word_follower) return std::nullopt;
+        if (!action || action->consumed_input_bytes != input.size() || highlighted->candidate.word_follower ||
+            highlighted->aux_reading) {  // letters of aux codes among the keys are no syllables
+            return std::nullopt;
+        }
         first = *highlighted;
         ends = reading_of(*first).ends;
     }

@@ -2654,6 +2654,7 @@ void take_letters(const std::string& input, const std::string& letters, Candidat
 
 bool Engine::direct_aux_due(const CompositionState& state) const {
     if (!runtime_ || direct_aux_inner_ || literal_letters_part_ || !shuangpin_input()) return false;
+    if (reads_by_lattice(state)) return false;  // the candidate search reads the letters itself
     const Config::AdvancedConfig& advanced = runtime_->config().advanced;
     const ActiveSegment& active = state.active();
     // The lead key's or the gather key's aux state, codes inside the input (#96) and uppercase letters are aux
@@ -2883,7 +2884,7 @@ TranslationResult Engine::translate_composition(const CompositionState& state,
                                          later_pages);
     }
     if (page_index == 0 && page_offset == 0 && runtime_ && !direct_aux_inner_ && !literal_letters_part_ &&
-        state.active().has_codes() && method_traits_for(state.active().scheme).mixed_aux_gather) {
+        state.active().has_codes() && method_traits_for(state.active().scheme).mixed_aux_gather && !reads_by_lattice(state)) {
         const Config& config = runtime_->config();
         const auto readings = mixed_gather_readings(state.active(), config, direct_aux_reader_);
         if (!readings.empty()) {
@@ -6868,6 +6869,12 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
             pinyin_processor->set_gather_key(shuangpin && config.advanced.aux_direct, gather,
                 [this, gather](const CompositionState& state) {
                     if (!runtime_ || !letters_inside(runtime_->config().advanced)) return false;
+                    if (reads_by_lattice(state)) {
+                        const ActiveSegment& active = state.active();
+                        const std::size_t begin = active.last_mark();
+                        return direct_aux_reader_.reads_with_letters(active.input.substr(begin, active.input.size() - begin - 2),
+                                                                     slot_aux_table(runtime_->config()));
+                    }
                     CompositionState proposed = state;
                     return proposed.gather_aux(aux_lead_char(gather), 2) &&
                            !mixed_gather_readings(proposed.active(), runtime_->config(), direct_aux_reader_).empty();

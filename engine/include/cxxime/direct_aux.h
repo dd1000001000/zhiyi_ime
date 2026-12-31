@@ -38,6 +38,9 @@ public:
     // nearest the end come first: they were typed last.
     std::vector<DirectAuxReading> readings(const std::string& keys, int letters, const SlotAuxConstraint& table);
 
+    // Whether `keys` are two-key syllables, any of them with such a letter behind it.
+    bool reads_with_letters(const std::string& keys, const SlotAuxConstraint& table);
+
     // Whether `keys` are whole two-key syllables and nothing else.
     bool whole_syllables(const std::string& keys);
 
@@ -46,6 +49,7 @@ private:
     const std::vector<std::uint32_t>& syllables_of(const std::string& pair);
     // The first letters of the codes of its characters, bit 0 = a.
     std::uint32_t code_letters_of(const std::string& pair, const SlotAuxConstraint& table);
+    void forget_letters_of_another(const SlotAuxConstraint& table);
     void read_from(std::size_t at, int letters, DirectAuxReading& reading, const std::string& keys,
                    const SlotAuxConstraint& table, std::vector<DirectAuxReading>& found);
 

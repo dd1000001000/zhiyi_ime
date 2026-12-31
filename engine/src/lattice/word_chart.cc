@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <queue>
+#include <tuple>
 #include <utility>
 
 #include "laya/text_util.h"
@@ -14,8 +15,6 @@ namespace {
 constexpr std::size_t kNoLimit = (std::numeric_limits<std::size_t>::max)();
 // With codes so many times the places are kept: most of the words found at them go.
 constexpr std::size_t kCodedPlaces = 8;
-
-bool is_in_full(ReadAs read_as) { return read_as == ReadAs::kFull || read_as == ReadAs::kFuzzy; }
 
 template <typename T, typename Better>
 void keep_top(std::vector<T>& items, std::size_t begin, std::size_t limit, Better better) {
@@ -92,7 +91,7 @@ void WordChart::add_key(const Key& key) {
         const std::size_t from = keys_before(ending.from);
         return !is_across(ending.from) && (from == walls_.back() || in_full_[from]) &&
                std::any_of(ending.spellings.begin(), ending.spellings.end(),
-                           [](const Spelling& way) { return is_in_full(way.read_as); });
+                           [](const Spelling& way) { return is_in_full(way.read_as) && code_letter(way.mark) == 0; });
     }));
 }
 
@@ -123,8 +122,9 @@ void WordChart::read_syllable(const Token& token, const Ending& ending, bool acr
     if (left_out_key_is(token.last_step, to)) return;
     for (const Spelling& spelling : ending.spellings) {
         Spelling how = spelling;
+        const char code = code_letter(spelling.mark);
         if (across) {
-            if (spelling.read_as != ReadAs::kFull) continue;
+            if (spelling.read_as != ReadAs::kFull || code != 0) continue;
             how.read_as = ReadAs::kSlip;
             how.slip = Slip::kAcross;
             how.price += static_cast<float>(config.slip);
@@ -137,6 +137,9 @@ void WordChart::read_syllable(const Token& token, const Ending& ending, bool acr
         // (你好好 for "nihao": h and ao for hao).
         const bool initial = how.read_as == ReadAs::kInitial;
         if ((slip && token.initials) || (initial && token.slip)) continue;
+        if (initial && !initials_inside_ && start_ > 0 && !token.by_initials) continue;
+        // Nor a letter of an aux code beside either: such keys may be anything.
+        if (code != 0 ? token.slip || token.initials : token.codes != 0 && (slip || initial)) continue;
         // A letter word is only read when all of it is typed in full (letter_units.h).
         const bool letter = how.read_as == ReadAs::kLetter;
         const bool whole = letter || is_in_full(how.read_as);
@@ -148,6 +151,7 @@ void WordChart::read_syllable(const Token& token, const Ending& ending, bool acr
         next.token.node = node;
         next.token.price += how.price;
         if (initial && token.initials) next.token.price += static_cast<float>(config.initial_next - config.initial);
+        if (code != 0 && token.codes != 0) next.token.price -= static_cast<float>(config.aux_letter);  // once a word
         if (how.first_key && ending.from == 0) {
             next.token.price += static_cast<float>(config.slip_first_key);
         }
@@ -156,6 +160,8 @@ void WordChart::read_syllable(const Token& token, const Ending& ending, bool acr
         next.token.whole &= whole;
         next.token.letter |= letter;
         next.token.initials |= initial;
+        next.token.by_initials &= is_initial(how.read_as);
+        next.token.codes = next.token.codes * 27 + (code == 0 ? 0 : static_cast<std::uint64_t>(code - 'a' + 1));
         next.token.marked |= how.mark != 0;
         new_tokens_.push_back(next);
     }
@@ -163,6 +169,7 @@ void WordChart::read_syllable(const Token& token, const Ending& ending, bool acr
 
 WordChart::TokenRange WordChart::read(Place start, const std::vector<Ending>& endings, bool across, std::size_t limit) {
     new_tokens_.clear();
+    start_ = start;
     for (const Ending& ending : endings) {
         if (ending.from < start) continue;
         if (ending.from == start) {
@@ -177,7 +184,7 @@ WordChart::TokenRange WordChart::read(Place start, const std::vector<Ending>& en
 
 // Of the tokens at one place in a tree the cheapest, and of those the ones that lead to the best words.
 WordChart::TokenRange WordChart::keep_best(std::size_t limit) {
-    const auto key = [](const NewToken& t) { return std::make_pair(t.token.layer, t.token.node); };
+    const auto key = [](const NewToken& t) { return std::make_tuple(t.token.layer, t.token.node, t.token.codes); };
     std::sort(new_tokens_.begin(), new_tokens_.end(), [&](const NewToken& a, const NewToken& b) {
         return key(a) != key(b) ? key(a) < key(b) : a.token.price < b.token.price;
     });
@@ -220,7 +227,9 @@ float WordChart::mark_price(const Token& token, std::string_view text, bool long
     const std::vector<const Step*> steps = steps_of(token);
     const std::vector<std::string> characters = laya::utf8_chars(std::string(text));
     // A word with a letter or 儿 inside a syllable.
-    if (longer ? characters.size() < steps.size() : characters.size() != steps.size()) return 0.0f;
+    if (longer ? characters.size() < steps.size() : characters.size() != steps.size()) {
+        return token.codes != 0 ? std::numeric_limits<float>::infinity() : 0.0f;
+    }
     double price = 0.0;
     for (std::size_t i = 0; i < steps.size(); ++i) {
         const Spelling& how = steps[i]->how;
@@ -286,7 +295,9 @@ std::vector<FoundWord> WordChart::words_of(TokenRange tokens, std::size_t limit)
             if (tables_->is_hidden(token.layer, index.text(word))) continue;
             if (has_code_ && !has_codes(token, index.text(word))) continue;
             const float more = token.marked ? mark_price(token, index.text(word)) : 0.0f;
-            found.push_back({&word, token.layer, token.slip, token.initials, token.letter, false, token.price + more, token.last_step});
+            if (more == std::numeric_limits<float>::infinity()) continue;
+            found.push_back({&word, token.layer, token.slip, token.initials, token.letter, false, token.price + more,
+                             token.last_step, token.by_initials, token.codes != 0});
             // The node's words come best first: behind so many that take their marks none is better.
             if (more == 0.0f && ++taken >= limit) break;
         }
@@ -347,7 +358,8 @@ std::vector<FoundWord> WordChart::longer_words(std::size_t limit) const {
         const Token& token = *best.token;
         const WordIndex& index = *tables_->words[token.layer];
         if (best.word != nullptr) {
-            found.push_back({best.word, token.layer, false, token.initials, false, true, token.price, token.last_step});
+            found.push_back({best.word, token.layer, false, token.initials, false, true, token.price, token.last_step,
+                             false, token.codes != 0});
             continue;
         }
         open_children(token, best.node);

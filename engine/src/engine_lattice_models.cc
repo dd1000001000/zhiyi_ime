@@ -171,7 +171,9 @@ std::vector<std::optional<double>> Engine::read_sentences(const CompositionState
         }
         const std::vector<double> language = tables.language_of(laya_context(state), written);
         for (std::size_t i = 0; i < written.size(); ++i) {
-            readings.push_back(written_as(paths[p].first, written[i], language[i], tables));
+            Reading sentence = written_as(paths[p].first, written[i], language[i], tables);
+            if (!std::isfinite(sentence.price)) continue;  // a character of it does not have the code typed for it
+            readings.push_back(std::move(sentence));
             path_of.push_back(p);
         }
     }
@@ -201,8 +203,10 @@ void Engine::recommend_first(const CompositionState& state, const std::string& f
     // The first place the user has not given away, among the candidates for the whole input.
     const auto slot = std::find_if(entries.begin(), entries.end(), [](const CandidateEntry& e) { return !e.candidate.pinned; });
     if (slot == entries.end() || std::get<TextSelectionAction>(slot->selection).consumed_input_bytes != input.size()) return;
+    // The first is read with a letter of an aux code: it spells other keys, and no plugin knows of the letter.
+    const bool coded = slot->aux_reading;
     const std::function<bool(const Candidate&)> spells_exactly =
-        only_exact_spelling_first(input, /*by_lattice=*/true) ? exact_spelling(input) : nullptr;
+        !coded && only_exact_spelling_first(input, /*by_lattice=*/true) ? exact_spelling(input) : nullptr;
     // A correction that leads has paid its price: the keys spell what they spell only by the slip.
     const bool corrected = !std::get<TextSelectionAction>(slot->selection).corrected_keys.empty();
     if (spells_exactly && (!corrected || config.laya.exact_pinyin_first)) {
@@ -223,6 +227,7 @@ void Engine::recommend_first(const CompositionState& state, const std::string& f
         }
     }
 
+    if (coded) return;
     if (stage_active(ModelScenario::kCompose, /*plugin=*/true, scheme)) {
         compose_with_plugin(state, result, spells_exactly, request);
     }

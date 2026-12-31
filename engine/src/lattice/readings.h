@@ -50,6 +50,8 @@ struct Reading {
     bool is_word_in_full() const { return words.size() == 1 && price <= in_full + 1e-3 && !longer; }
     // One word, only the initial of each of its syllables typed.
     bool is_word_by_initials() const;
+    // The letters of aux codes typed after its syllables, in order (Spelling::mark).
+    std::string code_letters() const;
     // Whether any syllable was read in this way.
     bool has(ReadAs read_as) const;
 };

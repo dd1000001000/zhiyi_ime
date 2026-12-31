@@ -105,14 +105,14 @@ wosmfr     one letter for each of the two characters: 我们(sr)
 
 You can mix a one-letter code with a two-letter code followed by the gather key. With Xiaohe shuangpin, a Xiaohe shape table (事 = al, 实 = bd) and “Words with an aux code first” enabled, both `uiauibd/` (`uia` + `uibd/`) and `uial/uib` (`uial/` + `uib`) can select 事实. Space commits the whole match. Backspace undoes the last code letter or gather key. Enter keeps all the keys, including the slash.
 
-- **The first candidate does not change.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code. To have the reading come first, see [the next section](#words-with-an-aux-code-first).
-- A sentence can have two such letters at most, each after a different syllable. With one letter the input can have up to 25 keys, with two up to 16.
+- **The whole sentence decides** which letter is a shape code and which keys are a syllable, however long the sentence is and however many characters have a letter. A letter counts only if it really is in the code of that character.
+- **The first candidate does not change.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code. Only when the keys read otherwise with one of them corrected does the reading with codes come first. To have it in front always, see [the next section](#words-with-an-aux-code-first).
 - An even number of keys is also what plain full syllables have, so in short sentences places 2 and 3 may show a word you did not mean.
-- With a letter inside the sentence only common characters are offered, besides words you picked or added yourself. With "Words with an aux code first" on, dictionary words with a rare character are offered too, such as 深圳 and 草莓. For a rare character, or two code letters for one character, use the lead key or the gather key.
+- **One letter is a hint, not a lock**: among characters with the same sound and the same letter the sentence still chooses. To fix a character, type two code letters and the gather key, or use the lead key; the model does not change it either when it writes the sentence.
 
 ### Words with an aux code first
 
-A switch below "Direct aux codes", off by default, for people who are used to typing shape codes: an extra letter is read as a shape code first, the word it gives comes first, and the usual first candidate is always second. It also allows letters inside a sentence; "Direct aux codes in sentences" need not be on. The examples are Xiaohe shuangpin with the Xiaohe shape table (事 = al, 实 = bd, 针 = ju, 线 = sj):
+A switch below "Direct aux codes", off by default, for people who are used to typing shape codes: an extra letter is read as a shape code first, and the words with a code come in front. It also allows letters inside a sentence; "Direct aux codes in sentences" need not be on. The examples are Xiaohe shuangpin with the Xiaohe shape table (事 = al, 实 = bd, 针 = ju, 线 = sj):
 
 ```
 uia        事(a)
@@ -121,16 +121,14 @@ vfjxm      针线(j)
 uiauib     事实(ab)      one after each character
 ```
 
-- **One letter**: the word with the code comes first. When the best one is a rare character by itself, or was put together for these keys and has a rare character, the usual first candidate stays first. A dictionary word of two or more characters is never rare: 深圳, 草莓 and 昵称 come first too.
-- **The letter has to be the code of a character you typed.** A word longer than the syllables typed never comes first, only second or third: `wom` can be read as 我想(m), but m is the code of 想, which is not typed yet, so 我们 stays first.
-- **Two letters**, each after a different character, or, in a word of three or four characters, **one after every character**: the word with the codes comes first unless the keys also read as full syllables throughout.
-- When they do (`fadyre` is 法院(de), and also fa dy re), it depends on which one is a word. If the one with the codes is in the dictionary, or is a word of your own, and the usual first candidate is not, the one with the codes comes first (`fadyre` 法院, `bwljkw` 北京, `jksjid` 经济). Otherwise the usual first candidate stays first and the one with the codes is second.
+- **A letter can follow any character, and any number of them**, in a sentence of any length. The best plain reading comes second.
+- **A single letter inside the sentence is no longer an initial**, and one left over at the end is a shape code first. So this is not for you if you often type only initials.
+- **The whole sentence decides which reading is in front.** Readings with codes stand only slightly behind plain full syllables. When the keys also spell a very common word or sentence in full syllables, that one stays first and the one with codes is second.
 - **English words keep their place**: one that came first anyway, such as `forward` or `publish`, stays first, and the words with a code follow it, also after you picked one of them. The exception is a picked word that self-learning puts before the English word anyway, with this switch off too.
 - **Two code letters for one character are not read directly**: `uial` and `vfju` are read as plain pinyin. Add the gather key to use both letters: `uial/` gives 事, `vfju/` gives 针. The lead key works too.
 - **It follows your choice**, except for those English words: pick the reading that was not first, and it comes first the next time you type the same keys; pick the other one and it changes back. Backspace right after the pick undoes this. Nothing is remembered in private boxes or with "Self-learning" off.
-- Without shape codes, once both keys of every syllable are typed, the first candidate hardly ever changes: only when keys such as six or twelve also happen to spell a word with codes. With part initials, `yayyaa` (押韵啊) gives 压压 first.
-- **Not for you if you often type only an initial**: an initial for the last syllable or one inside is read as a shape code first. `vid` gives 之(d) first and 知道 second.
-- Space and punctuation commit the word shown first. It also stays first when the model finishes its sentence and the list is refreshed.
+- Without shape codes, once both keys of every syllable are typed, the first candidate hardly ever changes.
+- Space and punctuation commit the word shown first. When the model finishes its sentence, only another one that fits the same codes can take its place.
 - A word you fixed in first place yourself, and a custom phrase whose code is exactly these keys, still come before it.
 - `↑` on such a word does not let you [change one word of the sentence](settings-guide.md#只改句子里的一个词) (in Chinese).
 
@@ -228,11 +226,18 @@ These can only be changed in the [config file](settings-guide.md#配置文件) (
 | Key | Use | Default |
 |---|---|---|
 | `advanced.aux_direct_slots` | How many candidates direct aux codes put in, 0-3 | 2 |
+| `lattice.aux_letter` / `aux_letter_first` | What a word with direct codes costs, once however many of its characters have a letter; the second is used with "Words with an aux code first" on | 3.0 / 1.0 |
 | `advanced.aux_direct_budget_ms` | The most extra milliseconds a key press may take for direct aux codes, 0-100; 0 = no limit of its own. Past it only the ordinary reading is shown | 8 |
 | `advanced.aux_direct_max_keys` | With more keys than this, the last letter is no longer read as a shape code; 0 = no limit | 15 |
 | `advanced.aux_sentence_max_keys` | Direct aux codes in sentences: the most keys with one letter, 3-64 | 25 |
 | `advanced.aux_sentence_two_max_keys` | The most keys with two letters, 0-64; 0 = two letters are not read | 16 |
 | `laya.compose_in_aux` | The model still writes sentences when there is a shape code | `true` |
+
+The limits on time and number of keys (`aux_direct_budget_ms`, `aux_direct_max_keys`, `aux_sentence_max_keys`, `aux_sentence_two_max_keys`) apply only with `engine.candidate_order` set to `classic`; the usual candidate search has none.
+
+## Reference
+
+The rules for shuangpin (the whole sentence splits three-key syllables, four keys and a gather key fix a character) follow [Wanxiang Pinyin](https://github.com/amzxyz/rime-wanxiang), Shuishan and Qingjian; the code is Zhiyi's own.
 
 ## Sources
 

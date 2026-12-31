@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <cxxime/config.h>
@@ -18,12 +19,14 @@
 
 namespace cxxime {
 
+class AuxCodeTable;
 class ExtensionLexicon;
 class ZhuyinTones;
 
 namespace lattice {
 struct LatticeTables;
 struct ReadWord;
+class SpellingTable;
 class WordIndex;
 }  // namespace lattice
 
@@ -78,6 +81,9 @@ private:
     std::shared_ptr<const lattice::WordIndex> added_words() const;
     std::shared_ptr<const lattice::WordIndex> learned_words(std::vector<bool>* sentences) const;
 
+    // Shuangpin's direct aux codes: the letters of `codes` after the syllables of `base`, or none without a table.
+    void set_code_letters(const AuxCodeTable* codes, lattice::LatticeTables& tables) const;
+
     const bool learns_;
     const std::shared_ptr<Dict> dictionary_;
     const std::shared_ptr<const IndexedDictionary> index_;
@@ -89,6 +95,10 @@ private:
     std::uint64_t learned_version_ = 0;
     std::uint64_t disabled_version_ = 0;
     std::shared_ptr<const ZhuyinTones> tones_;
+    std::string aux_scheme_;       // whose letters may follow a syllable; empty: none
+    bool letters_inside_ = false;  // any syllable, not only the last one
+    std::shared_ptr<const lattice::SpellingTable> spellings_;  // without the letters
+    std::shared_ptr<const AuxCodeTable> codes_;
     std::shared_ptr<const LatticeWords> words_;
 };
 

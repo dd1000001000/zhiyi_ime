@@ -60,14 +60,34 @@ bool DirectAuxReader::whole_syllables(const std::string& keys) {
     return true;
 }
 
+bool DirectAuxReader::reads_with_letters(const std::string& keys, const SlotAuxConstraint& table) {
+    if (!dict_ || !resources_ || !table.table) return false;
+    forget_letters_of_another(table);
+    std::vector<bool> reached(keys.size() + 1);
+    reached[0] = true;
+    for (std::size_t at = 0; at + kSyllableKeys <= keys.size(); ++at) {
+        const std::string pair = keys.substr(at, kSyllableKeys);
+        const std::size_t next = at + kSyllableKeys;
+        if (!reached[at] || syllables_of(pair).empty()) continue;
+        reached[next] = true;
+        if (next < keys.size() && is_letter(keys[next]) && (code_letters_of(pair, table) >> (keys[next] - 'a') & 1u) != 0) {
+            reached[next + 1] = true;
+        }
+    }
+    return reached.back();
+}
+
+void DirectAuxReader::forget_letters_of_another(const SlotAuxConstraint& table) {
+    if (table_version_ == table.table->version()) return;
+    code_letters_.clear();
+    table_version_ = table.table->version();
+}
+
 std::vector<DirectAuxReading> DirectAuxReader::readings(const std::string& keys, int letters,
                                                         const SlotAuxConstraint& table) {
     std::vector<DirectAuxReading> found;
     if (!dict_ || !resources_ || !table.table || letters <= 0) return found;
-    if (table_version_ != table.table->version()) {
-        code_letters_.clear();
-        table_version_ = table.table->version();
-    }
+    forget_letters_of_another(table);
     DirectAuxReading reading;
     read_from(0, letters, reading, keys, table, found);
     return found;

@@ -81,6 +81,7 @@
 
 - 两个键打一个字，前一个是声母，后一个是韵母；没有声母的字按各方案的规则打（如小鹤 `aa` 啊、`an` 安）。
 - 输入框显示实际按下的键。只打了最后一个声母时，照常给出补全的词。
+- 只打声母的词照样能打（小鹤 `vg` → 中国）。整串键能读成完整的双拼时，不把整音节和声母混着读；多出一个键时，只有最后一个键可以是声母。
 - 双拼和全拼共用词库和学习记录。
 - 首道双拼里 ue 和 ai 都在 L 键（学 `xl`），üe 在 B 键（略 `lb`）。
 
@@ -686,12 +687,13 @@ U 模式和 V 模式默认开，见 [U 模式和 V 模式](uv-mode.md)：
 
 全拼、双拼、注音和粤拼用它，简体、繁体都算，混输方式里的全拼、双拼和粤拼也算：`engine.candidate_order` * 是 `lattice`，改成 `classic` 就用原来的顺序。码表、注音的逐字式和混输里的注音一直用原来的顺序。设置程序保存时只写改过的数字。
 
-用它时，下面这些原来的数字对全拼、双拼、注音和粤拼不起作用：`zhuyin.tone_relax`、`zhuyin.space_tone_demote`、`zhuyin.space_tone_penalty`、`zhuyin.pick_char_limit`、`engine.typo_composer_weight`、`engine.unfinished_sentence_gap`、`laya.max_candidates`、`laya.min_candidates`、`laya.rank_prior_weight`、`laya.ngram_weight`、`laya.unfinished_penalty`、`laya.sentence_score_weight`、`laya.continuation_paths`、`laya.compose_lm_weight`、`laya.model_sentence_margin`。
+用它时，下面这些原来的数字对全拼、双拼、注音和粤拼不起作用：`zhuyin.tone_relax`、`zhuyin.space_tone_demote`、`zhuyin.space_tone_penalty`、`zhuyin.pick_char_limit`、`engine.typo_composer_weight`、`engine.unfinished_sentence_gap`、`laya.max_candidates`、`laya.min_candidates`、`laya.rank_prior_weight`、`laya.ngram_weight`、`laya.unfinished_penalty`、`laya.sentence_score_weight`、`laya.continuation_paths`、`laya.compose_lm_weight`、`laya.model_sentence_margin`、`advanced.aux_direct_max_keys`、`advanced.aux_direct_budget_ms`、`advanced.aux_sentence_max_keys`、`advanced.aux_sentence_two_max_keys`。
 
 | 字段 | 默认 | 说明 |
 |------|------|------|
 | `lattice.initial` / `initial_once` * | 2.5 / 1.0 | 一个音节只打声母（nh → 你好）；一次输入里只要有这样的音节，另加一次 |
 | `lattice.initial_shuangpin` / `initial_next_shuangpin` * | 1.5 / 0.5 | 双拼里代替上一项的第一个数：只打声母；同一个词里前面已有一个只打了声母时 |
+| `lattice.aux_letter` / `aux_letter_first` * | 3.0 / 1.0 | 双拼直接辅助码：带辅码字母的词，一个词加一次；打开“带辅码的词排第一”时用后一个 |
 | `lattice.initial_zhuyin` * | 3.5 | 注音里代替 `initial`：只打第一个符号 |
 | `lattice.no_tone` / `space_tone` * | 0.5 / 2.0 | 注音：一个音节没打声调；空格结束的音节，字不读一声（声调一定要打时按 `mark` 算） |
 | `lattice.any_order` / `alike` * | 2.0 / 4.0 | 注音：一个音节的符号顺序不对（声调一定要打时不算）；ㄣ ㄥ、ㄗ ㄓ、ㄋ ㄌ 这类近音 |

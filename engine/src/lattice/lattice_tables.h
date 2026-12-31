@@ -35,8 +35,12 @@ struct LatticeTables {
     std::shared_ptr<const std::set<std::string, std::less<>>> hidden;
     std::shared_ptr<const HantForms> forms;  // Traditional: the region's forms, for the texts given out, and the n-gram's
     // What a character costs that does not take the tone or code typed with its syllable (Spelling::mark), 0 for one that
-    // does. Empty: no such keys.
+    // does and infinity where it cannot be meant. Empty: no such keys.
     std::function<double(std::string_view character, std::string_view syllable, std::uint16_t mark)> mark_price;
+    // Shuangpin: where the keys are whole syllables, but for an initial at the very end, no other syllable is typed by its
+    // initial. Only a word of all the keys may be typed by initials alone (wuv: 卫生纸).
+    bool initials_apart = false;
+    bool letters_before_initials = false;  // keys with letters of aux codes among them are whole syllables too
     char separator = '\'';  // no syllable reaches over it (xi'an); 0: the method uses every key itself
     std::shared_ptr<const void> dictionary;  // whatever owns the file that words[0] points into
 

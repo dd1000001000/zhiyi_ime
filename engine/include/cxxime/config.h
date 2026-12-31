@@ -913,6 +913,8 @@ struct Config {
         std::string aux_gather_key = "/";
         // How many candidates of that reading go in right after the first (0-3; not in Settings).
         int aux_direct_slots = 2;
+        // The four limits below are of the translators only (candidate_order "classic"): the candidate search reads the
+        // letters with everything else.
         // The time that reading may take on a key (ms, 0-100; 0: the key's own deadline only); past
         // it the key shows the usual page (not in Settings).
         int aux_direct_budget_ms = 8;
@@ -924,7 +926,7 @@ struct Config {
         // the same places after the first. Off by default.
         bool aux_direct_sentence = false;
         // Issues #116, #126, only with aux_code and aux_direct on: the best word with a code goes before the usual first
-        // candidate, which follows it (Engine::aux_reading_leads), wherever its letters are, in the input too
+        // candidate, which follows it (Engine::code_letters_lead; classic: aux_reading_leads), wherever its letters are, in the input too
         // (aux_direct_sentence need not be on), also a letter after each of 3 or 4 characters. Off by default.
         bool aux_direct_first = false;
         // Up to how many keys (not in Settings): with one such letter (an odd number of keys, 3-64); with

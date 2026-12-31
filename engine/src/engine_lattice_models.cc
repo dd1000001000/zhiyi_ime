@@ -67,16 +67,17 @@ bool Engine::rank_readings(const CompositionState& state, bool is_page, std::vec
     std::replace(syllables.begin(), syllables.end(), ':', '\'');
     *second_scores = choice_for_page(state, words, zhuyin ? zhuyin_meant(readings.front()) : std::string(), syllables);
     const bool word_leads = !is_sentence(readings.front());
+    const bool coded = !readings.front().code_letters().empty();
 
     ModelScores scores;
     // Not when any character may have the code: there is none to keep it in.
     const AuxConstraint aux = make_aux_constraint(config, state, direct_aux_pass_);
     const bool writes = !direct_aux_pass_ && (!state.active().has_codes() || (config.laya.compose_in_aux && !(aux.on() && aux.mode == AuxMatchMode::kAny)));
-    if (writes && stage_active(ModelScenario::kCompose, /*plugin=*/false, scheme)) {
+    if (writes && stage_active(ModelScenario::kCompose, /*plugin=*/false, scheme, coded)) {
         scores.sentences = read_sentences(state, is_page, readings);
     }
     // The word-choice model judges both kinds of page, each only when its scenario is the built-in models'.
-    if (stage_active(word_leads ? ModelScenario::kRank : ModelScenario::kCompose, /*plugin=*/false, scheme)) {
+    if (stage_active(word_leads ? ModelScenario::kRank : ModelScenario::kCompose, /*plugin=*/false, scheme, coded)) {
         std::vector<std::string> texts;
         for (const Reading& reading : readings) texts.push_back(reading.text);
         // Zhuyin is told as symbols and tones: the best reading's, a slip put right or not.

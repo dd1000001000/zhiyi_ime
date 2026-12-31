@@ -121,13 +121,14 @@ because it gets your recordings.
 
 ## Messages
 
-When something goes wrong, a message is shown where the voice bar is, and nothing is typed.
+When something goes wrong, a message is shown where the voice bar is. Nothing is typed, except with "Too long".
 
 | Message | Cause |
 |---|---|
 | No speech detected | Nobody spoke in the recording |
 | No text recognized | Someone spoke, but no text was recognized |
 | Your voice was not heard | "Type only what I say" is on and the voice of the sample is not in the recording. You can record the sample again |
+| Too long, only the beginning was typed | The text is longer than one input can take. The beginning has been typed; say the rest in parts |
 | No microphone found, The microphone cannot be used | There is no microphone, or it failed |
 | Microphone access is off | Let desktop apps use the microphone in Windows Settings > Privacy & security > Microphone |
 | Download the voice model in Settings first | No model has been downloaded |

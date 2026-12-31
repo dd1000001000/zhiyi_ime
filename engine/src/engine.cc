@@ -2292,7 +2292,8 @@ ModelProviderInfo Engine::stage_info(ModelScenario scenario, bool plugin) const 
     return plugin_provider_info(scenario, id);
 }
 
-bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme scheme) const {
+bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme scheme, bool direct_aux) const {
+    direct_aux = direct_aux || direct_aux_pass_;
     if (!runtime_ || scenario == ModelScenario::kNext) return false;
     const Config& config = runtime_->config();
     // The scenario's switch (issue #95: laya.rank, laya.compose) holds the built-in model and the plugin alike.
@@ -2310,9 +2311,9 @@ bool Engine::stage_active(ModelScenario scenario, bool plugin, CompositionScheme
         if (scheme == CompositionScheme::kWubi && types_traditional(config) && !types_quick(config)) return false;
         // Jyutping: the plugins are off, so the model stays on with one chosen.
         // Issue #93: the direct aux reading is the built-in model's, a plugin chosen or not.
-        return !plugin_chosen(config, scenario) || !method.model_plugins || direct_aux_pass_;
+        return !plugin_chosen(config, scenario) || !method.model_plugins || direct_aux;
     }
-    if (!method.model_plugins || direct_aux_pass_) return false;
+    if (!method.model_plugins || direct_aux) return false;
     // A plugin: chosen by the settings, then usable by the host and allowed in this box. Compose: pinyin
     // readings only (the composer makes the sentences).
     if (scenario == ModelScenario::kCompose && !method.pinyin_readings) return false;
@@ -6868,7 +6869,10 @@ void Engine::rebuild_pipeline(InputMode mode, bool force) {
             const auto gather = aux_lead_vk(config.advanced.aux_gather_key);
             pinyin_processor->set_gather_key(shuangpin && config.advanced.aux_direct, gather,
                 [this, gather](const CompositionState& state) {
-                    if (!runtime_ || !letters_inside(runtime_->config().advanced)) return false;
+                    if (!runtime_ || !letters_inside(runtime_->config().advanced) ||
+                        runtime_->config().advanced.aux_direct_slots <= 0) {
+                        return false;
+                    }
                     if (reads_by_lattice(state)) {
                         const ActiveSegment& active = state.active();
                         const std::size_t begin = active.last_mark();

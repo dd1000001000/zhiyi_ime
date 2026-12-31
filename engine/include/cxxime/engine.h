@@ -234,9 +234,10 @@ public:
     // settings choose: the plugin when plugin_chosen (even while it cannot answer), else the built-in
     // model. Next words (kNext) are served by the server, not here: stage_info and serving_provider
     // answer with the built-in model for it, stage_active false.
+    // direct_aux: the page is read with letters of direct aux codes, which the built-in model judges, a plugin chosen or not.
     ModelProviderInfo stage_info(ModelScenario scenario, bool plugin) const;
-    bool stage_active(ModelScenario scenario, bool plugin,
-                      CompositionScheme scheme = CompositionScheme::kPinyin) const;
+    bool stage_active(ModelScenario scenario, bool plugin, CompositionScheme scheme = CompositionScheme::kPinyin,
+                      bool direct_aux = false) const;
     ModelProviderInfo serving_provider(ModelScenario scenario,
                                        CompositionScheme scheme = CompositionScheme::kPinyin) const;
     // The last candidate pick, once (empty when nothing was picked since the last call).

@@ -6,6 +6,7 @@
 // input_methods.h, docs/settings-guide.md "语言与每种输入方式的设置"):
 //
 //   languages.order / languages.cycle                  the language list and the ticked languages
+//   languages.memory_scope                             shared ("global") or per application ("app")
 //   languages.<l>.order / languages.<l>.methods        a language's method list and ticked methods
 //   engine.input_style / english.word_mode /           the method each language uses now
 //   languages.zh_hant.input_style
@@ -28,7 +29,8 @@
 // (hint / keep / clear), select_keys (digits / space_digits / custom; custom needs
 // select_keys_custom first), select_keys_custom (1-10 different printable keys), short_code_first,
 // words (words / chars), code_hint, pinyin_lookup, pinyin_lookup_key (one ASCII mark, enabled with
-// pinyin_lookup). Wubi 86's max_code_len and short_code_first are shown only (disabled). The paths
+// pinyin_lookup). Only Simplified Wubi 86 also has sentence_input, which suspends automatic commits
+// and empty-code handling. Wubi 86's max_code_len and short_code_first are shown only (disabled). The paths
 // of imported tables come and go with them: paths(config, ...).
 //
 // l = zh_hans | en | zh_hant (Traditional only once its data is installed: hant_ready). The rules:
@@ -93,7 +95,7 @@ struct SetContext {
 general::SetError set(Config& config, const std::string& path, const nlohmann::json& value,
                       const SetContext& context);
 
-// 混输's switch on the page 高级模型: "mixed" in languages.cycle. The other languages and those in use stay.
+// 混输 uses a dedicated shortcut. Its switch still uses the "mixed" marker in the saved languages.cycle.
 bool mixed_ticked(const Config& config);
 void tick_mixed(Config& config, bool on);
 
@@ -126,7 +128,8 @@ nlohmann::json scheme_patch(const Config& saved, SchemeKind kind, const std::str
 // The page's "now": {language, method, mixed}. `state`: input_state.json as zhiyi-server writes it
 // ({"language": "zh_hans"} or, before 1.9, {"chinese_mode": true}); a language not shown or not
 // ticked reads as the first ticked one. method: that language's method in use in `saved`. mixed: 混输 is in
-// use (this page does not show it): then no language of the page is.
+// use: then only its own shortcut row is marked current. In per-app mode these
+// fields describe the default for a new application. The global state has no bearing on it.
 nlohmann::json now_json(const Config& saved, const nlohmann::json& state, bool hant_ready, bool mixed_ready = false);
 
 // The Zhuyin panel's keyboard (ZHUYIN_JYUTPING_DESIGN §7) for `layout` of data\zhuyin_layouts.json

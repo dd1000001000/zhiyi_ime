@@ -45,6 +45,9 @@ def write_install_payload(
     if include_x86_modules:
         root_files.insert(1, "zhiyi_tsf_x86.dll")
         root_files.insert(3, "zhiyi_ime_x86.ime")
+    split_hant = os.path.isfile(os.path.join(dist_dir, "data", "hant-pack.lock.json"))
+    if split_hant:
+        root_files.append("zhiyi-installer-helper.exe")
     if host_diagnostics:
         root_files.extend(["zhiyi-ime-host-probe-x64.exe", "export_host_trace.ps1"])
         if include_x86_modules:
@@ -107,7 +110,12 @@ def write_install_payload(
     for relative in payload_files:
         directory, _, name = relative.rpartition("/")
         grouped.setdefault(directory, []).append(name)
-    macro_lines = ["!macro InstallVersionPayload"]
+    macro_lines = []
+    if split_hant:
+        with open(os.path.join(dist_dir, "data", "hant-pack.lock.json"), encoding="utf-8") as source:
+            size = json.load(source)["archive"]["size"]
+        macro_lines.append(f"!define HANT_PACK_MB {(size + 999_999) // 1_000_000}")
+    macro_lines.append("!macro InstallVersionPayload")
     for directory, names in grouped.items():
         directory = directory.replace("/", "\\")
         destination = "$StageDir" if not directory else f"$StageDir\\{directory}"

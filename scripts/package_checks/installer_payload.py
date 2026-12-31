@@ -94,6 +94,15 @@ def check_installer_payload(
         add_error(errors, f"install-manifest.json: missing `{name}`")
 
     macro = read_text(macro_path)
+    if "data/hant-pack.lock.json" in files:
+        require_text(errors, macro, "!define HANT_PACK_MB ", "install_payload.nsh")
+        require_text(errors, text, "Call PrepareHantPack", label)
+        require_text(errors, text, 'File /oname=setup-hant.lock.json "data\\hant-pack.lock.json"', label)
+        require_text(errors, text, "--prepare-hant", label)
+        require_text(errors, text, "/HANTFILE=", label)
+        require_text(errors, text, "--remove-hant", label)
+    else:
+        forbid_text(errors, macro, "!define HANT_PACK_MB ", "install_payload.nsh")
     require_text(errors, macro, "!macro InstallVersionPayload", "install_payload.nsh")
     require_text(errors, macro, 'File "install-manifest.json"', "install_payload.nsh")
     for relative in files:

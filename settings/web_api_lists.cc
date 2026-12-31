@@ -24,6 +24,8 @@
 //       or time variable}   (the editor's "Insert date" menu and its preview line)
 //   phrases.remove {index, expect};  phrases.clear;  phrases.import -> {list, text}
 //   phrases.export -> {text}       (Sogou's UTF-16 phrases.ini, or Rime's .txt by the extension)
+//   words.groups {id,query,offset} -> {rows, more, next, total, version}
+//   words.setGroup {id,word,items,position,version} -> {mine, lists}
 //   words.list -> {mine, lists};  words.setEnabled {id, enabled};  words.remove {id}
 //   words.guessed {id} -> {text};  words.import -> {ask: "preview", token, text} | {cancelled}
 //   words.importConfirm {token} -> {mine, lists};  my.setEnabled {enabled};  my.removeAll
@@ -62,9 +64,13 @@
 
 #include <cxxime/custom_phrases.h>
 #include <cxxime/data_path.h>
+#include <cxxime/mixed_word_list.h>
+#include <cxxime/ordinary_candidate.h>
 #include <cxxime/shuangpin_pack.h>
 #include <cxxime/skin_manage.h>
 #include <cxxime/skin_package.h>
+#include <cxxime/utf8_path.h>
+#include <cxxime/word_followers.h>
 #include <cxxime/word_list.h>
 
 #include "input_view_model.h"
@@ -136,14 +142,30 @@ bool write_bytes(const std::wstring& path, const std::string& bytes) {
     return !out.fail();
 }
 
+bool template_outputs(const Json& value, std::vector<std::string>& outputs) {
+    if (!value.contains("outputs") || !value["outputs"].is_array() || value["outputs"].empty() ||
+        value["outputs"].size() > kMaxPhraseTemplateOutputs) return false;
+    for (const Json& item : value["outputs"]) {
+        if (!item.is_string()) return false;
+        outputs.push_back(item.get<std::string>());
+    }
+    return true;
+}
+
 bool phrase_from_json(const Json& value, CustomPhrase* phrase) {
     if (!value.is_object() || !value.contains("code") || !value["code"].is_string() || !value.contains("text") ||
         !value["text"].is_string() || !value.contains("position") || !value["position"].is_number_integer()) {
         return false;
     }
     phrase->code = lists::phrase_code(value["code"].get<std::string>());
-    phrase->text = lists::phrase_text(value["text"].get<std::string>());
+    // Compare the original row verbatim on edit/delete. A trailing space or
+    // newline in a template is also part of the output a user asked to insert.
+    phrase->text = value["text"].get<std::string>();
     phrase->position = value["position"].get<int>();
+    if (value.contains("templateVersion") || value.contains("outputs")) {
+        if (!value.contains("templateVersion") || value["templateVersion"] != 1 ||
+            !template_outputs(value, phrase->outputs)) return false;
+    }
     return true;
 }
 
@@ -164,6 +186,95 @@ struct PendingImport {
     std::vector<std::string> boxes;            // my.import: the file's word lines, a box each
     std::size_t too_long = 0;                  // my.import: lines longer than a box
     int column = -1;                           // schemes: the column of a CSV aux table (issue #91)
+    std::string replace_id, revision, fingerprint;
+};
+
+// A single local snapshot per Settings window. Never accept a path or the text of
+// a row back from the WebView, only decisions about rows marked ambiguous.
+std::string mixed_key(const MixedWordRow& row) {
+    if (row.kind == "emoji") return emoji_candidate_word(row.text);
+    if (row.kind == "follower" || row.kind == "choose" || row.kind == "self")
+        return row.text.substr(0, row.text.find('\t'));
+    return {};
+}
+
+struct MixedFile {
+    std::string replace_id, revision;
+    bool failed = false;
+    std::map<std::size_t, int> inherited;
+    std::vector<std::size_t> pending;  // Indices of only the rows that need a user's decision.
+    std::size_t ambiguous = 0, inherited_self = 0;
+    bool automatic = false;
+
+    // Replacing a source preserves its positions, including words not shown for review.
+    bool inherit_positions(ListsServices& services) {
+        if (replace_id.empty() || std::none_of(rows.begin(), rows.end(), [](const auto& row) {
+                return row.kind == "self" || row.kind == "follower" || row.kind == "emoji" || row.kind == "choose";
+            })) return true;
+        if (!services.ensure_server()) return false;
+        WordListControlRequest request;
+        request.operation = WordListOperation::kQueryFollowers;
+        request.id = replace_id;
+        request.position_only = true;
+        request.limit = kMaxMyWordsPage;
+        std::map<std::string, int> stored;
+        for (;;) {
+            WordListControlResult result;
+            if (!services.word_lists(request, &result)) return false;
+            revision = request.revision = result.revision;
+            for (const auto& item : result.followers) stored.emplace(item.text, item.position);
+            request.offset += result.followers.size();
+            if (request.offset >= result.total) break;
+            if (result.followers.empty() || request.offset > kMaxWordFollowers) return false;
+        }
+        for (const auto& row : rows) {
+            auto prior = stored.find(mixed_key(row));
+            if (prior == stored.end() || !prior->second) continue;
+            inherited.emplace(row.line, prior->second);
+            if (row.kind == "self") ++inherited_self;
+        }
+        return true;
+    }
+    std::wstring name;
+    std::vector<MixedWordRow> rows;
+    void index_rows() {
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            if (row.kind == "choose" || row.kind == "self") {
+                pending.push_back(i);
+                if (row.kind == "choose") ++ambiguous;
+            } else if (row.kind != "invalid" && !row.heading) {
+                automatic = true;
+            }
+        }
+    }
+
+    Json page(std::size_t offset) const {
+        Json out = Json::array();
+        for (std::size_t i = offset; i < pending.size() && i - offset < 80; ++i) {
+            const auto& row = rows[pending[i]];
+            // A long line is only shortened for display. Do not split UTF-8.
+            std::size_t n = (std::min)(row.text.size(), std::size_t{1024});
+            while (n && n < row.text.size() && (row.text[n] & 0xc0) == 0x80) --n;
+            Json item = {{"line", row.line}, {"kind", row.kind},
+                         {"text", n == row.text.size() ? row.text : row.text.substr(0, n) + "…"}};
+            if (row.kind == "self") {
+                item["word"] = mixed_key(row);
+                const auto prior = inherited.find(row.line);
+                item["inherited"] = prior == inherited.end() ? 0 : prior->second;
+            }
+            out.push_back(std::move(item));
+        }
+        return out;
+    }
+};
+
+struct MixedPlan {
+    std::wstring name;
+    std::string ordinary;
+    WordFollowerTable followers;
+    std::size_t skipped = 0;
+    std::string replace_id, revision, fingerprint;
 };
 
 class Lists : public std::enable_shared_from_this<Lists> {
@@ -172,6 +283,10 @@ public:
     std::shared_ptr<ListsServices> services;
     std::map<std::string, PendingImport> pending;  // token -> the file a question is about
     int next_token = 1;
+    // Keep just one parsed snapshot. The file can change between preview and confirmation.
+    std::string mixed_token;
+    std::shared_ptr<const MixedFile> mixed_file;
+    std::shared_ptr<const MixedPlan> mixed_plan;
     std::vector<std::string> syllabary;           // pinyin.spellings.bin, read once
 
     WebApiHost& host() { return api->host(); }
@@ -329,14 +444,6 @@ public:
             list["moreText"] = lists::fill(text("phrases.more"), {{"count", std::to_string(phrases.size())}});
         }
         list["clearText"] = lists::fill(text("phrases.clear_confirm"), {{"count", std::to_string(phrases.size())}});
-        for (Json& row : list["rows"]) {
-            CustomPhrase phrase;
-            phrase.code = row["code"];
-            phrase.position = row["position"];
-            phrase.text = row["text"];
-            row["removeText"] = lists::fill(text("phrases.remove_confirm"), {{"phrase", lists::phrase_line(phrase, texts())}});
-            row["positionText"] = lists::fill(text("phrases.position_n"), {{"n", std::to_string(phrase.position)}});
-        }
         return list;
     }
 
@@ -348,7 +455,8 @@ public:
             return false;
         }
         const CustomPhrase& there = phrases[static_cast<std::size_t>(index)];
-        return there.code == shown.code && there.text == shown.text && there.position == shown.position;
+        return there.code == shown.code && there.text == shown.text && there.position == shown.position &&
+               there.outputs == shown.outputs;
     }
 
     void phrase_changed_elsewhere(const std::vector<CustomPhrase>& phrases, const Reply& reply) {
@@ -384,6 +492,17 @@ public:
         for (Json& list : out["lists"]) {
             list["removeText"] = lists::fill(text("wordlists.remove_confirm"), {{"name", list["name"].get<std::string>()}});
         }
+        for (auto& entry : out["lists"]) {
+            if (entry.value("groups", 0) > 0)
+                entry["removeText"] = entry["removeText"].get<std::string>() + "\n" +
+                    lists::fill(text("wordlists.remove_groups"), {{"groups", std::to_string(entry.value("groups", 0))},
+                                {"followers", std::to_string(entry.value("followers", 0))}});
+        }
+        auto& mine = out["mine"];
+        if (mine.value("groups", 0) > 0)
+            mine["removeText"] = mine["removeText"].get<std::string>() + "\n" +
+                lists::fill(text("wordlists.remove_groups"), {{"groups", std::to_string(mine.value("groups", 0))},
+                            {"followers", std::to_string(mine.value("followers", 0))}});
         return out;
     }
 
@@ -682,6 +801,7 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
     api.on("phrases.save", [self](const Json& args, const Reply& reply) {
         CustomPhrase phrase;
         if (!phrase_from_json(args.value("phrase", Json()), &phrase)) return reply.fail("bad_request");
+        if (!phrase.is_template()) phrase.text = lists::phrase_text(phrase.text);
         std::vector<CustomPhrase> phrases;
         if (!lists::read_phrase_file(phrase_file(), &phrases)) return reply.fail("read_failed", self->text("wordlists.error_open"));
         const int index = args.value("index", -1);
@@ -689,6 +809,12 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
         const std::string problem =
             lists::phrase_problem(phrase, editing ? phrases[static_cast<std::size_t>(index)].code : "");
         if (!problem.empty()) return reply.fail("invalid", self->text(problem));
+        if (phrase.is_template()) {
+            PhraseTemplateError error;
+            phrase.program = compile_phrase_template(phrase.text, phrase.outputs, &error);
+            if (!phrase.program)
+                return reply.fail("invalid", self->text(error.key));
+        }
         if (index >= 0) {
             if (!self->phrase_still_there(phrases, index, args.value("expect", Json()))) {
                 return self->phrase_changed_elsewhere(phrases, reply);
@@ -700,6 +826,24 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
         }
         if (!lists::write_phrase_file(phrase_file(), phrases)) return reply.fail("save_failed", self->text("phrases.error_save"));
         reply.ok({{"list", self->phrase_list(phrases)}});
+    });
+
+    api.on("phrases.previewTemplate", [self](const Json& args, const Reply& reply) {
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+        localtime_s(&local, &now);
+        std::vector<std::string> outputs;
+        if (!template_outputs(args, outputs) || !phrase_preview_day(args.value("date", std::string()), local))
+            return reply.fail("bad_request");
+        PhraseTemplateError error;
+        auto program = compile_phrase_template(args.value("text", std::string()), outputs, &error);
+        Json result = {{"texts", Json::array()}};
+        if (program) result["texts"] = evaluate_phrase_template(program, local, &error);
+        if (!error.key.empty()) {
+            result["error"] = {{"message", self->text(error.key)}, {"output", error.output},
+                               {"line", error.line}, {"column", error.column}};
+        }
+        reply.ok(result);
     });
 
     api.on("phrases.expand", [](const Json& args, const Reply& reply) {
@@ -802,6 +946,196 @@ void register_phrases(const std::shared_ptr<Lists>& self) {
     });
 }
 
+struct MixedAnswer {
+    Lists::WordAnswer words;
+    std::shared_ptr<MixedPlan> plan;
+    std::string error;
+};
+
+// Both parts belong to the same request. Keep private values out of the ordinary
+// input and the control pipe. The service validates the snapshot before publishing it.
+bool ask_dictionary(ListsServices& services, const MixedPlan& plan, bool confirm, MixedAnswer& answer) {
+    if (!services.ensure_server()) {
+        answer.words.server = false;
+        return false;
+    }
+    WordListControlRequest request;
+    request.operation = confirm ? WordListOperation::kImport : WordListOperation::kPreview;
+    request.name = narrow(plan.name);
+    request.id = plan.replace_id;
+    request.positions_resolved = !plan.replace_id.empty();
+    request.revision = plan.revision;
+    request.fingerprint = plan.fingerprint;
+    namespace fs = std::filesystem;
+    std::error_code err;
+    const fs::path temp = fs::temp_directory_path(err);
+    const auto dir = temp / (L"zhiyi-words-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                             std::to_wstring(GetCurrentThreadId()) + L"-" + std::to_wstring(GetTickCount64()));
+    if (err || !fs::create_directory(dir, err)) {
+        answer.error = "wordlists.mixed_storage";
+        return false;
+    }
+    const auto path = dir / plan.name;
+    const auto private_path = dir / L"groups.zyf";
+    bool saved = true;
+    if (!plan.ordinary.empty()) {
+        request.path = narrow(path.wstring());
+        saved = write_bytes(path.wstring(), plan.ordinary);
+    }
+    if (saved && plan.followers.word_count()) {
+        request.followers_path = narrow(private_path.wstring());
+        const auto bytes = serialize_word_followers(plan.followers);
+        saved = bytes.size() <= kMaxWordFollowerFileBytes && write_bytes(private_path.wstring(), bytes);
+    }
+    const bool ok = saved && services.word_lists(request, &answer.words.result);
+    fs::remove(private_path, err);
+    fs::remove(path, err);
+    fs::remove(dir, err);
+    if (!saved) answer.error = "wordlists.mixed_storage";
+    return ok;
+}
+
+MixedAnswer preview_mixed(ListsServices& services, const MixedFile& file, const Json& args) {
+    MixedAnswer answer;
+    answer.plan = std::make_shared<MixedPlan>();
+    MixedPlan& plan = *answer.plan;
+    plan.name = file.name;
+    plan.replace_id = file.replace_id;
+    plan.revision = file.revision;
+    const auto& choices = args.at("choices");
+    const std::string fallback = args.value("defaultChoice", "word");
+    std::string followers;
+    std::map<std::string, int> slots, defaults;
+    bool ordinary_words = false;
+    for (const auto& row : file.rows) {
+        const auto index = std::to_string(row.line);
+        const auto kind = row.kind == "choose" ? choices.value(index, fallback) : row.kind;
+        if (kind == "word") {
+            plan.ordinary += row.text + '\n';
+            ordinary_words |= !row.heading;
+            continue;
+        }
+        if (kind != "follower" && kind != "emoji" && kind != "self") {
+            ++plan.skipped;
+            continue;
+        }
+        const auto prior = file.inherited.find(row.line);
+        if (kind != "self") {
+            followers += row.text + '\n';
+            if (prior != file.inherited.end()) defaults.try_emplace(mixed_key(row), prior->second);
+            continue;
+        }
+        // A self-only OpenCC line, e.g. 开心<Tab>开心, represents a fixed position.
+        // Explicit positions apply to this kind of row only. Zero skips the row.
+        const auto key = mixed_key(row);
+        if (args.contains("positions") && args.at("positions").contains(index)) {
+            const int pos = args["positions"][index].get<int>();
+            if (!pos) {
+                ++plan.skipped;
+                continue;
+            }
+            const auto [where, inserted] = slots.emplace(key, pos);
+            if (!inserted && where->second != pos) {
+                answer.error = "wordlists.position_conflict";
+                return answer;
+            }
+        } else if (prior != file.inherited.end()) {
+            defaults.try_emplace(key, prior->second);
+        } else {
+            ++plan.skipped;
+        }
+    }
+    if (!ordinary_words) plan.ordinary.clear();
+    if (!followers.empty()) {
+        WordFollowerReport report;
+        if (!parse_word_followers(followers, &plan.followers, &report) || report.bad_rows ||
+            report.over_limit || report.too_long) {
+            answer.error = report.over_limit ? "wordlists.mixed_limit" : "followers.invalid";
+            return answer;
+        }
+        plan.skipped += report.duplicates;
+    }
+    slots.merge(defaults);
+    for (const auto& [key, pos] : slots) {
+        if (!pos) continue;
+        if (!plan.followers.set_position(key, pos)) {
+            answer.error = "followers.invalid";
+            return answer;
+        }
+    }
+    if (!plan.followers.word_count() && plan.ordinary.empty()) {
+        answer.error = "wordlists.mixed_empty";
+        return answer;
+    }
+    answer.words.ok = ask_dictionary(services, plan, false, answer);
+    plan.revision = answer.words.result.revision;
+    plan.fingerprint = answer.words.result.fingerprint;
+    return answer;
+}
+
+MixedAnswer commit_mixed(ListsServices& services, const MixedPlan& plan) {
+    MixedAnswer answer;
+    answer.words.ok = ask_dictionary(services, plan, true, answer);
+    return answer;
+}
+
+std::string replace_summary(Lists& lists, const WordListControlResult& result, const std::string& id) {
+    if (id.empty()) return {};
+    for (const auto& old : result.lists) {
+        if (old.id != id) continue;
+        return "\n\n" + lists::fill(lists.text("wordlists.replace_counts"),
+            {{"name", old.name}, {"old", std::to_string(old.added)}, {"new", std::to_string(result.list.added)},
+             {"before", std::to_string(old.followers)}, {"after", std::to_string(result.list.followers)},
+             {"pos", std::to_string(old.positions)}, {"next", std::to_string(result.list.positions)}});
+    }
+    return "\n\n" + lists.text("wordlists.replacing");
+}
+
+std::string import_error(Lists& lists, const WordListControlResult& result) {
+    return result.error_code == ERROR_REVISION_MISMATCH ? lists.text("wordlists.stale")
+                                                        : lists::word_list_error_text(result, lists.texts());
+}
+void finish_mixed(Lists& lists, const MixedAnswer& answer, const Reply& reply) {
+    if (!answer.error.empty()) return reply.fail("import_failed", lists.text(answer.error));
+    if (lists.server_down(answer.words, reply)) return;
+    const auto& result = answer.words.result;
+    if (!answer.words.ok) return reply.fail("import_failed", import_error(lists, result));
+    if (!answer.plan) return reply.ok(lists.lists_json(result.lists));
+    lists.mixed_file.reset();
+    const auto& plan = *answer.plan;
+    const auto text = lists::word_list_preview_text(result.list, lists.texts(), plan.skipped) +
+                      replace_summary(lists, result, plan.replace_id);
+    lists.mixed_plan = answer.plan;
+    lists.mixed_token = "m" + std::to_string(lists.next_token++);
+    reply.ok({{"ask", "preview"}, {"token", lists.mixed_token}, {"text", text}});
+}
+
+void start_mixed_preview(Lists& lists, const Json& args, const Reply& reply) {
+    const auto file = lists.mixed_file;
+    lists.background([services = lists.services, file, args] { return preview_mixed(*services, *file, args); },
+        [reply, file](Lists& owner, const MixedAnswer& answer) {
+            if (owner.mixed_file != file) return reply.fail("bad_request");
+            finish_mixed(owner, answer, reply);
+        });
+}
+
+bool group_request(const Json& args, WordListControlRequest& r) {
+    if (!args.is_object() || !args.contains("word") || !args["word"].is_string()) return false;
+    r.anchor = args.at("word").get<std::string>();
+    if (args.contains("position") && (!args.at("position").is_number_integer() ||
+        args["position"] < 0 || args["position"] > 10)) return false;
+    r.position = args.value("position", 0);
+    if (!r.position_only && args.contains("items")) {
+        if (!args.at("items").is_array() || args.at("items").dump().size() > 16 * 1024) return false;
+        for (const auto& item : args.at("items")) {
+            if (!item.is_string()) return false;
+            r.values.push_back(item.get<std::string>());
+        }
+    }
+    WordFollowerTable checked;
+    return checked.set_position(r.anchor, r.position) && checked.set_values(r.anchor, r.values);
+}
+
 void register_words(const std::shared_ptr<Lists>& self) {
     WebApi& api = *self->api;
     using Answer = Lists::WordAnswer;
@@ -810,6 +1144,56 @@ void register_words(const std::shared_ptr<Lists>& self) {
         r.operation = operation;
         return r;
     };
+
+    // Only one bounded page is sent to the WebView. A split group cannot
+    // be overwritten with a partial list, but its position can still be changed.
+    api.on("words.groups", [self, request](const Json& args, const Reply& reply) {
+        auto r = request(WordListOperation::kQueryFollowers);
+        r.id = args.value("id", "");
+        if (r.id.empty()) r.id = kMyChineseWordListId;
+        r.query = args.value("query", "");
+        r.anchor = args.value("word", "");
+        r.offset = args.value("offset", std::size_t{0});
+        r.limit = 60;
+        self->words(r, [reply, offset = r.offset](Lists& lists, const Answer& answer) {
+            if (lists.server_down(answer, reply)) return;
+            if (!answer.ok) return reply.fail("load_failed", lists.text("wordlists.error_load"));
+            const auto& result = answer.result;
+            Json rows = Json::array();
+            for (const auto& f : result.followers) {
+                if (rows.empty() || rows.back().at("word") != f.text) {
+                    rows.push_back({{"word", f.text}, {"items", Json::array()}, {"position", f.position},
+                                    {"count", f.count}, {"version", result.revision}});
+                }
+                if (!f.value.empty()) rows.back()["items"].push_back(f.value);
+            }
+            for (auto& row : rows) row["partial"] = row.at("count") != row.at("items").size();
+            const auto next = offset + result.followers.size();
+            reply.ok({{"rows", rows}, {"offset", offset}, {"total", result.total}, {"next", next},
+                      {"more", next > offset && next < result.total}, {"version", result.revision}});
+        });
+    });
+
+    api.on("words.setGroup", [self, request](const Json& args, const Reply& reply) {
+        auto r = request(WordListOperation::kSetFollowers);
+        r.id = args.value("id", "");
+        if (r.id.empty()) r.id = kMyChineseWordListId;
+        r.revision = args.value("version", "");
+        r.position_only = r.id != kMyChineseWordListId || args.value("positionOnly", false);
+        if (r.revision.empty() || !group_request(args, r)) return reply.fail("bad_request");
+        if (args.value("remove", false)) {
+            if (r.position_only) return reply.fail("bad_request");
+            r.values.clear();
+            r.position = 0;
+        }
+        self->words(r, [reply](Lists& lists, const Answer& answer) {
+            if (lists.server_down(answer, reply)) return;
+            if (!answer.ok) return reply.fail("change_failed", lists.text(
+                answer.result.error_code == ERROR_REVISION_MISMATCH ? "wordlists.stale" :
+                answer.result.error_code == kWordListErrorFollowerLimit ? "wordlists.mixed_limit" : "wordlists.error_change"));
+            reply.ok(lists.lists_json(answer.result.lists));
+        });
+    });
 
     api.on("words.list", [self, request](const Json&, const Reply& reply) {
         self->words(request(WordListOperation::kList), [reply](Lists& lists, const Answer& answer) {
@@ -862,7 +1246,36 @@ void register_words(const std::shared_ptr<Lists>& self) {
         });
     });
 
-    api.on("words.import", [self, request](const Json&, const Reply& reply) {
+    api.on("words.mixedRows", [self](const Json& args, const Reply& reply) {
+        if (!self->mixed_file || args.value("token", "") != self->mixed_token) return reply.fail("bad_request");
+        reply.ok({{"rows", self->mixed_file->page(args.value("offset", std::size_t{0}))}});
+    });
+    api.on("words.mixedCancel", [self](const Json& args, const Reply& reply) {
+        if (args.value("token", "") == self->mixed_token) {
+            self->mixed_token.clear();
+            self->mixed_file.reset();
+            self->mixed_plan.reset();
+        }
+        reply.ok({{"cancelled", true}});
+    });
+    api.on("words.mixedPreview", [self](const Json& args, const Reply& reply) {
+        if (!self->mixed_file || args.value("token", "") != self->mixed_token ||
+            !args.contains("choices") || !args.at("choices").is_object()) return reply.fail("bad_request");
+        const auto valid = [](const Json& choice) { return choice == "word" || choice == "follower" || choice == "skip"; };
+        if (args.contains("defaultChoice") && !valid(args.at("defaultChoice"))) return reply.fail("bad_request");
+        for (const auto& choice : args.at("choices")) if (!valid(choice)) return reply.fail("bad_request");
+        if (args.contains("positions")) {
+            if (!args.at("positions").is_object()) return reply.fail("bad_request");
+            for (const auto& item : args.at("positions")) {
+                if (!item.is_number_integer() || item < 0 || item > 10) return reply.fail("bad_request");
+            }
+        }
+        start_mixed_preview(*self, args, reply);
+    });
+    api.on("words.import", [self, request](const Json& args, const Reply& reply) {
+        self->mixed_token.clear();
+        self->mixed_file.reset();
+        self->mixed_plan.reset();
         WebApiHost::FilePick pick;
         pick.kind = WebApiHost::FilePick::Kind::kOpen;
         pick.title_key = "wordlists.pick_file";
@@ -872,71 +1285,99 @@ void register_words(const std::shared_ptr<Lists>& self) {
                         {"wordlists.filter_text", L"*.txt;*.csv;*.tsv"},
                         {"wordlists.filter_any", L"*.*"}};
         std::weak_ptr<Lists> weak = self;
-        self->host().pick_file(pick, [weak, reply, request](bool ok, const std::wstring& path) {
+        const std::string id = args.value("replaceId", "");
+        if (is_my_word_list_id(id)) return reply.fail("bad_request");
+        self->host().pick_file(pick, [weak, reply, request, id](bool ok, const std::wstring& path) {
             auto lists = weak.lock();
             if (!lists) return;
             if (!ok) return reply.ok({{"cancelled", true}});
             if (!word_list_extension_supported(narrow(path))) {
                 return reply.fail("import_failed", lists->text("wordlists.error_extension"));
             }
-            WordListControlRequest r = request(WordListOperation::kPreview);
-            r.path = narrow(path);
-            lists->words(r, [reply, path](Lists& self, const Answer& answer) {
+            const auto ordinary = [reply, path, id](Lists& self, const Answer& answer) {
                 if (self.server_down(answer, reply)) return;
                 if (!answer.ok) return reply.fail("import_failed", lists::word_list_error_text(answer.result, self.texts()));
                 if (answer.result.list.added + answer.result.list.existing == 0) {
                     return reply.fail("import_failed", lists::word_list_nothing_new_text(answer.result.list, self.texts()));
                 }
-                const std::string token = self.token({path, SchemeKind::kShuangpin});
+                PendingImport pending{path, SchemeKind::kShuangpin};
+                pending.replace_id = id;
+                pending.revision = answer.result.revision;
+                pending.fingerprint = answer.result.fingerprint;
+                const std::string token = self.token(std::move(pending));
                 reply.ok({{"ask", "preview"},
                           {"token", token},
-                          {"text", lists::word_list_preview_text(answer.result.list, self.texts())}});
+                          {"text", lists::word_list_preview_text(answer.result.list, self.texts()) + replace_summary(self, answer.result, id)}});
+            };
+            WordListControlRequest r = request(WordListOperation::kPreview);
+            r.path = narrow(path);
+            r.id = id;
+            const auto ext = std::filesystem::path(path).extension().wstring();
+            if (_wcsicmp(ext.c_str(), L".txt") && _wcsicmp(ext.c_str(), L".tsv") && _wcsicmp(ext.c_str(), L".csv")) {
+                return lists->words(r, ordinary);
+            }
+            lists->background([path, id, services = lists->services]() -> std::shared_ptr<MixedFile> {
+                std::error_code err;
+                if (std::filesystem::file_size(path, err) > kMaxWordListBytes || err) return {};
+                auto file = std::make_shared<MixedFile>();
+                file->name = std::filesystem::path(path).filename().wstring();
+                file->replace_id = id;
+                std::string bytes;
+                // Ordinary lists keep the dictionary importer's original input.
+                if (!read_bytes(path, &bytes) || !split_mixed_word_list(bytes, &file->rows)) return {};
+                file->index_rows();
+                file->failed = !file->inherit_positions(*services);
+                return file;
+            }, [r, ordinary, reply](Lists& lists, const std::shared_ptr<MixedFile>& file) {
+                if (!file) return lists.words(r, ordinary);
+                if (file->failed) return reply.fail("import_failed", lists.text("wordlists.stale"));
+                lists.mixed_file = file;
+                if (file->pending.empty()) {
+                    return start_mixed_preview(lists, {{"choices", Json::object()}}, reply);
+                }
+                lists.mixed_token = "m" + std::to_string(lists.next_token++);
+                reply.ok({{"ask", "mixed"}, {"token", lists.mixed_token}, {"total", file->pending.size()},
+                          {"automatic", file->automatic}, {"ambiguous", file->ambiguous},
+                          {"inherited", file->inherited_self}, {"rows", file->page(0)}});
             });
         });
     });
 
     api.on("words.importConfirm", [self, request](const Json& args, const Reply& reply) {
+        if (self->mixed_plan && args.value("token", "") == self->mixed_token) {
+            const auto plan = std::move(self->mixed_plan);
+            self->mixed_token.clear();
+            return self->background([services = self->services, plan] { return commit_mixed(*services, *plan); },
+                [reply](Lists& lists, const MixedAnswer& answer) { finish_mixed(lists, answer, reply); });
+        }
         const auto found = self->pending.find(args.value("token", std::string()));
         if (found == self->pending.end()) return reply.fail("bad_request");
         WordListControlRequest r = request(WordListOperation::kImport);
         r.path = narrow(found->second.path);
+        r.id = found->second.replace_id;
+        r.revision = found->second.revision;
+        r.fingerprint = found->second.fingerprint;
         self->pending.erase(found);
         self->words(r, [reply](Lists& lists, const Answer& answer) {
             if (lists.server_down(answer, reply)) return;
-            if (!answer.ok) return reply.fail("import_failed", lists::word_list_error_text(answer.result, lists.texts()));
+            if (!answer.ok) return reply.fail("import_failed", import_error(lists, answer.result));
             reply.ok(lists.lists_json(answer.result.lists));
         });
     });
 
     // My words: its two lists (my-zh, my-en) are one row.
-    const auto each_mine = [self](WordListOperation operation, bool enabled, const Reply& reply) {
-        auto services = self->services;
-        self->background(
-            [services, operation, enabled] {
-                Answer answer;
-                answer.server = services->ensure_server();
-                if (!answer.server) return answer;
-                WordListControlRequest list;
-                list.operation = WordListOperation::kList;
-                answer.ok = services->word_lists(list, &answer.result);
-                const std::vector<WordListInfo> kept = answer.result.lists;
-                for (const WordListInfo& item : kept) {
-                    if (!answer.ok || !is_my_word_list_id(item.id)) continue;
-                    WordListControlRequest change;
-                    change.operation = operation;
-                    change.id = item.id;
-                    change.enabled = enabled;
-                    answer.ok = services->word_lists(change, &answer.result);
-                }
-                return answer;
-            },
-            [reply](Lists& lists, const Answer& answer) {
-                if (lists.server_down(answer, reply)) return;
-                if (!answer.ok) {
-                    return reply.fail("change_failed", lists::word_list_change_error(answer.result, "wordlists.error_change", lists.texts()));
-                }
-                reply.ok(lists.lists_json(answer.result.lists));
-            });
+    // Chinese words, personal alternatives and English words share one visible switch.
+    const auto each_mine = [self, request](WordListOperation operation, bool enabled, const Reply& reply) {
+        auto r = request(operation);
+        r.id = "my-all";
+        r.enabled = enabled;
+        self->words(r, [reply](Lists& lists, const Answer& answer) {
+            if (lists.server_down(answer, reply)) return;
+            if (!answer.ok) {
+                return reply.fail("change_failed", lists::word_list_change_error(answer.result, "wordlists.error_change", lists.texts()));
+            }
+            reply.ok(lists.lists_json(answer.result.lists));
+        });
     };
     api.on("my.setEnabled", [each_mine](const Json& args, const Reply& reply) {
         each_mine(WordListOperation::kSetEnabled, args.value("enabled", true), reply);
@@ -971,13 +1412,16 @@ void register_words(const std::shared_ptr<Lists>& self) {
     api.on("my.add", [self, request](const Json& args, const Reply& reply) {
         const std::string box = lists::word_box_text(args.value("text", std::string()));
         const std::size_t lines = lists::word_line_count(box);
-        if (lines == 0 || lines > kMaxMyWordLines || box.size() > kMaxMyWordTextBytes) return reply.fail("bad_request");
+        if ((!lines && !args.contains("group")) || lines > kMaxMyWordLines || box.size() > kMaxMyWordTextBytes) return reply.fail("bad_request");
         WordListControlRequest r = request(WordListOperation::kAddWords);
+        if (args.contains("group") && (!group_request(args.at("group"), r) ||
+            (r.values.empty() && !r.position))) return reply.fail("bad_request");
         r.text = box;
         self->words(r, [reply](Lists& lists, const Answer& answer) {
             if (lists.server_down(answer, reply)) return;
             if (!answer.ok) {
-                const std::string key = answer.result.error_code == kWordListErrorNothingNew ? "words.nothing_new"
+                const std::string key = answer.result.error_code == kWordListErrorFollowerLimit ? "wordlists.mixed_limit"
+                                        : answer.result.error_code == kWordListErrorNothingNew ? "words.nothing_new"
                                         : answer.result.error_code == kWordListErrorStorage ? "wordlists.error_storage"
                                                                                             : "words.error_add";
                 return reply.fail("add_failed", lists.text(key));
@@ -1003,7 +1447,7 @@ void register_words(const std::shared_ptr<Lists>& self) {
             std::size_t offset = 0;
         };
         self->background(
-            [services, query, offset] {
+            [services, query, offset, id = args.value("id", "")] {
                 Page page;
                 page.offset = offset;
                 page.answer.server = services->ensure_server();
@@ -1012,6 +1456,7 @@ void register_words(const std::shared_ptr<Lists>& self) {
                     WordListControlRequest r;
                     r.operation = WordListOperation::kQueryWords;
                     r.query = query;
+                    r.id = id;
                     r.offset = page.offset;
                     r.limit = lists::kMyWordsPageSize;
                     page.answer.ok = services->word_lists(r, &page.answer.result);

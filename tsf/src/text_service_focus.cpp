@@ -129,6 +129,7 @@ void TextService::_release_effective_edit_target() {
 }
 
 void TextService::_clear_effective_edit_target(const char* source, bool target_unavailable) {
+    _end_language_notice();
     _focusGapTarget = {};
     _end_key_gestures();
     _stop_voice_poll(true);  // the recording was for the input box left
@@ -261,7 +262,10 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
         }
         // A next-words page has no composition, yet the server keeps its words until told: they would
         // take a digit or Esc typed in the new box. Checked before _AbortComposition clears _predicting.
-        if ((_composing || _predicting) && _sessionId && _client.is_connected()) {
+        // Private/unknown fields can have a temporary language even without
+        // a composition. A different document must not inherit it.
+        if ((_composing || _predicting || _config.input_methods.memory_scope == "app") &&
+            _sessionId && _client.is_connected()) {
             _client.focus_out(_sessionId);
         }
         _AbortComposition();
@@ -323,6 +327,7 @@ bool TextService::_synchronize_effective_edit_target(ITfContext* event_context,
     }
     _update_state_poll_timer();
     _publish_ui_presentation();
+    // A switch from the taskbar menu can be waiting for focus to return.
     _place_language_notice_later();
 
     if (action != cxxime_tsf::EffectiveEditTargetAction::kUnchanged) {

@@ -495,7 +495,7 @@ std::string phrase_problem(const CustomPhrase& phrase, const std::string& code_b
         return "phrases.err_code";
     }
     if (phrase.position < 1 || phrase.position > kMaxCustomPhrasePosition) return "phrases.err_position";
-    if (is_blank_custom_phrase(phrase.text)) return "phrases.err_text";
+    if (!phrase.is_template() && is_blank_custom_phrase(phrase.text)) return "phrases.err_text";
     if (phrase.text.size() > kMaxCustomPhraseBytes) return "phrases.err_too_long";
     return {};
 }
@@ -587,27 +587,31 @@ bool write_phrase_file(const std::wstring& path, const std::vector<CustomPhrase>
     return MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 }
 
-std::string phrase_line(const CustomPhrase& phrase, const Text& text) {
-    std::string first = phrase.text;
-    const std::size_t line_end = first.find('\n');
-    if (line_end != std::string::npos) first = first.substr(0, line_end) + kEllipsis;
-    std::u32string shown = decode(first);
-    if (shown.size() > 40) first = encode(shown.substr(0, 40)) + kEllipsis;
-    return phrase.code + "    " + fill(text("phrases.position_n"), {{"n", number(phrase.position)}}) + "    " + first;
-}
-
 nlohmann::json phrase_rows(const std::vector<CustomPhrase>& phrases, const Text& text) {
-    (void)text;
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
     nlohmann::json rows = nlohmann::json::array();
     for (std::size_t i = 0; i < phrases.size() && i < kMaxPhraseRows; ++i) {
         const CustomPhrase& phrase = phrases[i];
-        std::string first = phrase.text;
+        std::string first = phrase.is_template() ? phrase.outputs.front() : phrase.text;
+        if (phrase.program) {
+            const auto preview = evaluate_phrase_template(phrase.program, local);
+            if (!preview.empty() && !preview.front().empty()) first = preview.front();
+        }
         const std::size_t line_end = first.find('\n');
         if (line_end != std::string::npos) first = first.substr(0, line_end) + kEllipsis;
         const std::u32string shown = decode(first);
         if (shown.size() > 40) first = encode(shown.substr(0, 40)) + kEllipsis;
+        const auto position = fill(text("phrases.position_n"), {{"n", number(phrase.position)}});
+        const auto label = phrase.code + "    " + position + "    " + first;
         rows.push_back({{"i", i}, {"code", phrase.code}, {"position", phrase.position}, {"text", phrase.text},
-                        {"first", first}});
+                        {"first", first}, {"positionText", position},
+                        {"removeText", fill(text("phrases.remove_confirm"), {{"phrase", label}})}});
+        if (phrase.is_template()) {
+            rows.back()["templateVersion"] = 1;
+            rows.back()["outputs"] = phrase.outputs;
+        }
     }
     return {{"total", phrases.size()}, {"more", phrases.size() > kMaxPhraseRows}, {"rows", rows},
             {"full", phrases.size() >= kMaxCustomPhrases}};
@@ -638,9 +642,12 @@ static std::string left_out_text(const WordListInfo& list, const Text& text) {
 
 std::string word_list_error_text(const WordListControlResult& result, const Text& text) {
     switch (result.error_code) {
+    case kWordListErrorFollowerLimit:
+        return text("wordlists.mixed_limit");
     case kWordListErrorDuplicate:
         return fill(text("wordlists.error_duplicate"), {{"name", result.existing_name}});
     case kWordListErrorTooMany:
+        if (result.list.format == "followers") return fill(text("wordlists.too_many_groups"), {{"count", number(kMaxWordListsPerLanguage)}});
         return fill(text(result.list.language == "en" ? "wordlists.error_too_many_en" : "wordlists.error_too_many_zh"),
                     {{"count", number(kMaxWordListsPerLanguage)}});
     case kWordListErrorStorage:
@@ -666,6 +673,7 @@ std::string word_list_error_text(const WordListControlResult& result, const Text
 
 std::string word_list_change_error(const WordListControlResult& result, const std::string& fallback_key,
                                    const Text& text) {
+    if (result.error_code == kWordListErrorFollowerLimit) return text("wordlists.mixed_limit");
     return text(result.error_code == kWordListErrorStorage ? "wordlists.error_storage" : fallback_key);
 }
 
@@ -678,14 +686,17 @@ static std::string format_name(const std::string& format, const Text& text) {
 
 nlohmann::json word_lists_json(const std::vector<WordListInfo>& lists, const Text& text) {
     nlohmann::json out_lists = nlohmann::json::array();
-    bool mine = false, mine_enabled = false;
-    std::uint64_t mine_count = 0;
+    bool mine = false, mine_enabled = false, mine_unavailable = false;
+    std::uint64_t mine_count = 0, mine_groups = 0, mine_followers = 0;
     std::string detail, time;
     for (const WordListInfo& list : lists) {
         if (is_my_word_list_id(list.id)) {
             mine = true;
             mine_enabled = mine_enabled || list.enabled;
             mine_count += list.added;
+            mine_groups += list.groups;
+            mine_followers += list.followers;
+            mine_unavailable = mine_unavailable || list.followers_unavailable;
             if (!detail.empty()) detail += kDot;
             if (list.language == "en") {
                 detail += fill(text("wordlists.mine_en"), {{"count", number(list.added)}});
@@ -709,11 +720,15 @@ nlohmann::json word_lists_json(const std::vector<WordListInfo>& lists, const Tex
                              {"enabled", list.enabled},
                              {"detail", line},
                              {"guessed", list.guessed},
+                             {"groups", list.groups}, {"followers", list.followers},
+                             {"followersUnavailable", list.followers_unavailable},
+                             {"count", list.added}, {"positions", list.positions},
                              {"format", format_name(list.format, text)},
                              {"language", list.language}});
     }
     if (!time.empty()) detail += kDot + fill(text("wordlists.mine_time"), {{"time", time}});
-    return {{"mine", {{"present", mine}, {"enabled", mine_enabled}, {"count", mine_count}, {"detail", detail}}},
+    return {{"mine", {{"present", mine}, {"enabled", mine_enabled}, {"count", mine_count}, {"groups", mine_groups},
+                      {"followers", mine_followers}, {"followersUnavailable", mine_unavailable}, {"detail", detail}}},
             {"lists", out_lists}};
 }
 
@@ -725,24 +740,14 @@ std::string word_list_nothing_new_text(const WordListInfo& list, const Text& tex
            left_out_text(list, text);
 }
 
-std::string word_list_preview_text(const WordListInfo& list, const Text& text) {
-    std::string typing;
-    if (list.language == "en") {
-        typing = text("wordlists.preview_en");
-    } else {
-        typing = fill(text("wordlists.preview_zh"), {{"pinyin", number(list.pinyin)}, {"wubi", number(list.wubi)}});
-        if (list.guessed > 0) {
-            typing += "\n" + fill(text("wordlists.preview_guessed"), {{"guessed", number(list.guessed)}});
-        }
-    }
-    return fill(text("wordlists.preview"), {{"name", one_line(list.name)},
-                                            {"format", format_name(list.format, text)},
-                                            {"read", number(list.read)},
-                                            {"added", number(list.added)},
-                                            {"existing", number(list.existing)},
-                                            {"invalid", number(list.invalid)},
-                                            {"typing", typing}}) +
-           left_out_text(list, text);
+std::string word_list_preview_text(const WordListInfo& list, const Text& text, std::size_t skipped) {
+    auto out = fill(text("wordlists.preview"), {{"name", one_line(list.name)},
+                                                {"words", number(list.added + list.existing)},
+                                                {"followers", number(list.followers)},
+                                                {"skipped", number(skipped + list.invalid)}});
+    if (list.guessed) out += fill(text("wordlists.detail_guessed"), {{"guessed", number(list.guessed)}});
+    if (list.positions) out += "\n" + fill(text("wordlists.position_summary"), {{"positions", number(list.positions)}});
+    return out + left_out_text(list, text);
 }
 
 std::string guessed_words_text(const WordListInfo& list,
@@ -842,6 +847,7 @@ nlohmann::json my_words_preview_json(const std::vector<MyWordLineInfo>& lines, c
                         {"text", one_line(line.text)},
                         {"reading", reading},
                         {"status", line_status(line, text)},
+                        {"known", line.pinyin_known || line.status == "in_list" || line.status == "existing"},
                         {"kind", kind}});
     }
     const std::size_t added = zh + en;

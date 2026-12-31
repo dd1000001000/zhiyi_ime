@@ -62,6 +62,7 @@ bool TextService::_start_config_updates() {
         _configGeneration = snapshot.generation;
         _config = *snapshot.config;
     }
+    _hantReady = snapshot.hant_ready;
     // Kept by the indicator for the button it makes when the service activates.
     _inputIndicator.set_menu_choices(
         cxxime_tsf::ime_menu_choices(_config, snapshot.hant_ready, snapshot.hant_not_installed));
@@ -81,6 +82,7 @@ void TextService::_stop_config_updates() {
     cxxime_tsf::unsubscribe_config_updates(_configWindow, _configSubscriptionId);
     DestroyWindow(_configWindow);  // and its timers
     _configWindow = nullptr;
+    _languageNotice = {};  // a posted placement message will no longer arrive
     _capsLockRefreshPending = false;
     _themeRecheckStep = 0;
     _configSubscriptionId = 0;
@@ -93,8 +95,12 @@ void TextService::_apply_config_snapshot() {
         return;
     }
 
+    const bool memory_changed = _config.input_methods.memory_scope != snapshot.config->input_methods.memory_scope;
+    const bool resources_changed = _hantReady != snapshot.hant_ready;
+    _hantReady = snapshot.hant_ready;
     _configGeneration = snapshot.generation;
     _config = *snapshot.config;
+    if (!_config.language_notice) _end_language_notice();
     _inputIndicator.set_menu_choices(
         cxxime_tsf::ime_menu_choices(_config, snapshot.hant_ready, snapshot.hant_not_installed));
 
@@ -103,6 +109,7 @@ void TextService::_apply_config_snapshot() {
     }
 
     _inputIndicator.set_menu_language(cxxime::ime_menu_uses_chinese(_config.ui_language));
+    if ((memory_changed || resources_changed) && _inputFocused) _refresh_shared_status();
     _register_switch_keys();  // the switch keys may have changed
     _sync_host_compatibility_runtime();  // advanced.source2_ime_fix may have changed
     _reportedInputTarget.clear();  // input collection may have been turned on
@@ -211,6 +218,12 @@ LRESULT CALLBACK TextService::_config_window_proc(HWND hwnd, UINT msg, WPARAM wp
     }
     if (msg == cxxime_tsf::WM_CXXIME_LANGUAGE_NOTICE && service) {
         service->_place_language_notice();
+        return 0;
+    }
+    if (msg == WM_TIMER && wp == cxxime_tsf::TIMER_CXXIME_LANGUAGE_NOTICE && service) {
+        KillTimer(hwnd, cxxime_tsf::TIMER_CXXIME_LANGUAGE_NOTICE);
+        const auto& notice = service->_languageNotice;
+        if (notice.retries && !notice.shown && !notice.asked) service->_place_language_notice();
         return 0;
     }
     if (msg == cxxime_tsf::WM_CXXIME_KEYBOARD_STATE && service) {

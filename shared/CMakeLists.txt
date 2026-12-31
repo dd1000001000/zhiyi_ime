@@ -20,6 +20,7 @@ add_library(cxxime-shared STATIC
     src/diagnostic_log_path.cc
     src/dictionary_manifest.cc
     src/dictionary_monitor.cc
+    src/hant_pack.cc
     src/diagnostics_config.cc
     src/mpscq.cc
     src/ordinary_candidate.cc

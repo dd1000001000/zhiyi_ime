@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include <cxxime/candidate.h>
 #include <cxxime/candidate_glass.h>
@@ -16,6 +17,7 @@
 #include <cxxime/dictionary_manifest.h>
 #include <cxxime/ime_menu.h>
 #include <cxxime/ipc_protocol.h>
+#include <cxxime/legacy_shortcut.h>
 #include <cxxime/logging.h>
 #include <cxxime/popup_wire.h>
 #include <cxxime/problem_log.h>
@@ -200,6 +202,12 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     cxxime::ProfileStats::instance().load(cxxime::user_data_path("profile_stats.json"));
     MemoryStore::instance().configure(*initial_config);  // settings first here too: load() applies the limits
     MemoryStore::instance().load(cxxime::user_data_path("notes.json"));
+    // A first installation can finish while the server is starting. Sample
+    // before opening any dictionaries, then enable callbacks once IPC is up.
+    const auto manifest_path = cxxime::dictionary_manifest_path_for_dict(resolved_dict);
+    auto dictionary_paths = cxxime::check_hant_pack(manifest_path);
+    dictionary_paths.push_back(manifest_path);
+    dictionary_monitor_.prepare(dictionary_paths);
     if (!session_mgr_.initialize(resolved_dict, initial_config)) {
         CXXIME_LOG(L"%s", L"ServerApp: input engine initialization failed");
         std::wstring msg = L"输入引擎初始化失败。\n\n";
@@ -328,6 +336,14 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
                 if (!response_type) {
                     return false;
                 }
+                if (request_type == cxxime::ControlMessageType::kClearAppLanguages) {
+                    if (!payload.empty() || !response_payload) return false;
+                    const bool ok = session_mgr_.clear_app_languages();
+                    *response_type = cxxime::ControlMessageType::kMutationResult;
+                    const cxxime::ControlMutationResult result{ok ? 1u : 0u, ok ? 0u : ERROR_WRITE_FAULT};
+                    response_payload->assign(reinterpret_cast<const char*>(&result), sizeof(result));
+                    return true;
+                }
                 if (request_type == cxxime::ControlMessageType::kLexiconRequest) {
                     *response_type = cxxime::ControlMessageType::kLexiconResult;
                     return handle_lexicon_control_request(
@@ -404,7 +420,7 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
             punctuation.chinese = ime_status.chinese_punct();
             punctuation.full_shape = ime_status.full_shape();
         }
-        punctuation.english = session_mgr_.typing_english();  // English's own table (issue #62)
+        punctuation.english = session_mgr_.typing_english(id);  // English's own table (issue #62)
         punctuation.table = session_mgr_.punctuation_table(id);
         return punctuation;
     };
@@ -422,8 +438,14 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
     correction_.start(std::move(correction_sessions), initial_config);
 
     ipc_server_.set_handler_ex(
-        [this](const cxxime::IPCRequest& req, std::string_view tail, std::string* view) {
-            return handle_request(req, tail, view);
+        [this](const cxxime::IPCRequest& req, std::string_view tail, std::string* view,
+               const cxxime::IpcServer::AppKey& resolve) {
+            const bool app = session_mgr_.app_memory_enabled();
+            const std::string key = resolve ? resolve(app) : std::string();
+            if (app && resolve && req.session_id && req.command != cxxime::IPCCommand::START_SESSION) {
+                session_mgr_.bind_application(req.session_id, key);
+            }
+            return handle_request(req, tail, view, key);
         });
     ipc_server_.set_disconnect_handler([this](uint32_t session_id) {
         voice_.session_ended(session_id);
@@ -497,9 +519,16 @@ bool ServerApp::initialize(const std::string& dict_path, const std::string& conf
         CXXIME_LOG(L"%s", L"system_lifecycle event=start result=degraded");
     }
 
-    std::string manifest_path = cxxime::dictionary_manifest_path_for_dict(resolved_dict);
-    if (!dictionary_monitor_.start({manifest_path}, [this]() {
-            return session_mgr_.reload_dictionaries() == cxxime::IPCStatus::OK;
+    if (!dictionary_monitor_.start_prepared([this, manifest_path]() {
+            using Result = cxxime::DictionaryMonitor::ReloadResult;
+            // Hash changed package files before reload takes the session locks.
+            cxxime::check_hant_pack(manifest_path);
+            const auto status = session_mgr_.reload_dictionaries(/*defer_composition=*/true);
+            if (status == cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED) return Result::kDeferred;
+            if (status != cxxime::IPCStatus::OK) return Result::kFailed;
+            control_server_.republish_snapshot();
+            cxxime::notify_settings_resources_changed();
+            return Result::kApplied;
         })) {
         CXXIME_LOG(L"%s", L"DictionaryMonitor: start failed");
     }
@@ -611,7 +640,8 @@ void ServerApp::notify_session(uint32_t session_id, cxxime::UiCommandType type) 
 }
 
 cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request, std::string_view tail,
-                                              std::string* view_bytes) {
+                                              std::string* view_bytes, const std::string& app_key) {
+    const auto switch_flags = request.client_capabilities;
     CXXIME_LOG(L"handle_request: cmd=%u, session=%u",
                (uint32_t)request.command, request.session_id);
 
@@ -684,7 +714,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::START_SESSION: {
-        const uint32_t id = session_mgr_.create_session(request.client_capabilities);
+        const uint32_t id = session_mgr_.create_session(request.client_capabilities, app_key);
         if (id == 0) {
             response.status = cxxime::IPCStatus::ERR_ENGINE_NOT_INITIALIZED;
             response.highlighted = 0;
@@ -715,6 +745,16 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         event.modifiers = request.modifiers;
         event.is_key_up = request.is_key_up != 0;
 
+        if (request.client_capabilities & cxxime::kLegacyShortcut) {
+            const bool repeat = (request.client_capabilities & cxxime::kLegacyShortcutRepeat) != 0;
+            if (auto mixed = session_mgr_.try_legacy_mixed_key(request.session_id, event, repeat, switch_flags)) {
+                fill_process_response(*mixed, &response);
+                response.key_handled = mixed->key_handled;
+                response.view_reserved = cxxime::kLegacyMixedDecision;
+                break;
+            }
+        }
+
         const std::uint32_t server_visible_count =
             request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER
                 ? ui_presentation_controller_.visible_candidate_count(
@@ -722,6 +762,12 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
                 : 0;
         const std::uint32_t visible_candidate_count =
             cxxime::candidate_ui_visible_count(request.candidate_ui, server_visible_count);
+        // Normal paging assumes one item while the bar is being drawn. For next words
+        // that must not be mistaken for an actual one-word page on a rapid key repeat.
+        using Presenter = cxxime::CandidateUiContext::Presenter;
+        const bool estimated_visible_count =
+            (request.candidate_ui.presenter == Presenter::SERVER && !server_visible_count) ||
+            (request.candidate_ui.presenter == Presenter::LOCAL && !request.candidate_ui.local_visible_candidate_count);
         // Issue #69: the expanded panel only where a window of ours draws the candidates and knows
         // the panel: the server's, or the program's own that gets the views (not a program's own
         // list, or an older DLL's window). The presenter, not a measured count: that is 0 until the
@@ -729,12 +775,13 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         // room the second key's has (#81).
         const bool expand_supported =
             request.candidate_ui.presenter == cxxime::CandidateUiContext::Presenter::SERVER || draws_views(request);
-        // Next words: the arrow keys and Space are the page's only while the client shows it.
+        // Next words: the arrow keys, Tab and Space are the page's only while the client shows it.
         const bool page_shown =
             request.candidate_ui.presenter != cxxime::CandidateUiContext::Presenter::NONE;
         auto r = session_mgr_.process_key(request.session_id, event, visible_candidate_count,
                                           cxxime::caret_text(request), expand_supported, page_shown,
-                                          (request.key_flags & cxxime::kKeyTypedMayBeLogged) != 0);
+                                          (request.key_flags & cxxime::kKeyTypedMayBeLogged) != 0,
+                                          estimated_visible_count, switch_flags);
 
         fill_process_response(r, &response);
         response.key_handled =
@@ -866,7 +913,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::TOGGLE_CHINESE: {
-        auto [status, ime_status] = session_mgr_.toggle_chinese(request.session_id);
+        auto [status, ime_status] = session_mgr_.toggle_chinese(request.session_id, switch_flags);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
@@ -885,13 +932,14 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
 
     case cxxime::IPCCommand::SET_LANGUAGE: {
         const auto result = session_mgr_.set_language(
-            request.session_id, static_cast<cxxime::LanguageCommand>(request.candidate_index));
+            request.session_id, static_cast<cxxime::LanguageCommand>(request.candidate_index), switch_flags);
         fill_process_response(result, &response);
+        response.key_handled = result.key_handled;
         break;
     }
 
     case cxxime::IPCCommand::TOGGLE_SHAPE: {
-        auto [status, ime_status] = session_mgr_.toggle_shape(request.session_id);
+        auto [status, ime_status] = session_mgr_.toggle_shape(request.session_id, switch_flags);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
@@ -901,7 +949,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     }
 
     case cxxime::IPCCommand::TOGGLE_PUNCT: {
-        auto [status, ime_status] = session_mgr_.toggle_punct(request.session_id);
+        auto [status, ime_status] = session_mgr_.toggle_punct(request.session_id, switch_flags);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
@@ -913,7 +961,7 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
     case cxxime::IPCCommand::SWITCH_INPUT_MODE: {
         const auto mode = static_cast<cxxime::InputMode>(request.candidate_index);
         ProcessKeyResult committed;
-        auto [status, ime_status] = session_mgr_.switch_input_mode(request.session_id, mode, &committed);
+        auto [status, ime_status] = session_mgr_.switch_input_mode(request.session_id, mode, &committed, switch_flags);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;
@@ -935,15 +983,15 @@ cxxime::IPCResponse ServerApp::handle_request(const cxxime::IPCRequest& request,
         }
         ProcessKeyResult committed;
         auto [status, ime_status] =
-            (bits & 1u) != 0  ? session_mgr_.set_english_style(request.session_id, (bits & 2u) != 0)
+            (bits & 1u) != 0  ? session_mgr_.set_english_style(request.session_id, (bits & 2u) != 0, switch_flags)
             : (bits & 32u) != 0 ? session_mgr_.set_traditional_method(request.session_id,
-                                                                      cxxime::kStatusTableMethods[table], &committed)
-            : (bits & 8u) != 0  ? session_mgr_.set_traditional_method(request.session_id, "zhuyin", &committed)
-            : (bits & 16u) != 0 ? session_mgr_.set_traditional_method(request.session_id, "jyutping", &committed)
+                                                                      cxxime::kStatusTableMethods[table], &committed, switch_flags)
+            : (bits & 8u) != 0  ? session_mgr_.set_traditional_method(request.session_id, "zhuyin", &committed, switch_flags)
+            : (bits & 16u) != 0 ? session_mgr_.set_traditional_method(request.session_id, "jyutping", &committed, switch_flags)
                                 : session_mgr_.set_pinyin_style(request.session_id,
                                                                 (bits & 4u) != 0 ? cxxime::PinyinStyle::kShuangpin
                                                                                  : cxxime::PinyinStyle::kFull,
-                                                                &committed);
+                                                                &committed, switch_flags);
         if (status != cxxime::IPCStatus::OK) {
             response.status = status;
             break;

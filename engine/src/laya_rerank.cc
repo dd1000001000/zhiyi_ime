@@ -25,6 +25,7 @@
 #include <cxxime/aux_code.h>
 #include <cxxime/config.h>
 #include <cxxime/data_path.h>
+#include <cxxime/dictionary_manifest.h>
 #include <cxxime/english_lexicon.h>
 #include <cxxime/fuzzy_pinyin.h>
 #include <cxxime/pinyin_composer.h>
@@ -91,6 +92,7 @@ struct State {
     // drop what it read.
     std::shared_ptr<const laya::Ngram> ngram_hant;
     std::string ngram_hant_file;
+    bool ngram_hant_disabled = false;  // An old session's config cannot re-enable Traditional.
     bool ngram_hant_loading = false;
     bool ngram_hant_failed = false;
     std::uint64_t ngram_hant_generation = 0;
@@ -207,6 +209,9 @@ bool wants_traditional(const Config& config) { return traditional(config) || han
 
 // laya.ngram_hant as a path ("" when off).
 std::string ngram_hant_path(const Config& config) {
+    if (config.laya.ngram_hant == "ngram/zh-Hant.ngram") {
+        return hant_resource_path(config.laya.ngram_hant, resolve_model_dir(config.laya.ngram_hant));
+    }
     return config.laya.ngram_hant.empty() ? std::string() : resolve_model_dir(config.laya.ngram_hant);
 }
 
@@ -228,7 +233,7 @@ std::shared_ptr<const laya::Ngram> get_ngram_hant(const Config& config) {
     const std::string file = ngram_hant_path(config);
     State& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
-    if (s.unloaded) return nullptr;
+    if (s.unloaded || s.ngram_hant_disabled) return nullptr;
     if (s.ngram_hant_file != file) {
         drop_ngram_hant(s);
         s.ngram_hant_file = file;
@@ -447,7 +452,8 @@ void LayaRerank::configure(const Config& config) {
             std::lock_guard<std::mutex> lk(s.mu);
             s.unloaded = false;
             s.stats.unloaded = false;
-            if (!wants_traditional(config)) drop_ngram_hant(s);  // Traditional no longer ticked
+            s.ngram_hant_disabled = !wants_traditional(config);
+            if (s.ngram_hant_disabled) drop_ngram_hant(s);
         }
         get_model(config);  // starts the background load when it is not loaded
         get_ngram_hant(config);  // ... and Traditional's n-gram while Traditional is ticked
@@ -2087,6 +2093,9 @@ bool LayaRerank::promote_model_sentence(const Config& config, const std::string&
 
 std::string LayaRerank::ngram_file(const Config& config) {
     if (traditional(config) && config.method == "jyutping") {
+        if (config.laya.ngram_yue == "ngram/zh-yue.ngram") {
+            return hant_resource_path(config.laya.ngram_yue, resolve_model_dir(config.laya.ngram_yue));
+        }
         return config.laya.ngram_yue.empty() ? std::string() : resolve_model_dir(config.laya.ngram_yue);
     }
     return traditional(config) ? ngram_hant_path(config) : ngram_path(config);

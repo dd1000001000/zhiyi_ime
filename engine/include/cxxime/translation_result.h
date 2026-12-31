@@ -158,6 +158,13 @@ struct CandidateEntry {
     // Issue #126, with aux_reading: has more characters than were typed (我想 for wom: the m is 想's code, of which no
     // key was typed). Never the page's first.
     bool aux_longer = false;
+    bool raw_input = false;  // #145: explicit choice of the original keys, never learned
+    // #135. A group is local to this first page (the original ranked index + 1).
+    // Only its head asks for a slot. A shortcut identical to a private choice
+    // keeps its fixed place and the private commit flag, even on a later page.
+    std::uint8_t follower_group = 0;
+    std::uint8_t follower_position = 0;
+    bool fixed_follower = false;
 };
 
 inline bool same_candidate_entry_identity(const CandidateEntry& left, const CandidateEntry& right) {
@@ -173,7 +180,8 @@ enum class PlacementPriority : int {
     kOwnWord = 2,          // issue #119: the user's own long word, not typed to the end yet
     kEnglish = 3,
     kBuiltinPhrase = 4,  // rq / sj / xq
-    kUserPhrase = 5,     // phrases.ini
+    kTemplate = 5,
+    kUserPhrase = 6,     // phrases.ini
 };
 
 struct SlotRequest {
@@ -307,6 +315,15 @@ inline CandidateEntry make_text_candidate_entry(Candidate candidate,
     action.english_start = action.english_end = english_candidate_text(candidate);
     entry.candidate = std::move(candidate);
     entry.selection = std::move(action);
+    return entry;
+}
+
+inline CandidateEntry make_raw_input_entry(const std::string& text, std::size_t consumed) {
+    Candidate candidate;
+    candidate.source = CandidateSource::kPhrase;
+    candidate.text = text;
+    CandidateEntry entry = make_text_candidate_entry(std::move(candidate), consumed);
+    entry.raw_input = true;
     return entry;
 }
 

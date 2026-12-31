@@ -131,6 +131,9 @@ void clear_line_of_qt_program(HWND focus, RECT* rect);
 // The system caret of a classic program (context_is_imm_document) with the focus on `focus`, as a line that a window
 // can go below. A Qt program keeps an invisible caret of 2 pixels at the top of its line: it becomes a usual line.
 bool imm_program_caret_rect(HWND focus, RECT* rect);
+// Some Qt controls draw their own caret. Ask the control for geometry only. A recent
+// composition position must already have been checked against the current focus.
+bool qt_input_caret_rect(HWND focus, const RECT* recent_composition, RECT* rect);
 
 bool text_rect_is_outside_view(HRESULT screen_rect_hr, const RECT& screen_rect,
     HRESULT text_rect_hr, const RECT& text_rect, bool text_clipped);

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -18,15 +19,22 @@
 
 namespace cxxime {
 
+// #134. A local, stable digest for a packaged app or a full Win32 process image.
+// An empty result must never be used as a shared key.
+std::string app_language_key(std::wstring_view app_id, std::wstring_view image);
+
 class IpcServer {
 public:
     using RequestHandler = std::function<IPCResponse(const IPCRequest&)>;
+    // Only valid for the duration of this request. Empty unless starting a session
+    // or addressing one on this pipe. false forgets the key without looking it up.
+    using AppKey = std::function<std::string(bool enabled)>;
     // F4: also gets what the request carries after the struct (SET_CONTEXT's head, validated by
     // context_head_of; empty otherwise). `tail` points into the read buffer and is valid only during
     // the call: copy it before handing it to anything asynchronous.
     // `view` (empty): the bytes to send after the answer (view_wire.h).
     using RequestHandlerEx =
-        std::function<IPCResponse(const IPCRequest&, std::string_view tail, std::string* view)>;
+        std::function<IPCResponse(const IPCRequest&, std::string_view tail, std::string* view, const AppKey&)>;
     using DisconnectHandler = std::function<void(uint32_t)>;
 
     IpcServer() = default;
@@ -52,6 +60,7 @@ private:
         IPCResponse response = {};
         std::string view;
         std::vector<uint32_t> session_ids;
+        std::optional<std::string> app_key;  // cache failures too, until disconnect or disabled
         bool read_pending = true;
     };
 

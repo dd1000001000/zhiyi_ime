@@ -76,7 +76,7 @@ public:
     bool process_key(uint32_t session_id, uint32_t key_code, uint32_t modifiers,
                      IPCResponse& response, bool is_key_up = false,
                      CandidateUiContext candidate_ui = {}, const CaretText& caret = {},
-                     bool typed_may_be_logged = false);
+                     bool typed_may_be_logged = false, uint64_t language_flags = 0);
     bool select_candidate(uint32_t session_id, int index, IPCResponse& response);
     CandidateSelectionCallResult select_candidate_with_revision(uint32_t session_id, int index,
                                                                 uint64_t candidate_revision);
@@ -94,7 +94,7 @@ public:
     // text_in_box: the text while speaking is shown in the input box (kVoiceStatusTextInBox).
     bool voice_status(uint32_t session_id, IPCResponse& response, bool text_in_box = false);
     bool voice_cancel(uint32_t session_id);
-    bool focus_in(uint32_t session_id);
+    bool focus_in(uint32_t session_id, ImeStatus* status = nullptr);
     bool set_input_target(uint32_t session_id, const std::string& app,
                           const std::string& window_title);
     bool focus_out(uint32_t session_id);
@@ -112,20 +112,21 @@ public:
     bool toggle_chinese(uint32_t session_id, IPCResponse& response);
     bool set_chinese_mode(uint32_t session_id, bool chinese_mode, IPCResponse& response);
     // Issue #62: SET_LANGUAGE (a language, or LanguageCommand::kNext the next ticked one).
-    bool set_language(uint32_t session_id, LanguageCommand language, IPCResponse& response);
-    bool toggle_shape(uint32_t session_id, IPCResponse& response);
-    bool toggle_punct(uint32_t session_id, IPCResponse& response);
-    bool switch_input_mode(uint32_t session_id, InputMode mode, IPCResponse& response);
+    bool set_language(uint32_t session_id, LanguageCommand language, IPCResponse& response,
+                      uint64_t language_flags = 0);
+    bool toggle_shape(uint32_t session_id, IPCResponse& response, uint64_t language_flags = 0);
+    bool toggle_punct(uint32_t session_id, IPCResponse& response, uint64_t language_flags = 0);
+    bool switch_input_mode(uint32_t session_id, InputMode mode, IPCResponse& response, uint64_t language_flags = 0);
     // The pinyin style (english_style false: initials on/off) or the English style
     // (english_style true: word completion on/off).
     // Pinyin style: full pinyin, initials or shuangpin (SET_INPUT_STYLE bits 1 and 2).
-    bool set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResponse& response);
+    bool set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResponse& response, uint64_t language_flags = 0);
     // Issue #62: Traditional's zhuyin (else its 粵拼), SET_INPUT_STYLE bit 3 / bit 4.
-    bool set_traditional_method(uint32_t session_id, bool zhuyin, IPCResponse& response);
+    bool set_traditional_method(uint32_t session_id, bool zhuyin, IPCResponse& response, uint64_t language_flags = 0);
     // Issue #76 S11: Traditional's table method kStatusTableMethods[table], SET_INPUT_STYLE bit 5.
-    bool set_traditional_table(uint32_t session_id, uint32_t table, IPCResponse& response);
+    bool set_traditional_table(uint32_t session_id, uint32_t table, IPCResponse& response, uint64_t language_flags = 0);
     bool set_input_style(uint32_t session_id, bool english_style, bool value,
-                         IPCResponse& response);
+                         IPCResponse& response, uint64_t language_flags = 0);
     bool get_status(uint32_t session_id, IPCResponse& response);
     // F8: the short names of the imported shuangpin scheme loaded (GET_SCHEME_NAME); false when
     // the server does not know the command or gives no name.

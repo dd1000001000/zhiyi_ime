@@ -25,8 +25,8 @@
 // word that matched, no Chinese text under the English interface.
 //
 // Old places (issue #62): the Fuzzy page and the input rows of the General and Advanced pages moved
-// to the Languages & input page. resolve(page, anchor) gives the new place of an old page id or
-// "page#anchor" (ALIASES below); app.js uses it for every page it is asked to open (the IME, tests,
+// to the Languages & input page. In 1.9.6 the MCP card moved from the Playground to the Advanced page.
+// resolve(page, anchor) gives the new place of an old page id or "page#anchor" (ALIASES below); app.js uses it for every page it is asked to open (the IME, tests,
 // links) and every goTo.
 (function () {
   "use strict";
@@ -53,6 +53,10 @@
     "advanced#aux-user": "input#aux-user",
     "advanced#punctuation": "input#punctuation",
     "advanced#auto-pair": "general#auto-pair",
+    "playground#mcp-enable": "advanced#mcp-enable",
+    "playground#mcp-server": "advanced#mcp-server",
+    "playground#mcp-methods": "advanced#mcp-methods",
+    "playground#mcp-changes": "advanced#mcp-changes",
   };
   function resolve(page, anchor) {
     var to = anchor ? ALIASES[page + "#" + anchor] : null;

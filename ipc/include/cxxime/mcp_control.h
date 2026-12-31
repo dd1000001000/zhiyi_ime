@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // Requests about settings an AI app sees and changes (kMcpRequest / kMcpResult): zhiyi-mcp asks for the
-// open methods and calls one, the Playground page asks for the changes made. Both ways the payload is a
+// open methods and calls one, the Advanced page asks for the changes made. Both ways the payload is a
 // JSON object. The request has "operation":
 //
 //   {"operation": "tools", "client": <the app's name>, "connected": true}

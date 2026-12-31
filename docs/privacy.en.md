@@ -253,7 +253,7 @@ it is up to the plugin.
 
 ## Let AI change settings (off by default; not part of this program)
 
-With "Let AI change settings (MCP)" on in Settings > Playground and an AI app connected to `zhiyi-mcp.exe` (see
+With "Let AI change settings (MCP)" on in Settings > Advanced and an AI app connected to `zhiyi-mcp.exe` (see
 [Let AI change settings](settings-mcp.en.md)), the AI gets the following when it calls a method that is on. AI apps
 usually send it to their own provider:
 
@@ -271,7 +271,7 @@ usually send it to their own provider:
 - The AI app starts `zhiyi-mcp.exe`, which talks only to Zhiyi's background service on this computer. It uses no
   network and writes no file.
 - The AI can turn self-learning on or off; while it is on, words you pick are kept on this computer.
-- The AI cannot change anything on the Privacy and Playground pages.
+- The AI cannot change anything on the Privacy and Playground pages, nor the switches of "Let AI change settings" itself.
 - Six of the twelve methods are off by default. Think before you turn on "Change models and plugins":
   - The AI can hand word choice, sentences, next words, translation or voice to a plugin
     you have confirmed. The plugin receives what the section above lists and may go online. While this method is off, the AI
@@ -380,8 +380,8 @@ Model plugins and the data they saved are not in it, because they may hold keys:
 
 The four switches of the Privacy page (the two of the improvement program, the typing statistics and the diagnostic log) are not in it:
 an import does not change this computer's choices, not with a backup of an older version either. A new computer has the defaults: the
-typing statistics on, the other three off. The settings of the Playground page are in it, with the main switch of "Let AI change
-settings" and the choice for "Automatic notes": after an import they are as on the computer the backup came from. Turn off what you do
+typing statistics on, the other three off. The settings of the Playground page and the switches of "Let AI change
+settings" are in it, with the choice for "Automatic notes": after an import they are as on the computer the backup came from. Turn off what you do
 not want. While the advanced model is not downloaded on this computer, the functions that use it do nothing; once it is, they work as set.
 
 A voice sample this computer already has is not replaced by an import.

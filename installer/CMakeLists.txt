@@ -32,6 +32,7 @@ add_executable(cxxime-installer-helper
     include/cxxime/installer_tsf.h
     include/cxxime/installer_version.h
     src/main.cc
+    src/installer_hant.cc
     src/installer_lifecycle_command.cc
     src/installer_lifecycle_command.h
     src/installer_path_security.cc
@@ -45,6 +46,7 @@ target_include_directories(cxxime-installer-helper PRIVATE
 
 target_link_libraries(cxxime-installer-helper PRIVATE
     cxxime-installer-lock
+    cxxime-update
     cxxime-ipc
     ole32.lib
     uuid.lib

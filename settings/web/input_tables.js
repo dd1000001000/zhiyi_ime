@@ -65,8 +65,12 @@
         '<button type="button" class="btn small" data-act="in-texport" aria-haspopup="listbox" aria-expanded="false">' + esc(t("tables.export")) + "</button>" +
         (imported ? '<button type="button" class="btn small danger" data-act="in-tdelete">' + esc(t("tables.delete")) + "</button>" : "") });
 
-    h += group("tables.group_length") +
-      row({ anchor: "table-max-len", title: esc(t("tables.max_code_len")), desc: esc(t(method === "wubi" ? "tables.max_code_len_wubi" : "tables.max_code_len_hint")),
+    h += group("tables.group_length");
+    if (lang === "zh_hans" && method === "wubi") {
+      h += row({ anchor: "wubi-sentence", title: esc(t("tables.sentence_input")), desc: esc(t("tables.sentence_input_hint")),
+        descCls: "in-long", ctl: U.sw(p + ".sentence_input") });
+    }
+    h += row({ anchor: "table-max-len", title: esc(t("tables.max_code_len")), desc: esc(t(method === "wubi" ? "tables.max_code_len_wubi" : "tables.max_code_len_hint")),
         ctl: U.sel(p + ".max_code_len") }) +
       row({ anchor: "wubi-auto-commit", title: esc(t("tables.auto_commit")), desc: esc(t("tables.auto_commit_hint")), ctl: U.sw(p + ".auto_commit_unique") }) +
       row({ anchor: "wubi-overflow", title: esc(t("tables.overflow")), desc: esc(t("tables.overflow_hint")), ctl: U.sw(p + ".commit_on_overflow") }) +

@@ -11,6 +11,9 @@
 #include <unordered_set>
 
 #include <cxxime/import_text.h>
+#include <json.hpp>
+
+#include "phrase_calendar.h"
 
 namespace cxxime {
 
@@ -92,7 +95,34 @@ bool needs_escape(const std::string& line, bool first) {
 }
 
 // The same phrase: code and text.
-std::string phrase_key(const CustomPhrase& phrase) { return phrase.code + '\n' + phrase.text; }
+std::string phrase_key(const CustomPhrase& phrase) {
+    if (phrase.is_template()) return phrase.code + '\t' + nlohmann::json::array({phrase.text, phrase.outputs}).dump();
+    return phrase.code + '\n' + phrase.text;
+}
+
+// A native-only, versioned comment preserves Sogou compatibility. Ordinary text, including
+// literal dollar expressions, is never upgraded. Read only with the native file heading.
+constexpr char kTemplateRecord[] = "; zhiyi-template-v1=";
+
+bool parse_template_record(std::string_view bytes, CustomPhrase& item) {
+    if (bytes.size() > kMaxPhraseTemplateSourceBytes * 6 + 512) return false;
+    const auto value = nlohmann::json::parse(bytes, nullptr, false);
+    if (!value.is_object() || !value.contains("code") || !value["code"].is_string() ||
+        !value.contains("position") || !value["position"].is_number_integer() ||
+        value["position"] < 1 || value["position"] > kMaxCustomPhrasePosition ||
+        !value.contains("text") || !value["text"].is_string() ||
+        !value.contains("outputs") || !value["outputs"].is_array() || value["outputs"].empty() ||
+        value["outputs"].size() > kMaxPhraseTemplateOutputs) return false;
+    item.code = value["code"].get<std::string>();
+    item.position = value["position"].get<int>();
+    item.text = value["text"].get<std::string>();
+    for (const auto& output : value["outputs"]) {
+        if (!output.is_string()) return false;
+        item.outputs.push_back(output.get<std::string>());
+    }
+    item.program = compile_phrase_template(item.text, item.outputs);
+    return item.program != nullptr;
+}
 
 // Adds the phrase to `out`; false (counted in `skips`) when it is not one.
 bool finish_phrase(CustomPhrase& phrase, std::vector<CustomPhrase>& out, PhraseSkips& skips) {
@@ -145,27 +175,7 @@ int half_hour(const std::tm& t) { return t.tm_hour % 12 == 0 ? 12 : t.tm_hour % 
 
 const char* const kWeekdays[] = {"日", "一", "二", "三", "四", "五", "六"};
 
-// Days since 1970-01-01 of a calendar date, and back (H. Hinnant's civil-date formulas).
-long long days_from_civil(long long y, int m, int d) {
-    y -= m <= 2;
-    const long long era = (y >= 0 ? y : y - 399) / 400;
-    const long long yoe = y - era * 400;
-    const long long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
-void civil_from_days(long long z, long long* y, int* m, int* d) {
-    z += 719468;
-    const long long era = (z >= 0 ? z : z - 146096) / 146097;
-    const long long doe = z - era * 146097;
-    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const long long mp = (5 * doy + 2) / 153;
-    *d = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
-    *m = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
-    *y = yoe + era * 400 + (*m <= 2);
-}
+using phrase_calendar::shift_days;
 
 // A day offset "[+N]" / "[-N]" at `pos` (N up to kMaxCustomPhraseDayOffset): its length, the
 // days in `days`; 0 when the text there is no such offset.
@@ -177,21 +187,6 @@ std::size_t parse_day_offset(const std::string& text, std::size_t pos, int* days
     if (i == pos + 2 || i >= text.size() || text[i] != ']' || n > kMaxCustomPhraseDayOffset) return 0;
     *days = text[pos + 1] == '-' ? -n : n;
     return i + 1 - pos;
-}
-
-// `t` moved by `days` whole days; the time of day stays.
-std::tm shift_days(const std::tm& t, int days) {
-    long long y = 0;
-    int m = 0, d = 0;
-    const long long z = days_from_civil(t.tm_year + 1900LL, t.tm_mon + 1, t.tm_mday) + days;
-    civil_from_days(z, &y, &m, &d);
-    std::tm out = t;
-    out.tm_year = static_cast<int>(y - 1900);
-    out.tm_mon = m - 1;
-    out.tm_mday = d;
-    out.tm_wday = static_cast<int>(((z % 7) + 7 + 4) % 7);  // 1970-01-01 was a Thursday
-    out.tm_yday = static_cast<int>(z - days_from_civil(y, 1, 1));
-    return out;
 }
 
 // ISO 8601: weeks begin on Monday and belong to the year of their Thursday.
@@ -208,6 +203,26 @@ bool is_valid_custom_phrase_code(std::string_view code) {
     return !code.empty() && std::all_of(code.begin(), code.end(), [](char ch) { return ch >= 'a' && ch <= 'z'; });
 }
 
+bool phrase_preview_day(std::string_view iso, std::tm& local) {
+    if (iso.empty()) return true;
+    if (iso.size() != 10 || iso[4] != '-' || iso[7] != '-') return false;
+    int parts[3] = {};
+    for (std::size_t i = 0; i < iso.size(); ++i) {
+        if (i == 4 || i == 7) continue;
+        if (iso[i] < '0' || iso[i] > '9') return false;
+        int& n = parts[i < 4 ? 0 : i < 7 ? 1 : 2];
+        n = n * 10 + iso[i] - '0';
+    }
+    const int y = parts[0], m = parts[1], d = parts[2];
+    if (y < 1 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const auto days = phrase_calendar::days_from_civil(y, m, d) -
+                      phrase_calendar::days_from_civil(local.tm_year + 1900LL, local.tm_mon + 1, local.tm_mday);
+    const std::tm shifted = shift_days(local, static_cast<int>(days));
+    if (shifted.tm_year + 1900 != y || shifted.tm_mon + 1 != m || shifted.tm_mday != d) return false;
+    local = shifted;
+    return true;
+}
+
 bool is_blank_custom_phrase(std::string_view text) {
     return text.find_first_not_of(" \r\n") == std::string_view::npos;
 }
@@ -216,11 +231,26 @@ std::vector<CustomPhrase> parse_custom_phrases(std::string_view bytes, PhraseSki
     PhraseSkips skipped;
     std::vector<CustomPhrase> out;
     std::optional<CustomPhrase> open;
+    bool native = false;
     bool escaped = false;         // the file has kPhraseEscapeLine
     std::size_t open_lines = 0;   // lines of `open` so far
     for (std::string line : split_lines(decode_import_text(bytes))) {
         escaped = escaped || line == kPhraseEscapeLine;
-        if (line.rfind(kPhraseFileHeading, 0) == 0) imported = false;  // written by us
+        if (line.rfind(kPhraseFileHeading, 0) == 0) {
+            native = true;
+            imported = false;
+        }
+        if (native && line.rfind(kTemplateRecord, 0) == 0) {
+            if (open) finish_phrase(*open, out, skipped);
+            open.reset();
+            CustomPhrase item;
+            if (out.size() >= kMaxCustomPhrases) ++skipped.over_limit;
+            else if (!parse_template_record(std::string_view(line).substr(sizeof(kTemplateRecord) - 1), item))
+                ++skipped.bad_text;
+            else if (!is_valid_custom_phrase_code(item.code)) ++skipped.bad_code;
+            else out.push_back(std::move(item));
+            continue;
+        }
         CustomPhrase header;
         std::string rest;
         const bool is_header = parse_header(line, imported && !escaped, &header.code, &header.position, &rest);
@@ -317,6 +347,12 @@ std::string serialize_custom_phrases(const std::vector<CustomPhrase>& phrases) {
     bool escape = false;
     std::string entries;
     for (const CustomPhrase& phrase : phrases) {
+        if (phrase.is_template()) {
+            const nlohmann::json record = {{"code", phrase.code}, {"position", phrase.position},
+                                           {"text", phrase.text}, {"outputs", phrase.outputs}};
+            entries += kTemplateRecord + record.dump() + "\r\n";
+            continue;
+        }
         entries += phrase.code + "," + std::to_string(phrase.position) + "=";
         const std::vector<std::string> lines = split_lines(phrase.text);
         if (lines.size() == 1) {
@@ -351,7 +387,7 @@ std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phras
         "# 知意输入法导出的快捷短语：短语<Tab>编码<Tab>权重\n";
     std::size_t left_out = 0;
     for (const CustomPhrase& phrase : phrases) {
-        if (phrase.text.find('\n') != std::string::npos || phrase.text.find('\t') != std::string::npos ||
+        if (phrase.is_template() || phrase.text.find('\n') != std::string::npos || phrase.text.find('\t') != std::string::npos ||
             (!phrase.text.empty() && phrase.text[0] == '#')) {
             ++left_out;
             continue;
@@ -465,7 +501,13 @@ std::vector<std::string> builtin_time_phrases(BuiltinTime kind, const std::tm& t
 
 CustomPhraseTable::CustomPhraseTable(std::vector<CustomPhrase> phrases) {
     for (CustomPhrase& phrase : phrases) {
-        if (!is_valid_custom_phrase_code(phrase.code) || phrase.text.empty()) continue;
+        if (!is_valid_custom_phrase_code(phrase.code)) continue;
+        if (phrase.is_template()) {
+            if (!phrase.program) phrase.program = compile_phrase_template(phrase.text, phrase.outputs);
+            if (!phrase.program) continue;
+        } else if (phrase.text.empty()) {
+            continue;
+        }
         by_code_[phrase.code].push_back(std::move(phrase));
         ++count_;
     }

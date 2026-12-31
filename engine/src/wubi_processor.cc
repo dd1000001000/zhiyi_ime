@@ -37,7 +37,7 @@ ProcessResult WubiProcessor::process_key(const KeyEvent& event, Context& context
             }
         }
         if (context.is_composing()) {
-            context.reset();
+            if (!sentence_input_) context.reset();
             return ProcessResult::ACCEPTED;
         }
         // 空输入时按 Space，透传给应用

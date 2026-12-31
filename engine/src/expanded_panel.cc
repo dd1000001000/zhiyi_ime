@@ -55,7 +55,7 @@ void expanded_take_cells(ExpandedPanelState& panel, int start, std::vector<Candi
         // Read to the end of the known ones: whether more come is known again (none new and
         // ended: the list ends there).
         panel.has_more = !ended;
-        panel.row_first = pack_expanded_rows(panel.spans, panel.columns);
+        panel.row_first = pack_expanded_rows(panel.spans, panel.columns, panel.first_row_limit);
         for (int& first : panel.row_first) first += panel.row0_offset;
     }
     if (cells.size() > kExpandedCandidateCapacity) {

@@ -21,12 +21,26 @@ bool is_single_character(const std::string& text) {
 
 } // namespace
 
+std::vector<std::size_t> wubi_group_starts(const std::string& input) {
+    std::vector<std::size_t> starts;
+    const auto literal = [](char c) { return c >= 'A' && c <= 'Z'; };
+    for (std::size_t i = 1, start = 0; i < input.size(); ++i) {
+        if (literal(input[i]) != literal(input[start]) ||
+            (!literal(input[i]) && i - start == kMaxWubiCodeLength)) {
+            starts.push_back(i);
+            start = i;
+        }
+    }
+    return starts;
+}
+
 void WubiTranslator::set_dict(Dict* dict) {
     dict_ = dict;
     reset_query_snapshot();
 }
 
 void WubiTranslator::reset_query_snapshot() {
+    exact_groups_.clear();
     snapshot_code_.clear();
     snapshot_candidates_.clear();
     snapshot_user_dict_version_ = 0;
@@ -57,6 +71,12 @@ void WubiTranslator::set_single_characters_only(bool on) {
     reset_query_snapshot();
 }
 
+void WubiTranslator::set_sentence_input(bool on) {
+    if (sentence_input_ == on) return;
+    sentence_input_ = on;
+    reset_query_snapshot();
+}
+
 bool WubiTranslator::has_code(const std::string& code) {
     return dict_ != nullptr && !dict_->lookup(code, 1).empty();
 }
@@ -64,21 +84,23 @@ bool WubiTranslator::has_code(const std::string& code) {
 std::vector<Candidate> WubiTranslator::lookup_candidates(const std::string& code, int limit,
                                                         QueryTrace* trace,
                                                         const QueryBudget* budget,
-                                                        std::size_t* found) {
+                                                        std::size_t* found, bool exact_only) {
     std::vector<Candidate> results;
 
-    auto dict_results =
-        budget ? dict_->lookup(code, limit, *budget, trace) : dict_->lookup(code, limit);
+    auto dict_results = dict_->lookup(code, limit, budget ? *budget : QueryBudget{}, trace, exact_only);
     if (found) *found = dict_results.size();
     if (candidate_learning_enabled_) {
-        dict_->apply_candidate_preferences(code, CandidateSource::kWubi, dict_results, limit);
+        dict_->apply_candidate_preferences(code, CandidateSource::kWubi, dict_results, limit, !exact_only);
     }
     dict_->apply_manual_candidate_order(code, CandidateSource::kWubi, dict_results, limit);
+    if (exact_only && found) *found = (std::max)(*found, dict_results.size());
     for (auto& candidate : dict_results) {
         if ((int)results.size() >= limit) {
             break;
         }
-        if (!candidate_text_fits(candidate.text) ||
+        // A learned or pinned completion is legitimate on its own, but must not supply
+        // letters the user never typed to a short final group.
+        if ((exact_only && candidate.code != code) || !candidate_text_fits(candidate.text) ||
             (single_characters_only_ && !is_single_character(candidate.text))) {
             continue;
         }
@@ -95,6 +117,25 @@ std::vector<Candidate> WubiTranslator::lookup_candidates(const std::string& code
     return results;
 }
 
+void WubiTranslator::sync_dictionary_versions() {
+    uint64_t user_dict_version = dict_->user_dict_version();
+    uint64_t preference_version = candidate_learning_enabled_
+                                      ? dict_->candidate_preference_version()
+                                      : 0;
+    const uint64_t manual_order_version = dict_->manual_candidate_order_version();
+    const uint64_t disabled_version = dict_->disabled_system_entry_version();
+    if (snapshot_user_dict_version_ != user_dict_version ||
+        snapshot_candidate_preference_version_ != preference_version ||
+        snapshot_manual_candidate_order_version_ != manual_order_version ||
+        snapshot_disabled_system_entry_version_ != disabled_version) {
+        reset_query_snapshot();
+        snapshot_user_dict_version_ = user_dict_version;
+        snapshot_candidate_preference_version_ = preference_version;
+        snapshot_manual_candidate_order_version_ = manual_order_version;
+        snapshot_disabled_system_entry_version_ = disabled_version;
+    }
+}
+
 CandidatePage WubiTranslator::translate_page(const std::string& code, int page_index,
                                              int page_size, QueryTrace* trace,
                                              const QueryBudget* budget,
@@ -105,22 +146,12 @@ CandidatePage WubiTranslator::translate_page(const std::string& code, int page_i
 
     int offset = candidate_offset >= 0 ? candidate_offset : page_index * page_size;
     int required_count = offset + page_size + 1;
-    uint64_t user_dict_version = dict_->user_dict_version();
-    uint64_t preference_version = candidate_learning_enabled_
-                                      ? dict_->candidate_preference_version()
-                                      : 0;
-    const uint64_t manual_order_version = dict_->manual_candidate_order_version();
-    const uint64_t disabled_version = dict_->disabled_system_entry_version();
-    if (snapshot_code_ != code || snapshot_user_dict_version_ != user_dict_version ||
-        snapshot_candidate_preference_version_ != preference_version ||
-        snapshot_manual_candidate_order_version_ != manual_order_version ||
-        snapshot_disabled_system_entry_version_ != disabled_version) {
-        reset_query_snapshot();
+    sync_dictionary_versions();
+    if (snapshot_code_ != code) {
         snapshot_code_ = code;
-        snapshot_user_dict_version_ = user_dict_version;
-        snapshot_candidate_preference_version_ = preference_version;
-        snapshot_manual_candidate_order_version_ = manual_order_version;
-        snapshot_disabled_system_entry_version_ = disabled_version;
+        snapshot_candidates_.clear();
+        snapshot_query_limit_ = 0;
+        snapshot_exhausted_ = false;
     }
 
     while ((int)snapshot_candidates_.size() < required_count && !snapshot_exhausted_) {
@@ -183,6 +214,138 @@ CandidatePage WubiTranslator::translate_page(const std::string& code, int page_i
     return page;
 }
 
+std::vector<Candidate> WubiTranslator::exact_candidates(const std::string& code, int limit,
+                                                        QueryTrace* trace, const QueryBudget* budget) {
+    if (!dict_ || !dict_->is_open() || limit <= 0 || code.empty() || code.size() > kMaxWubiCodeLength) return {};
+    if (budget && budget->deadline.expired()) {
+        if (trace) trace->deadline_exceeded = trace->truncated = true;
+        return {};
+    }
+    sync_dictionary_versions();
+    // Keep the codes of recently typed groups, not enumerations of complete sentences.
+    // The bound also limits retention of missing codes, e.g. when typing a bad first group.
+    if (exact_groups_.size() >= kMaxInputCodeLength && !exact_groups_.count(code)) exact_groups_.clear();
+    ExactGroup& group = exact_groups_[code];
+    const auto wanted = static_cast<std::size_t>(limit);
+    if (!group.exhausted && group.words.size() < wanted) {
+        QueryTrace local;
+        if (!trace) trace = &local;
+        // Fetch a small window first even for a large paging pool. Most full codes are unique.
+        int fetch = kCandidateCapacity + 1;
+        for (;;) {
+            std::size_t found = 0;
+            auto words = lookup_candidates(code, fetch, trace, budget, &found, true);
+            if (budget && budget->deadline.expired()) trace->deadline_exceeded = trace->truncated = true;
+            if (trace->deadline_exceeded || trace->scan_budget_truncated) return {};
+            const bool exhausted = found < static_cast<std::size_t>(fetch);
+            if (exhausted || words.size() >= wanted) {
+                // A wider query must preserve the choices that have already appeared.
+                if (group.words.empty()) {
+                    group.words = std::move(words);
+                } else {
+                    for (auto& word : words) {
+                        if (std::none_of(group.words.begin(), group.words.end(),
+                                         [&](const Candidate& old) { return old.text == word.text; })) {
+                            group.words.push_back(std::move(word));
+                        }
+                    }
+                }
+                group.exhausted = exhausted;
+                break;
+            }
+            // Filtering to single characters or skipping a pinned completion can require a wider scan.
+            if (fetch > (std::numeric_limits<int>::max)() / 2) {
+                trace->scan_budget_truncated = trace->truncated = true;
+                return {};
+            }
+            fetch *= 2;
+        }
+    }
+    return {group.words.begin(), group.words.begin() + (std::min)(group.words.size(), wanted)};
+}
+
+TranslationResult WubiTranslator::translate_sentence(const TranslationRequest& request,
+                                                     QueryTrace& trace, const QueryBudget* budget) {
+    TranslationResult result;
+    const bool paging = request.paging > 0;
+    result.page_index = paging ? 0 : request.page_index;
+    result.page_size = paging ? request.paging : request.page_size;
+    result.page_offset = paging ? 0 : request.page_offset;
+    const std::string& input = request.input;
+    const bool partial = request.policy.allow_partial_selection;
+    if (result.page_size <= 0 || result.page_offset < 0 ||
+        result.page_offset >= (std::numeric_limits<int>::max)() - result.page_size ||
+        input.size() > kMaxInputCodeLength) {
+        result.status = TranslationStatus::kFailed;
+        return result;
+    }
+    const int end = result.page_offset + result.page_size;
+    std::vector<Candidate> first;
+    std::vector<WubiWord> words;
+    std::size_t text_size = 0;
+    std::size_t covered = 0;
+    std::size_t before_alternatives = 0;
+    while (covered < input.size()) {
+        const std::string code = input.substr(covered, kMaxWubiCodeLength);
+        // Only the first group is paged. For later ones, the first exact word and the
+        // existence of a second choice suffice, however long the input.
+        auto choices = exact_candidates(code, covered == 0 && partial ? end + 1 : 2, &trace, budget);
+        if (trace.deadline_exceeded || trace.scan_budget_truncated) {
+            // A cut scan says nothing about group boundaries: do not promote a prefix on timeout.
+            result.extent = make_candidate_extent(0, 0, true);
+            result.status = TranslationStatus::kFailed;
+            return result;
+        }
+        if (choices.empty() || text_size + choices.front().text.size() >= kCandidateTextCapacity) break;
+        if (covered && !before_alternatives && choices.size() > 1) before_alternatives = words.size();
+        words.push_back({choices.front()});
+        text_size += words.back().word.text.size();
+        if (!covered) first = std::move(choices);
+        covered += code.size();
+    }
+
+    const auto add = [&](CandidateEntry entry, bool show_code) {
+        if (show_code) entry.hint = entry.candidate.code;
+        result.entries.push_back(std::move(entry));
+    };
+    const auto add_sentence = [&](std::size_t count, std::size_t consumed) {
+        Candidate sentence;
+        sentence.source = CandidateSource::kWubi;
+        sentence.origin = CandidateOrigin::kComposed;
+        sentence.code = input.substr(0, consumed);
+        for (std::size_t i = 0; i < count; ++i) sentence.text += words[i].word.text;
+        CandidateEntry entry = make_text_candidate_entry(std::move(sentence), consumed, input.substr(0, consumed));
+        auto& action = std::get<TextSelectionAction>(entry.selection);
+        action.variants.front().learning_target = LearningTarget::kNone;
+        action.wubi_words.assign(words.begin(), words.begin() + count);
+        add(std::move(entry), consumed < input.size());
+    };
+    const bool complete = covered == input.size();
+    if (words.size() > 1 && (complete || partial)) add_sentence(words.size(), covered);
+    if (partial) {
+        const std::string first_code = input.substr(0, kMaxWubiCodeLength);
+        for (std::size_t i = 0; i < first.size(); ++i) {
+            auto entry = make_text_candidate_entry(std::move(first[i]), first_code.size(), first_code);
+            const bool show_code = (!complete && words.size() == 1) ||
+                (!result.entries.empty() && entry.candidate.text == result.entries.front().candidate.text);
+            add(std::move(entry), show_code);
+            // The third choice jumps straight to the first ambiguity after the first group.
+            // Omit it when it would be the same action as picking the first word.
+            if (!i && complete && words.size() >= 4 && before_alternatives > 1) {
+                add_sentence(before_alternatives, before_alternatives * kMaxWubiCodeLength);
+            }
+        }
+    }
+    const int known = static_cast<int>(result.entries.size());
+    result.extent = make_candidate_extent(known, (std::min)(known, end), false);
+    if (known > end) result.entries.resize(end);
+    if (result.page_offset) {
+        result.entries.erase(result.entries.begin(), result.entries.begin() + (std::min)(known, result.page_offset));
+    }
+    if (!result.entries.empty()) result.highlighted = 0;
+    return result;
+}
+
 TranslationResult WubiTranslator::translate(const TranslationRequest& request) {
     TranslationResult result;
     if (!dict_ || !dict_->is_open()) {
@@ -208,6 +371,9 @@ TranslationResult WubiTranslator::translate(const TranslationRequest& request) {
         paging_budget.topk = 0;
         paging_budget.deadline = request.budget ? request.budget->deadline : QueryDeadline{};
         budget = &paging_budget;
+    }
+    if (sentence_input_ && request.scheme == CompositionScheme::kWubi && request.input.size() > kMaxWubiCodeLength) {
+        return translate_sentence(request, *trace, budget);
     }
     CandidatePage page = request.paging > 0
                              ? translate_page(request.input, 0, request.paging, trace, budget, request.scratch, 0)

@@ -212,13 +212,13 @@ void MixedSession::prepare(const Setup& setup) {
 
 MixedSession::Letters MixedSession::take_letters() {
     const bool converted = input_.state() != MixedInput::State::kLetters || !input_.groups().empty();
-    Letters letters{input_.line(), input_.number_pad(), converted};
+    Letters letters{input_.line(), input_.number_pad(), converted, input_.typed_bytes()};
     clear();
     return letters;
 }
 
 void MixedSession::read_anew(Letters letters) {
-    input_.take_line(std::move(letters.line), std::move(letters.number_pad));
+    input_.take_line(std::move(letters.line), std::move(letters.number_pad), std::move(letters.typed_bytes));
     begin_line();
     if (letters.converted) after_input(input_.key(MixedInput::Key::kTab));
 }
@@ -267,7 +267,7 @@ std::optional<MixedSession::LineKey> MixedSession::line_key(const cxxime::KeyEve
     if (number_pad_key(event.keycode) && !picks) return LineKey{Key::kNumberPad, std::string(1, *typed), letter_or_digit};
     const bool symbol_of_layout = layout_ && !shift && layout_has(*layout_, *typed);
     if (layout_ && !letter_or_digit && !symbol_of_layout) {
-        return LineKey{Key::kText, punctuation_mark(*typed, opts, input_.line().substr(0, input_.caret())), false};
+        return LineKey{Key::kText, punctuation_mark(*typed, opts, input_.line().substr(0, input_.caret())), false, *typed};
     }
     return LineKey{Key::kText, std::string(1, *typed), letter_or_digit || symbol_of_layout};
 }
@@ -319,13 +319,14 @@ MixedSession::Outcome MixedSession::key(const cxxime::KeyEvent& event, const cxx
     std::string letters;
     if (typed->key == Key::kEnter && input_.state() == MixedInput::State::kLetters) letters = shown().text;
     input_.clear_changed();
-    Outcome outcome = input_.key(typed->key, typed->text, typed->starts);
+    const auto apply = [&] { return input_.key(typed->key, typed->text, typed->starts, typed->original_key); };
+    Outcome outcome = apply();
     if (outcome.what == MixedInput::Do::kMoreWords) {
         add_words();
-        outcome = input_.key(typed->key, typed->text, typed->starts);
+        outcome = apply();
     } else if (outcome.what == MixedInput::Do::kNoWait) {
         use_engine_sentence(task(), MixedInput::Notice::kNotUsed);
-        outcome = input_.key(typed->key, typed->text, typed->starts);
+        outcome = apply();
     }
     if (!outcome.handled) return outcome;
     if (outcome.what == MixedInput::Do::kCommit && !letters.empty()) outcome.commit = letters;
@@ -1120,6 +1121,7 @@ void MixedSession::open_list() {
     // Letters or digits typed together with the Chinese (3dian) stay around it.
     const std::string before = line.substr(rest, list.begin - rest), behind = line.substr(list.end, group.end - list.end);
     const std::string letters = line.substr(list.begin, group.end - list.begin);
+    if (scheme_ != cxxime::MixedScheme::kEnglish) list.original = input_.original(list.begin, group.end);
     std::string shown = group.text.substr(rest_in_text);
     if (shown.size() > before.size() + behind.size() && shown.compare(0, before.size(), before) == 0 &&
         shown.compare(shown.size() - behind.size(), behind.size(), behind) == 0) {
@@ -1147,8 +1149,9 @@ void MixedSession::open_list() {
         return;
     }
     if (list.more && shown != letters && !has_word(list, shown)) read_words(typed, kListWords, &list);
-    if (!list.words.empty() || shown != letters || rest_in_text > 0) {
-        // The letters as typed are the last, of the first page when they are there or are what is shown.
+    if ((!list.words.empty() || shown != letters || rest_in_text > 0) &&
+        (scheme_ == cxxime::MixedScheme::kEnglish || (shown == letters && !has_word(list, letters)))) {
+        // Pure English keeps its ordering. The current word stays selectable when it is itself the keys.
         const bool here = !list.more || shown == letters || has_word(list, letters);
         if (here) move_word(&list, letters, group.end, list.more ? page - 1 : list.words.size());
     }
@@ -1215,16 +1218,26 @@ void MixedSession::read_words(const Typed& typed, std::size_t limit, MixedInput:
     }
 }
 
-// All the words of the open list, behind those of its first page; the letters as typed last.
+// All the words behind the first page. MixedInput already placed the original keys.
 void MixedSession::add_words() {
     const MixedGroup& group = input_.groups()[static_cast<std::size_t>(input_.focus())];
     const Typed typed = this->typed(input_.reading(), input_.line(), input_.rest(), group.end);
     MixedInput::List all;
     read_words(typed, kListWords, &all);
-    move_word(&all, input_.line().substr(typed.begin, group.end - typed.begin), group.end, all.words.size());
+    if (scheme_ == cxxime::MixedScheme::kEnglish) {
+        move_word(&all, input_.line().substr(typed.begin, group.end - typed.begin), group.end, all.words.size());
+    }
     MixedInput::List rest;
+    const auto& current = input_.list();
+    const auto listed = [&](const std::string& text, std::size_t end) {
+        if (text != current.original) return has_word(current, text);
+        for (std::size_t j = 0; j < current.words.size(); ++j) {
+            if (current.ends[j] == end && current.words[j].candidate.text == text) return true;
+        }
+        return false;
+    };
     for (std::size_t i = 0; i < all.words.size(); ++i) {
-        if (has_word(input_.list(), all.words[i].candidate.text)) continue;
+        if (listed(all.words[i].candidate.text, all.ends[i])) continue;
         rest.words.push_back(std::move(all.words[i]));
         rest.ends.push_back(all.ends[i]);
     }
@@ -1349,8 +1362,8 @@ cxxime::CandidatePresentationPage MixedSession::page() const {
     result.highlighted = input_.highlighted();
     const int known = static_cast<int>(words.size());
     result.extent = cxxime::make_candidate_extent(known + (input_.list().more ? 1 : 0), known, input_.list().more);
-    for (std::size_t i = static_cast<std::size_t>(result.page_offset);
-         i < words.size() && result.entries.size() < static_cast<std::size_t>(result.page_size); ++i) {
+    const std::size_t end = input_.page_begin() + input_.page_words();
+    for (std::size_t i = input_.page_begin(); i < end; ++i) {
         result.entries.push_back(words[i]);
     }
     return result.presentation_page();

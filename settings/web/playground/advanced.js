@@ -23,7 +23,10 @@
   function create(anchors) {
     var root = null, info = null, own = null;  // view.playground.uni, view.models.own
     var memory = window.ZhiyiMemory.create(anchors, functionRow, ownRow);
-    var boxes = window.ZhiyiKeyBoxes.create({ page: "playground", slots: [{ slot: 5, path: "shortcuts.correct", title: "keys.correct" }], restore: [5] });
+    var boxes = window.ZhiyiKeyBoxes.create({ page: "playground", slots: [
+      { slot: 5, path: "shortcuts.correct", title: "keys.correct" },
+      { slot: 6, path: "shortcuts.mixed", title: "playground.uni.mixed_key" },
+    ], restore: [6], confirm: "keys.mixed_restore" });
 
     function html() {
       var model = '<span class="model-state" id="uni-state"></span>' +
@@ -37,7 +40,11 @@
         U.row({ anchor: anchors.device, title: esc(U.label("learning.translator_device")), desc: " ", descAttrs: ' id="uni-hint" aria-live="polite"', attrs: ' data-on="playground.uni.device"',
           ctl: U.sel("playground.uni.device", "wide") })) +
         U.section(t("playground.uni.functions"), U.card(
-          functionRow("playground.uni.mixed", anchors.mixed, t("playground.uni.mixed"), t("playground.uni.mixed_desc"), "mixed") + ownRow("convert") +
+          functionRow("playground.uni.mixed", anchors.mixed, t("playground.uni.mixed"), t("playground.uni.mixed_desc"), "mixed") +
+          U.row({ anchor: anchors.toggle, cls: "child kbox-row", attrs: ' data-paths="shortcuts.mixed" data-instead="uni-mixed" hidden',
+            title: esc(t("playground.uni.mixed_key")), desc: esc(t("playground.uni.mixed_key_hint")) +
+              '<span class="kbox-note warning" id="uni-mixed-key-issue" role="status"></span>' + boxes.note(6),
+            ctl: boxes.box(6) + U.btn(t("keys.change"), "uni-change-mixed") + U.btn(t("keys.restore"), "uni-restore-mixed") }) + ownRow("convert") +
           functionRow("playground.uni.correct.enable", anchors.correct, t("playground.uni.correct"), t("playground.uni.correct_desc")) +
           U.collapsible("playground.uni.correct.enable", U.row({ anchor: anchors.shortcut, cls: "child kbox-row", attrs: ' data-paths="shortcuts.correct"',
             title: esc(t("playground.uni.correct_key")), desc: boxes.note(5), ctl: boxes.box(5) })) + ownRow("correct") +
@@ -58,7 +65,7 @@
     }
     // Which model the function uses; shown when a plugin can do it. The page handles the choice itself (consent).
     function ownRow(name) {
-      return U.row({ cls: "child uni-own", attrs: ' data-own-row="' + name + '" hidden', title: esc(t("playground.uni.own_model")), desc: " ",
+      return U.row({ cls: "child uni-own", attrs: ' data-own-row="' + name + '" data-paths="plugins.' + name + '" hidden', title: esc(t("playground.uni.own_model")), desc: " ",
         ctl: U.sel("models.own-" + name).replace('data-path="models.own-' + name + '"', 'data-own="' + name + '"') +
           (CONTEXT[name] ? U.sel(CONTEXT[name], "ctx").replace(' aria-haspopup', ' aria-label="' + esc(t("models.context")) + '" aria-haspopup') : "") });
     }
@@ -113,6 +120,9 @@
       info = view.playground.uni;
       own = view.models.own;
       if (!root) return;
+      var mixedIssue = root.querySelector("#uni-mixed-key-issue");
+      mixedIssue.closest(".row").hidden = !view.values["playground.uni.mixed"];
+      mixedIssue.textContent = view.input.mixedKeyIssue ? t(view.input.mixedKeyIssue) : "";
       boxes.update(view);
       document.getElementById("exp-uni-d").textContent = root.querySelector("#uni-desc").textContent = info.desc;
       root.querySelector("#uni-model-desc").textContent = info.modelDesc;
@@ -155,6 +165,8 @@
       var b = e.target.closest("[data-act]");
       if (!b || b.disabled) return;
       switch (b.dataset.act) {
+        case "uni-change-mixed": boxes.edit(6); return;
+        case "uni-restore-mixed": boxes.restore(); return;
         case "uni-download": call("uni.download"); return;
         case "uni-check": call("uni.check"); return;
         case "uni-cancel": B.call("job.cancel", { job: info.job }).catch(function () {}); return;
@@ -200,7 +212,7 @@
       anchor: anchors.enable, html: html, mount: mount, unmount: unmount, update: update,
       pages: [{ id: "mixed", title: "playground.uni.mixed", back: "playground.uni.mixed_back", anchor: anchors.hans, html: mixedHtml,
         reveal: function (anchor) { return [anchors.hans, anchors.en, anchors.hant, anchors.space, anchors.expand].indexOf(anchor) >= 0; } }, memory],
-      reveal: function (anchor) { return [anchors.enable, anchors.model, anchors.files, anchors.offline, anchors.device, anchors.mixed, anchors.correct, anchors.shortcut, anchors.memory, anchors.choice, anchors.predict].indexOf(anchor) >= 0; },
+      reveal: function (anchor) { return [anchors.enable, anchors.model, anchors.files, anchors.offline, anchors.device, anchors.mixed, anchors.toggle, anchors.correct, anchors.shortcut, anchors.memory, anchors.choice, anchors.predict].indexOf(anchor) >= 0; },
       options: function (path, view) {
         return path.indexOf("playground.uni.") !== 0 || !view.options[path] ? null
           : view.options[path].map(function (o) { return { v: o.v, text: o.text }; });

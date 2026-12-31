@@ -162,7 +162,9 @@ private:
             CXXIME_LOG(L"ControlChannel: rejected invalid config snapshot");
             return;
         }
-        bool hant_ready = false;  // read on this thread, not the program's
+        // A successful package reload republishes the same JSON at a newer
+        // revision. Re-check the files here on the control thread on each revision.
+        bool hant_ready = false;
         std::vector<std::string> hant_not_installed;
         read_hant_data(&hant_ready, &hant_not_installed);
 

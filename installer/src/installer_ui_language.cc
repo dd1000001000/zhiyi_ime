@@ -34,6 +34,7 @@ bool read_config(const std::wstring& path, nlohmann::json* config, bool* missing
     const std::string contents((std::istreambuf_iterator<char>(file)),
                                std::istreambuf_iterator<char>());
     if (contents.find_first_not_of(" \t\r\n") == std::string::npos) {
+        *missing = true;
         *config = nlohmann::json::object();
         return true;
     }
@@ -103,6 +104,20 @@ std::string read_ui_language(const std::wstring& user_config_path) {
     bool missing = false;
     if (!read_config(user_config_path, &config, &missing)) return {};
     return language_of(config);
+}
+
+std::optional<bool> saved_hant_input(const std::wstring& user_config_path) {
+    nlohmann::json config;
+    bool missing = false;
+    if (user_config_path.empty() || !read_config(user_config_path, &config, &missing) || missing)
+        return std::nullopt;
+    const auto languages = config.find("languages");
+    if (languages == config.end()) return false;
+    if (!languages->is_object()) return std::nullopt;
+    const auto cycle = languages->find("cycle");
+    if (cycle == languages->end()) return false;
+    if (!cycle->is_array()) return std::nullopt;
+    return std::find(cycle->begin(), cycle->end(), "zh_hant") != cycle->end();
 }
 
 bool write_ui_language(const std::wstring& user_config_path, const std::string& code,

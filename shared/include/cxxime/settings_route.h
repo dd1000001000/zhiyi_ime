@@ -25,7 +25,8 @@ inline constexpr wchar_t kSettingsWindowTitle[] = L"知意输入法设置";
 inline constexpr wchar_t kSettingsWindowClass[] = L"ZhiyiIMESettingsClass5";
 inline constexpr wchar_t kSettingsNavigateMessage[] = L"ZhiyiIME.Settings.Navigate";
 // Issue #62: the server switched the language or a method (saved to default.json and
-// input_state.json first); the settings window reads them again. No data.
+// input_state.json first). wParam == 1 also asks the settings window to
+// recheck the locally installed dictionaries after a resource reload.
 inline constexpr wchar_t kSettingsInputStateMessage[] = L"Zhiyi.SettingsInputStateChanged";
 inline constexpr wchar_t kSettingsPanelArgument[] = L"--panel";
 inline constexpr wchar_t kSettingsDictionaryArgument[] = L"dictionary";

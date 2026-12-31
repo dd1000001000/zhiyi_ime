@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+
+import hant_pack
 
 from dictionary_bundle_layout import HANT_NGRAM, HANT_PACKAGE_ROLES, YUE_NGRAM
 from install_payload import aux_code_pack_files
@@ -61,7 +64,6 @@ def check_required_files(
         os.path.join("data", "english.words.tsv"),
         os.path.join("data", "mixed_english.tsv"),
         os.path.join("data", "words.zh-Hans.tsv"),
-        os.path.join("data", "words.zh-Hant.tsv"),
         os.path.join("data", "uv_chars.tsv"),
         *(os.path.join("data", "opencc", f"{name}.txt") for name in (
             "STPhrases", "STCharacters", "TSPhrases", "TSCharacters", "TWVariants", "HKVariants")),
@@ -78,6 +80,8 @@ def check_required_files(
         # The built-in aux-code packs (user decision 2026-12-08: in the installer).
         *(os.path.join(*name.split("/")) for name in aux_code_pack_files()),
     ]
+    if not (Path(dist_dir) / hant_pack.LOCK).is_file():
+        required_files.append(os.path.join("data", "words.zh-Hant.tsv"))
     diagnostic_files = [
         "export_host_trace.ps1",
         "zhiyi-ime-host-probe-x64.exe",
@@ -153,21 +157,24 @@ def check_default_config(errors: list[str], dist_dir: str) -> None:
 
 
 def check_traditional_data(errors: list[str], dist_dir: str) -> None:
-    """P19 (owner, plan A 2026-12-17): the installer carries all of the Traditional Chinese data and
-    nothing is downloaded: every Traditional role in dictionary_manifest.json (pinyin-hant.* with the
-    regions file, wubi86-hant.*, the four tables/<id>.*), the word n-grams
-    ngram/zh-Hant.ngram and zh-yue.ngram, and the licenses the tables and the dictionary need."""
+    """Verify the full package or the fixed-role split lock, retaining all licences in either layout."""
     manifest_path = os.path.join(dist_dir, "data", "dictionary_manifest.json")
     try:
         manifest = json.loads(read_text(manifest_path))
         roles = {item.get("role") for item in manifest.get("files", []) if isinstance(item, dict)}
     except (OSError, ValueError, AttributeError):
         return  # check_dictionary_manifest reports it
-    absent = sorted(HANT_PACKAGE_ROLES - roles)
-    if absent:
-        add_error(errors, "Traditional Chinese data missing in dictionary_manifest.json: " + ", ".join(absent))
-    for name in (HANT_NGRAM, YUE_NGRAM):
-        require_file(errors, os.path.join(dist_dir, "ngram", name), dist_dir)
+    if (Path(dist_dir) / hant_pack.LOCK).is_file():
+        try:
+            hant_pack.verify_main(Path(dist_dir))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            add_error(errors, f"invalid split Traditional input pack: {exc}")
+    else:
+        absent = sorted(HANT_PACKAGE_ROLES - roles)
+        if absent:
+            add_error(errors, "Traditional Chinese data missing in dictionary_manifest.json: " + ", ".join(absent))
+        for name in (HANT_NGRAM, YUE_NGRAM):
+            require_file(errors, os.path.join(dist_dir, "ngram", name), dist_dir)
     for name in ("LGPL-3.0.txt", "LGPL-2.1.txt", "Array-Input-Method-Public-License.txt", "CC-BY-4.0.txt"):
         require_file(errors, os.path.join(dist_dir, "licenses", name), dist_dir)
     notices_path = os.path.join(dist_dir, "THIRD_PARTY_NOTICES.txt")
@@ -215,7 +222,7 @@ def run_checks(dist_dir: str, require_x86: bool, host_diagnostics: bool,
     check_required_files(errors, dist_dir, require_x86, host_diagnostics)
     check_licenses(errors, dist_dir)
     check_default_config(errors, dist_dir)
-    if require_hant:
+    if require_hant or (Path(dist_dir) / hant_pack.LOCK).is_file():
         check_traditional_data(errors, dist_dir)
 
     for name in ["zhiyi_tsf_x64.dll.old", "zhiyi_tsf_x86.dll.old"]:

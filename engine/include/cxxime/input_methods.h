@@ -3,7 +3,7 @@
 // Issue #62: the languages the user switches between and each input method's own settings
 // (docs/settings-guide.md "语言与输入方式"). In the user's default.json:
 //
-//   "languages": { "order": [...], "cycle": [...],
+//   "languages": { "order": [...], "cycle": [...], "memory_scope": "global" | "app",
 //                  "zh_hans": {"order": [...], "methods": [...]}, "en": {...},
 //                  "zh_hant": {"order": [...], "methods": [...], "input_style", "variant", "auto_variant"},
 //                  "mixed": {"input_style"} },
@@ -123,6 +123,7 @@ struct TableOptions {
     bool pinyin_lookup = true;
     std::string pinyin_lookup_key = "`";
     bool mix_pinyin = false;  // pinyin looked up without the key too (the last package; off)
+    bool sentence_input = false;  // Simplified Wubi 86 only, never inherited by another table
 };
 
 // The table itself (the server fills it for the table in use; the defaults are Wubi 86's).
@@ -172,6 +173,7 @@ struct LanguageList {
 struct InputMethodsConfig {
     std::vector<Language> language_order = {Language::kHans, Language::kEnglish, Language::kHant, Language::kMixed};
     std::vector<Language> language_cycle = {Language::kHans, Language::kEnglish};  // ticked
+    std::string memory_scope = "global";  // #134: "app" remembers input state per application
     // Ctrl+Space's order today: full pinyin, Wubi, shuangpin.
     LanguageList hans = {{"full", "wubi", "shuangpin"}, {"full", "wubi", "shuangpin"}};
     LanguageList en = {{"words", "letters"}, {"words", "letters"}};
@@ -234,9 +236,11 @@ void write_input_methods(const Config& config, nlohmann::json& j);
 // languages and methods by the order; at least one ticked (none: Simplified, a language's first
 // method). Unknown Traditional input style or variant: the default.
 void normalize_languages(InputMethodsConfig& methods);
-// The languages a switch key cycles through: the ticked ones that can be used (Traditional only
-// when hant_ready, 混输 only when mixed_ready, uni_model.h); none left: Simplified.
-std::vector<Language> usable_cycle(const Config& config, bool hant_ready, bool mixed_ready = false);
+// The ordinary switch key's round: ticked languages, Traditional only with its data,
+// never 混输 (it has its own shortcut). If none are usable, return Simplified.
+std::vector<Language> usable_cycle(const Config& config, bool hant_ready);
+// Whether 混输 is enabled in languages.cycle, before checking its model and shortcut.
+bool mixed_wanted(const Config& config);
 // The scripts 混输 can type now: those of the ticked languages, in their order, Traditional only when hant_ready; none
 // left: Simplified. Behind the first of them kEnglish (methods.mixed.en): lines that hold no Chinese.
 std::vector<Language> mixed_scripts(const Config& config, bool hant_ready);

@@ -27,6 +27,7 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
                                                      const Config& config,
                                                      char code_key,
                                                      bool code_continues) {
+    if (config.wubi_sentence_input()) return WubiFifthKeyAction::kNone;
     const bool wubi_mode = scheme == CompositionScheme::kWubi;
     if (code_key != 0 && !code_continues && wubi_mode && cursor == active_input.size() &&
         first_candidate_is_wubi(result)) {
@@ -50,7 +51,7 @@ WubiFifthKeyAction WubiInputPolicy::fifth_key_action(CompositionScheme scheme,
 
 bool WubiInputPolicy::looks_ahead(CompositionScheme scheme, const std::string& active_input, std::size_t cursor,
                                   const TranslationResult& result, const Config& config) {
-    return config.table.commit_before_empty_code && scheme == CompositionScheme::kWubi && !active_input.empty() && cursor == active_input.size() &&
+    return !config.wubi_sentence_input() && config.table.commit_before_empty_code && scheme == CompositionScheme::kWubi && !active_input.empty() && cursor == active_input.size() &&
            active_input.size() < full_code_length(config) && first_candidate_is_wubi(result);
 }
 
@@ -62,7 +63,7 @@ bool WubiInputPolicy::should_auto_commit(CompositionScheme scheme,
                                          const std::string& active_input,
                                          const TranslationResult& result,
                                          const Config& config) {
-    return config.table.auto_commit_unique && scheme == CompositionScheme::kWubi &&
+    return !config.wubi_sentence_input() && config.table.auto_commit_unique && scheme == CompositionScheme::kWubi &&
            active_input.size() == full_code_length(config) && result.entries.size() == 1 &&
            result.extent.known_count == 1 &&
            result.extent.state == CandidateExtentState::kExhausted &&
@@ -72,7 +73,7 @@ bool WubiInputPolicy::should_auto_commit(CompositionScheme scheme,
 bool WubiInputPolicy::should_clear_empty_code(CompositionScheme scheme,
                                               const TranslationResult& result,
                                               const Config& config) {
-    return config.table.empty_code == "clear" && scheme == CompositionScheme::kWubi &&
+    return !config.wubi_sentence_input() && config.table.empty_code == "clear" && scheme == CompositionScheme::kWubi &&
            no_candidates(result);
 }
 

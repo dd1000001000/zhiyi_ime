@@ -59,12 +59,12 @@ general::SetError set(Config& config, const std::string& path, const nlohmann::j
 
 }  // namespace basic
 
-// The switch keys (switch_keys.h), as boxes 0-5.
+// The switch keys (switch_keys.h), as boxes 0-6.
 namespace keys {
 
 inline constexpr int kSlotCount = kSwitchKeyCount;
 // shortcuts.ascii_toggle, shortcuts.english_style, shortcuts.punct_toggle, shortcuts.shape_toggle,
-// shortcuts.voice_input, shortcuts.correct: the box's key (a tapped modifier is stored in ascii_composer.switch_key).
+// shortcuts.voice_input, shortcuts.correct, shortcuts.mixed: the box's key (a tapped modifier is stored in ascii_composer.switch_key).
 const std::vector<std::string>& paths();
 int slot_of(const std::string& path);  // -1 for another path
 // The box's label (ui.*.json; ends with a colon in the Win32 window).
@@ -83,16 +83,20 @@ nlohmann::json value(const Config& config, const std::string& path);
 KeyChoice choice_of(const Config& config, int slot);
 // Puts `choice` into box `slot`, the other boxes as they are (apply_switch_key_choices).
 void set_choice(Config& config, int slot, const KeyChoice& choice);
-// "Restore defaults" (reset_switch_keys), as the Win32 page: only the five boxes.
+// "Restore defaults" (reset_switch_keys), for all the boxes.
 void restore_defaults(Config& config);
 // 2026-12-10 (dev/settings_models_pages/DESIGN.md 2.4): the Keys page restores its four boxes, the Voice page the
 // voice key, each alone. A box of the other page left with a key a restored box now has is cleared (two boxes
-// never share a key); the boxes cleared so, in slot order.
-std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots);
+// never share a key); the boxes cleared so, in slot order. A conflict involving 混输 blocks the restore
+// instead: neither its exit key nor the key that had its default can be silently cleared.
+struct KeysProblem;
+std::vector<int> restore_defaults(Config& config, const std::vector<int>& slots, KeysProblem* blocked = nullptr);
 // The voice key's box: on the Voice page since 2026-12-10; the other four on the Keys page.
 constexpr int kVoiceSlot = 4;
 // 改错's: on 高级模型's page, a combination only, and nobody else's key is refused for it while 改错 is off.
 constexpr int kCorrectSlot = 5;
+// 混输 needs the same combination to get in and out, so it cannot be cleared.
+constexpr int kMixedSlot = 6;
 // The page a box is on ("keys", "voice" or "playground"), for "taken by ... on page ...".
 const char* slot_page(int slot);
 
@@ -117,7 +121,7 @@ Capture tap(const Config& config, int slot, std::uint32_t vk);
 // A choice from the page (the side menu, clearing): checked against the other boxes.
 Capture choose(const Config& config, int slot, const KeyChoice& choice);
 
-// Several boxes set at once, so that two can change places. Each key asked for is compared with all five
+// Several boxes set at once, so that two can change places. Each key asked for is compared with all
 // boxes as they would be, then checked as a key pressed is; the config changes only without a problem.
 struct KeysProblem {
     enum class Kind { kNone, kNotAKey, kCommon, kTaken };

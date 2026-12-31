@@ -94,7 +94,11 @@ CommitLearningPlan make_learning_plan(const std::vector<ConvertedSegment>& segme
         include_sentence && scheme == CompositionScheme::kPinyin &&
         (!segments.empty() ||
          (final_variant && final_variant->provenance.origin == CandidateOrigin::kComposed));
+    const auto add_group = [&](const Candidate& word) {
+        plan.candidate_preferences.push_back({LearningTarget::kWubi, word, word.code});
+    };
     for (const ConvertedSegment& segment : segments) {
+        for (const auto& word : segment.wubi_picks) add_group(word);
         const CandidateCanonicalVariant* variant = primary_variant(segment);
         append_preference(plan, segment.text, segment.raw_input, variant);
         sentence_is_valid =
@@ -104,6 +108,9 @@ CommitLearningPlan make_learning_plan(const std::vector<ConvertedSegment>& segme
     if (final_action) {
         const CandidateCanonicalVariant* variant = primary_variant(*final_action);
         append_preference(plan, final_action->text, input, variant);
+        for (const auto& group : final_action->wubi_words) {
+            if (group.picked) add_group(group.word);
+        }
         sentence_is_valid = append_sentence_part(sentence, final_action->text,
                                                  input, variant) &&
                             sentence_is_valid;

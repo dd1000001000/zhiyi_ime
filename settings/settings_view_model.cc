@@ -118,7 +118,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     KEEP_PAGE_EDIT(collect_input);
     KEEP_PAGE_EDIT(profile.enabled);
     KEEP_PAGE_EDIT(diagnostics.trace_mode);
-    KEEP_PAGE_EDIT(mcp.enable);  // the Playground page
+    KEEP_PAGE_EDIT(mcp.enable);  // the Advanced page
     KEEP_PAGE_EDIT(mcp.methods);
     KEEP_PAGE_EDIT(uni.enable);
     KEEP_PAGE_EDIT(uni.model);
@@ -194,8 +194,13 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
     normalize_context(merged);  // the derived members follow the merged numbers
     // Issue #62: the languages and methods as one (a list's rules span its members); the flat
     // fields follow them, as after a read.
-    if (!same_input_methods(ui.input_methods, before.input_methods) ||
-        ui.input_methods.in_user_file != before.input_methods.in_user_file) {
+    // The memory scope is independent of the lists. Editing just the scope must not overwrite
+    // a newer language order or the selection restored by importing settings elsewhere.
+    const bool scope_changed = ui.input_methods.memory_scope != before.input_methods.memory_scope;
+    auto original_methods = before.input_methods;
+    original_methods.memory_scope = ui.input_methods.memory_scope;
+    if (!same_input_methods(ui.input_methods, original_methods) ||
+        (!scope_changed && ui.input_methods.in_user_file != before.input_methods.in_user_file)) {
         merged.input_methods = ui.input_methods;
         // Traditional's method in use is the switch key's, as engine.input_style beside it.
         if (ui.input_methods.hant_input_style == before.input_methods.hant_input_style) {
@@ -207,6 +212,8 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
         }
         flat_from_input_methods(merged);
     }
+    merged.input_methods.memory_scope = scope_changed ? ui.input_methods.memory_scope : disk.input_methods.memory_scope;
+    if (scope_changed) merged.input_methods.in_user_file = true;
     // The switch keys move together, so a merge never repeats a key.
     if (!(ui.ascii_switch_key == before.ascii_switch_key) ||
         ui.ascii_toggle_shortcut != before.ascii_toggle_shortcut ||
@@ -214,7 +221,8 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
         ui.punct_toggle_shortcut != before.punct_toggle_shortcut ||
         ui.shape_toggle_shortcut != before.shape_toggle_shortcut ||
         ui.voice_input_shortcut != before.voice_input_shortcut ||
-        ui.correct_shortcut != before.correct_shortcut) {
+        ui.correct_shortcut != before.correct_shortcut ||
+        ui.mixed_shortcut != before.mixed_shortcut) {
         merged.ascii_switch_key = ui.ascii_switch_key;
         merged.ascii_toggle_shortcut = ui.ascii_toggle_shortcut;
         merged.english_style_shortcut = ui.english_style_shortcut;
@@ -222,6 +230,7 @@ Config merge_page_edits(const Config& disk, const Config& page, const Config& be
         merged.shape_toggle_shortcut = ui.shape_toggle_shortcut;
         merged.voice_input_shortcut = ui.voice_input_shortcut;
         merged.correct_shortcut = ui.correct_shortcut;
+        merged.mixed_shortcut = ui.mixed_shortcut;
     }
     return merged;
 }

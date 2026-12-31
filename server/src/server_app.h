@@ -50,7 +50,8 @@ public:
 private:
     // tail: what the request carried after the struct (SET_CONTEXT's head, F4); valid during the call only.
     // view: what goes after the answer (view_wire.h).
-    cxxime::IPCResponse handle_request(const cxxime::IPCRequest& request, std::string_view tail, std::string* view);
+    cxxime::IPCResponse handle_request(const cxxime::IPCRequest& request, std::string_view tail, std::string* view,
+                                      const std::string& app_key);
     // Whether the program's own window draws the candidates and gets the expanded panel for it.
     bool draws_views(const cxxime::IPCRequest& request);
     bool has_capability(uint32_t session_id, uint64_t capability);

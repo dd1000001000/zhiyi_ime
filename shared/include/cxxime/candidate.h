@@ -65,6 +65,9 @@ struct Candidate {
     // candidate, so never learned, but unlike a custom phrase it IS the model's context
     // (next-word prediction goes on after it; designer's decision 2026-12-08).
     bool literal_letters = false;
+    // User dictionary result after a word (#135). A private kPhrase, laid out with the
+    // word's other followers. Engine/server only, never sent over IPC.
+    bool word_follower = false;
     // F2 中英混输: an English-lane sentence with Chinese in it (你觉得我的English好吗). Its source is
     // kEnglish (never learned), but learning mode reads it as Chinese (candidate_reads_as_english).
     // Engine and server only: never sent over IPC.

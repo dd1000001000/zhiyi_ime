@@ -10,6 +10,7 @@ namespace installer {
 
 int secure_install_root(const std::wstring& path);
 int validate_install_directory(const std::wstring& path);
+bool protected_install_tree(const std::wstring& path);
 
 } // namespace installer
 } // namespace cxxime

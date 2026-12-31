@@ -316,52 +316,51 @@ private:
     }
 
     void queue_current_snapshot(const std::shared_ptr<ClientContext>& client) {
-        std::vector<std::uint8_t> packet;
-        {
-            std::lock_guard<std::mutex> lock(state_mutex_);
-            packet = snapshot_packet_;
-        }
-        client->queue_snapshot(packet);
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        client->queue_snapshot(snapshot_packet_);
     }
 
 public:
-    bool publish_snapshot(const std::string& config_json, ConfigGeneration* published_generation) {
-        std::vector<std::uint8_t> packet;
+    bool publish_snapshot(const std::string& config_json, ConfigGeneration* published_generation,
+                          bool republish = false) {
         ConfigGeneration generation;
-        bool changed = false;
+        std::size_t payload_bytes = 0;
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
+            if (republish && !running_.load(std::memory_order_acquire)) return false;
             generation = generation_;
-            if (config_json != snapshot_json_) {
-                ++generation.revision;
-                if (!build_control_packet(ControlMessageType::kConfigSnapshot, generation,
-                                          config_json.data(), config_json.size(), &packet)) {
-                    return false;
-                }
-                generation_ = generation;
-                snapshot_json_ = config_json;
-                snapshot_packet_ = packet;
-                changed = true;
+            if (!republish && config_json == snapshot_json_) {
+                if (published_generation) *published_generation = generation;
+                return true;
             }
-        }
 
-        if (changed) {
-            std::lock_guard<std::mutex> lock(clients_mutex_);
+            // Choose the current JSON under the same lock as publication. A resource
+            // refresh must not undo a concurrent settings change, even in a pending slot.
+            const auto& json = republish ? snapshot_json_ : config_json;
+            payload_bytes = json.size();
+            std::vector<std::uint8_t> packet;
+            ++generation.revision;
+            if (!build_control_packet(ControlMessageType::kConfigSnapshot, generation,
+                                      json.data(), payload_bytes, &packet)) {
+                return false;
+            }
+            generation_ = generation;
+            if (!republish) snapshot_json_ = config_json;
+            snapshot_packet_ = std::move(packet);
+            std::lock_guard<std::mutex> clients_lock(clients_mutex_);
             for (const auto& client : clients_) {
                 if (client->subscribed.load(std::memory_order_acquire) &&
                     !client->finished.load(std::memory_order_acquire)) {
-                    client->queue_snapshot(packet);
+                    client->queue_snapshot(snapshot_packet_);
                 }
             }
         }
         if (published_generation) {
             *published_generation = generation;
         }
-        if (changed) {
-            CXXIME_LOG(L"control event=publish epoch=%llu revision=%llu payload_bytes=%zu",
-                       static_cast<unsigned long long>(generation.server_epoch),
-                       static_cast<unsigned long long>(generation.revision), config_json.size());
-        }
+        CXXIME_LOG(L"control event=publish epoch=%llu revision=%llu payload_bytes=%zu",
+                   static_cast<unsigned long long>(generation.server_epoch),
+                   static_cast<unsigned long long>(generation.revision), payload_bytes);
         return true;
     }
 
@@ -431,7 +430,11 @@ private:
             case ControlMessageType::kWordListRequest:
             case ControlMessageType::kMcpRequest:
             case ControlMessageType::kMemoryRequest:
+            case ControlMessageType::kClearAppLanguages:
             case ControlMessageType::kSkinRequest: {
+                if (message.type == ControlMessageType::kClearAppLanguages && !message.payload.empty()) {
+                    return false;
+                }
                 const ControlMessageType expected_response =
                     message.type == ControlMessageType::kLexiconRequest
                         ? ControlMessageType::kLexiconResult
@@ -443,6 +446,8 @@ private:
                         ? ControlMessageType::kMcpResult
                     : message.type == ControlMessageType::kMemoryRequest
                         ? ControlMessageType::kMemoryResult
+                    : message.type == ControlMessageType::kClearAppLanguages
+                        ? ControlMessageType::kMutationResult
                         : ControlMessageType::kSkinPart;
                 ControlMessageType response_type = expected_response;
                 std::string response_payload;
@@ -564,6 +569,10 @@ void ControlServer::stop() { impl_->stop(); }
 
 bool ControlServer::publish_snapshot(const std::string& config_json, ConfigGeneration* generation) {
     return impl_->publish_snapshot(config_json, generation);
+}
+
+bool ControlServer::republish_snapshot() {
+    return impl_->publish_snapshot({}, nullptr, true);
 }
 
 ConfigGeneration ControlServer::generation() const { return impl_->generation(); }

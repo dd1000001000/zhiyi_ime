@@ -98,18 +98,45 @@ def check(installer: Path, dist_zip: Path, sums_path: Path | None = None, work: 
             folder.mkdir(parents=True)
         extract_zip(dist_zip, dist)
         dist_files = tree_hashes(dist)
+        companion = None
+        if "data/hant-pack.lock.json" in dist_files:
+            import hant_pack
+            try:
+                lock = hant_pack.verify_main(dist)
+                companion = lock["archive"]
+                pack = dist_zip.parent / lock["archive"]["name"]
+                hant_pack.verify_archive(lock, pack)
+                if sums_path and read_sums(sums_path).get(pack.name) != lock["archive"]["sha256"]:
+                    raise CheckError(f"SHA256SUMS does not match {pack.name}")
+            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+                raise CheckError(f"invalid Traditional pack: {exc}") from exc
         if sums_path is not None:
             sums = read_sums(sums_path)
             for path in (installer, dist_zip):
                 if sums.get(path.name) != sha256(path):
                     raise CheckError(f"SHA256SUMS does not match {path.name}")
             build_info = sums_path.parent / "build-info.json"
-            if build_info.is_file() and sums.get(build_info.name) != sha256(build_info):
-                raise CheckError("SHA256SUMS does not match build-info.json")
+            if build_info.is_file():
+                if sums.get(build_info.name) != sha256(build_info):
+                    raise CheckError("SHA256SUMS does not match build-info.json")
+                import hant_pack
+                try:
+                    info = json.loads(build_info.read_text(encoding="utf-8"))
+                    version = installer.name.removeprefix("zhiyi-v").removesuffix("-setup.exe")
+                    if hant_pack.release_archive(info, version) != companion:
+                        raise CheckError("build-info.hant differs from the installer lock")
+                except (OSError, ValueError) as exc:
+                    raise CheckError(f"invalid build-info.json: {exc}") from exc
         installed = extract_installer(installer, contents)
         manifest = json.loads((dist / "install-manifest.json").read_text(encoding="utf-8"))
         names = [name for name in manifest["files"] if name != "uninstall.exe"] + ["install-manifest.json"]
         problems = []
+        if "data/hant-pack.lock.json" in dist_files:
+            # Setup checks the same lock *before* stopping the previous version. This
+            # temporary copy is outside the version payload and must match it exactly.
+            staged = installed.pop("maintenance/setup-hant.lock.json", None)
+            if staged != dist_files["data/hant-pack.lock.json"]:
+                problems.append("setup and runtime Traditional locks differ")
         for name in names:
             if name not in dist_files:
                 problems.append(f"{name}: not in the dist archive")

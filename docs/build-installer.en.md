@@ -44,9 +44,20 @@ the dependencies and runs `scripts\package.py`, which gets all extra arguments
 |---|---|
 | `--skip-nsis` | only prepare `dist\`, no installer |
 | `--fast` | do not compress large files: a faster build and a larger installer |
+| `--split-hant` | experiment with a separate Traditional input ZIP. The default installer includes all the data. |
 | `--allow-missing` | only warn when the model, an n-gram, a language pack or the like is missing; for development packages |
 | `--archive` | also write `dist-v<version>.zip` and `SHA256SUMS` |
 | `--check-toolchain` | stop when the tools differ from the ones releases use |
+
+Use a separate output folder when testing a split build. It requires a fresh, complete
+dictionary build, so it cannot be combined with `--skip-dict` or `--allow-missing`.
+Keep `zhiyi-hant-<content ID>.zip` beside the installer and `dist-v<version>.zip`
+for verification. For an offline install, choose the ZIP on the language page or pass
+`/HANTFILE="<absolute ZIP path>"`. Keep `/D=` last when specifying an installation folder.
+Upgrades, including silent ones, require the pack only when Traditional is in the user's
+language cycle or a ZIP was explicitly selected. Setup can reuse all 27 files from a matching
+older installation and checks for a matching ZIP beside the installer before downloading.
+Keep the ZIP for a local build, as its online asset may be unavailable.
 
 Environment variables, all optional:
 

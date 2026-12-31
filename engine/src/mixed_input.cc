@@ -8,6 +8,7 @@
 #include <iterator>
 #include <utility>
 
+#include <cxxime/expanded_cells.h>
 #include <cxxime/word_gap.h>
 
 namespace cxxime {
@@ -68,21 +69,23 @@ MixedInput::MixedInput(std::size_t max_keys, bool space, int page_size, bool spa
 
 // ---- Keys ----
 
-MixedInput::Outcome MixedInput::key(Key key, std::string_view text, bool starts) {
+MixedInput::Outcome MixedInput::key(Key key, std::string_view text, bool starts, char original_key) {
+    original_key_ = original_key;
     const bool typed = key == Key::kText || key == Key::kNumberPad;
     if (typed && text.empty()) return {};
     if (state_ == State::kEmpty) {
         const std::string line = cleared_line_;
         const std::vector<bool> number_pad = cleared_number_pad_;
+        auto typed_bytes = std::move(cleared_typed_bytes_);
         forget_cleared();
         if (key == Key::kShiftBackspace && !line.empty()) {
-            take_line(line, number_pad);
+            take_line(line, number_pad, std::move(typed_bytes));
             return handled();
         }
         if (!typed || !starts) return {};
         return type(text, key == Key::kNumberPad);
     }
-    if (key == Key::kShiftEnter) return commit(line_, true);
+    if (key == Key::kShiftEnter) return commit(original(0, line_.size()), true);
     switch (state_) {
     case State::kLetters: return letters_key(key, text);
     case State::kConverted: return converted_key(key, text);
@@ -280,6 +283,17 @@ MixedInput::Outcome MixedInput::type(std::string_view text, bool number_pad) {
         commit_waits_ = rewriting_ = false;
         notice_ = Notice::kNone;
     }
+    if (original_key_ && typed_bytes_.empty()) {
+        for (char byte : line_) typed_bytes_.emplace_back(1, byte);
+    }
+    if (original_key_ || !typed_bytes_.empty()) {
+        typed_bytes_.insert(typed_bytes_.begin() + static_cast<std::ptrdiff_t>(caret_), text.size(), std::string());
+        if (original_key_) {
+            typed_bytes_[caret_] = original_key_;
+        } else {
+            for (std::size_t i = 0; i < text.size(); ++i) typed_bytes_[caret_ + i] = text[i];
+        }
+    }
     line_.insert(caret_, text);
     number_pad_.insert(number_pad_.begin() + static_cast<std::ptrdiff_t>(caret_), text.size(), number_pad);
     if (correction_) {
@@ -301,6 +315,10 @@ MixedInput::Outcome MixedInput::type(std::string_view text, bool number_pad) {
 
 MixedInput::Outcome MixedInput::erase(std::size_t begin, std::size_t end) {
     line_.erase(begin, end - begin);
+    if (!typed_bytes_.empty()) {
+        typed_bytes_.erase(typed_bytes_.begin() + static_cast<std::ptrdiff_t>(begin),
+                           typed_bytes_.begin() + static_cast<std::ptrdiff_t>(end));
+    }
     number_pad_.erase(number_pad_.begin() + static_cast<std::ptrdiff_t>(begin),
                       number_pad_.begin() + static_cast<std::ptrdiff_t>(end));
     if (correction_) {
@@ -335,6 +353,7 @@ MixedInput::Outcome MixedInput::commit(std::string text, bool as_typed) {
     if (!as_typed) {
         outcome.sentence = {std::move(groups_), std::move(reading_)};
         outcome.line = line_;
+        outcome.typed_bytes = std::move(typed_bytes_);
     }
     clear(false);
     return outcome;
@@ -345,7 +364,7 @@ MixedInput::Outcome MixedInput::commit(std::string text, bool as_typed) {
 void MixedInput::correct() {
     if (focus_ == groups_.size()) focus_ = next_group(focus_, false);
     if (focus_ == groups_.size()) --focus_;  // marks alone
-    correction_ = Correction{line_, number_pad_, focus_, {}};
+    correction_ = Correction{line_, number_pad_, focus_, {}, typed_bytes_};
     for (const MixedGroup& group : groups_) correction_->letters.push_back({group.begin, group.end});
     caret_ = groups_[focus_].end;
     state_ = State::kCorrecting;
@@ -373,6 +392,7 @@ MixedInput::Outcome MixedInput::correcting_key(Key key, std::string_view text) {
     case Key::kEscape:
         line_ = std::move(correction_->line);
         number_pad_ = std::move(correction_->number_pad);
+        typed_bytes_ = std::move(correction_->typed_bytes);
         focus_ = correction_->focus;
         correction_.reset();
         state_ = State::kConverted;
@@ -493,7 +513,7 @@ MixedInput::Outcome MixedInput::pick(int index) {
 MixedInput::Outcome MixedInput::pick_word(int index) {
     if (state_ != State::kList) return {};
     if (index < 0 || static_cast<std::size_t>(index) >= list_.words.size()) return handled();
-    return pick_entry(static_cast<std::size_t>(index));
+    return pick_entry(panel_entry(panel_, static_cast<std::size_t>(index)));
 }
 
 MixedInput::Outcome MixedInput::pick_entry(std::size_t entry) {
@@ -638,6 +658,22 @@ std::size_t MixedInput::page_words() const {
     return (std::min)(shown, list_.words.size() - page_begin());
 }
 
+// #145. Keep the original on the first page if it fits. Otherwise move it and
+// its replacement end together to the first place after the visible candidates.
+void MixedInput::place_original(std::size_t shown) {
+    if (original_at_ == kNoTail || shown == 0) return;
+    if (highlighted_ >= shown) highlighted_ = 0;
+    if (original_at_ <= shown) return;
+    const auto move = [&](auto& items) {
+        auto first = items.begin() + static_cast<std::ptrdiff_t>(shown);
+        auto last = items.begin() + static_cast<std::ptrdiff_t>(original_at_);
+        std::rotate(first, last, last + 1);
+    };
+    move(list_.words);
+    move(list_.ends);
+    original_at_ = shown;
+}
+
 // The word may be the next page's first or on a page before.
 void MixedInput::mark(std::size_t entry) {
     highlighted_ = entry;
@@ -665,6 +701,19 @@ void MixedInput::list(List list) {
     if (list_.end == 0) list_.end = groups_[focus_].end;
     list_.ends.resize(list_.words.size(), list_.end);
     highlighted_ = (std::min)({list_.marked, list_.words.size() - 1, page_size_ - 1});
+    original_at_ = kNoTail;
+    if (!list_.original.empty()) {
+        const std::size_t end = groups_[focus_].end;
+        const std::size_t count = list_.words.size();
+        original_at_ = 0;
+        while (original_at_ < count && (list_.ends[original_at_] != end ||
+               list_.words[original_at_].candidate.text != list_.original)) ++original_at_;
+        if (original_at_ == count) {
+            list_.words.push_back(plain_entry(list_.original));
+            list_.ends.push_back(end);
+        }
+        place_original(page_size_);
+    }
     pages_ = {0};
     mark_moved_ = false;
     visible_words_ = 0;
@@ -687,6 +736,7 @@ void MixedInput::close_list() {
 void MixedInput::drop_words() {
     expanded_close(panel_);
     list_ = {};
+    original_at_ = kNoTail;
     pages_ = {0};
     highlighted_ = 0;
 }
@@ -711,23 +761,45 @@ void MixedInput::set_window(bool allowed, int visible, bool side_by_side) {
     side_by_side_ = side_by_side;
     if (visible > 0) visible_words_ = visible;
     if (!allowed) expanded_close(panel_);
+    if (visible > 0 && state_ == State::kList && !panel_.open && page_begin() == 0) place_original(page_words());
 }
 
 bool MixedInput::open_panel(ExpandedPanelState& panel) const {
     if (!panel_allowed_ || state_ != State::kList) return false;
-    const std::size_t offset = page_begin(), shown = page_words();
+    panel.first_row_limit = 0;
+    const std::size_t offset = page_begin();
+    std::size_t shown = page_words();
+    if (offset == 0 && original_at_ != kNoTail) {
+        // The expanded row can be shorter than the page. Only the panel's indices
+        // change: closing and paging again must bring back the same words.
+        const int columns = static_cast<int>(page_size_);
+        shown = expanded_first_row_count(static_cast<int>(shown), columns, [&](std::size_t i) {
+            const auto& entry = list_.words[i];
+            return expanded_candidate_units(entry.candidate.text, entry.hint, entry.candidate.recommended);
+        });
+        if (original_at_ >= shown) panel.first_row_limit = static_cast<int>(shown);
+    }
     if (offset + shown >= list_.words.size()) return false;
     return expanded_open(panel, static_cast<int>(page_size_), static_cast<int>(offset), static_cast<int>(shown),
                          [&](int row) { hold_words(panel, row); });
+}
+
+std::size_t MixedInput::panel_entry(const ExpandedPanelState& panel, std::size_t index) const {
+    if (!panel.open || !panel.first_row_limit || original_at_ == kNoTail) return index;
+    const auto first = static_cast<std::size_t>(panel.first_row_limit);
+    if (index < first || index > original_at_) return index;
+    return index == first ? original_at_ : index - 1;
 }
 
 // All the words are known: every row is from the start.
 void MixedInput::hold_words(ExpandedPanelState& panel, int row) const {
     const int start = panel.row_first[static_cast<std::size_t>(row)];
     // One more than the cells: it tells whether the last row on screen ends there.
-    const auto begin = list_.words.begin() + start;
-    const auto count = (std::min)(list_.words.end() - begin, static_cast<std::ptrdiff_t>(kExpandedCandidateCapacity) + 1);
-    expanded_take_cells(panel, start, {begin, begin + count}, begin + count == list_.words.end());
+    const auto end = (std::min)(list_.words.size(), static_cast<std::size_t>(start) + kExpandedCandidateCapacity + 1);
+    std::vector<CandidateEntry> cells;
+    cells.reserve(end - start);
+    for (std::size_t i = static_cast<std::size_t>(start); i < end; ++i) cells.push_back(list_.words[panel_entry(panel, i)]);
+    expanded_take_cells(panel, start, std::move(cells), end == list_.words.size());
 }
 
 void MixedInput::move_panel_to_row(int row) {
@@ -906,17 +978,27 @@ MixedInput::Outcome MixedInput::take_shown() {
     return commit(shown_text(), groups_.empty());
 }
 
-void MixedInput::take_line(std::string line, std::vector<bool> number_pad) {
+std::string MixedInput::original(std::size_t begin, std::size_t end) const {
+    if (begin > end || end > line_.size()) return {};
+    if (typed_bytes_.empty()) return line_.substr(begin, end - begin);
+    std::string keys;
+    for (std::size_t at = begin; at < end; ++at) keys += typed_bytes_[at];
+    return keys;
+}
+
+void MixedInput::take_line(std::string line, std::vector<bool> number_pad, std::vector<std::string> typed_bytes) {
     line_ = std::move(line);
     number_pad_ = std::move(number_pad);
+    typed_bytes_ = std::move(typed_bytes);
+    if (typed_bytes_.size() != line_.size()) typed_bytes_.clear();
     caret_ = line_.size();
     state_ = State::kLetters;
     changed_line();
 }
 
-void MixedInput::open(std::string line, MixedSentence sentence) {
+void MixedInput::open(std::string line, MixedSentence sentence, std::vector<std::string> typed_bytes) {
     clear(false);
-    take_line(std::move(line), {});
+    take_line(std::move(line), {}, std::move(typed_bytes));
     number_pad_.assign(line_.size(), false);
     groups_ = std::move(sentence.groups);
     reading_ = std::move(sentence.reading);
@@ -927,13 +1009,16 @@ void MixedInput::open(std::string line, MixedSentence sentence) {
 void MixedInput::forget_cleared() {
     cleared_line_.clear();
     cleared_number_pad_.clear();
+    cleared_typed_bytes_.clear();
 }
 
 void MixedInput::clear(bool keep_for_restore) {
     cleared_line_ = keep_for_restore ? std::move(line_) : std::string();
     cleared_number_pad_ = keep_for_restore ? std::move(number_pad_) : std::vector<bool>();
+    cleared_typed_bytes_ = keep_for_restore ? std::move(typed_bytes_) : std::vector<std::string>();
     line_.clear();
     number_pad_.clear();
+    typed_bytes_.clear();
     groups_.clear();
     steps_.clear();
     drop_words();

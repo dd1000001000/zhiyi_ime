@@ -70,7 +70,7 @@ bool Engine::rank_readings(const CompositionState& state, bool is_page, std::vec
 
     ModelScores scores;
     // Not when any character may have the code: there is none to keep it in.
-    const AuxConstraint aux = make_aux_constraint(config, state);
+    const AuxConstraint aux = make_aux_constraint(config, state, direct_aux_pass_);
     const bool writes = !direct_aux_pass_ && (!state.active().has_codes() || (config.laya.compose_in_aux && !(aux.on() && aux.mode == AuxMatchMode::kAny)));
     if (writes && stage_active(ModelScenario::kCompose, /*plugin=*/false, scheme)) {
         scores.sentences = read_sentences(state, is_page, readings);

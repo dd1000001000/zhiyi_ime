@@ -242,6 +242,7 @@ public:
     void set_caret_rect(const RECT& rc) {
         _caretRect = rc;
         _caretRectTargetGeneration = _uiTargetGeneration;
+        _compositionCaretTick = _config.language_notice && _composing && _composition ? GetTickCount64() : 0;
         ++_caretSampleSerial;
         _end_unlaid_dwell();
     }
@@ -334,7 +335,8 @@ private:
     cxxime::ImeStatus _shown_status(const cxxime::ImeStatus& status) const;
     void _unregister_open_close_compartment_sink();
     // The configured switch key (c_guidPreservedKey* order) held now, else -1.
-    int _held_switch_key() const;
+    int _held_switch_key();
+    bool _mixed_shortcut_ready();
     // True once per press: false when the same switch key was run in the last moment (the
     // key event, the preserved key and a system hotkey can all report one press).
     bool _claim_switch_key_press(int slot);
@@ -347,10 +349,11 @@ private:
     // the server did not answer.
     bool _press_switch_key(int slot);
     // Shortcut presses, taps and long presses (text_service_gesture.cpp, docs/key-gestures.md).
-    // Every key down and up goes through _feed_key_gesture: true when it is the voice key
-    // combination, which the text service eats (the server hears it as kVoiceKey*).
+    // true: handled here, false: pass directly to the app, nullopt: normal engine routing.
+    // A preserved key may arrive before the thread's modifier state catches up.
     void _configure_key_gestures();
-    bool _feed_key_gesture(uint32_t vk, bool up);
+    std::optional<bool> _feed_key_gesture(uint32_t vk, bool up,
+                                          std::optional<uint32_t> binding_mods = std::nullopt);
     void _tick_key_gestures();
     void _end_key_gestures();  // the input box lost the focus
     void _update_key_gesture_timer();
@@ -415,6 +418,9 @@ private:
     // Input collection (second tier of the experience program): tells the server the program
     // and window title of the input when they changed; nothing while not allowed.
     void _report_input_target();
+    // #134. A user language or punctuation command may be the first action
+    // in this field, before a normal context read. Check only the input scope.
+    uint64_t _app_language_flags();
     // Before the first key of a composition: the text before the caret becomes the
     // recommendation model's context (SET_CONTEXT). Returns what the read found; asked: the box
     // was asked at all (read_text_before_caret); read_text: the text read (empty unless kRead). The text after the
@@ -555,6 +561,7 @@ private:
                                const char* source,
                                cxxime::ImeStatus* synced_status = nullptr);
     bool _refresh_caps_lock_on_focus(const char* source);
+    void _focus_input_session(const char* source);
     void _schedule_caps_lock_refresh();
     bool _ensure_ipc_session();
     bool _recreate_ipc_session_preserving_status();
@@ -582,8 +589,7 @@ private:
     // Ends the composition with its letters as plain text; the next keys start anew.
     void _leave_typed_text(ITfContext* context);
     bool _heartbeat_ipc();
-    // Chinese/English, punctuation and width are shared by every program: on focus, show what
-    // another program may have switched since this one last had it.
+    // On focus, show what another session sharing these preferences may have switched.
     void _refresh_shared_status();
     bool _refresh_input_indicator();
     void _schedule_input_indicator_refresh_retry();
@@ -631,7 +637,7 @@ private:
     void _stop_config_updates();
     void _apply_config_snapshot();
     void _apply_local_skin();
-    // Issue #128 (text_service_language_notice.cpp): the language just switched to, by the caret for a moment.
+    // Issue #128: show the language by the caret after a user switch.
     void _note_language_switch(const cxxime::ImeStatus& before, const cxxime::ImeStatus& after);
     void _place_language_notice_later();
     void _place_language_notice();
@@ -703,8 +709,9 @@ private:
     ITfSource* _openCloseCompartmentSource = nullptr;
     DWORD _dwOpenCloseCompartmentCookie = TF_INVALID_COOKIE;
     // The switch keys, in c_guidPreservedKey* order.
-    static constexpr int kSwitchKeySlots = 6;
     static constexpr int kCorrectionKeySlot = 5;
+    static constexpr int kMixedKeySlot = 6;
+    static constexpr int kSwitchKeySlots = kMixedKeySlot + 1;
     ULONGLONG _switchKeyTicks[kSwitchKeySlots] = {};  // when each switch key was last run
     ULONGLONG _focusChangeTick = 0;       // the last focus change in this thread
     ULONGLONG _conversionChangeTick = 0;  // an outside conversion change waiting to settle
@@ -789,10 +796,13 @@ private:
     cxxime::LocalView _localView;  // what came with the page shown (kClientCapabilityLocalView)
     std::uint64_t _localCandidatePlacementTargetGeneration = 0;
     cxxime::ConfigGeneration _configGeneration;
+    bool _hantReady = false;
     HWND _configWindow = nullptr;
     HHOOK _translationKeyHook = nullptr;
     bool _voicePolling = false;               // the server records or recognizes for us
     cxxime::KeyGestureTracker _keyGestures;
+    cxxime::KeyboardShortcut _mixedShortcut;  // validated once per config, model checked at press
+    bool _mixedShortcutTaken = false;        // repeats and release follow the initial decision
     bool _keyHook = false;  // the thread key hook is installed (Alt)
     // The Alt key down / up the key event sink handled in this press: some programs hand TSF
     // their Alt keys before the hook sees them, WeChat both (the engine has the tap already),
@@ -826,17 +836,20 @@ private:
     RECT _caretRect = {};
     RECT _compositionStartRect = {};  // where the composition starts; empty: not measured
     std::uint64_t _caretRectTargetGeneration = 0;
+    ULONGLONG _compositionCaretTick = 0;  // only for the same box, just after composing (#128)
     RECT _guessedCaretRect = {};  // normalized; empty: none
     std::uint64_t _caretSampleSerial = 0;
     std::optional<std::chrono::steady_clock::time_point> _unlaidDwellSince;
     bool _unlaidDwellTimeoutRequested = false;  // the poll asked for the position after the dwell
     cxxime_tsf::CaretViewportTracker _caretViewportTracker;
     struct LanguageNotice {
-        ULONGLONG since = 0;       // the tick of the switch, then of when it was first shown; 0: none
+        ULONGLONG since = 0;       // the request, then the first display; 0: none
+        unsigned retries = 0;      // bounded even with a long display duration
         bool shown = false;
         bool asked = false;        // WM_CXXIME_LANGUAGE_NOTICE is on its way
         std::uint64_t target = 0;  // the input box it is shown in (_uiTargetGeneration)
         RECT caret = {};           // empty: not known (yet)
+        RECT pointer = {};         // anchor at the first miss, only for this notice
     };
     LanguageNotice _languageNotice;
     bool _hostDrawsCandidates = false;  // the program did so the last time there were some

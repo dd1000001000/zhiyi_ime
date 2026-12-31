@@ -81,13 +81,15 @@
       return r && r.path ? r : null;
     }, function (e) { failed(e); return null; });
   }
-  // What was left out, a line for each reason; "" when nothing was.
+  // Backup warnings, grouped by reason.
   var PROBLEM_TEXTS = {
     broken: "backup.problem.broken",
     bad_lines: "backup.problem.bad_lines",
     in_use: "backup.problem.in_use",
     too_large: "backup.problem.too_large",
     no_room: "backup.problem.no_room",
+    followers_disabled: "backup.problem.followers_disabled",
+    followers_skipped: "backup.problem.followers_skipped",
     not_written: "backup.problem.not_written",
     no_plugin: "backup.problem.no_plugin",
   };
@@ -165,14 +167,27 @@
     ]).then(function () { missingPacks(r); });
   }
   function missingPacks(r) {
+    var input = r && r.view && r.view.input;
+    var hant = input && !input.hantReady && input.hantPack && input.hantPack.wanted;
     var missing = (r && r.packsMissing) || [];
-    if (!missing.length) return;
+    if (!missing.length && !hant) return;
     var name = function (code) { var s = t("lang." + code); return s === "lang." + code ? code : s; };
     var packs = missing.map(function (m) { return name(m.source) + " → " + name(m.target); }).join(lang() === "en-US" ? ", " : "、");
-    ask(named(t("backup.packs_missing"), { packs: packs }), [
-      { id: "go", text: t("backup.go_learning"), primary: true },
-      { id: "later", text: t("backup.later") },
-    ]).then(function (id) { if (id === "go") App().navigate("learning"); });
+    var details = [];
+    var buttons = [];
+    if (hant) {
+      details.push(t("backup.hant_missing"));
+      buttons.push({ id: "hant", text: t("backup.go_hant"), primary: true });
+    }
+    if (missing.length) {
+      details.push(named(t("backup.packs_missing"), { packs: packs }));
+      buttons.push({ id: "go", text: t("backup.go_learning"), primary: !hant });
+    }
+    buttons.push({ id: "later", text: t("backup.later") });
+    ask(details.join("\n\n"), buttons).then(function (id) {
+      if (id === "go") App().navigate("learning");
+      if (id === "hant") App().goTo("input", "hant-pack");
+    });
   }
   function lang() { return App().state().lang; }
 

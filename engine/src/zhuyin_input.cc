@@ -108,6 +108,16 @@ std::vector<std::string> zhuyin_typed(const ZhuyinComposition& zhuyin, std::size
     return keys;
 }
 
+std::string zhuyin_raw_keys(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count) {
+    if (first >= zhuyin.syllables.size() || count > zhuyin.syllables.size() - first) return {};
+    std::string keys;
+    for (std::size_t i = first; i < first + count; ++i) {
+        if (zhuyin.syllables[i].keys.empty()) return {};
+        keys += zhuyin.syllables[i].keys;
+    }
+    return keys;
+}
+
 std::string zhuyin_model_text(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count) {
     std::string out;
     for (std::size_t i = first; i < first + count && i < zhuyin.syllables.size(); ++i) {
@@ -166,6 +176,30 @@ bool zhuyin_erase(ZhuyinComposition& zhuyin, std::size_t index) {
     return true;
 }
 
+void zhuyin_add_raw_pick(ZhuyinComposition& zhuyin, std::vector<CandidateEntry>& entries, int page_size) {
+    if (entries.empty() || entries.size() != zhuyin.picks.size() || page_size <= 0) return;
+    const auto* word = zhuyin_marked_word(zhuyin);
+    if (!word) word = &zhuyin.picks.front();
+    const std::size_t first = word->first, count = word->count;
+    const std::string raw = zhuyin_raw_keys(zhuyin, first, count);
+    if (raw.empty() || !candidate_text_fits(raw)) return;
+    // The page's entries and the editor's lock targets always share an index.
+    const std::size_t at = std::min(entries.size(), static_cast<std::size_t>(page_size));
+    const auto same = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
+        return entry.candidate.text == raw;
+    });
+    if (same != entries.end()) {
+        const auto index = same - entries.begin();
+        if (static_cast<std::size_t>(index) < at) return;
+        entries.erase(same);
+        zhuyin.picks.erase(zhuyin.picks.begin() + index);
+    }
+    CandidateEntry entry = make_raw_input_entry(raw, zhuyin_keys(zhuyin, first, count).size());
+    ZhuyinComposition::Piece pick{first, count, raw, std::get<TextSelectionAction>(entry.selection), true};
+    zhuyin.picks.insert(zhuyin.picks.begin() + at, std::move(pick));
+    entries.insert(entries.begin() + at, std::move(entry));
+}
+
 bool zhuyin_pick(ZhuyinComposition& zhuyin, std::size_t index) {
     if (index >= zhuyin.picks.size()) return false;
     const ZhuyinComposition::Piece pick = zhuyin.picks[index];
@@ -197,6 +231,7 @@ void zhuyin_close_window(ZhuyinComposition& zhuyin) {
     zhuyin.window_open = false;
     zhuyin.picks.clear();
     zhuyin.pick_first = 0;
+    zhuyin.pick_history.clear();
 }
 
 const ZhuyinComposition::Piece* zhuyin_marked_word(const ZhuyinComposition& zhuyin) {
@@ -265,6 +300,11 @@ std::vector<std::string> zhuyin_cells(const ZhuyinComposition& zhuyin) {
     }
     if (at != size) return cells;
     for (const auto& piece : zhuyin.sentence) {
+        if (piece.raw_input) {
+            // A raw lock such as su3cl3 has two editable syllables, not six characters in the first cell.
+            for (std::size_t i = piece.first; i < piece.first + piece.count; ++i) cells[i] = zhuyin.syllables[i].keys;
+            continue;
+        }
         const std::vector<std::string_view> chars = characters(piece.text);
         for (std::size_t i = 0; i < piece.count; ++i) {
             if (chars.size() == piece.count) {

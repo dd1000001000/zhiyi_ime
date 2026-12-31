@@ -25,6 +25,8 @@
 #include <cxxime/table_source.h>
 #include <cxxime/utf8_path.h>
 
+#include "mixed_word_list_internal.h"
+
 namespace cxxime {
 
 namespace {
@@ -600,33 +602,41 @@ std::vector<std::string> split_fields(std::string_view line) {
 }
 
 // The first line of a table when it names the columns: the word's and another one we know.
-struct Heading {
-    bool found = false;
-    std::vector<std::size_t> columns;  // of the word, its pinyin and its weight, when it names the pinyin's
-};
+using word_list_detail::Heading;
 Heading read_heading(const std::vector<std::string>& fields) {
     static const std::set<std::string> kWord = {"词", "词语", "词条", "词组", "单词", "汉字", "简体", "中文",
                                                 "英文", "word", "words", "text", "simplified"};
     static const std::set<std::string> kPinyin = {"拼音", "读音", "pinyin"};
     static const std::set<std::string> kWeight = {"词频", "频率", "权重", "weight", "frequency", "freq"};
-    static const std::set<std::string> kOther = {"编码", "释义", "翻译", "code", "translation", "meaning"};
+    static const std::set<std::string> kTranslation = {"释义", "翻译", "translation", "meaning"};
     std::vector<std::size_t> word, pinyin, weight;
     std::size_t known = 0;
+    Heading heading;
     for (std::size_t i = 0; i < fields.size(); ++i) {
         std::string name = fields[i];
         for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (kWord.count(name)) word.push_back(i);
         if (kPinyin.count(name)) pinyin.push_back(i);
         if (kWeight.count(name)) weight.push_back(i);
-        known += kWord.count(name) + kPinyin.count(name) + kWeight.count(name) + kOther.count(name);
+        if (kTranslation.count(name)) heading.translations = true;
+        known += kWord.count(name) + kPinyin.count(name) + kWeight.count(name) + kTranslation.count(name) +
+                 (name == "编码" || name == "code");
     }
-    Heading heading;
     heading.found = !word.empty() && known > 1;
+    heading.weights = heading.found && !weight.empty();
     if (heading.found && !pinyin.empty()) {
         heading.columns = {word[0], pinyin[0]};
         if (!weight.empty()) heading.columns.push_back(weight[0]);
     }
     return heading;
+}
+
+std::vector<std::string> text_fields(std::string_view line, const Heading& heading) {
+    auto all = split_fields(line);
+    if (heading.columns.empty()) return all;
+    std::vector<std::string> fields;
+    for (const std::size_t column : heading.columns) fields.push_back(column < all.size() ? all[column] : "");
+    return fields;
 }
 
 // An English word, alone or with a weight or its meaning ("abandon,放弃").
@@ -744,13 +754,7 @@ WordListReadError parse_text(std::string_view text, WordListSource* source) {
     Heading heading;
     if (!lines.empty()) heading = read_heading(split_fields(lines.front()));
     if (heading.found) lines.erase(lines.begin());
-    const auto fields_of = [&heading](std::string_view line) {
-        const std::vector<std::string> all = split_fields(line);
-        if (heading.columns.empty()) return all;
-        std::vector<std::string> fields;
-        for (const std::size_t column : heading.columns) fields.push_back(column < all.size() ? all[column] : "");
-        return fields;
-    };
+    const auto fields_of = [&heading](std::string_view line) { return text_fields(line, heading); };
 
     std::size_t english = 0, chinese = 0, weighted = 0;
     for (std::string_view line : lines) {
@@ -801,6 +805,38 @@ WordListReadError parse_bytes(const std::string& path, const std::string& bytes,
 }
 
 }  // namespace
+
+namespace word_list_detail {
+
+Heading text_heading(std::string_view line) { return read_heading(split_fields(trim(line))); }
+
+PlainRow plain_row(std::string_view line, const Heading& heading) {
+    if (line.empty() || is_unreadable(line)) return PlainRow::kInvalid;
+    const auto fields = text_fields(line, heading);
+    if (fields.front().empty()) return PlainRow::kInvalid;
+    double weight = 0;
+    if ((fields.size() == 2 || (fields.size() == 3 && fields[2].empty())) && parse_number(fields[1], &weight)) {
+        return PlainRow::kWeight;
+    }
+    if (is_english_line(fields)) {
+        if (fields.size() > 2 && !heading.found && !parse_number(fields.back(), &weight)) {
+            return PlainRow::kInvalid;
+        }
+        return PlainRow::kEnglish;
+    }
+
+    // read_chinese_line permits some unverifiable spellings for the later dictionary
+    // resolution step. Require real syllables here: "EMS" is a valid literal follower.
+    WordListSource source;
+    read_chinese_line(line, fields, &source);
+    for (const auto& word : source.words) {
+        if (syllables_in(word.syllables) == codepoint_count(spoken_characters(word.text)) &&
+            real_syllables(word.syllables)) return PlainRow::kPinyin;
+    }
+    return PlainRow::kInvalid;
+}
+
+}  // namespace word_list_detail
 
 bool word_list_extension_supported(const std::string& file_name) {
     const std::string name = lowercase_extension(file_name);

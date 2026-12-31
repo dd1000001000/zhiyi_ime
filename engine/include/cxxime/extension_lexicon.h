@@ -71,7 +71,8 @@ public:
     // ── Wubi ──
     // Words whose code starts with `prefix`: exact codes first, then shorter codes, then the
     // more frequent; at most `limit`.
-    std::vector<const Word*> match_code_prefix(std::string_view prefix, std::size_t limit) const;
+    std::vector<const Word*> match_code_prefix(std::string_view prefix, std::size_t limit,
+                                               bool exact_only = false) const;
 
     // A word with this text and code (pinyin: syllables or the compact code; Wubi: the code).
     bool contains(std::string_view text, std::string_view code) const;

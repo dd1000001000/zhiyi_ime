@@ -10,6 +10,7 @@
 #include <utility>
 
 #include <cxxime/data_path.h>
+#include <cxxime/dictionary_manifest.h>
 #include <cxxime/utf8_path.h>
 #include <cxxime/word_gap.h>
 
@@ -18,11 +19,19 @@ namespace cxxime {
 std::shared_ptr<const WordCounts> WordCounts::shared(bool traditional) {
     static std::mutex mutex;
     static std::array<std::weak_ptr<const WordCounts>, 2> lists;
+    static std::array<std::string, 2> paths;
+    std::string path = data_path(traditional ? "words.zh-Hant.tsv" : "words.zh-Hans.tsv");
+    if (traditional) path = hant_resource_path("data/words.zh-Hant.tsv", path);
+    if (path.empty()) return nullptr;
     const std::lock_guard<std::mutex> lock(mutex);
+    std::string& previous = paths[traditional ? 1 : 0];
     std::weak_ptr<const WordCounts>& kept = lists[traditional ? 1 : 0];
-    if (std::shared_ptr<const WordCounts> list = kept.lock()) return list;
+    if (previous == path) {
+        if (std::shared_ptr<const WordCounts> list = kept.lock()) return list;
+    }
     std::string text;
-    if (!read_text_file_utf8(data_path(traditional ? "words.zh-Hant.tsv" : "words.zh-Hans.tsv"), &text)) return nullptr;
+    if (!read_text_file_utf8(path, &text)) return nullptr;
+    previous = path;
     std::shared_ptr<const WordCounts> list = parse(std::move(text), traditional ? ScriptConverter::shared() : nullptr);
     kept = list;
     return list;

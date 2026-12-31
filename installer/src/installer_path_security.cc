@@ -175,7 +175,7 @@ bool apply_protected_security(const std::wstring& path, PSID protected_owner,
 }
 
 bool inspect_install_tree(const std::wstring& root, PSID protected_owner, PACL protected_dacl,
-                          bool apply_security) {
+                          bool apply_security, bool check_permissions = false) {
     constexpr ACCESS_MASK kModificationRights =
         FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
         FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
@@ -188,7 +188,7 @@ bool inspect_install_tree(const std::wstring& root, PSID protected_owner, PACL p
             (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
             return false;
         }
-        if (protected_dacl) {
+        if (protected_dacl || check_permissions) {
             if (!object_prevents_untrusted_access(directory, kModificationRights) ||
                 (apply_security &&
                  !apply_protected_security(directory, protected_owner, protected_dacl))) {
@@ -217,7 +217,7 @@ bool inspect_install_tree(const std::wstring& root, PSID protected_owner, PACL p
             const std::wstring child = directory + L"\\" + entry.cFileName;
             if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                 pending.push_back(child);
-            } else if (protected_dacl) {
+            } else if (protected_dacl || check_permissions) {
                 if (!object_prevents_untrusted_access(child, kModificationRights) ||
                     (apply_security &&
                      !apply_protected_security(child, protected_owner, protected_dacl))) {
@@ -316,6 +316,12 @@ int secure_install_root(const std::wstring& path) {
     CloseHandle(root_handle);
     LocalFree(descriptor);
     return secured ? 0 : 1;
+}
+
+bool protected_install_tree(const std::wstring& path) {
+    std::wstring normalized;
+    return path_ancestors_are_directories(path, &normalized) &&
+           inspect_install_tree(normalized, nullptr, nullptr, false, true);
 }
 
 int validate_install_directory(const std::wstring& path) {

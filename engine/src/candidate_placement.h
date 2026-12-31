@@ -21,6 +21,8 @@ namespace cxxime {
 
 // PlacementPriority and SlotRequest: translation_result.h (a translator asks for slots too).
 
+bool same_slot_text(const CandidateEntry& a, const CandidateEntry& b);
+
 // Puts each request at its slot, the highest priority first (equal ones in order); a slot taken
 // passes to the next free one, and one past the end goes last. A ranked candidate with the text
 // of a request goes (shown once), as does a lower request with the text of a higher one; a request

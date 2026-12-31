@@ -47,6 +47,7 @@ constexpr const wchar_t* kDataFiles[] = {
     L"user_wubi_hant.tsv",
     L"words_wubi.tsv", L"words_wubi_hant.tsv",
     // local_data_dir()
+    L"app_languages.json", L"app_languages.json.tmp",
     L"own-voice-sample.wav", L"plugin_consent.json", L"plugin_status.json", L"settings-window.json", L"skin_loading",
     L"skin_status.json", L"translator-gpu.json", L"voice-gpu.json",
     // Versions before 1.4

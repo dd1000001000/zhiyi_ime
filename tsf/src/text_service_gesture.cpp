@@ -2,12 +2,12 @@
 //
 // The shortcuts read one way (docs/key-gestures.md, cxxime::KeyGestureTracker): every key down
 // and up the text service gets goes through the tracker, from the key event sink, the preserved
-// keys, a system hotkey and the translation key hook; a timer runs while a shortcut is held. Only
-// the voice key acts on what comes out (voice.key_mode: pressed to start and again to stop, or
-// held while speaking); the other shortcuts go on as before.
+// keys, a system hotkey and the translation key hook; a timer runs while a shortcut is held.
+// Voice, correction and mixed typing act here. Other keys go on to the engine.
 #include "text_service.h"
 
 #include <cxxime/key_event.h>
+#include <cxxime/mixed_shortcut.h>
 #include <cxxime/model_provider.h>
 
 #include "config_coordinator.h"
@@ -16,13 +16,12 @@ namespace {
 
 // GestureBinding ids. The switch key combinations use their slot (c_guidPreservedKey* order).
 constexpr int kGestureVoice = 4;          // the voice key combination (slot 4)
-constexpr int kGestureCorrection = 5;     // 改错's (slot 5)
-constexpr int kGestureVoiceModifier = 6;  // a tapped Shift / Ctrl / Alt bound to toggle_voice
-constexpr int kGestureModifier = 7;       // a tapped Shift / Ctrl / Alt with another binding
-constexpr int kGesturePageUp = 8;
-constexpr int kGesturePageDown = 9;
-constexpr int kGestureSymbol = 10;        // \ (twice: 、)
-constexpr int kGestureTranslation = 11;   // Ctrl+0..9 in learning mode
+constexpr int kGestureVoiceModifier = 7;  // a tapped Shift / Ctrl / Alt bound to toggle_voice
+constexpr int kGestureModifier = 8;       // a tapped Shift / Ctrl / Alt with another binding
+constexpr int kGesturePageUp = 9;
+constexpr int kGesturePageDown = 10;
+constexpr int kGestureSymbol = 11;        // \ (twice: 、)
+constexpr int kGestureTranslation = 12;   // Ctrl+0..9 in learning mode
 
 constexpr UINT kKeyGestureTickMs = 30;
 
@@ -67,6 +66,8 @@ uint32_t page_key_vk(char key) {
 }  // namespace
 
 void TextService::_configure_key_gestures() {
+    static_assert(kGestureVoiceModifier >= kSwitchKeySlots);
+    _mixedShortcut = cxxime::active_mixed_shortcut(_config);
     std::vector<cxxime::GestureBinding> bindings;
     const bool voice_hold = _config.voice_key_mode == "hold";
     for (int slot = 0; slot < kSwitchKeySlots; ++slot) {
@@ -121,13 +122,29 @@ void TextService::_configure_key_gestures() {
     _update_key_gesture_timer();
 }
 
-bool TextService::_feed_key_gesture(uint32_t vk, bool up) {
+std::optional<bool> TextService::_feed_key_gesture(uint32_t vk, bool up, std::optional<uint32_t> binding_mods) {
     const int owner_before = _keyGestures.owner(vk);
-    _handle_key_gestures(
-        _keyGestures.key(vk, up, _get_modifiers(), _composing && !_voiceLiveShown, GetTickCount64()));
-    _update_key_gesture_timer();
+    const uint32_t modifiers = binding_mods ? *binding_mods : _get_modifiers();
+    const auto gestures = _keyGestures.key(vk, up, modifiers, _composing && !_voiceLiveShown, GetTickCount64());
     const int owner = up ? owner_before : _keyGestures.owner(vk);
-    return owner == kGestureVoice || owner == kGestureCorrection;
+    _handle_key_gestures(gestures);
+    _update_key_gesture_timer();
+    // #150: a normal language chord in mixed typing cancels the server's pending
+    // modifier tap. Don't replay it as text or a second command on key-up.
+    if (owner == 0 && _mixed_typing()) {
+        if (owner_before < 0) _apply_switch_key(0);
+        return true;
+    }
+    if (owner == kMixedKeySlot) {
+        // Only the initial down toggles, even when the sink and a preserved key see one press.
+        if (owner_before < 0) {
+            _mixedShortcutTaken = _apply_switch_key(kMixedKeySlot);
+            if (vk < _passThroughKeyUps.size()) _passThroughKeyUps.set(vk, !_mixedShortcutTaken);
+        }
+        return _mixedShortcutTaken;
+    }
+    if (owner == kGestureVoice || owner == kCorrectionKeySlot) return true;
+    return std::nullopt;
 }
 
 void TextService::_end_key_gestures() {
@@ -172,7 +189,7 @@ void TextService::_handle_key_gestures(const std::vector<cxxime::Gesture>& gestu
     using cxxime::GestureType;
     const bool hold = _config.voice_key_mode == "hold";
     for (const cxxime::Gesture& g : gestures) {
-        if (g.id == kGestureCorrection && g.type == GestureType::kPress) _start_correction();
+        if (g.id == kCorrectionKeySlot && g.type == GestureType::kPress) _start_correction();
         if (g.id != kGestureVoice && g.id != kGestureVoiceModifier) {
             continue;  // the other shortcuts: their keys go on to the engine as before
         }

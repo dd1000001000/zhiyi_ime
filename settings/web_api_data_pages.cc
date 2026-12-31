@@ -373,6 +373,7 @@ void DataPages::import_backup(const Reply& reply) {
                 const int i = learning::find_row(self->rows_, glossary_pack_id(source, target));
                 return i >= 0 && self->rows_[i].installed;
             });
+            if (self->api_.refresh_input_manifest) self->api_.refresh_input_manifest();
             reply.ok({{"view", self->api_.view()},
                       {"lang", host.language()},
                       {"strings", host.strings()},

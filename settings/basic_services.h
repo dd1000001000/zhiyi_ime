@@ -93,7 +93,7 @@ public:
     virtual bool open_folder(void* window, Folder folder) { (void)window; (void)folder; return false; }
     virtual bool copy_text(void* window, const std::string& text) { (void)window; (void)text; return false; }
 
-    // ---- Playground: zhiyi-mcp.exe, and a "history" request to zhiyi-server (mcp_control.h; blocks: run it
+    // ---- Advanced: zhiyi-mcp.exe, and a "history" request to zhiyi-server (mcp_control.h; blocks: run it
     // with run_worker; the server is not started for it).
     virtual std::string mcp_program() { return {}; }
     virtual bool mcp_history(const std::string& request, std::string* answer) { (void)request; (void)answer; return false; }

@@ -245,6 +245,7 @@ UninstPage custom un.ConfirmPage un.ConfirmPageLeave
 !define MUI_LANGDLL_WINDOWTITLE "Zhiyi IME / 知意输入法 / 知意輸入法"
 !define MUI_LANGDLL_INFO "Please select a language.$\r$\n请选择安装语言。$\r$\n請選擇安裝語言。"
 !insertmacro MUI_RESERVEFILE_LANGDLL
+!include "install_payload.nsh"
 !include "nsis\lang.nsh"
 
 !include "nsis\setup.nsh"
@@ -253,8 +254,6 @@ UninstPage custom un.ConfirmPage un.ConfirmPageLeave
 !include "nsis\install_state.nsh"
 !include "nsis\install_tsf.nsh"
 !include "nsis\mcp_program.nsh"
-!include "install_payload.nsh"
-
 Section "Install"
     SetRegView 64
     SetShellVarContext all
@@ -281,6 +280,14 @@ Section "Install"
     StrCmp $0 "1" install_prepared_target_ready
         Goto install_failed_untrusted_base
     install_prepared_target_ready:
+    !ifdef HANT_PACK_MB
+        ; Finish the download or the verified copy of the old dictionaries while
+        ; the old application is still running. A failure leaves it untouched.
+        Call PrepareHantPack
+        Pop $0
+        StrCmp $0 "1" +2
+            Goto install_failed_untrusted_base
+    !endif
     Call CaptureServerState
     Pop $0
     StrCmp $0 "1" runtime_snapshot_ready
@@ -307,6 +314,16 @@ Section "Install"
     StrCpy $ServerWasRunning $InitialServerWasRunning
     Call RefreshInstallLayoutAfterRecovery
     Call SetTransactionPaths
+    !ifdef HANT_PACK_MB
+        ; Recovery can restore a different active version. Recheck its needs
+        ; before retiring any of its files.
+        ${If} $PreviousInstallDir != $HantPrevious
+            Call PrepareHantPack
+            Pop $0
+            StrCmp $0 "1" +2
+                Goto install_failed_before_swap
+        ${EndIf}
+    !endif
     Call PrepareInstallLifecycle
     Pop $0
     StrCmp $0 "1" install_lifecycle_ready
@@ -604,6 +621,10 @@ Section "Uninstall"
     StrCmp $LifecycleRemaining "-1" un_remove_user_data
     StrCmp $LifecycleRemaining "0" 0 un_remove_user_data
     StrCmp $LifecycleUnknown "0" 0 un_remove_user_data
+        nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" --remove-hant "$InstallBaseDir"'
+        Pop $0
+        StrCmp $0 "0" +2
+            StrCpy $UninstallCleanupWarning 1
         Delete /REBOOTOK "$InstallBaseDir\maintenance\install-state.json"
         RMDir /REBOOTOK "$InstallBaseDir\maintenance"
         RMDir /REBOOTOK "$InstallBaseDir"

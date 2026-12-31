@@ -1,9 +1,9 @@
 // The switch-key boxes, shared by the Keys page (the four switch keys), the Voice page (the voice key,
-// 2026-12-10: dev/settings_models_pages/DESIGN.md 2.4) and 高级模型 (the key of 改错). A box captures a key: in the window the program's
+// 2026-12-10: dev/settings_models_pages/DESIGN.md 2.4) and 高级模型 (改错 and 混输). A box captures a key: in the window the program's
 // keyboard hook reads it first (before other programs' hotkeys and the IME, as the Win32 box) and sends
 // keys.captured; without the hook (test mode) the page sends what it sees (keys.press / keys.tap). Every rule
 // is in C++ (basic_view_model.cc keys::). Slots are the program's: 0 中英切换, 1 输入方式, 2 标点, 3 全/半角,
-// 4 语音, 5 改错.
+// 4 语音, 5 改错, 6 混输.
 //
 //   var boxes = ZhiyiKeyBoxes.create({ page: "keys", slots: [{slot, path, title}], restore: [slots], confirm: key })
 //   boxes.box(slot) -> html of the box;  boxes.note(slot) -> html of its note line
@@ -41,7 +41,7 @@
     var state = {
       capturing: -1,   // the box that waits for a key
       hooked: false,   // the program's hook reads the keys (the page only shows them)
-      notes: [],       // keys.notes: one per slot (all six)
+      notes: [],       // keys.notes: one per slot
       notice: {},      // per slot: {text, error, keep} shown for a moment (taken, refused)
       noticeTimer: {},
       shown: "",       // the values the notes were checked for
@@ -140,7 +140,7 @@
         return;
       case "reject":
         // Still waiting for a key; the reason under the box.
-        notice(i, t(r.message || "keys.unsupported"), true, true);
+        notice(i, t(r.message || "keys.unsupported"), true, state.capturing === i);
         return;
       case "taken":
         if (state.capturing === i) { state.capturing = -1; state.hooked = false; }
@@ -189,7 +189,14 @@
       return U.confirm(t("keys.restore"), t(o.confirm || "keys.restore_confirm")).then(function (yes) {
         if (!yes) return;
         return B.call("keys.restore", { slots: o.restore }).then(function (r) {
+          if (r && r.blocked) {
+            var why = r.blocked.other < 0 ? t("keys.conflict") : takenText(r.blocked);
+            if (bySlot[r.blocked.slot]) notice(r.blocked.slot, why, true);
+            else app().footerError(why);
+            return;
+          }
           if (r && r.view) app().setView(r.view);
+          o.restore.forEach(function (slot) { notice(slot, ""); });
           refreshNotes();
           var gone = (r && r.cleared) || [];
           if (!gone.length) return;
@@ -238,6 +245,10 @@
       if (state.hooked || code !== e.code || /^Meta/.test(code)) return;
       send("keys.tap", { slot: state.capturing, key: code });
     }
+    function edit(i) {
+      var b = el(i);
+      if (b) { b.focus(); startCapture(i); }
+    }
     function onClick(e) {
       var arrow = e.target.closest("[data-kbox-arrow]");
       if (arrow) {
@@ -246,7 +257,7 @@
         return;
       }
       var b = e.target.closest("[data-kbox]");
-      if (b) { b.focus(); startCapture(Number(b.dataset.kbox)); }
+      if (b) edit(Number(b.dataset.kbox));
     }
     function onContextMenu(e) {
       var b = e.target.closest("[data-kbox]");
@@ -297,7 +308,7 @@
       paintAll();
     }
 
-    return { box: box, note: note, mount: mount, unmount: unmount, update: update, restore: restore };
+    return { box: box, note: note, edit: edit, mount: mount, unmount: unmount, update: update, restore: restore };
   }
 
   window.ZhiyiKeyBoxes = { create: create, choiceText: choiceText };

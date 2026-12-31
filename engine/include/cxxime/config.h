@@ -123,6 +123,9 @@ struct Config {
     // the wubi_* fields above stay in step with Wubi 86's for the code that reads them.
     TableOptions table;
     TableTraits table_traits;
+    bool wubi_sentence_input() const {
+        return table.sentence_input && script == Language::kHans && table_traits.method == "wubi";
+    }
     // tables.import_max_entries / tables.import_max_bad_ratio: an imported table with more entries,
     // or a larger share of lines that cannot be read, is refused (SHAPE_DESIGN §2).
     int tables_import_max_entries = 1000000;
@@ -624,6 +627,8 @@ struct Config {
     KeyboardShortcut voice_input_shortcut;
     // 改错 (shortcuts.correct), a combination only. Not one of switch_keys_valid's: this one gives way to them.
     KeyboardShortcut correct_shortcut = {kKeyModifierControl | kKeyModifierAlt, 'G'};
+    // Keep the requested key even if an older binding takes precedence (Settings reports the conflict).
+    KeyboardShortcut mixed_shortcut = {kKeyModifierControl | kKeyModifierAlt, 'M'};
     // Candidate paging besides PageUp/PageDown, pressed alone while candidates are shown:
     // shortcuts.page_up is "-", "," or "[", shortcuts.page_down "=", "." or "]". - and = by
     // default (issue #57, as before 1.4.3); 0 ("" in the file, and anything else found there) is
@@ -985,6 +990,10 @@ bool switch_keys_valid(const Config& config);
 // 改错's key becomes none when it is not valid or another key has it: a user who gave Ctrl+Alt+G to another function
 // before 改错 came keeps that one.
 void drop_taken_correct_shortcut(Config& config);
+// Ctrl+digit selects a translation while typing, including through the translation key hook.
+bool is_reserved_mixed_shortcut(const KeyboardShortcut& key);
+// Empty on conflict or invalid binding. Callers separately check whether mixed typing is enabled and ready.
+KeyboardShortcut usable_mixed_shortcut(const Config& config);
 // Defaults: tap Shift, Ctrl+Space (left unset when it is the IME activation shortcut), no key for
 // punctuation, full/half width and voice.
 void reset_switch_keys(Config& config);

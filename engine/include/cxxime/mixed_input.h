@@ -37,6 +37,7 @@ public:
         bool cut = false;       // a word was picked: the groups are cut anew (cut())
         MixedSentence sentence;  // kCommit of a sentence: it and its line, to learn from
         std::string line;
+        std::vector<std::string> typed_bytes;
     };
     // The words of the open group, or of what is left of it when its beginning was picked (rest()).
     struct List {
@@ -46,6 +47,7 @@ public:
         std::size_t end = 0;            // where a word finishes the group; what is typed after that stays
         std::size_t marked = 0;
         bool more = false;              // there may be more: kMoreWords
+        std::string original;           // #145: original keys of [begin, group.end), empty for pure English
     };
 
     struct Letters {  // bytes of the line
@@ -57,7 +59,7 @@ public:
 
     // `text`: one character (UTF-8) for kText / kNumberPad. `starts`: it may begin a line (a letter or a digit; zhuyin: a
     // symbol key too).
-    Outcome key(Key key, std::string_view text = {}, bool starts = false);
+    Outcome key(Key key, std::string_view text = {}, bool starts = false, char original_key = 0);
     Outcome pick(int index);  // a click, 0-based on the page shown
 
     // The words in several rows (issue #69's panel, expanded_panel.h). `allowed`: the horizontal layout, the setting and
@@ -98,6 +100,7 @@ public:
     const List& list() const { return list_; }
     const std::vector<CandidateEntry>& words() const { return list_.words; }
     int page() const;
+    std::size_t page_words() const;  // of the page shown, including a short first page
     std::size_t page_begin() const { return pages_.back(); }  // its first word
     int highlighted() const;  // of the page; the open panel's highlight is in panel_view()
     // A group may be picked piece by piece (北, then 经). Meanwhile its text is what was picked and what stood, or was typed,
@@ -113,8 +116,10 @@ public:
     void set_full(bool full);      // the model can read no more: text keys are eaten
     std::string shown_text() const;  // for the program: the line, or the sentence and the tail
     Outcome take_shown();  // kCommit of shown_text(), the line is empty after it: a language or method switch, voice
-    void take_line(std::string line, std::vector<bool> number_pad);  // into the empty one, as its letters
-    void open(std::string line, MixedSentence sentence);  // into the empty one: a sentence made elsewhere, its last word marked
+    void take_line(std::string line, std::vector<bool> number_pad, std::vector<std::string> typed_bytes = {});
+    void open(std::string line, MixedSentence sentence, std::vector<std::string> typed_bytes = {});
+    const std::vector<std::string>& typed_bytes() const { return typed_bytes_; }
+    std::string original(std::size_t begin, std::size_t end) const;
     void clear(bool keep_for_restore);
     void forget_cleared();  // a key went to the program: Shift+Backspace no longer brings the line back
 
@@ -146,7 +151,8 @@ private:
     std::string rest_text() const;
     void show_steps();
     void mark(std::size_t entry);
-    std::size_t page_words() const;  // of the page shown
+    void place_original(std::size_t shown);
+    std::size_t panel_entry(const ExpandedPanelState& panel, std::size_t index) const;
     void close_list();
     void drop_words();
     bool open_panel(ExpandedPanelState& panel) const;  // false: the words after the page need no second row, or it is off
@@ -171,6 +177,10 @@ private:
     std::uint64_t generation_ = 0;
     std::string line_;
     std::vector<bool> number_pad_;
+    // Usually empty: each byte is itself. For folded case, auxiliary keys and converted
+    // punctuation, the original keys at each byte of the line used for alignment.
+    std::vector<std::string> typed_bytes_, cleared_typed_bytes_;
+    char original_key_ = 0;
     std::size_t caret_ = 0;
     bool full_ = false;
     std::string cleared_line_;  // by Esc: Shift+Backspace brings it back
@@ -189,10 +199,12 @@ private:
         std::vector<bool> number_pad;
         std::size_t focus = 0;
         std::vector<Letters> letters;  // of each group now
+        std::vector<std::string> typed_bytes;
     };
     std::optional<Correction> correction_;  // focus_: the group whose letters the caret is in
 
     List list_;
+    std::size_t original_at_ = kNoTail;
     std::vector<Step> steps_;  // the pieces picked of the open group
     MixedGroup whole_;         // that group before the first of them
     bool mark_moved_ = false;  // by the user, since the list came

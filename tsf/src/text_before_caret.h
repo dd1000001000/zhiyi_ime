@@ -27,7 +27,7 @@ bool context_is_imm_document(ITfContext* context);
 // Chrome, Edge, Electron apps.
 bool is_chromium_document(ITfContext* context);
 // The program marked the box as a password or private one (inside an edit session).
-bool range_is_private(ITfContext* context, TfEditCookie ec, ITfRange* range);
+bool range_is_private(ITfContext* context, TfEditCookie ec, ITfRange* range, bool* ordinary = nullptr);
 
 // A synchronous read-only edit session; call it while handling a key. An IMM
 // document is only asked whether it is private (its text is never read). asked (optional): true when
@@ -35,9 +35,12 @@ bool range_is_private(ITfContext* context, TfEditCookie ec, ITfRange* range);
 // be private (an IMM box, or max_chars 0) and with asked false one that could not be asked at all.
 // after (optional): up to max_after characters after the caret (or the selection), read in the same session, also with
 // max_chars 0; empty in a private box or an IMM document, or when the app gives none.
+// ordinary (optional): stricter than asked. An explicit non-private input scope
+// or the focused native editor itself establishes this after a successful query.
+// A private indication from either source always wins.
 TextBeforeCaret read_text_before_caret(ITfContext* context, TfClientId client_id, size_t max_chars,
                                        std::wstring* text, bool* asked = nullptr, size_t max_after = 0,
-                                       std::wstring* after = nullptr);
+                                       std::wstring* after = nullptr, bool* ordinary = nullptr);
 
 // Issue #63 (pairing symbols): the characters on either side of the caret, or of `composition` when
 // one is given, in a synchronous read-only edit session. Not readable (readable false) in an IMM

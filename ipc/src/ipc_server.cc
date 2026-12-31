@@ -16,12 +16,93 @@
 #include <cstring>
 
 #include <windows.h>
+#include <appmodel.h>
+#include <bcrypt.h>
 
 #include "security_attributes.h"
 
 namespace cxxime {
 
+std::string app_language_key(std::wstring_view app_id, std::wstring_view image) {
+    // No PID, window title or user text in the key. Preserve version directories:
+    // different installations with the same executable name may be different apps.
+    std::wstring value;
+    if (!app_id.empty()) {
+        value = L"app:";
+        value.append(app_id);
+    } else {
+        if (image.empty() || image.size() > 32768) return {};
+        std::wstring path(image);
+        std::replace(path.begin(), path.end(), L'/', L'\\');
+        if (path.compare(0, 8, L"\\\\?\\UNC\\") == 0) path.replace(0, 8, L"\\\\");
+        else if (path.compare(0, 4, L"\\\\?\\") == 0) path.erase(0, 4);
+        if (path.compare(0, 2, L"\\\\") != 0 &&
+            (path.size() < 4 || path[1] != L':' || path[2] != L'\\')) return {};
+        const auto name = path.substr(path.find_last_of(L'\\') + 1);
+        if (name.empty()) return {};
+        // The pipe identifies the host, not the software using it. With no app
+        // identity these hosts can only have a session-local language.
+        for (const auto host : {L"ApplicationFrameHost.exe", L"TextInputHost.exe", L"RuntimeBroker.exe",
+                                L"ctfmon.exe", L"WWAHost.exe", L"dllhost.exe", L"rundll32.exe",
+                                L"msedgewebview2.exe", L"javaw.exe", L"java.exe"}) {
+            if (CompareStringOrdinal(name.c_str(), -1, host, -1, TRUE) == CSTR_EQUAL) return {};
+        }
+        const int n = static_cast<int>(path.size());
+        const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, path.data(), n,
+                                       nullptr, 0, nullptr, nullptr, 0);
+        if (!size) return {};
+        value = L"exe:";
+        value.resize(4 + size);
+        if (!LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, path.data(), n,
+                           value.data() + 4, size, nullptr, nullptr, 0)) return {};
+    }
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0))) return {};
+    unsigned char digest[32] = {};
+    const NTSTATUS status = BCryptHash(algorithm, nullptr, 0, reinterpret_cast<PUCHAR>(value.data()),
+                                       static_cast<ULONG>(value.size() * sizeof(wchar_t)), digest, sizeof(digest));
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (!BCRYPT_SUCCESS(status)) return {};
+    constexpr char hex[] = "0123456789abcdef";
+    std::string key;
+    key.reserve(64);
+    for (unsigned char byte : digest) {
+        key += hex[byte >> 4];
+        key += hex[byte & 15];
+    }
+    return key;
+}
+
 namespace {
+
+std::string client_app_key(HANDLE pipe) {
+    ULONG pid = 0;
+    if (!GetNamedPipeClientProcessId(pipe, &pid) || !pid) return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return {};
+    struct CloseProcess {
+        HANDLE handle;
+        ~CloseProcess() { CloseHandle(handle); }
+    } close{process};
+
+    UINT32 count = 0;
+    const LONG result = GetApplicationUserModelId(process, &count, nullptr);
+    if (result == ERROR_INSUFFICIENT_BUFFER && count > 1) {
+        std::vector<wchar_t> id(count);
+        if (GetApplicationUserModelId(process, &count, id.data()) != ERROR_SUCCESS) return {};
+        return app_language_key(id.data(), {});
+    }
+    if (result != APPMODEL_ERROR_NO_APPLICATION && result != APPMODEL_ERROR_NO_PACKAGE) return {};
+    std::vector<wchar_t> image(MAX_PATH);
+    for (;;) {
+        DWORD length = static_cast<DWORD>(image.size());
+        if (QueryFullProcessImageNameW(process, 0, image.data(), &length)) {
+            return app_language_key({}, std::wstring_view(image.data(), length));
+        }
+        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || image.size() >= 32768) return {};
+        image.resize((std::min)(image.size() * 2, size_t{32768}));
+    }
+}
 
 constexpr DWORD kAcceptWaitMs = 100;
 constexpr size_t kMaxIpcMessage = 65536;
@@ -317,7 +398,22 @@ void IpcServer::worker_loop() {
                 if (malformed) {
                     OutputDebugStringA("[ZhiyiIME] ipc: SET_CONTEXT head fields out of range, head dropped\n");
                 }
-                ctx->response = handler_ex_(ctx->request, head, &ctx->view);
+                AppKey app_key;
+                if (ctx->request.command == IPCCommand::START_SESSION ||
+                    std::find(ctx->session_ids.begin(), ctx->session_ids.end(),
+                              ctx->request.session_id) != ctx->session_ids.end()) {
+                    // Only one operation is in flight on this connection. Do not
+                    // query a process at all while language memory is global.
+                    app_key = [ctx](bool enabled) -> std::string {
+                        if (!enabled) {
+                            ctx->app_key.reset();
+                            return {};
+                        }
+                        if (!ctx->app_key) ctx->app_key = client_app_key(ctx->pipe);
+                        return *ctx->app_key;
+                    };
+                }
+                ctx->response = handler_ex_(ctx->request, head, &ctx->view, app_key);
             } else if (handler_) {
                 ctx->response = handler_(ctx->request);
             } else {

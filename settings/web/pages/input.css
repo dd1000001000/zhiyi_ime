@@ -23,6 +23,8 @@
 .in-lang-head { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 8px 8px 6px; min-height: 54px; }
 .in-lang-name { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .in-lang-sum { font-size: 12.5px; color: var(--text-2); margin-top: 1px; }
+.in-hant-pack { padding: 14px 16px; display: grid; gap: 5px; font-size: 12.5px; }
+.in-hant-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
 .in-badge {
   font-size: 11.5px; font-weight: 600; width: 22px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center;
   background: var(--seg-bg); color: var(--text-2);
@@ -49,9 +51,6 @@
   width: 22px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); display: grid; place-items: center;
   cursor: grab; padding: 0; touch-action: none; font-size: 13px; letter-spacing: 1px; line-height: 1;
 }
-.in-grip-gap { width: 22px; }
-.in-cb-gap { width: 18px; }
-.in-mixed .in-lang-head { padding-bottom: 12px; }
 .in-grip:hover { background: var(--nav-hover); color: var(--text-2); }
 .in-cb {
   width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--control-border); border-bottom-color: var(--control-border-bottom);

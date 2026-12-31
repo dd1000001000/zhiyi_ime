@@ -130,13 +130,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
 
     if (fForeground) {
         if (_synchronize_effective_edit_target_from_thread_mgr("key_sink_focus")) {
-            _refresh_caps_lock_on_focus("key_sink_focus");
-            _schedule_caps_lock_refresh();
-            if (_sessionId && _client.ensure_connected()) {
-                _client.focus_in(_sessionId);
-                _refresh_shared_status();
-                _report_input_target();
-            }
+            _focus_input_session("key_sink_focus");
         } else {
             if (_sessionId && _client.is_connected())
                 _client.focus_out(_sessionId);
@@ -193,9 +187,9 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
         mark_key(_testKeyDownsEaten, wParam, true);
         return S_OK;
     }
-    if (_feed_key_gesture(static_cast<uint32_t>(wParam), false)) {
-        *pfEaten = TRUE;  // the voice key: the text service reads it
-        mark_key(_testKeyDownsEaten, wParam, true);
+    if (const auto taken = _feed_key_gesture(static_cast<uint32_t>(wParam), false)) {
+        *pfEaten = *taken;
+        mark_key(_testKeyDownsEaten, wParam, *taken);
         return S_OK;
     }
     const int switch_slot = _held_switch_key();
@@ -240,9 +234,9 @@ STDMETHODIMP TextService::OnTestKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lPa
         *pfEaten = TRUE;
         return S_OK;
     }
-    if (_feed_key_gesture(static_cast<uint32_t>(wParam), true)) {
-        *pfEaten = TRUE;
-        mark_key(_testKeyUpsEaten, wParam, true);
+    if (const auto taken = _feed_key_gesture(static_cast<uint32_t>(wParam), true)) {
+        *pfEaten = *taken;
+        mark_key(_testKeyUpsEaten, wParam, *taken);
         return S_OK;
     }
     if (_deferredKeyDown != 0 && _deferredKeyDown == wParam) {
@@ -292,8 +286,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         *pfEaten = TRUE;
         return S_OK;
     }
-    if (_feed_key_gesture(static_cast<uint32_t>(wParam), false)) {
-        *pfEaten = TRUE;
+    if (const auto taken = _feed_key_gesture(static_cast<uint32_t>(wParam), false)) {
+        *pfEaten = *taken;
         return S_OK;
     }
     const int switch_slot = _held_switch_key();
@@ -319,8 +313,8 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* pic, WPARAM wParam, LPARAM lParam,
         *pfEaten = TRUE;
         return S_OK;
     }
-    if (_feed_key_gesture(static_cast<uint32_t>(wParam), true)) {
-        *pfEaten = TRUE;
+    if (const auto taken = _feed_key_gesture(static_cast<uint32_t>(wParam), true)) {
+        *pfEaten = *taken;
         return S_OK;
     }
     if (_deferredKeyDown != 0 && _deferredKeyDown == wParam) {
@@ -524,8 +518,13 @@ bool TextService::_ProcessKeyEvent(ITfContext* pic, WPARAM wParam, LPARAM lParam
         }
         ++engine_calls;
         response = {};
+        // Shortcuts act on key down. A tapped modifier acts on release below.
+        const cxxime::KeyEvent event{typed_key.code, modifiers};
+        const bool changes_input = _switch_key(0).matches(event) || _switch_key(1).matches(event) ||
+                                   _switch_key(2).matches(event) || _switch_key(3).matches(event);
+        const uint64_t language_flags = changes_input ? _app_language_flags() : 0;
         return _client.process_key(_sessionId, typed_key.code, modifiers, response, false,
-                                   _candidate_ui_context(), caret, _typedMayBeLogged) &&
+                                   _candidate_ui_context(), caret, _typedMayBeLogged, language_flags) &&
                response.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
     };
     // One new session for a key at most, and everything it needs within one reply timeout: the
@@ -657,8 +656,9 @@ bool TextService::_ProcessKeyUp(WPARAM wParam, LPARAM lParam) {
     auto process_key_up = [&]() {
         ++engine_calls;
         response = {};
+        const uint64_t language_flags = is_status_key(wParam) ? _app_language_flags() : 0;
         return _client.process_key(_sessionId, static_cast<uint32_t>(wParam), modifiers, response,
-                                   true, _candidate_ui_context(), {}, _typedMayBeLogged) &&
+                                   true, _candidate_ui_context(), {}, _typedMayBeLogged, language_flags) &&
                response.status != cxxime::IPCStatus::ERR_INVALID_SESSION;
     };
     // A key-up types nothing: with a word open it never waits for a new session, the next key does.
@@ -719,22 +719,25 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* p
     _hide_indicator_menu();
     const GUID* keys[] = {&c_guidPreservedKeyAsciiToggle, &c_guidPreservedKeyStyle,
                           &c_guidPreservedKeyPunct, &c_guidPreservedKeyShape,
-                          &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect};
+                          &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect,
+                          &c_guidPreservedKeyMixed};
+    static_assert(std::size(keys) == kSwitchKeySlots);
     for (size_t i = 0; i < std::size(keys); ++i) {
         if (IsEqualGUID(rguid, *keys[i]) && _preservedSwitchKeys[i].enabled()) {
             const int slot = static_cast<int>(i);
             if (!_keyboardOpen) {
-                if (slot == kCorrectionKeySlot) break;  // the program's, as every key then
+                if (slot == kCorrectionKeySlot || slot == kMixedKeySlot) break;
                 // Closed by a program or a hotkey: a switch key opens the keyboard, nothing more.
                 if (_claim_switch_key_press(slot)) _open_keyboard_by_user("switch_key_closed");
                 *pfEaten = TRUE;
                 break;
             }
-            // Every shortcut press goes through the gestures; the voice key is read there.
-            if (_feed_key_gesture(_preservedSwitchKeys[i].virtual_key, false)) {
-                *pfEaten = TRUE;
+            const auto key = _preservedSwitchKeys[i];
+            if (const auto taken = _feed_key_gesture(key.virtual_key, false, key.modifiers)) {
+                *pfEaten = *taken;
                 break;
             }
+            if (slot == kMixedKeySlot) break;  // unavailable: no retry or ordinary key press
             if (!_claim_switch_key_press(slot)) {
                 *pfEaten = TRUE;  // already run for this press (a system hotkey)
                 break;
@@ -746,10 +749,13 @@ STDMETHODIMP TextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, BOOL* p
             }
             OutputDebugStringA("[ZhiyiIME] switch: preserved key not applied\n");
             _switchKeyTicks[slot] = 0;
+            // A binding that kept priority over mixed typing must reach the engine
+            // as the original chord, even before GetKeyboardState reports Ctrl/Alt.
+            const auto previous = _modifierOverride;
+            _modifierOverride = key.modifiers | (_get_modifiers() & cxxime::kKeyModifierCapsLock);
             BOOL eaten = FALSE;
-            *pfEaten = _ProcessKeyEvent(pic, _preservedSwitchKeys[i].virtual_key, 0, &eaten)
-                           ? TRUE
-                           : FALSE;
+            *pfEaten = _ProcessKeyEvent(pic, key.virtual_key, 0, &eaten) ? TRUE : FALSE;
+            _modifierOverride = previous;
             break;
         }
     }

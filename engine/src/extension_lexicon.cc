@@ -492,14 +492,18 @@ std::vector<Candidate> ExtensionLexicon::lookup_key(const std::string& key, int 
 }
 
 std::vector<const ExtensionLexicon::Word*> ExtensionLexicon::match_code_prefix(std::string_view prefix,
-                                                                               std::size_t limit) const {
+                                                                              std::size_t limit,
+                                                                              bool exact_only) const {
     std::vector<const Word*> out;
     if (pinyin_ || limit == 0) return out;
     auto it = std::partition_point(words_.begin(), words_.end(),
                                    [&](const Word& w) { return w.code < prefix; });
     for (; it != words_.end() && it->code.compare(0, prefix.size(), prefix) == 0; ++it) {
+        if (exact_only && it->code.size() != prefix.size()) break;  // sorted by code
         out.push_back(&*it);
+        if (exact_only && out.size() == limit) break;
     }
+    if (exact_only) return out;  // build_wubi already orders each code by descending frequency
     // Only the first `limit` in order: a letter starts thousands of words of a long list.
     const std::size_t kept = (std::min)(limit, out.size());
     std::partial_sort(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(kept), out.end(), [&](const Word* a, const Word* b) {

@@ -78,7 +78,7 @@ ta`nbumianzaixiang     lead key, then n: 她不免在想
 
 ## Shuangpin direct aux codes
 
-Shuangpin only, off by default. With "Direct aux codes" on, shape codes work without the lead key. The examples are Xiaohe shuangpin with the Xiaohe shape table (imported; 镇 = jb, 针 = ju):
+Shuangpin only, off by default. With "Direct aux codes" on, shape codes work without the lead key. A direct code applies only to the syllable it follows, even if "Which character" is set to "Any character of the word". The examples are Xiaohe shuangpin with the Xiaohe shape table (imported; 镇 = jb, 针 = ju):
 
 ```
 vfj        vf = zhen, the extra j is a shape code: the first candidate stays, 镇(j) and 针(j) come 2nd and 3rd
@@ -102,6 +102,8 @@ vfjxm      vf + code j, xm: 针线(j)
 wosmf      wo + code s, mf: 我们(s)
 wosmfr     one letter for each of the two characters: 我们(sr)
 ```
+
+You can mix a one-letter code with a two-letter code followed by the gather key. With Xiaohe shuangpin, a Xiaohe shape table (事 = al, 实 = bd) and “Words with an aux code first” enabled, both `uiauibd/` (`uia` + `uibd/`) and `uial/uib` (`uial/` + `uib`) can select 事实. Space commits the whole match. Backspace undoes the last code letter or gather key. Enter keeps all the keys, including the slash.
 
 - **The first candidate does not change.** Readings with a shape code only take places 2 and 3, and the parentheses show which letters were read as code. To have the reading come first, see [the next section](#words-with-an-aux-code-first).
 - A sentence can have two such letters at most, each after a different syllable. With one letter the input can have up to 25 keys, with two up to 16.

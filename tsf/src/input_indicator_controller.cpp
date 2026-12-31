@@ -49,11 +49,14 @@ cxxime::ImeMenuChoices ime_menu_choices(const cxxime::Config& config, bool hant_
                                         const std::vector<std::string>& hant_not_installed) {
     cxxime::ImeMenuChoices choices;
     choices.languages.clear();
-    // 混输 always counts here: whether it can be used is in the status (ime_menu_items).
-    for (cxxime::Language language : cxxime::usable_cycle(config, hant_ready, true)) {
+    for (cxxime::Language language : cxxime::usable_cycle(config, hant_ready)) {
         choices.languages.push_back(language_command(language));
     }
     const cxxime::InputMethodsConfig& methods = config.input_methods;
+    // #150: separate from the ordered language cycle. ime_menu_items checks MIXED_READY.
+    if (cxxime::mixed_wanted(config)) {
+        choices.languages.push_back(cxxime::ImeMenuCommand::kMixedTyping);
+    }
     choices.hans_methods = method_commands(methods.hans.methods);
     std::vector<std::string> hant;  // Traditional's ticked methods whose files are installed
     for (const std::string& id : methods.hant.methods) {

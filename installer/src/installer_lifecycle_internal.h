@@ -24,6 +24,7 @@ bool normalize_path(const std::wstring& path, std::wstring* normalized);
 bool generation_from_path(const std::wstring& root, const std::wstring& path,
                           std::string* generation);
 std::wstring generation_path(const std::wstring& root, const std::string& generation);
+bool has_prepared_transaction(const std::wstring& root, const State& state);
 bool write_file_atomically(const std::wstring& path, const void* data, std::size_t size,
                            unsigned long* error_code);
 bool ensure_maintenance_directory(const std::wstring& root, unsigned long* error_code);

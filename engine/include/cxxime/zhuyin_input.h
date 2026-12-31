@@ -23,6 +23,7 @@ namespace cxxime {
 
 class Context;
 class CompositionState;
+struct CandidateEntry;
 struct CompositionPresentation;
 struct TranslationResult;
 
@@ -46,6 +47,7 @@ struct ZhuyinComposition {
         std::size_t count = 0;
         std::string text;
         TextSelectionAction selection;  // of a word the window offers: what picking it teaches
+        bool raw_input = false;         // #145: keep the typed keys of each syllable together when editing
     };
     // Every syllable finished since the composition began, in order: a confirmed part's first, then the
     // active input's (its last zhuyin_active_count).
@@ -74,6 +76,7 @@ struct ZhuyinComposition {
     // `pick_first` on. Empty: the engine lists them when the window opens.
     std::vector<Piece> picks;
     std::size_t pick_first = 0;
+    std::vector<std::size_t> pick_history;  // starts of earlier pages, each as wide as the window allowed
 
     // Issue #103: Up marks a word and ← → go by word; the marked one ends at the caret. `words`: the sentence cut into
     // words (Engine::cut_zhuyin_words), empty without it. `word_ends`: the ends of words picked in part, where no word
@@ -98,6 +101,8 @@ bool zhuyin_erase(ZhuyinComposition& zhuyin, std::size_t index);
 // closes the window; going by word, what is left of the marked word or the next one is marked. False (nothing
 // changes) when there is no such pick.
 bool zhuyin_pick(ZhuyinComposition& zhuyin, std::size_t index);
+// Append the marked word's keys (or the first choice's) to page one, or start page two if it is full.
+void zhuyin_add_raw_pick(ZhuyinComposition& zhuyin, std::vector<CandidateEntry>& entries, int page_size);
 void zhuyin_close_window(ZhuyinComposition& zhuyin);
 // The word marked; null when not going by word.
 const ZhuyinComposition::Piece* zhuyin_marked_word(const ZhuyinComposition& zhuyin);
@@ -117,6 +122,8 @@ std::string zhuyin_keys(const ZhuyinComposition& zhuyin, std::size_t first, std:
 
 // The keys typed for them, by syllable; empty when they are not known of all.
 std::vector<std::string> zhuyin_typed(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count);
+// Joined exactly as typed, including tone keys (even Space), without the pinyin separators.
+std::string zhuyin_raw_keys(const ZhuyinComposition& zhuyin, std::size_t first, std::size_t count);
 
 // How many syllables of the composition's active input are zhuyin syllables (its pieces between ');
 // 0 when the keys only stand for the syllable being typed, or do not match the state.

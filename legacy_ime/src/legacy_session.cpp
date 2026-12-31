@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <cxxime/host_trace.h>
+#include <cxxime/native_edit.h>
 
 #include "legacy_trace.h"
 
@@ -27,6 +28,24 @@ DWORD conversion_mode_from_status(const cxxime::ImeStatus& status) {
         conversion |= IME_CMODE_FULLSHAPE;
     }
     return conversion;
+}
+
+// IMM has no TSF input scope. Check a native password control only when
+// attached to this very HIMC. Never ask for text.
+uint64_t language_flags(HIMC himc, UINT key, uint32_t modifiers, bool up) {
+    const bool modifier = key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU ||
+                          (key >= VK_LSHIFT && key <= VK_RMENU) || key == VK_LWIN || key == VK_RWIN;
+    const bool shortcut = (modifiers & (cxxime::kKeyModifierControl | cxxime::kKeyModifierAlt)) ||
+                          (key == VK_SPACE && (modifiers & cxxime::kKeyModifierShift)) ||
+                          (key >= VK_F1 && key <= VK_F11);
+    if (key == VK_CAPITAL || !(modifier ? up : !up && shortcut)) return 0;
+    const auto flags = up ? 0 : cxxime::kLegacyShortcut;
+    const HWND focus = GetFocus();
+    if (cxxime::native_edit_scope(focus) != cxxime::NativeEditScope::kPassword) return flags;
+    HIMC active = ImmGetContext(focus);
+    if (active) ImmReleaseContext(focus, active);
+    if (!active || active != himc || GetFocus() != focus) return flags;
+    return flags | cxxime::kAppLanguagePrivate;
 }
 
 void ensure_default_input_forms(LPINPUTCONTEXT input_context) {
@@ -75,12 +94,30 @@ void LegacyImeSession::select(bool selected) {
 }
 
 void LegacyImeSession::set_active(bool active) {
+    if (!active) mixed_press_ = {};
     if (active) {
         initialize_input_context();
-        ensure_session();
-        if (session_id_ != 0) {
-            client_.focus_in(session_id_);
+        // A new connection already focuses and syncs Caps Lock in ensure_session.
+        // For a reused HIMC another window of this app may have switched since.
+        if (session_id_ && client_.is_connected()) {
+            cxxime::ImeStatus status = {};
+            if (client_.focus_in(session_id_, &status)) {
+                // Caps Lock may have changed while another input method was active.
+                // initialize_input_context just sampled the physical toggle.
+                if (status.caps_lock() == caps_lock_) {
+                    sync_status_to_input_context(status);
+                    return;
+                }
+                cxxime::IPCResponse response = {};
+                if (client_.sync_caps_lock(session_id_, caps_lock_, response) &&
+                    response.status == cxxime::IPCStatus::OK) {
+                    sync_status_to_input_context(response.ime_status);
+                    return;
+                }
+            }
+            end_server_session();
         }
+        ensure_session();
         return;
     }
 
@@ -107,10 +144,13 @@ bool LegacyImeSession::process_key(UINT key_code, LPARAM key_data, const BYTE* k
     }
 
     cxxime::IPCResponse response = {};
-    if (!send_key(key_code, modifiers, is_key_up, &response)) {
+    const bool repeat = !is_key_up && (static_cast<uint32_t>(key_data) & (1u << 30)) != 0;
+    if (const auto held = mixed_press_.continuation(key_code, is_key_up, repeat)) return *held;
+    if (!send_key(key_code, modifiers, is_key_up, &response, repeat)) {
         return false;
     }
-    const bool eaten = should_eat_response(response, key_code, was_composing);
+    const bool eaten = mixed_press_.decision(key_code, response).value_or(
+        should_eat_response(response, key_code, was_composing));
     if (!composing_ && !candidate_open_) {
         host_trace_session_.reset_composition();
     }
@@ -138,17 +178,24 @@ bool LegacyImeSession::process_alt_combination(const cxxime::HookedKey& key) {
     last_engine_calls_ = 0;
     const uint32_t caps = (GetKeyState(VK_CAPITAL) & 0x0001) ? cxxime::kKeyModifierCapsLock : 0;
     cxxime::IPCResponse response = {};
-    return send_key(key.vk, key.modifiers | caps, key.up, &response) && response.key_handled;
+    if (const auto held = mixed_press_.continuation(key.vk, key.up, key.repeat)) return *held;
+    if (!send_key(key.vk, key.modifiers | caps, key.up, &response, key.repeat)) return false;
+    return mixed_press_.decision(key.vk, response).value_or(response.key_handled != 0);
 }
 
 bool LegacyImeSession::send_key(uint32_t key_code, uint32_t modifiers, bool is_key_up,
-                                cxxime::IPCResponse* out) {
+                                cxxime::IPCResponse* out, bool repeat) {
     if (!ImmGetOpenStatus(himc_) || !ensure_session()) {
         return false;
     }
     cxxime::IPCResponse& response = *out;
+    const auto send = [&]() {
+        auto flags = language_flags(himc_, key_code, modifiers, is_key_up);
+        if (repeat && (flags & cxxime::kLegacyShortcut)) flags |= cxxime::kLegacyShortcutRepeat;
+        return client_.process_key(session_id_, key_code, modifiers, response, is_key_up, {}, {}, false, flags);
+    };
     ++last_engine_calls_;
-    if (!client_.process_key(session_id_, key_code, modifiers, response, is_key_up) ||
+    if (!send() ||
         response.status == cxxime::IPCStatus::ERR_INVALID_SESSION) {
         end_server_session();
         if (!ensure_session()) {
@@ -156,7 +203,7 @@ bool LegacyImeSession::send_key(uint32_t key_code, uint32_t modifiers, bool is_k
         }
         response = {};
         ++last_engine_calls_;
-        if (!client_.process_key(session_id_, key_code, modifiers, response, is_key_up)) {
+        if (!send()) {
             return false;
         }
     }

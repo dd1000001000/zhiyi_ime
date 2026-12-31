@@ -100,7 +100,10 @@ public:
     std::vector<Candidate> lookup(const std::string& code_prefix, int limit = 10, QueryTrace* trace = nullptr);
     std::vector<Candidate> lookup_by_syllables(const std::vector<std::string>& syllables, int limit = 10, QueryTrace* trace = nullptr);
     // Budget-aware versions (hot path — with deadline and scan limits)
-    std::vector<Candidate> lookup(const std::string& code_prefix, int limit, const QueryBudget& budget, QueryTrace* trace = nullptr);
+    // A Wubi sentence needs exact matches even for a short last group. Exclude longer codes
+    // before merging and deduplicating the system, imported and user dictionaries.
+    std::vector<Candidate> lookup(const std::string& code_prefix, int limit, const QueryBudget& budget,
+                                  QueryTrace* trace = nullptr, bool exact_only = false);
     std::vector<Candidate> lookup_by_syllables(const std::vector<std::string>& syllables, int limit, const QueryBudget& budget, QueryTrace* trace = nullptr);
     // `exact_only`: the words of exactly these syllables, no longer ones (no prefix entry read).
     std::vector<Candidate> lookup_by_ids(const std::vector<uint32_t>& ids, int limit = 10,

@@ -3,6 +3,7 @@
 #include <cxxime/renderer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include <cxxime/config.h>
@@ -39,8 +40,8 @@ static void line_metrics(IDWriteFactory* factory, IDWriteTextFormat* format, flo
     *height = 0;
     *baseline = 0;
     IDWriteTextLayout* layout = nullptr;
-    if (FAILED(factory->CreateTextLayout(L"\x56FD" L"Ag", 3, format, 10000.0f, 10000.0f,
-                                         &layout)) ||
+    if (FAILED(factory->CreateGdiCompatibleTextLayout(L"\x56FD" L"Ag", 3, format, 10000.0f, 10000.0f,
+                                                      1.0f, nullptr, FALSE, &layout)) ||
         !layout) {
         return;
     }
@@ -123,8 +124,9 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi, bool per_pixel_alpha)
         finalize();
         return false;
     }
-    float fsize = (float)theme.font_size * dpi / 72.0f;
-    float psize = (float)theme.preedit_font_size * dpi / 72.0f;
+    // Match LayoutFont and the preedit's CreateFontW: round each size once, after scaling.
+    const float fsize = static_cast<float>(MulDiv(theme.font_size, dpi, 72));
+    const float psize = static_cast<float>(MulDiv(theme.preedit_font_size, dpi, 72));
     fmt_left_ = mkfmt(dwrite_factory_, theme.font_name.c_str(), fsize,
                         DWRITE_TEXT_ALIGNMENT_LEADING);
     fmt_right_ = mkfmt(dwrite_factory_, theme.font_name.c_str(), fsize,
@@ -134,7 +136,7 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi, bool per_pixel_alpha)
     fmt_small_ = mkfmt(dwrite_factory_, theme.font_name.c_str(), 9.0f * dpi / 72.0f,
                         DWRITE_TEXT_ALIGNMENT_CENTER);
     fmt_gloss_ = mkfmt(dwrite_factory_, theme.font_name.c_str(),
-                       (float)gloss_font_point(theme.font_size) * dpi / 72.0f,
+                       static_cast<float>(MulDiv(gloss_font_point(theme.font_size), dpi, 72)),
                        DWRITE_TEXT_ALIGNMENT_LEADING);
     if (!fmt_left_ || !fmt_right_ || !fmt_preedit_ || !fmt_small_ || !fmt_gloss_) {
         finalize();
@@ -145,10 +147,11 @@ bool D2DRenderer::initialize(const Theme& theme, UINT dpi, bool per_pixel_alpha)
         fmt_gloss_->SetTrimming(&trimming, gloss_ellipsis_);
     }
     // The glass look's smaller labels and annotations, placed on the candidates' baseline.
-    fmt_label_ = mkfmt(dwrite_factory_, theme.font_name.c_str(), fsize * kGlassLabelScale,
+    const auto scaled = [&](float scale) { return std::round(theme.font_size * scale * dpi / 72.0f); };
+    fmt_label_ = mkfmt(dwrite_factory_, theme.font_name.c_str(), scaled(kGlassLabelScale),
                        DWRITE_TEXT_ALIGNMENT_LEADING);
     fmt_annotation_ = mkfmt(dwrite_factory_, theme.font_name.c_str(),
-                            fsize * kGlassAnnotationScale, DWRITE_TEXT_ALIGNMENT_LEADING);
+                            scaled(kGlassAnnotationScale), DWRITE_TEXT_ALIGNMENT_LEADING);
     render_target_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black), &scratch_);
     if (!fmt_label_ || !fmt_annotation_ || !scratch_) {
         finalize();
@@ -214,26 +217,7 @@ void D2DRenderer::draw_preedit(const RenderContext& ctx) {
             brush = run_brush;
         }
         if (ctx.high_contrast) brush = preedit_brush_;
-        const D2D1_RECT_F rect = {
-            static_cast<float>(run.rect.left), static_cast<float>(run.rect.top),
-            static_cast<float>(run.rect.right), static_cast<float>(run.rect.bottom),
-        };
-        const UINT32 length = static_cast<UINT32>(text.length());
-        IDWriteTextLayout* layout = nullptr;
-        if (run.kind == PreeditRunKind::Corrected &&
-            SUCCEEDED(dwrite_factory_->CreateTextLayout(text.c_str(), length, fmt_preedit_,
-                                                        rect.right - rect.left,
-                                                        rect.bottom - rect.top, &layout)) &&
-            layout) {
-            // Issue #64: struck through as well (the only mark left in high contrast).
-            layout->SetStrikethrough(TRUE, {0, length});
-            render_target_->DrawTextLayout({rect.left, rect.top}, layout, brush,
-                                           D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-            layout->Release();
-        } else {
-            render_target_->DrawText(text.c_str(), length, fmt_preedit_, rect, brush,
-                                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-        }
+        draw_text(text, fmt_preedit_, run.rect, brush, run.kind == PreeditRunKind::Corrected);
         if (run_brush) run_brush->Release();
     }
 
@@ -483,55 +467,32 @@ HRESULT D2DRenderer::render(HDC hdc, const RECT& rect, const RenderContext& ctx)
         }
         // Label
         const std::wstring label = cr.label.empty() ? candidate_label(i) : cr.label;
-        D2D1_RECT_F lr = {(float)cr.label_rect.left, (float)cr.label_rect.top,
-                          (float)cr.label_rect.right, (float)cr.label_rect.bottom};
-        if (cr.label_hidden) {
-            // Issue #69: a row of the expanded panel other than the highlight's.
-        } else if (glass) {
-            draw_on_baseline(label, fmt_label_, label_baseline_, cr.label_rect,
-                             hl ? static_cast<ID2D1Brush*>(on_pill) : label_brush_);
-        } else {
-            render_target_->DrawText(label.c_str(), (UINT32)label.length(), fmt_right_, lr,
-                                     hl ? highlight_label_brush_ : label_brush_);
+        if (!cr.label_hidden) {
+            if (glass) {
+                draw_text(label, fmt_label_, cr.label_rect, hl ? on_pill : label_brush_);
+            } else {
+                draw_text(label, fmt_right_, cr.label_rect, hl ? highlight_label_brush_ : label_brush_);
+            }
         }
         // Text
-        auto wt = dec(cr.text);
-        D2D1_RECT_F tr = {(float)cr.text_rect.left, (float)cr.text_rect.top,
-                          (float)cr.text_rect.right, (float)cr.text_rect.bottom};
         ID2D1SolidColorBrush* text_brush =
             hl ? highlight_text_brush_
                : !ctx.candidates_greyed ? text_brush_
                : glass ? greyed_brush : comment_brush_;
-        // Emoji candidates in colour.
-        render_target_->DrawText(wt.c_str(), (UINT32)wt.length(), fmt_left_, tr, text_brush,
-                                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        draw_text(dec(cr.text), fmt_left_, cr.text_rect, text_brush);
         if (!cr.comment.empty()) {
-            auto wc = dec(cr.comment);
-            D2D1_RECT_F comment_rect = {
-                (float)cr.comment_rect.left, (float)cr.comment_rect.top,
-                (float)cr.comment_rect.right, (float)cr.comment_rect.bottom,
-            };
             if (glass) {
-                draw_on_baseline(wc, fmt_annotation_, annotation_baseline_, cr.comment_rect,
-                                 hl ? static_cast<ID2D1Brush*>(on_pill) : comment_brush_);
+                draw_text(dec(cr.comment), fmt_annotation_, cr.comment_rect, hl ? on_pill : comment_brush_);
             } else {
-                auto* brush =
-                    hl ? highlight_comment_brush_ : (hv ? text_brush_ : comment_brush_);
-                render_target_->DrawText(wc.c_str(), (UINT32)wc.length(), fmt_left_,
-                                         comment_rect, brush);
+                auto* brush = hl ? highlight_comment_brush_ : (hv ? text_brush_ : comment_brush_);
+                draw_text(dec(cr.comment), fmt_left_, cr.comment_rect, brush);
             }
         }
         if (!cr.gloss.empty() && fmt_gloss_) {
             ID2D1SolidColorBrush* brush = hl ? on_pill : comment_brush_;
             if (glass && !hl) brush = scratch(ctx.theme->glass.gloss);
             for (const auto& [line, line_rect] : gloss_lines(cr)) {
-                auto wg = dec(line);
-                D2D1_RECT_F gloss_rect = {
-                    (float)line_rect.left, (float)line_rect.top,
-                    (float)line_rect.right, (float)line_rect.bottom,
-                };
-                render_target_->DrawText(wg.c_str(), (UINT32)wg.length(), fmt_gloss_, gloss_rect,
-                                         brush);
+                draw_text(dec(line), fmt_gloss_, line_rect, brush);
             }
         }
         if (recommended) {
@@ -747,17 +708,30 @@ ID2D1SolidColorBrush* D2DRenderer::scratch(const Color& color) {
     return scratch_;
 }
 
-void D2DRenderer::draw_on_baseline(const std::wstring& text, IDWriteTextFormat* format,
-                                   float baseline, const RECT& row, ID2D1Brush* brush) {
-    // fmt_left_ centres its line in the row: the candidates' baseline is there.
-    const float row_height = static_cast<float>(row.bottom - row.top);
-    const float main_baseline =
-        static_cast<float>(row.top) + (row_height - main_line_height_) / 2.0f + main_baseline_;
-    const float top = main_baseline - baseline;
-    render_target_->DrawText(text.c_str(), static_cast<UINT32>(text.length()), format,
-                             D2D1::RectF(static_cast<float>(row.left), top,
-                                         static_cast<float>(row.right) + row_height, top + row_height),
-                             brush);
+void D2DRenderer::draw_text(const std::wstring& text, IDWriteTextFormat* format, const RECT& row,
+                            ID2D1Brush* brush, bool corrected) {
+    if (text.empty() || IsRectEmpty(&row)) return;
+    const UINT32 length = static_cast<UINT32>(text.size());
+    const float height = static_cast<float>(row.bottom - row.top);
+    // Layout uses GDI advances in physical pixels. Natural advances can cause DirectWrite
+    // to trim a whole character, even for a run of two letters before the caret.
+    IDWriteTextLayout* layout = nullptr;
+    if (FAILED(dwrite_factory_->CreateGdiCompatibleTextLayout(
+            text.c_str(), length, format, static_cast<float>(row.right - row.left), height,
+            1.0f, nullptr, FALSE, &layout)) || !layout) {
+        return;
+    }
+    float top = static_cast<float>(row.top);
+    if (format == fmt_label_ || format == fmt_annotation_) {
+        // The smaller glass fonts share the baseline of the centred candidate.
+        const float baseline = format == fmt_label_ ? label_baseline_ : annotation_baseline_;
+        top += (height - main_line_height_) / 2.0f + main_baseline_ - baseline;
+    }
+    // Issue #64: the strike is the only correction mark left in high contrast.
+    if (corrected) layout->SetStrikethrough(TRUE, {0, length});
+    render_target_->DrawTextLayout({static_cast<float>(row.left), top}, layout, brush,
+                                   D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    layout->Release();
 }
 
 void D2DRenderer::draw_glass_box(const RenderContext& ctx, const D2D1_SIZE_F& size) {

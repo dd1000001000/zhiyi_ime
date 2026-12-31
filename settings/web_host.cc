@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -31,7 +32,11 @@
 #include <json.hpp>
 
 #include <cxxime/aux_code.h>
+#include <cxxime/control_client.h>
 #include <cxxime/data_path.h>
+#include <cxxime/dictionary_manifest.h>
+#include <cxxime/update.h>
+#include <cxxime/utf8_path.h>
 #include <cxxime/server_launcher.h>
 #include <cxxime/settings_route.h>
 #include <cxxime/version.h>
@@ -143,6 +148,7 @@ bool starts_with(const std::wstring& text, const wchar_t* prefix) {
 std::wstring exe_folder() {
     wchar_t path[MAX_PATH * 2] = {};
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH * 2);
+    if (length == 0 || length >= MAX_PATH * 2) return {};
     std::wstring folder(path, length);
     const std::size_t slash = folder.find_last_of(L"\\/");
     return slash == std::wstring::npos ? std::wstring() : folder.substr(0, slash);
@@ -310,6 +316,10 @@ public:
     std::vector<std::pair<std::string, std::string>> languages() override;
     bool read_config(Config& config) override { return read_config_files(config, &failed_path_); }
     void save_async(const std::string& user_json, std::function<void(const SaveResult&)> done) override;
+    void clear_app_languages_async(std::function<void(bool)> done) override;
+    bool input_manifest(DictionaryManifest& manifest, nlohmann::json& lock) override;
+    void change_hant_async(HantAction action, const std::wstring& archive, std::shared_ptr<HantDownload> download,
+                           std::function<void(int)> done) override;
     std::vector<schemes::Choice> scheme_choices(SchemeKind kind, const std::string& configured) override {
         return schemes::list_choices(kind, configured, user_data_path("schemes"), chinese());
     }
@@ -414,10 +424,117 @@ nlohmann::json WebSettingsWindow::strings_for(const std::string& code) {
     return out;
 }
 
-void WebSettingsWindow::post_to_window(std::function<void()> task) {
+void post_window_task(HWND window, std::function<void()> task) {
     if (!task) return;
     auto* heap = new std::function<void()>(std::move(task));
-    if (!hwnd_ || !PostMessageW(hwnd_, kRunMessage, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+    if (!window || !PostMessageW(window, kRunMessage, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+}
+
+void WebSettingsWindow::post_to_window(std::function<void()> task) {
+    post_window_task(hwnd_, std::move(task));
+}
+
+void WebSettingsWindow::clear_app_languages_async(std::function<void(bool)> done) {
+    if (test_mode()) return done(false);
+    std::thread([window = hwnd_, done = std::move(done)] {
+        const bool ok = start_server_and_wait() && clear_app_languages();
+        post_window_task(window, [done, ok] { done(ok); });
+    }).detach();
+}
+
+bool WebSettingsWindow::input_manifest(DictionaryManifest& manifest, nlohmann::json& lock) {
+    if (test_mode() || !load_dictionary_manifest(dictionary_manifest_default_path(), manifest)) return false;
+    const auto folder = exe_folder();
+    if (!manifest.hant_content_id.empty() && !folder.empty() &&
+        file_exists(folder + L"\\zhiyi-installer-helper.exe")) {
+        std::string contents;
+        const auto lock_path = folder + L"\\data\\hant-pack.lock.json";
+        if (read_text_file_utf8(utf8_of(lock_path.c_str()), &contents, 64 * 1024)) {
+            lock = nlohmann::json::parse(contents, nullptr, false);
+        }
+    }
+    return true;
+}
+
+// Called only after confirmation. The helper validates the registered install and its own lock.
+int run_hant_helper(HWND owner, WebApiHost::HantAction action, const std::wstring& archive) {
+    const auto folder = exe_folder();
+    const auto helper = folder + L"\\zhiyi-installer-helper.exe";
+    if (folder.empty() || !file_exists(helper)) return 10;
+    const bool remove = action == WebApiHost::HantAction::kUninstall;
+    std::wstring args = remove ? L"--uninstall-hant" : L"--install-hant";
+    if (!archive.empty()) {
+        if (remove) return 10;
+        // Only the native picker or our download supplies this path.
+        if (!std::filesystem::path(archive).is_absolute() || archive.find(L'"') != std::wstring::npos ||
+            !file_exists(archive) ||
+            archive.size() < 5 || _wcsicmp(archive.c_str() + archive.size() - 4, L".zip") != 0) return 12;
+        args += L" \"" + archive + L"\"";
+    }
+    SHELLEXECUTEINFOW launch = {};
+    launch.cbSize = sizeof(launch);
+    launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    launch.hwnd = owner;
+    launch.lpVerb = L"runas";
+    launch.lpFile = helper.c_str();
+    launch.lpDirectory = folder.c_str();
+    launch.lpParameters = args.c_str();
+    launch.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&launch)) {
+        const DWORD error = GetLastError();
+        return error == ERROR_CANCELLED || error == ERROR_TIMEOUT ? -2 : -1;
+    }
+    if (!launch.hProcess) return -1;
+    DWORD code = 0;
+    const bool ended = WaitForSingleObject(launch.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+                       GetExitCodeProcess(launch.hProcess, &code);
+    CloseHandle(launch.hProcess);
+    return ended ? static_cast<int>(code) : -1;
+}
+
+// Download without elevation. The installer copies the ZIP into protected staging and
+// independently checks it against the lock of the registered version before publishing.
+int download_hant(HWND window, const std::shared_ptr<WebApiHost::HantDownload>& request) try {
+    namespace fs = std::filesystem;
+    // The validated name includes the pack content ID. A later attempt reuses
+    // the verified ZIP, or the downloader resumes the adjacent .part file.
+    const auto& archive = request->archive;
+    const fs::path folder = wide(default_local_data_dir() + "updates");
+    if (!folder.is_absolute()) return 14;
+    fs::create_directories(folder);
+    const auto path = folder / archive.file;
+    std::uint64_t last = 0;
+    auto progress = [window, request, &last](std::uint64_t done, std::uint64_t total) {
+        if (done && done != total && done / 1000000 == last / 1000000) return;
+        last = done;
+        post_window_task(window, [request, done, total] { request->progress(done, total); });
+    };
+    std::error_code ec;
+    std::string hash;
+    if (fs::file_size(path, ec) != archive.size || ec ||
+        !update::sha256_file(path.wstring(), &hash) || hash != archive.sha256) {
+        const auto status = update::download_translator_file(archive, path.wstring(), progress, &request->cancel);
+        if (request->cancel || status == update::Status::kCancelled) return -2;
+        if (status != update::Status::kOk) return status == update::Status::kDisk ? 14 : 13;
+    }
+    post_window_task(window, [request] { request->progress(0, 0); });
+    if (request->cancel || !IsWindow(window)) return -2;
+    const int code = run_hant_helper(window, WebApiHost::HantAction::kInstall, path.wstring());
+    if (code == 0 || code == 12) fs::remove(path, ec);
+    return code == -2 ? 16 : code;  // UAC declined, distinct from cancelling the download
+} catch (...) {
+    return 14;
+}
+
+void WebSettingsWindow::change_hant_async(HantAction action, const std::wstring& archive,
+                                          std::shared_ptr<HantDownload> download, std::function<void(int)> done) {
+    if (test_mode() || (action == HantAction::kUninstall && download)) return done(-1);
+    std::thread([window = hwnd_, action, archive, download = std::move(download), done = std::move(done)] {
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const int code = FAILED(init) ? -1 : download ? download_hant(window, download) : run_hant_helper(window, action, archive);
+        if (SUCCEEDED(init)) CoUninitialize();
+        post_window_task(window, [done, code] { done(code); });
+    }).detach();
 }
 
 void WebSettingsWindow::pick_file(const FilePick& request, std::function<void(bool, const std::wstring&)> done) {
@@ -1070,6 +1187,7 @@ LRESULT CALLBACK WebSettingsWindow::window_proc(HWND window, UINT message, WPARA
 
 LRESULT WebSettingsWindow::handle(UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == navigate_message() && message != 0) {  // opened again from the IME
+        if (api_.refresh_input_manifest) api_.refresh_input_manifest();
         api_.refresh_from_disk();
         // Also the page app.init opens, for a request that comes while the page is still loading
         // (the event below would find no page to listen).
@@ -1081,7 +1199,10 @@ LRESULT WebSettingsWindow::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     if (message == input_state_message() && message != 0) {  // the panel follows the switch key
-        if (webview_ && !selftest_) api_.input_state_changed();
+        if (webview_ && !selftest_) {
+            if (wparam == 1 && api_.refresh_input_manifest) api_.refresh_input_manifest();
+            api_.input_state_changed();
+        }
         return 0;
     }
     switch (message) {
@@ -1149,6 +1270,7 @@ LRESULT WebSettingsWindow::handle(UINT message, WPARAM wparam, LPARAM lparam) {
         DWORD other_process = 0;
         if (lparam) GetWindowThreadProcessId(reinterpret_cast<HWND>(lparam), &other_process);
         if (LOWORD(wparam) != WA_INACTIVE && webview_ && !selftest_ && other_process != GetCurrentProcessId()) {
+            if (api_.refresh_input_manifest) api_.refresh_input_manifest();
             api_.refresh_from_disk();
         }
         break;

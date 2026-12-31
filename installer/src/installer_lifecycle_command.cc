@@ -1,6 +1,7 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 
 #include "installer_lifecycle_command.h"
+#include "installer_hant.h"
 
 #include <algorithm>
 #include <string>
@@ -67,6 +68,7 @@ int collect_install_garbage_command(const wchar_t* root, const wchar_t* result_p
     InstallLifecycleResult result;
     unsigned long error = ERROR_SUCCESS;
     const bool collected = collect_install_garbage(root, &result, &error);
+    if (collected) collect_hant_garbage(root);
     return command_result(collected && write_install_lifecycle_result(result_path, result, &error),
                           error);
 }

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // U mode and V mode (issue #41, docs/uv-mode.md), as in Microsoft Pinyin. In full pinyin a u or
-// v typed first starts them (no syllable starts with either); in shuangpin and Wubi, Shift+U and
-// Shift+V.
+// v typed first starts them (including Wubi's temporary pinyin). Shuangpin and non-Wubi
+// tables use Shift+U and Shift+V.
 //
 // V mode turns what follows the v into text:
 //   v123          一百二十三 壹佰贰拾叁 一二三 壹贰叁 一百二十三元 壹佰贰拾叁元整 CXXIII
@@ -33,6 +33,11 @@ namespace cxxime {
 inline constexpr char kUModePrefix = 'u';
 inline constexpr char kVModePrefix = 'v';
 
+// Shift+U/V keep the letters as typed in the preedit. Only lookups use lowercase keys.
+inline constexpr char uv_lookup_key(char key) {
+    return key >= 'A' && key <= 'Z' ? static_cast<char>(key - 'A' + 'a') : key;
+}
+
 struct UvCandidate {
     std::string text;
     std::string comment;  // shown after the text (U mode: the readings)
@@ -45,6 +50,9 @@ std::vector<UvCandidate> v_mode_candidates(std::string_view input);
 // Whether the letters choose candidates now (labels a, b, c ...): not while a code (u..., gb...)
 // or a function name is being typed.
 bool v_mode_letters_choose(std::string_view input);
+// In Shift+V, a digit chooses a candidate after a word, unless it can still
+// extend a character code. Takes the original keys after the V.
+bool shifted_v_digits_choose(std::string_view input);
 // The keys V mode takes as input besides letters and digits.
 bool is_v_mode_symbol(char ch);
 

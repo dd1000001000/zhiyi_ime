@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// Issue #128 (style.language_notice): after the user switches the input language, the language switched to stands for a
+// Issue #128 (style.language_notice): only after the user switches languages, the current language appears for a
 // moment just below the text caret, one character on a tinted background. The window never takes the focus or a click.
 // Used on one thread, whose messages end it: the one with the server's candidate window, or, in the programs the server
 // cannot draw over (issue #131), the program's own.

@@ -313,9 +313,10 @@ bool IpcClient::end_session(uint32_t session_id) {
 bool IpcClient::process_key(uint32_t session_id, uint32_t key_code, uint32_t modifiers,
                             IPCResponse& response, bool is_key_up,
                             CandidateUiContext candidate_ui, const CaretText& caret,
-                            bool typed_may_be_logged) {
+                            bool typed_may_be_logged, uint64_t language_flags) {
     IPCRequest req = {};
     req.command = IPCCommand::PROCESS_KEY;
+    req.client_capabilities = language_flags;
     req.session_id = session_id;
     req.key_code = key_code;
     req.modifiers = modifiers;
@@ -417,13 +418,15 @@ bool IpcClient::clear_composition(uint32_t session_id) {
     return send_request(req, resp) && resp.status == IPCStatus::OK;
 }
 
-bool IpcClient::focus_in(uint32_t session_id) {
+bool IpcClient::focus_in(uint32_t session_id, ImeStatus* status) {
     IPCRequest req = {};
     req.command = IPCCommand::FOCUS_IN;
     req.session_id = session_id;
 
     IPCResponse resp = {};
-    return send_request(req, resp);
+    if (!send_request(req, resp) || resp.status != IPCStatus::OK) return false;
+    if (status) *status = resp.ime_status;
+    return true;
 }
 
 bool IpcClient::set_input_target(uint32_t session_id, const std::string& app,
@@ -534,25 +537,28 @@ bool IpcClient::set_chinese_mode(uint32_t session_id, bool chinese_mode,
 }
 
 bool IpcClient::set_language(uint32_t session_id, LanguageCommand language,
-                             IPCResponse& response) {
+                             IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
     req.command = IPCCommand::SET_LANGUAGE;
+    req.client_capabilities = language_flags;
     req.session_id = session_id;
     req.candidate_index = static_cast<uint32_t>(language);
     return send_request(req, response);
 }
 
 bool IpcClient::set_input_style(uint32_t session_id, bool english_style, bool value,
-                                IPCResponse& response) {
+                                IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
+    req.client_capabilities = language_flags;
     req.command = IPCCommand::SET_INPUT_STYLE;
     req.session_id = session_id;
     req.candidate_index = (english_style ? 1u : 0u) | (value ? 2u : 0u);
     return send_request(req, response);
 }
 
-bool IpcClient::set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResponse& response) {
+bool IpcClient::set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
+    req.client_capabilities = language_flags;
     req.command = IPCCommand::SET_INPUT_STYLE;
     req.session_id = session_id;
     req.candidate_index = (style == PinyinStyle::kInitials ? 2u : 0u) |
@@ -560,38 +566,43 @@ bool IpcClient::set_pinyin_style(uint32_t session_id, PinyinStyle style, IPCResp
     return send_request(req, response);
 }
 
-bool IpcClient::set_traditional_method(uint32_t session_id, bool zhuyin, IPCResponse& response) {
+bool IpcClient::set_traditional_method(uint32_t session_id, bool zhuyin, IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
+    req.client_capabilities = language_flags;
     req.command = IPCCommand::SET_INPUT_STYLE;
     req.session_id = session_id;
     req.candidate_index = zhuyin ? 8u : 16u;
     return send_request(req, response);
 }
 
-bool IpcClient::set_traditional_table(uint32_t session_id, uint32_t table, IPCResponse& response) {
+bool IpcClient::set_traditional_table(uint32_t session_id, uint32_t table, IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
+    req.client_capabilities = language_flags;
     req.command = IPCCommand::SET_INPUT_STYLE;
     req.session_id = session_id;
     req.candidate_index = 32u | (table << 8);
     return send_request(req, response);
 }
 
-bool IpcClient::toggle_shape(uint32_t session_id, IPCResponse& response) {
+bool IpcClient::toggle_shape(uint32_t session_id, IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
+    req.client_capabilities = language_flags;
     req.command = IPCCommand::TOGGLE_SHAPE;
     req.session_id = session_id;
     return send_request(req, response);
 }
 
-bool IpcClient::toggle_punct(uint32_t session_id, IPCResponse& response) {
+bool IpcClient::toggle_punct(uint32_t session_id, IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
     req.command = IPCCommand::TOGGLE_PUNCT;
+    req.client_capabilities = language_flags;
     req.session_id = session_id;
     return send_request(req, response);
 }
 
-bool IpcClient::switch_input_mode(uint32_t session_id, InputMode mode, IPCResponse& response) {
+bool IpcClient::switch_input_mode(uint32_t session_id, InputMode mode, IPCResponse& response, uint64_t language_flags) {
     IPCRequest req = {};
+    req.client_capabilities = language_flags;
     req.command = IPCCommand::SWITCH_INPUT_MODE;
     req.session_id = session_id;
     req.candidate_index = static_cast<uint32_t>(mode);

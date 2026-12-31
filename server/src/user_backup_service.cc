@@ -1388,9 +1388,7 @@ bool UserBackupService::handle_request(const std::string& payload, std::string* 
         result.error_code = result.succeeded
                                 ? ERROR_SUCCESS
                                 : (error == ERROR_SUCCESS ? ERROR_INVALID_DATA : error);
-        if (result.succeeded) {
-            result.summary = archive.summary;
-        }
+        if (result.succeeded) result.summary = archive.summary;
         return cxxime::encode_user_backup_result(result, response_payload);
     }
 

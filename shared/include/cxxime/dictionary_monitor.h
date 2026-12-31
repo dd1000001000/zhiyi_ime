@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,13 +21,16 @@ struct DictionaryMonitorOptions {
     uint32_t max_retries = 5;
 };
 
-// Watches dictionary_manifest.json and calls on_change after a stable commit.
+// Watches dictionary_manifest.json and optional package markers. A marker can
+// live in a directory created only when the package is first installed.
 // Dictionary publishers must stage large files first, then atomically replace
 // the manifest as the final step. A false callback return keeps old resources
 // alive and lets the monitor retry a few times.
 class DictionaryMonitor {
 public:
     using ChangeCallback = std::function<bool()>;
+    enum class ReloadResult { kApplied, kDeferred, kFailed };
+    using ReloadCallback = std::function<ReloadResult()>;
 
     DictionaryMonitor();
     ~DictionaryMonitor();
@@ -37,14 +41,23 @@ public:
     bool start(const std::vector<std::string>& paths,
                ChangeCallback on_change,
                DictionaryMonitorOptions options = {});
+    // An open composition defers the update without spending the error retry budget.
+    bool start(const std::vector<std::string>& paths,
+               ReloadCallback on_change,
+               DictionaryMonitorOptions options = {});
+    // Sample before loading the first dictionary. Start the worker only once
+    // the server is ready for callbacks, keeping any intervening publication.
+    void prepare(const std::vector<std::string>& paths);
+    bool start_prepared(ReloadCallback on_change, DictionaryMonitorOptions options = {});
     void stop();
     bool running() const;
 
 private:
-    void watcher_func();
+    struct WatchState;
+    void watcher_func(WatchState state);
 
-    std::vector<std::string> paths_;
-    ChangeCallback on_change_;
+    std::unique_ptr<WatchState> baseline_;
+    ReloadCallback on_change_;
     DictionaryMonitorOptions options_;
     HANDLE stop_event_ = nullptr;
     std::thread watcher_thread_;

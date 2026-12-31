@@ -35,6 +35,51 @@ bool is_capital(char c) { return c >= 'A' && c <= 'Z'; }
 
 bool has_capital(const std::string& letters) { return std::any_of(letters.begin(), letters.end(), is_capital); }
 
+// The dictionary, alignment and group boundaries all use the lookup bytes. Keep
+// their spelling alongside them, including an auxiliary code with its preceding key.
+void append_letters(WordEditing& editing, const ActiveSegment& part) {
+    const std::string keys = part.typed_text();
+    if (keys != part.input && editing.typed_bytes.empty()) {
+        for (char c : editing.line) editing.typed_bytes.emplace_back(1, c);
+    }
+    if (!editing.typed_bytes.empty() || keys != part.input) {
+        std::size_t from = 0;
+        for (std::size_t i = 1; i <= part.input.size(); ++i) {
+            const std::size_t end = i == part.input.size() ? keys.size() : part.typed_offset(i);
+            editing.typed_bytes.push_back(keys.substr(from, end - from));
+            from = end;
+        }
+    }
+    editing.line += part.input;
+}
+
+// A correction can move a mark to another byte. Recover its original metadata
+// from the old composition, leaving the new byte positions and lookup case intact.
+void restore_keys(const CompositionState& before, const std::string& letters,
+                  const std::vector<std::string>& typed_bytes, std::size_t begin, const std::string& lookup,
+                  TypedCapitals& capitals, std::vector<AuxMark>& marks) {
+    for (std::size_t i = 0; i < lookup.size() && i < capitals.size(); ++i) {
+        const std::size_t at = begin + i;
+        if (at >= letters.size()) break;
+        const std::string* keys = at < typed_bytes.size() ? &typed_bytes[at] : nullptr;
+        const char typed = keys && !keys->empty() ? keys->front() : letters[at];
+        if (is_capital(typed) && !is_capital(lookup[i])) capitals.set(i);
+        if (!keys || keys->size() <= 1) continue;
+        const auto restore = [&](const AuxMark& mark) {
+            if (mark.text() != keys->substr(1)) return false;
+            marks.push_back(mark);
+            marks.back().at = i + 1;
+            return true;
+        };
+        const auto& active = before.active();
+        if (active.aux_active && restore(active.trailing_mark())) continue;
+        if (std::any_of(active.aux_marks.begin(), active.aux_marks.end(), restore)) continue;
+        for (const auto& segment : before.converted_segments()) {
+            if (std::any_of(segment.aux_marks.begin(), segment.aux_marks.end(), restore)) break;
+        }
+    }
+}
+
 bool has_chinese(const std::string& text) {
     for (std::size_t at = 0; at < text.size();) {
         if (is_han(utf8_code_point_at(text, &at))) return true;
@@ -408,14 +453,20 @@ std::optional<WordEditing> Engine::begin_word_editing(int visible_candidate_coun
     if (!context_.only_converted()) {
         const CandidateEntry* highlighted = context_.highlighted_entry();
         const auto* action = highlighted ? std::get_if<TextSelectionAction>(&highlighted->selection) : nullptr;
-        if (!action || action->consumed_input_bytes != input.size()) return std::nullopt;
+        if (!action || action->consumed_input_bytes != input.size() || highlighted->candidate.word_follower) return std::nullopt;
         first = *highlighted;
         ends = reading_of(*first).ends;
     }
 
     WordEditing editing;
-    for (const ConvertedSegment& segment : context_.composition().converted_segments()) editing.line += segment.raw_input;
-    editing.line += input;
+    for (const ConvertedSegment& segment : context_.composition().converted_segments()) {
+        ActiveSegment part;
+        part.input = segment.raw_input;
+        part.capitals = segment.capitals;
+        part.aux_marks = segment.aux_marks;
+        append_letters(editing, part);
+    }
+    append_letters(editing, context_.composition().active());
     kept_ = KeptComposition{context_, editing.line, {}};
     context_.reset();
     SpacedText shown(context_.word_spacing().on);
@@ -612,7 +663,8 @@ std::string Engine::as_first_typed(std::string letters) const {
     return letters;
 }
 
-void Engine::end_word_editing(const std::string& line, const MixedSentence& sentence, bool caret_back) {
+void Engine::end_word_editing(const std::string& line, const MixedSentence& sentence, bool caret_back,
+                              const std::vector<std::string>& typed_bytes) {
     if (!kept_) return;
     const std::string text = text_of(sentence), typed = as_first_typed(line);
     std::vector<ConvertedSegment> segments;
@@ -621,8 +673,15 @@ void Engine::end_word_editing(const std::string& line, const MixedSentence& sent
     context_ = kept.context;
     if (!segments.empty()) {
         CompositionState state = kept.context.composition();
+        std::size_t at = 0;
+        for (auto& segment : segments) {
+            restore_keys(kept.context.composition(), line, typed_bytes, at, segment.raw_input,
+                         segment.capitals, segment.aux_marks);
+            at += segment.raw_input.size();
+        }
         ConvertedSegment whole = unread_segment(text);
         whole.raw_input = typed;
+        restore_keys(kept.context.composition(), line, typed_bytes, 0, typed, whole.capitals, whole.aux_marks);
         if (state.set_converted(std::move(segments)) || state.set_converted({std::move(whole)})) {
             context_.replace_composition(std::move(state), {});
             return;
@@ -631,13 +690,16 @@ void Engine::end_word_editing(const std::string& line, const MixedSentence& sent
     if (!caret_back) context_.move_preedit_cursor_end();
 }
 
-void Engine::end_word_editing(const std::string& changed) {
+void Engine::end_word_editing(const std::string& changed, const std::vector<std::string>& typed_bytes) {
     if (!kept_) return;
     const std::string letters = as_first_typed(changed);
     const KeptComposition kept = *std::exchange(kept_, std::nullopt);
-    if (letters == kept.line) {
+    if (changed == kept.line) {
         context_ = kept.context;
     } else if (context_.start_composition(CompositionScheme::kPinyin, letters, letters.size())) {
+        ActiveSegment part = context_.composition().active();
+        restore_keys(kept.context.composition(), changed, typed_bytes, 0, letters, part.capitals, part.aux_marks);
+        context_.restore_active(std::move(part));
         list_current_composition(QueryDeadline::from_now(query_deadline_ms_));
     }
 }

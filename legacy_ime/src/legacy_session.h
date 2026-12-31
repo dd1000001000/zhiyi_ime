@@ -9,6 +9,7 @@
 #include <cxxime/input_limits.h>
 #include <cxxime/host_trace.h>
 #include <cxxime/key_event.h>
+#include <cxxime/legacy_shortcut.h>
 #include <cxxime/thread_key_hook.h>
 
 #include <memory>
@@ -50,7 +51,7 @@ private:
     // The key to the server and its answer applied; false when the keyboard is closed or the
     // server did not answer.
     bool send_key(uint32_t key_code, uint32_t modifiers, bool is_key_up,
-                  cxxime::IPCResponse* response);
+                  cxxime::IPCResponse* response, bool repeat = false);
     void end_server_session();
     void initialize_input_context();
     void finalize_input_context();
@@ -68,6 +69,7 @@ private:
 
     HIMC himc_ = nullptr;
     cxxime::IpcClient client_;
+    cxxime::LegacyMixedPress mixed_press_;
     uint32_t session_id_ = 0;
     bool composing_ = false;
     bool candidate_open_ = false;

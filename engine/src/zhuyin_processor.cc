@@ -393,13 +393,22 @@ void ZhuyinProcessor::open_window(Context& context) {
 
 std::optional<ProcessResult> ZhuyinProcessor::pick_key(const KeyEvent& event, Context& context) {
     ZhuyinComposition& zhuyin = context.zhuyin;
-    const int count = context.candidate_count();
-    const std::size_t page = static_cast<std::size_t>(std::max(context.translation().page_size, 1));
+    const int count = context.selectable_candidate_count();
     const auto pick = [&](int index) {
         if (index >= 0 && index < count) zhuyin_pick(zhuyin, zhuyin.pick_first + static_cast<std::size_t>(index));
         return ProcessResult::ACCEPTED;
     };
-    const bool more = zhuyin.pick_first + static_cast<std::size_t>(count) < zhuyin.picks.size();
+    const auto next_page = [&] {
+        const auto next = zhuyin.pick_first + static_cast<std::size_t>(count);
+        if (count <= 0 || next >= zhuyin.picks.size()) return;
+        zhuyin.pick_history.push_back(zhuyin.pick_first);
+        zhuyin.pick_first = next;
+    };
+    const auto previous_page = [&] {
+        if (zhuyin.pick_history.empty()) return;
+        zhuyin.pick_first = zhuyin.pick_history.back();
+        zhuyin.pick_history.pop_back();
+    };
     const char key = plain_key_char(event);
     if (is_digit(key)) return key == '0' ? ProcessResult::ACCEPTED : pick(key - '1');  // 1-9; 0 never
     switch (event.keycode) {
@@ -407,23 +416,23 @@ std::optional<ProcessResult> ZhuyinProcessor::pick_key(const KeyEvent& event, Co
         return pick(std::max(context.highlighted(), 0));
     case VK_SPACE:
     case VK_NEXT:
-        if (more) zhuyin.pick_first += static_cast<std::size_t>(count);
+        next_page();
         return ProcessResult::ACCEPTED;
     case VK_PRIOR:
-        zhuyin.pick_first -= std::min(zhuyin.pick_first, page);
+        previous_page();
         return ProcessResult::ACCEPTED;
     case VK_DOWN:
         if (context.highlighted() + 1 < count) {
             context.move_to_next_candidate();
-        } else if (more) {
-            zhuyin.pick_first += static_cast<std::size_t>(count);
+        } else {
+            next_page();
         }
         return ProcessResult::ACCEPTED;
     case VK_UP:
         if (context.highlighted() > 0) {
             context.move_to_previous_candidate();
         } else {
-            zhuyin.pick_first -= std::min(zhuyin.pick_first, page);
+            previous_page();
         }
         return ProcessResult::ACCEPTED;
     default:

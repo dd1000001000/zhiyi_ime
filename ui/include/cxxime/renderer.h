@@ -43,9 +43,8 @@ private:
     // Issue #69: the expanded panel's scroll bar and open / close button (when the context has
     // them); its cells are candidate rects like any other.
     void draw_expanded_panel_parts(const RenderContext& ctx);
-    // A smaller font's text on the baseline of candidate text centred in `row`.
-    void draw_on_baseline(const std::wstring& text, IDWriteTextFormat* format, float baseline,
-                          const RECT& row, ID2D1Brush* brush);
+    void draw_text(const std::wstring& text, IDWriteTextFormat* format, const RECT& row,
+                   ID2D1Brush* brush, bool corrected = false);
     ID2D1SolidColorBrush* scratch(const Color& color);
 
     bool per_pixel_alpha_ = false;

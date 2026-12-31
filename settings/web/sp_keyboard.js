@@ -51,14 +51,14 @@
     }).join("");
   }
 
-  function create(schemePath, ask) {
+  function create(schemePath, ask, titleKey) {
     ask = ask || function (ref) { return B.call("schemes.keys", { ref: ref }); };
     var scope = '[data-sp-kbd="' + CSS.escape(schemePath) + '"]';
     var kbRef = null;
 
     function html() {
       return '<div class="collapsible closed sp-kbd-wrap" data-sp-kbd="' + esc(schemePath) + '"><div class="inner"><div class="sp-kbd" role="group" aria-label="' +
-        esc(t("general.shuangpin_keyboard")) + '">' + keyboardHtml({}) + "</div></div></div>";
+        esc(t(titleKey || "general.shuangpin_keyboard")) + '">' + keyboardHtml({}) + "</div></div></div>";
     }
 
     function update(view, shown) {

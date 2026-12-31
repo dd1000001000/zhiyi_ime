@@ -74,11 +74,14 @@ public:
         std::string line;
         std::vector<bool> number_pad;
         bool converted = false;
+        std::vector<std::string> typed_bytes;
     };
     Letters take_letters();
     void read_anew(Letters letters);
     // Word editing: the engine's sentence, its last word marked. After prepare().
-    void open(cxxime::WordEditing words) { input_.open(std::move(words.line), std::move(words.sentence)); }
+    void open(cxxime::WordEditing words) {
+        input_.open(std::move(words.line), std::move(words.sentence), std::move(words.typed_bytes));
+    }
     bool ordinary() const { return setup_.ordinary; }
     // Word editing: a key-down does something to the line, is used up by it, or belongs to ordinary typing.
     enum class WordKey { kOwn, kEaten, kOther };
@@ -133,6 +136,7 @@ private:
         cxxime::MixedInput::Key key = cxxime::MixedInput::Key::kText;
         std::string text;
         bool starts = false;
+        char original_key = 0;  // punctuation already changed by the layout
     };
     // What is to be converted: the keys behind the kept groups, or the letters that were corrected.
     struct Task {

@@ -7,7 +7,7 @@
 // method in use; the page draws the answer. zhiyi-server's switch keys reach an open window as
 // config.changed + input.now (settings/web_api.h input_state_changed): they move the ● in the list and
 // never leave an open sub-page.
-// Traditional's row shows once its data is installed (view.input.hantReady); of its built-in methods
+// Traditional has a package row until its data is installed (view.input.hantReady). Of its built-in methods
 // (pinyin, shuangpin, 注音, 粵拼, 五笔 86（繁體）and the built-in tables) those whose files are not
 // installed have no row (view.input.hantMissing; impl_shape.md §2.8). A shape-code table (#76) is a
 // method row like any other (its panel and the import drawer: input_tables.js); the "Import a table…"
@@ -68,10 +68,16 @@
     return lang === "en" ? (value ? "words" : "letters") : value;
   }
   function now(v) { return (v && v.input && v.input.now) || { language: "zh_hans", method: "full" }; }
-  // 混输 is the last of the switch key's cycle while it is on (its switch and settings: 实验室 > 高级模型). While it is
-  // in use (now.mixed), none of the languages is.
-  function mixedOn(v) { return !!(v && v.input && v.input.mixedOn); }
-  function inUse(v, lang) { return lang === now(v).language && !now(v).mixed; }
+  // With per-app memory the settings page knows the default, not which app the user will type in.
+  function perApp(v) { return values(v)["languages.memory_scope"] === "app"; }
+  function memoryHint(v) {
+    if (!perApp(v)) return t("input.memory_global_hint");
+    var n = now(v);
+    return t("input.memory_app_hint", n.mixed ? t("playground.uni.mixed") : langName(n.language));
+  }
+  function mixedInUse(v) { return !perApp(v) && now(v).mixed; }
+  // 混输 has its own switch. While it is in use none of the ordinary languages is current.
+  function inUse(v, lang) { return !perApp(v) && lang === now(v).language && !now(v).mixed; }
   function inCycle(v, lang) { return cycle(v).indexOf(lang) >= 0; }
 
   // ---------------------------------------------------------------- state
@@ -94,6 +100,7 @@
     var key = nowKey();
     if (key === lastNow) return;
     lastNow = key;
+    if (perApp(v)) return;
     announce(t("input.now_is", n.mixed ? t("playground.uni.mixed") : pairName(n.language, n.method)));
   }
 
@@ -112,7 +119,6 @@
       return '<span class="in-chip' + (used ? " now" : "") + '" title="' + esc(name) + '">' + esc(text) + "</span>";
     };
     list = list.map(function (lang) { return chip(inUse(v, lang), langName(lang), badge(lang)); });
-    if (mixedOn(v)) list.push(chip(now(v).mixed, t("playground.uni.mixed"), t("input.badge_mixed")));
     var html = list.join('<span class="in-arrow" aria-hidden="true">→</span>');
     if (list.length > 1) html += '<span class="in-arrow" aria-hidden="true">→ …</span>';
     return '<span class="in-chips" id="in-chips">' + html + "</span>";
@@ -121,12 +127,20 @@
     var n = now(v);
     var hint = function (text) { return '<span class="in-hint">' + esc(text) + "</span>"; };
     return row({ anchor: "switch-lang", title: esc(t("input.switch_lang")),
-      desc: cycle(v).length > 1 || mixedOn(v) ? esc(t("input.switch_lang_hint")) : hint(t("input.only_one_lang")),
+      desc: cycle(v).length > 1 ? esc(t("input.switch_lang_hint")) : hint(t("input.only_one_lang")),
       ctl: '<span class="in-kbox">' + esc(keyText(v, "shortcuts.ascii_toggle")) + "</span>" + chips(v, langOrder(v)) }) +
       row({ anchor: "switch-method", title: esc(t("input.switch_method")),
-        desc: ticked(v, n.language).length > 1 ? esc(t("input.switch_method_hint")) : hint(t("input.only_one_method", langName(n.language))),
+        desc: perApp(v) || ticked(v, n.language).length > 1 ? esc(t("input.switch_method_hint")) : hint(t("input.only_one_method", langName(n.language))),
         ctl: '<span class="in-kbox">' + esc(keyText(v, "shortcuts.english_style")) + "</span>" +
-          '<button type="button" class="link" data-in-go="keys">' + esc(t("input.go_keys")) + "</button>" });
+          '<button type="button" class="link" data-in-go="keys">' + esc(t("input.go_keys")) + "</button>" }) +
+      (values(v)["playground.uni.mixed"] ? mixedRow(v) : "");
+  }
+  function mixedRow(v) {
+    var issue = v.input.mixedKeyIssue || (!v.input.mixedOn ? "input.mixed_unavailable" : "");
+    return row({ cls: "in-mixed", title: esc(t("playground.uni.mixed_key")) + (mixedInUse(v) ? tag(t("input.now_using"), true) : ""),
+      desc: esc(t(issue || "playground.uni.mixed_key_hint")), descCls: issue ? "warn-text" : "",
+      ctl: '<span class="in-kbox">' + esc(keyText(v, "shortcuts.mixed")) + "</span>" +
+        '<button type="button" class="link" data-in-go="mixed">' + esc(t("input.go_keys")) + "</button>" });
   }
 
   // ---------------------------------------------------------------- the list
@@ -170,14 +184,15 @@
     var cur = current(v, lang) === m;
     var last = on && shownTicked(v, lang).length === 1;
     var key = lang + "|" + m;
-    var dotText = t(cur ? "input.is_now" : "input.make_now");
+    var dotText = perApp(v) ? t(cur ? "input.memory_default" : "input.memory_make_default") : t(cur ? "input.is_now" : "input.make_now");
     return '<div class="in-mrow' + (on ? "" : " off") + '" data-drow>' +
       grip("M|" + key, methodName(lang, m)) +
       checkbox(key, on, methodName(lang, m), last ? t("input.last_method") : "") +
       '<button type="button" class="in-dot' + (cur ? " cur" : "") + '" data-in-now="' + esc(key) + '" data-in-key="now|' + esc(key) +
         '" aria-pressed="' + cur + '" aria-label="' + esc(methodName(lang, m) + " " + dotText) + '" title="' + esc(dotText) + '"></button>' +
       '<span class="in-mname">' + pick(lang, m, methodName(lang, m)) +
-        (cur && inUse(v, lang) && inCycle(v, lang) ? tag(t("input.now_using"), true) : "") + "</span>" +
+        (cur && perApp(v) ? tag(t("input.memory_default")) :
+         cur && inUse(v, lang) && inCycle(v, lang) ? tag(t("input.now_using"), true) : "") + "</span>" +
       '<span class="in-mside">' + esc(sideText(v, lang, m)) + "</span>" + arrow(lang, m, methodName(lang, m)) + "</div>";
   }
   function langSummary(v, lang) {
@@ -191,11 +206,16 @@
     var on = inCycle(v, lang);
     var last = on && cycle(v).length === 1;
     var methods = methodOrder(v, lang);
-    return '<div class="in-lang' + (on ? " on" : "") + '" data-drow data-lang="' + esc(lang) + '">' +
+    var pack = v.input && v.input.hantPack;
+    var version = lang === "zh_hant" && pack && pack.state === "ready" ?
+      tag(t("input.hant_installed", pack.version)) +
+      U.btn(t("input.hant_uninstall"), "in-hant-uninstall", installing || pack.busy ? " disabled" : "") : "";
+    return '<div class="in-lang' + (on ? " on" : "") + '" data-drow data-lang="' + esc(lang) + '"' +
+      (lang === "zh_hant" ? ' data-anchor="hant-pack"' : "") + '>' +
       '<div class="in-lang-head">' + grip("L|" + lang, langName(lang)) +
         checkbox(lang, on, langName(lang), last ? t("input.last_lang") : "") +
         '<div class="in-lang-text"><div class="in-lang-name"><span class="in-badge">' + esc(badge(lang)) + "</span>" +
-          pick(lang, null, langName(lang)) + (on ? "" : tag(t("input.not_in_cycle"))) + "</div>" +
+          pick(lang, null, langName(lang)) + version + (on ? "" : tag(t("input.not_in_cycle"))) + "</div>" +
           '<div class="in-lang-sum">' + esc(langSummary(v, lang)) + "</div></div>" + arrow(lang, null, langName(lang)) + "</div>" +
       '<div class="in-lang-body"><div class="in-mlist">' + methods.map(function (m) { return methodRow(v, lang, m); }).join("") + "</div>" +
         (shownTicked(v, lang).length === 1 ? '<div class="in-mfoot"><span class="in-hint">' + esc(t("input.method_only_one")) + "</span></div>" : "") +
@@ -208,18 +228,45 @@
     return '<div class="in-mfoot in-import"' + (lang === "zh_hans" ? ' data-anchor="table-import"' : "") + '><button type="button" class="link" data-in-import="' + esc(lang) + '" data-in-key="import|' + esc(lang) + '">' +
       esc(t("tables.import_link")) + '</button><span class="in-grow">' + esc(t("tables.import_link_hint", langName(lang))) + "</span></div>";
   }
-  // 混输 (only while it is on): no tick or handle, it is always the last. Its name and › open its settings.
-  function mixedRow(v) {
-    var name = t("playground.uni.mixed"), title = esc(t("input.open_settings", name));
-    var open = function (cls, key, inner) {
-      return '<button type="button" class="' + cls + '" data-in-go="mixed" data-in-key="' + key + '|mixed" aria-label="' + title + '" title="' + title + '">' + inner + "</button>";
-    };
-    return '<div class="in-lang on in-mixed" data-lang="mixed"><div class="in-lang-head"><span class="in-grip-gap"></span><span class="in-cb-gap"></span>' +
-      '<div class="in-lang-text"><div class="in-lang-name"><span class="in-badge">' + esc(t("input.badge_mixed")) + "</span>" +
-        open("in-pick", "pick", esc(name)) + (now(v).mixed ? tag(t("input.now_using"), true) : "") + "</div>" +
-      '<div class="in-lang-sum">' + esc(t("playground.uni.mixed_desc")) + "</div></div>" + open("in-open", "open", '<span aria-hidden="true">›</span>') + "</div></div>";
+  var installing = "", downloadRow = null;
+  function previewZhuyin(button) {
+    U.showMenu(button, P.options("methods.zh_hant.zhuyin.layout", view()), null, function (layout) {
+      var box = document.getElementById("in-hant-preview");
+      if (box) P.previewZhuyin(box, layout);
+    });
   }
-  function listHtml(v) { return langOrder(v).map(function (lang) { return langRow(v, lang); }).join("") + (mixedOn(v) ? mixedRow(v) : ""); }
+  function megabytes(bytes) { return Math.ceil(bytes / 1000000); }
+  function packSize(pack) { return t("input.hant_size", megabytes(pack.downloadBytes), megabytes(pack.spaceBytes)); }
+  function packRow(v) {
+    var pack = v.input && v.input.hantPack;
+    if (!pack || v.input.hantReady) return "";
+    var busy = !!(installing || pack.busy);
+    var name = pack.state === "damaged" || pack.state === "incompatible" ? "input.hant_repair" : "input.hant_download";
+    var status = { damaged: "input.hant_damaged", incompatible: "input.hant_incompatible",
+      missing: "input.hant_missing" }[pack.state] || "input.hant_unavailable";
+    var html = '<div class="in-lang in-hant-pack" data-anchor="hant-pack" aria-busy="' + busy + '">' +
+      '<div class="in-lang-name"><span class="in-badge">' + esc(badge("zh_hant")) + '</span>' +
+      esc(langName("zh_hant")) + tag(t(status)) + '</div>' +
+      '<div class="in-lang-sum">' + esc(t("input.hant_contents")) + ' ' +
+        '<button type="button" class="link" aria-haspopup="listbox" data-act="in-hant-preview">' +
+        esc(t("input.hant_preview")) + '</button></div><div id="in-hant-preview"></div>';
+    if (pack.wanted) html += '<div class="in-hint">' + esc(pack.fallback ?
+      t("input.hant_fallback", langName(pack.fallback)) : t("input.hant_saved")) + '</div>';
+    if (downloadRow) {
+      html += '<div id="in-hant-progress"></div>';
+    } else if (busy) {
+      var source = installing === "file" ? pack.file : installing === "online" ? packSize(pack) : "";
+      html += '<div role="status">' + esc(t("input.hant_busy")) + ' ' + esc(source) + '</div>';
+    } else if (pack.canInstall) {
+      html += '<div class="in-lang-sum">' + esc(packSize(pack)) + ' ' + esc(t("input.hant_shared")) + '</div>' +
+        '<div class="in-hant-actions">' + U.btn(t(name), "in-hant-online") + U.btn(t("input.hant_offline"), "in-hant-file") +
+        '<button type="button" class="link" data-act="in-hant-url">' + esc(t("input.hant_zip_link")) + '</button></div>';
+    } else html += '<div class="in-lang-sum">' + esc(t("input.hant_reinstall")) + '</div>';
+    return html + '</div>';
+  }
+  function listHtml(v) {
+    return langOrder(v).map(function (lang) { return langRow(v, lang); }).join("") + packRow(v);
+  }
   // The settings the list sets (the self-test's "every setting has a control").
   function listPaths(v) {
     var out = ["languages.order", "languages.cycle", "engine.input_style", "english.word_mode"];
@@ -292,9 +339,14 @@
   // Draws what changed; true when the panel's controls are new (app.js must sync them).
   function draw(v) {
     put("in-switch", switchHtml(v));
+    put("in-memory-hint", esc(memoryHint(v)));
+    put("in-langs-note", esc(t(perApp(v) ? "input.memory_langs_note" : "input.langs_note")));
     var list = document.getElementById("in-langs");
     if (list) list.setAttribute("data-paths", listPaths(v));
     put("in-langs", listHtml(v));
+    // Keep the progress and its Cancel binding if the page is redrawn or reopened.
+    var target = document.getElementById("in-hant-progress");
+    if (target && downloadRow && downloadRow.parentNode !== target) target.appendChild(downloadRow);
     var listEl = document.getElementById("in-list"), subEl = document.getElementById("in-sub");
     if (listEl) listEl.hidden = !!sel;
     if (subEl) subEl.hidden = !sel;
@@ -316,9 +368,13 @@
     sel = null;  // a page opens on its list
     lastNow = nowKey();
     var html = '<div id="in-list">' + U.pageHead(p) +
-      U.section(t("input.card_switch"), U.card('<div id="in-switch"></div>')) +
+      U.section(t("input.card_switch"), U.card('<div id="in-switch"></div>' +
+        row({ anchor: "language-memory", title: esc(t("input.memory_scope")),
+          desc: '<span id="in-memory-hint">' + esc(memoryHint(v)) + '</span> ' +
+            '<button type="button" class="link" data-act="in-clear-languages">' + esc(t("input.memory_clear")) + '</button>',
+          ctl: U.seg("languages.memory_scope", [["global", "input.memory_global"], ["app", "input.memory_app"]]) }))) +
       U.section(t("input.card_langs"), U.card('<div class="in-langs" id="in-langs" data-anchor="languages"></div>' +
-        '<div class="in-note">' + esc(t("input.langs_note")) + "</div>")) + "</div>" +
+        '<div class="in-note" id="in-langs-note">' + esc(t(perApp(v) ? "input.memory_langs_note" : "input.langs_note")) + "</div>")) + "</div>" +
       '<div id="in-sub" hidden><div class="in-subhead">' +
         '<button type="button" class="in-back" data-in-back data-in-key="back" aria-label="' + esc(t("input.back")) + '" title="' + esc(t("input.back")) + '">' +
           '<span aria-hidden="true">‹</span></button><nav class="in-crumbs" id="in-crumbs" aria-label="' + esc(t("input.crumbs")) + '"></nav></div>' +
@@ -445,6 +501,87 @@
     });
   }
 
+  function clearLanguages(button) {
+    U.confirm(t("input.memory_clear"), t("input.memory_clear_confirm"), { danger: true, ok: t("input.memory_clear") }).then(function (yes) {
+      if (!yes) return;
+      button.disabled = true;
+      B.call("input.clearAppLanguages", { confirmed: true }).then(function () {
+        U.toast(t("input.memory_cleared"));
+      }, function () {
+        U.toast(t("input.memory_clear_failed"), "error");
+      }).finally(function () { button.disabled = false; });
+    });
+  }
+
+  function uninstallHant() {
+    var pack = view().input.hantPack;
+    if (installing || !pack || pack.state !== "ready" || pack.busy) return;
+    U.confirm(t("input.hant_uninstall_title"), t("input.hant_uninstall_confirm", megabytes(pack.installedBytes)),
+      { ok: t("input.hant_uninstall"), danger: true }).then(function (yes) {
+      if (!yes || installing) return;
+      installing = "uninstall";
+      app().setBusy(true, t("input.hant_uninstalling"));
+      if (root) app().sync();
+      B.call("input.uninstallHant", { confirmed: true }).finally(function () {
+        installing = "";
+        app().setBusy(false);
+      }).then(function (r) {
+        app().setView(r.view);
+        if (r.code === -2) return;
+        if (r.code === 0) return U.toast(t("input.hant_uninstalled"));
+        var reason = { 10: "input.hant_reinstall", 11: "input.hant_bad_lock",
+          15: "input.hant_other_install", 17: "input.hant_in_use", 18: "input.hant_unfinished_install" };
+        U.toast(t(reason[r.code] || "input.hant_uninstall_failed"), "error");
+      }, function (e) {
+        if (root) app().sync();
+        U.toast((e && e.text) || t("input.hant_uninstall_failed"), "error");
+      });
+    });
+  }
+
+  function installHant(source) {
+    var pack = view().input.hantPack;
+    if (installing || !pack || !pack.canInstall || pack.busy) return;
+    var offline = source === "file";
+    var detail = offline ? t("input.hant_file_confirm", pack.file) : packSize(pack);
+    U.confirm(t("input.hant_pack"), detail + "\n\n" + t("input.hant_shared"),
+      { ok: t(offline ? "input.hant_offline" : "input.hant_download"), focusCancel: true }).then(function (yes) {
+      if (!yes || installing) return;
+      installing = source;
+      if (root) app().sync();
+      B.call("input.installHant", { source: source, confirmed: true }).then(function (r) {
+        if (!r.job) return finish(r);
+        var host = document.createElement("div");
+        host.innerHTML = U.progressRow({ id: "hant-pack", title: t("input.hant_pack") });
+        downloadRow = host.firstElementChild;
+        if (root) app().sync();
+        U.trackJob(r.job, downloadRow, {
+          onProgress: function (d) {
+            if (d.installing) downloadRow.querySelector("[data-job-cancel]").hidden = true;
+          },
+          onDone: function (ok, result) { if (ok) finish(result); else failed(); }
+        });
+      }, failed);
+      function finish(r) {
+        installing = "";
+        downloadRow = null;
+        app().setView(r.view);
+        if (r.code === -2) return;
+        if (r.code === 0) return U.toast(t(r.view.input.hantPack.wanted ? "input.hant_restored" : "input.hant_enabled_hint"));
+        var reason = { 10: "input.hant_reinstall", 11: "input.hant_bad_lock", 12: "input.hant_bad_zip",
+          13: "input.hant_network", 14: "input.hant_disk", 15: "input.hant_other_install",
+          16: "input.hant_elevation_cancelled" };
+        U.toast(t(reason[r.code] || "input.hant_failed"), "error");
+      }
+      function failed() {
+        installing = "";
+        downloadRow = null;
+        if (root) app().sync();
+        U.toast(t("input.hant_failed"), "error");
+      }
+    });
+  }
+
   // The user's aux-code tables (one file for every pinyin method), read again on each visit.
   function auxUser() {
     B.call("advanced.auxUser").then(function (r) {
@@ -484,12 +621,21 @@
       show(a[0], a[1], true);
     } else if ((el = e.target.closest("[data-in-go]"))) {
       var page = el.getAttribute("data-in-go");
-      if (page === "mixed") app().goTo("playground", "uni-mixed-hans");
+      if (page === "mixed") app().goTo("playground", "uni-mixed-key");
       else app().goTo(page, page === "keys" ? "switch-ascii" : "");
     } else if ((el = e.target.closest("[data-act]"))) {
       var act = el.getAttribute("data-act");
       if (act === "in-copy") copyMenu(el);
       else if (act === "in-reset") resetMethod();
+      else if (act === "in-clear-languages") clearLanguages(el);
+      else if (act === "in-hant-uninstall") uninstallHant();
+      else if (act === "in-hant-online") installHant("online");
+      else if (act === "in-hant-file") installHant("file");
+      else if (act === "in-hant-preview") previewZhuyin(el);
+      else if (act === "in-hant-url") {
+        var pack = view().input.hantPack;
+        if (pack && pack.canInstall) B.call("app.openUrl", { url: pack.url }).catch(function () { U.toast(t("web.open_failed"), "error"); });
+      }
       else if (act === "in-punct") window.ZhiyiPunct.open(el.getAttribute("data-lang") || "zh_hans");
       else if (act === "in-aux-doc") B.call("app.openUrl", { url: t("advanced.aux_code_user_doc_url") }).catch(function () {});
       else if (act === "in-aux-folder") {
@@ -557,6 +703,8 @@
   // Where each search anchor is: the kind of panel it is in (reveal shows one of that kind), or the
   // page itself ("page": the switch card and the list).
   var PLACES = [
+    { anchor: "hant-pack", kind: "page" },
+    { anchor: "language-memory", kind: "page" },
     { anchor: "switch-lang", kind: "page" }, { anchor: "switch-method", kind: "page" }, { anchor: "languages", kind: "page" },
     { anchor: "shuangpin-scheme", kind: "shuangpin" },
     { anchor: "fuzzy-enable", kind: "pinyin" }, { anchor: "fuzzy-region", kind: "pinyin" },
@@ -568,6 +716,7 @@
     { anchor: "tab-key", kind: "pinyin" },
     { anchor: "shift-letter", kind: "pinyin" }, { anchor: "english-candidates", kind: "pinyin" }, { anchor: "english-mixed", kind: "pinyin" }, { anchor: "mixed-space", kind: "pinyin" },
     { anchor: "table-name", kind: "table" }, { anchor: "table-source", kind: "table" }, { anchor: "table-max-len", kind: "table" },
+    { anchor: "wubi-sentence", kind: "wubi" },
     { anchor: "wubi-auto-commit", kind: "table" }, { anchor: "wubi-overflow", kind: "table" }, { anchor: "table-before-empty", kind: "table" },
     { anchor: "wubi-empty", kind: "table" }, { anchor: "table-select-keys", kind: "table" }, { anchor: "table-short-first", kind: "table" },
     { anchor: "table-words", kind: "table" }, { anchor: "wubi-code-hint", kind: "table" },
@@ -632,6 +781,10 @@
   // panel it is in). A setting every pinyin method has is one entry; it opens the pinyin panel shown,
   // else Simplified full pinyin's.
   var search = [
+    { id: "hant-pack", title: "input.hant_pack", desc: "input.hant_contents", options: ["input.hant_download", "input.hant_offline", "input.hant_repair", "input.hant_uninstall"],
+      keywords: "繁体中文 繁體中文 注音 粤拼 仓颉 繁体包 下载 离线 导入 修复 卸载 解除安裝 traditional chinese hant pack download install repair uninstall" },
+    { id: "language-memory", title: "input.memory_scope", desc: "input.memory_hint", path: "languages.memory_scope",
+      options: ["input.memory_global", "input.memory_app", "input.memory_clear"], keywords: "软件 应用 程序 中英文 标点 形码 全半角 输入方式 模式 状态 记忆 独立 全局 軟體 應用 程式 記憶 app program input state language memory scope" },
     { id: "languages", title: "input.card_langs", desc: "input.langs_note", path: "languages.cycle", keywords: "语言 輪換 轮换 勾选 顺序 拖动 简体 English language order tick drag" },
     { id: "switch-lang", title: "input.switch_lang", desc: "input.switch_lang_hint", path: "shortcuts.ascii_toggle", keywords: "中英切换 切换语言 shift language switch" },
     { id: "switch-method", title: "input.switch_method", desc: "input.switch_method_hint", path: "shortcuts.english_style", keywords: "输入方式切换 全拼 双拼 五笔 ctrl space method switch" },
@@ -668,6 +821,7 @@
     { id: "table-name", title: "tables.name", path: "methods.zh_hans.wubi.name", keywords: "码表 名字 改名 形码 table name rename" },
     { id: "table-source", title: "tables.source_file", options: ["tables.reimport", "tables.export", "tables.delete"], keywords: "码表 导入 重新导入 导出 删除 形码 table import export delete" },
     { id: "table-max-len", title: "tables.max_code_len", path: "methods.zh_hans.wubi.max_code_len", keywords: "码表 码长 最长码长 形码 code length" },
+    { id: "wubi-sentence", title: "tables.sentence_input", desc: "tables.sentence_input_hint", path: "methods.zh_hans.wubi.sentence_input", keywords: "五笔 五筆 整句 连打 連打 四码 四碼 wubi sentence" },
     { id: "wubi-auto-commit", title: "tables.auto_commit", desc: "tables.auto_commit_hint", path: "methods.zh_hans.wubi.auto_commit_unique", keywords: "五笔 码表 上屏 唯一 wubi commit" },
     { id: "wubi-overflow", title: "tables.overflow", desc: "tables.overflow_hint", path: "methods.zh_hans.wubi.commit_on_overflow", keywords: "五笔 码表 顶屏 第五码 wubi fifth key" },
     { id: "table-before-empty", title: "tables.before_empty", desc: "tables.before_empty_hint", path: "methods.zh_hans.wubi.commit_before_empty_code", keywords: "码表 顶屏 顶功 空码 虎码 小鹤音形 形码 commit before empty code" },

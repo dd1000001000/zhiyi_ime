@@ -236,13 +236,20 @@ cxxime::KeyboardShortcut TextService::_switch_key(int slot) const {
     case 4: return _config.voice_enable ? _config.voice_input_shortcut : cxxime::KeyboardShortcut{};
     case kCorrectionKeySlot:
         return _config.uni.enable && _config.uni.correct.enable ? _config.correct_shortcut : cxxime::KeyboardShortcut{};
+    case kMixedKeySlot: return _mixedShortcut;
     default: return {};
     }
 }
 
+bool TextService::_mixed_shortcut_ready() {
+    if (!_keyboardOpen || !_mixedShortcut.enabled()) return false;
+    std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
+    return _has_synced_ime_status() && _lastImeStatus.mixed_ready();
+}
+
 // The key state of the message being handled (GetKeyState), so a press is recognized while
 // Windows handles its hotkey.
-int TextService::_held_switch_key() const {
+int TextService::_held_switch_key() {
     // Also the physical state: some programs (Chromium) see the hotkey before the thread's
     // key state is updated.
     auto down = [](int key) {
@@ -251,6 +258,7 @@ int TextService::_held_switch_key() const {
     for (int slot = 0; slot < kSwitchKeySlots; ++slot) {
         const cxxime::KeyboardShortcut key = _switch_key(slot);
         if (!key.enabled() || !down(static_cast<int>(key.virtual_key))) continue;
+        if (slot == kMixedKeySlot && !_mixed_shortcut_ready()) continue;
         if (down(VK_CONTROL) == ((key.modifiers & cxxime::kKeyModifierControl) != 0) &&
             down(VK_MENU) == ((key.modifiers & cxxime::kKeyModifierAlt) != 0) &&
             down(VK_SHIFT) == ((key.modifiers & cxxime::kKeyModifierShift) != 0)) {
@@ -277,7 +285,9 @@ bool TextService::_run_held_switch_key() {
     if (slot < 0) return false;
     // The key event never comes: the press goes through the gestures here (its key-up is found by
     // the gesture timer); the voice key is read there.
-    if (_feed_key_gesture(_switch_key(slot).virtual_key, false)) return true;
+    const auto key = _switch_key(slot);
+    if (const auto taken = _feed_key_gesture(key.virtual_key, false, key.modifiers)) return *taken;
+    if (slot == kMixedKeySlot) return false;  // the server declined it
     const bool claimed = _claim_switch_key_press(slot);
     const bool applied =
         claimed && (slot == 1 ? _press_switch_key(slot) : _apply_switch_key(slot));
@@ -312,16 +322,24 @@ void TextService::_settle_conversion_change() {
 }
 
 bool TextService::_apply_switch_key(int slot) {
-    if (slot != 0 && slot != 2 && slot != 3) return false;
+    const bool language = slot == 0 || slot == kMixedKeySlot;
+    if (!language && slot != 2 && slot != 3) return false;
+    if (slot == kMixedKeySlot && (!_keyboardOpen || !_mixedShortcut.enabled())) return false;
     cxxime::IPCResponse response = {};
     if (!_ensure_typed_session_or_leave_text()) return false;
-    // Slot 0 (the language switch shortcut): the next ticked language, chosen by the server.
-    const bool sent = slot == 0 ? _client.set_language(_sessionId, cxxime::LanguageCommand::kNext,
-                                                       response)
-                      : slot == 2 ? _client.toggle_punct(_sessionId, response)
-                                  : _client.toggle_shape(_sessionId, response);
+    const auto command = slot == kMixedKeySlot ? cxxime::LanguageCommand::kToggleMixed
+                                               : cxxime::LanguageCommand::kNext;
+    const bool sent = language ? _client.set_language(_sessionId, command, response, _app_language_flags())
+                      : slot == 2 ? _client.toggle_punct(_sessionId, response, _app_language_flags())
+                                  : _client.toggle_shape(_sessionId, response, _app_language_flags());
     if (!sent || response.status != cxxime::IPCStatus::OK) return false;
-    if (slot == 0) {
+    if (language) {
+        // The cached MIXED_READY can lag a model update in either direction. The server
+        // checks it at the press and cancels a pending modifier tap even on rejection.
+        if (slot == kMixedKeySlot && !response.key_handled) {
+            _sync_ime_status(response.ime_status);
+            return false;
+        }
         // One language ticked (issue #62): nothing changed; not applied, so the key goes on to
         // the engine, which leaves it to the program.
         const uint32_t language_flags =
@@ -330,7 +348,7 @@ bool TextService::_apply_switch_key(int slot) {
             cxxime::ime_status_flag(cxxime::ImeStatusFlag::MIXED_TYPING);
         {
             std::lock_guard<std::mutex> lock(_lastImeStatusMutex);
-            if (_has_synced_ime_status() && response.commit_text[0] == 0 &&
+            if (!response.key_handled && _has_synced_ime_status() && response.commit_text[0] == 0 &&
                 (response.ime_status.flags & language_flags) ==
                     (_lastImeStatus.flags & language_flags)) {
                 return false;
@@ -354,7 +372,8 @@ bool TextService::_press_switch_key(int slot) {
     const uint32_t modifiers = (key.modifiers & cxxime::kShortcutModifierMask) |
                                (_get_modifiers() & cxxime::kKeyModifierCapsLock);
     cxxime::IPCResponse response = {};
-    if (!_client.process_key(_sessionId, key.virtual_key, modifiers, response) ||
+    if (!_client.process_key(_sessionId, key.virtual_key, modifiers, response, false,
+                             {}, {}, false, _app_language_flags()) ||
         response.status != cxxime::IPCStatus::OK) {
         return false;
     }

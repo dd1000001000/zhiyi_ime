@@ -24,6 +24,8 @@ const char* const kLowerUnits[] = {"千", "百", "十", ""};
 const char* const kUpperUnits[] = {"仟", "佰", "拾", ""};
 const char* const kGroupUnits[] = {"", "万", "亿", "万亿"};
 constexpr std::size_t kMaxReadDigits = 16;
+constexpr std::size_t kUnicodeMaxDigits = 6;
+constexpr std::size_t kGbMaxDigits = 8;
 
 bool all_digits(std::string_view s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
@@ -258,7 +260,7 @@ void add_times(std::vector<UvCandidate>& out, std::string_view input) {
 // ---- codes ----
 
 void add_codes(std::vector<UvCandidate>& out, std::string_view input) {
-    if (input.size() >= 2 && input[0] == 'u' && input.size() <= 7 && is_hex(input.substr(1))) {
+    if (input.size() >= 2 && input[0] == 'u' && input.size() <= 1 + kUnicodeMaxDigits && is_hex(input.substr(1))) {
         const unsigned long cp = std::strtoul(std::string(input.substr(1)).c_str(), nullptr, 16);
         if (cp >= 0x20 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) && !(cp >= 0x7F && cp < 0xA0)) {
             add(out, utf8_of(static_cast<char32_t>(cp)));
@@ -266,7 +268,7 @@ void add_codes(std::vector<UvCandidate>& out, std::string_view input) {
         return;
     }
     if (input.size() >= 4 && input.substr(0, 2) == "gb" && input.size() % 2 == 0 &&
-        input.size() <= 10 && is_hex(input.substr(2))) {
+        input.size() <= 2 + kGbMaxDigits && is_hex(input.substr(2))) {
         std::string bytes;
         for (std::size_t i = 2; i < input.size(); i += 2) {
             bytes += static_cast<char>(std::strtoul(std::string(input.substr(i, 2)).c_str(), nullptr, 16));
@@ -601,6 +603,24 @@ std::string format_number(double value) {
 
 bool is_v_mode_symbol(char ch) {
     return std::strchr(".+-*/^%!(),:", ch) != nullptr && ch != '\0';
+}
+
+bool shifted_v_digits_choose(std::string_view input) {
+    if (input.empty() || !std::all_of(input.begin(), input.end(), [](char c) {
+            return is_letter(uv_lookup_key(c));
+        })) return false;
+    // A bare prefix and an all-letter hex prefix (VuFF, VgbC) can
+    // still take a digit. Vul and Vgbx can only be words.
+    const auto can_extend = [](std::string_view code, std::size_t limit) {
+        return code.size() < limit && std::all_of(code.begin(), code.end(), [](char c) {
+            const char lower = uv_lookup_key(c);
+            return lower >= 'a' && lower <= 'f';
+        });
+    };
+    if (uv_lookup_key(input[0]) == 'u') return !can_extend(input.substr(1), kUnicodeMaxDigits);
+    if (input.size() >= 2 && uv_lookup_key(input[0]) == 'g' && uv_lookup_key(input[1]) == 'b')
+        return !can_extend(input.substr(2), kGbMaxDigits);
+    return true;
 }
 
 bool v_mode_letters_choose(std::string_view input) {

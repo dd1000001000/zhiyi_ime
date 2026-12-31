@@ -69,15 +69,23 @@ std::string paging_identity(const CandidateEntry& entry) {
            replace.input + "\x1f" + entry.candidate.text;
 }
 
+// For these candidates a label can be a shortened preview, or consume only a
+// prefix. paging_identity already includes both the actual text and the span.
+static bool use_display_dedup(const CandidateEntry& entry) {
+    return entry.candidate.source != CandidateSource::kWubi &&
+           entry.candidate.source != CandidateSource::kPhrase &&
+           std::holds_alternative<TextSelectionAction>(entry.selection);
+}
+
 void PagingAdmission::see(const CandidateEntry& entry) {
     if (!state_.seen_ids.insert(paging_identity(entry)).second) return;
-    if (std::holds_alternative<TextSelectionAction>(entry.selection)) state_.seen_texts.insert(entry.candidate.text);
+    if (use_display_dedup(entry)) state_.seen_texts.insert(entry.candidate.text);
     if (is_extension_word(entry, input_bytes_)) ++state_.extension_words;
 }
 
 bool PagingAdmission::admit(const CandidateEntry& entry) {
     if (state_.seen_ids.count(paging_identity(entry)) != 0) return false;
-    if (std::holds_alternative<TextSelectionAction>(entry.selection) &&
+    if (use_display_dedup(entry) &&
         state_.seen_texts.count(entry.candidate.text) != 0) {
         return false;
     }
@@ -87,7 +95,7 @@ bool PagingAdmission::admit(const CandidateEntry& entry) {
 
 bool PagingAdmission::seen(const CandidateEntry& entry) const {
     if (state_.seen_ids.count(paging_identity(entry)) != 0) return true;
-    return std::holds_alternative<TextSelectionAction>(entry.selection) &&
+    return use_display_dedup(entry) &&
            state_.seen_texts.count(entry.candidate.text) != 0;
 }
 
@@ -165,7 +173,8 @@ int max_followers_per_page(int page_size) {
 }
 
 bool is_follower(const CandidateEntry& entry) {
-    return entry.candidate.source == CandidateSource::kSymbol;
+    return entry.candidate.source == CandidateSource::kSymbol ||
+           (entry.candidate.word_follower && !entry.fixed_follower);
 }
 
 std::vector<CandidateEntry> lay_out_followers(std::vector<CandidateEntry> entries, FollowerLayout& layout,
@@ -190,20 +199,26 @@ std::vector<CandidateEntry> lay_out_followers(std::vector<CandidateEntry> entrie
         }
     };
     const auto flush = [&](bool whole_pages) {
-        while (!layout.pending.empty() && (whole_pages || layout.followers < cap)) {
+        while (!layout.pending.empty() &&
+               (whole_pages || layout.followers < cap || layout.pending.front().candidate.word_follower)) {
             CandidateEntry follower = std::move(layout.pending.front());
             layout.pending.pop_front();
-            put(std::move(follower), true, layout.block_takes_followers ? last_block : 0);
+            const bool capped = !follower.candidate.word_follower;
+            put(std::move(follower), capped, layout.block_takes_followers ? last_block : 0);
         }
     };
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const std::uint8_t block = in_block && i < in_block->size() ? (*in_block)[i] : 0;
-        if (!block || layout.block_takes_followers) flush(false);
+        if (!entries[i].raw_input && (!block || layout.block_takes_followers)) flush(false);
         if (mark && *mark == i) marked = out.size();
         std::vector<CandidateEntry> followers;
         if (followers_of) followers = followers_of(entries[i]);
         put(std::move(entries[i]), false, block);
-        for (CandidateEntry& follower : followers) layout.pending.push_back(std::move(follower));
+        for (CandidateEntry& follower : followers) {
+            // The emoji quota for an earlier word must not hold back a user's own table.
+            if (follower.candidate.word_follower) put(std::move(follower), false, 0);
+            else layout.pending.push_back(std::move(follower));
+        }
     }
     flush(fill);
     if (mark && *mark >= entries.size()) marked = out.size();

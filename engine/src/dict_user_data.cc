@@ -594,6 +594,30 @@ bool Dict::resolve_manual_candidate(const ManualCandidateOrderEntry& entry, Cand
         candidate->origin = CandidateOrigin::kUser;
         return true;
     }
+    // Imported lists (including My Words) have their own snapshot. A pin must
+    // resolve through an enabled source even when its word fell outside the
+    // current translator window. Never match a different syllable partition.
+    const auto extension = std::atomic_load(&extension_);
+    if (extension) {
+        if (source == CandidateSource::kWubi && entry.syllables.empty() &&
+            extension->contains(entry.text, entry.code)) {
+            candidate->text = entry.text;
+            candidate->code = entry.code;
+            candidate->source = source;
+            return true;
+        }
+        if (source == CandidateSource::kPinyin && !entry.syllables.empty()) {
+            for (const auto* word : extension->match_syllables(entry.syllables)) {
+                if (word->text != entry.text || word->compact != entry.code) continue;
+                candidate->text = word->text;
+                candidate->code = word->compact;
+                candidate->syllables = word->code;
+                candidate->frequency = candidate->source_frequency = word->frequency;
+                candidate->source = source;
+                return true;
+            }
+        }
+    }
     if (!dict_entries_) {
         return false;
     }

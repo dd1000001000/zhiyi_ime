@@ -39,6 +39,7 @@ enum class ControlMessageType : std::uint16_t {
     kMemoryResult = 17,
     kSkinRequest = 18,
     kSkinPart = 19,
+    kClearAppLanguages = 20,  // empty request, kMutationResult. Leaves the selected scope unchanged.
 };
 
 enum class UserConfigMutationKind : std::uint8_t {

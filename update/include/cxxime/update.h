@@ -29,14 +29,13 @@
 #include <vector>
 
 #include <windows.h>
+#include <cxxime/release_file.h>
 
 namespace cxxime {
 namespace update {
 
 inline constexpr char kReleaseBase[] =
     "https://github.com/dd1000001000/zhiyi_ime/releases/latest/download/";
-inline constexpr char kDownloadPrefix[] =
-    "https://github.com/dd1000001000/zhiyi_ime/releases/download/";
 inline constexpr wchar_t kReleasesPage[] =
     L"https://github.com/dd1000001000/zhiyi_ime/releases/latest";
 // Development only: another base URL for latest.json and the installers (e.g. a local server,
@@ -54,10 +53,7 @@ inline constexpr wchar_t kTestBaseVariable[] = L"ZHIYI_UPDATE_TEST_BASE";
 //   releases/glossary/<id>.v<N>.gloss                 language packs (versioned names)
 //   releases/advanced/v<N>/<file>                     the files of 高级模型 0.5B
 //   releases/advanced-1.7b/v<N>/<file>                the files of 高级模型 1.7B
-inline constexpr char kMirrorBase[] =
-    "https://www.modelscope.cn/models/dd1000001000/zhiyi_packages/resolve/master/";
 inline constexpr char kMirrorLatestPath[] = "releases/latest/";
-inline constexpr char kMirrorReleasesPath[] = "releases/";  // + kXxxReleasePath + manifest
 inline constexpr char kMirrorInstallerPath[] = "installers/windows/";
 inline constexpr char kMirrorTranslatorFiles[] = "releases/translator/";    // + v<N>/<file>
 inline constexpr char kMirrorVoiceFiles[] = "releases/voice/";              // + v<N>/<file>
@@ -205,15 +201,6 @@ Status download_glossary(const GlossaryPack& pack, const std::wstring& path,
 //   translator.json.sig  signed like latest.json
 //   <model>.gguf, <runtime>.zip (llama.cpp's llama-server and its DLLs, with their licenses)
 inline constexpr char kTranslatorReleasePath[] = "translator/";  // under kDownloadPrefix
-
-struct TranslatorFile {
-    std::string file;
-    std::string url;
-    std::uint64_t size = 0;
-    std::string sha256;
-    std::string mirror_url;  // the file on the mirror, in its manifest version's folder ("" = none)
-    int checked_from = -1;   // the Source of the manifest (-1 = not checked online)
-};
 
 struct TranslatorManifest {
     std::uint32_t version = 0;

@@ -30,6 +30,7 @@
     {"path": "methods.*.*.shift_letter", "page": "input", "title": "input.shift_letter", "description": "input.shift_letter_hint", "values": [["english", "input.shift_letter_english"], ["capital", "input.shift_letter_capital"]], "ai": "change_typing", "keywords": "shift 大写 大写字母 英文 capital letter uppercase"},
     {"path": "methods.*.*.tab_key", "page": "input", "title": "input.tab_key", "description": "input.tab_key_hint", "values": [["cycle", "input.tab_key_cycle"], ["lock", "input.tab_key_lock"]], "ai": "change_typing", "keywords": "tab 锁定 鎖定 切换候选 切換候選 lock cycle candidates"},
 
+    {"path": "methods.*.wubi.sentence_input", "page": "input", "title": "tables.sentence_input", "description": "tables.sentence_input_hint", "values": "bool", "ai": "change_typing", "keywords": "五笔 五筆 整句 连打 連打 四码 四碼 wubi sentence"},
     {"path": "methods.*.*.auto_commit_unique", "page": "input", "title": "tables.auto_commit", "description": "tables.auto_commit_hint", "values": "bool", "ai": "change_typing", "keywords": "五笔 码表 上屏 唯一 wubi commit"},
     {"path": "methods.*.*.commit_on_overflow", "page": "input", "title": "tables.overflow", "description": "tables.overflow_hint", "values": "bool", "ai": "change_typing", "keywords": "五笔 码表 顶屏 第五码 wubi fifth key"},
     {"path": "methods.*.*.commit_before_empty_code", "page": "input", "title": "tables.before_empty", "description": "tables.before_empty_hint", "values": "bool", "ai": "change_typing", "keywords": "码表 顶屏 顶功 空码 形码 commit before empty code"},
@@ -58,7 +59,8 @@
     {"path": "methods.*.*.lazy_pairs", "page": "input", "group": "jyutping.group_lazy", "title": "jyutping.pairs", "values": [["n_l", "jyutping.pair_n_l"], ["ng_zero", "jyutping.pair_ng_zero"], ["gw_g", "jyutping.pair_gw_g"], ["kw_k", "jyutping.pair_kw_k"], ["ng_n", "jyutping.pair_ng_n"], ["k_t", "jyutping.pair_k_t"], ["ng_m", "jyutping.pair_ng_m"]], "many": true, "needs": "{m}.lazy = true", "ai": "change_typing", "keywords": "粤拼 粵拼 懒音 懶音 n=l ng gw kw jyutping cantonese lazy pairs"},
     {"path": "methods.*.*.colloquial_first", "page": "input", "title": "jyutping.colloquial_first", "description": "jyutping.colloquial_first_hint", "values": "bool", "ai": "change_typing", "keywords": "粤拼 粵拼 粤语 粵語 口语 口語 jyutping cantonese colloquial"},
     {"path": "languages.order", "page": "input", "title": "mcp.languages_order", "values": "@languages", "many": true, "ai": "change_languages", "keywords": "语言 顺序 排序 語言 順序 language order"},
-    {"path": "languages.cycle", "page": "input", "title": "mcp.languages_cycle", "description": "input.switch_lang_hint", "values": "@languages", "many": true, "ai": "change_languages", "keywords": "语言 轮换 切换 勾选 加上英文 語言 輪換 切換 勾選 languages rotation cycle switch"},
+    {"path": "languages.cycle", "page": "input", "title": "mcp.languages_cycle", "description": "input.switch_lang_hint", "values": "@languages", "many": true, "ai": "change_languages", "keywords": "语言 轮换 切换 勾选 加上英文 繁体 繁體 traditional 語言 輪換 切換 勾選 languages rotation cycle switch"},
+    {"path": "languages.memory_scope", "page": "input", "title": "input.memory_scope", "description": "input.memory_hint", "values": [["global", "input.memory_global"], ["app", "input.memory_app"]], "ai": "change_languages", "keywords": "软件 应用 程序 中英文 标点 形码 全半角 输入方式 模式 状态 记忆 独立 全局 軟體 應用 程式 記憶 app program input state language memory scope"},
     {"path": "languages.zh_hans.methods", "page": "input", "title": "mcp.offers_zh_hans", "values": "@method_list", "many": true, "language": "zh_hans", "ai": "change_languages", "keywords": "简体 簡體 simplified 输入方式 勾选 开启 增加 去掉 輸入方式 勾選 開啟 input methods offered tick add remove"},
     {"path": "languages.zh_hans.order", "page": "input", "title": "mcp.order_zh_hans", "values": "@method_list", "many": true, "language": "zh_hans", "ai": "change_languages", "keywords": "简体 簡體 simplified 输入方式 顺序 排序 輸入方式 順序 input method order"},
     {"path": "languages.en.methods", "page": "input", "title": "mcp.offers_en", "values": "@method_list", "many": true, "language": "en", "ai": "change_languages", "keywords": "英文 english 输入方式 勾选 开启 增加 去掉 輸入方式 勾選 開啟 input methods offered tick add remove"},
@@ -157,6 +159,7 @@
     {"path": "engine.fuzzy_presets", "page": "input"},
     {"path": "startup.*", "page": "general"},
     {"path": "shortcuts.correct", "page": "playground"},
+    {"path": "shortcuts.mixed", "page": "playground"},
     {"path": "shortcuts.*", "page": "keys"},
     {"path": "ascii_composer.*", "page": "keys"},
     {"path": "voice.*", "page": "voice"},
@@ -171,6 +174,7 @@
     {"path": "privacy.*", "page": "privacy"},
     {"path": "profile.*", "page": "privacy"},
     {"path": "update.*", "page": "update"},
+    {"path": "playground.mcp.*", "page": "advanced"},
     {"path": "playground.*", "page": "playground"}
   ]
 }

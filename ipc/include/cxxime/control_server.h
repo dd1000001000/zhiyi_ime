@@ -35,6 +35,8 @@ public:
     void stop();
 
     bool publish_snapshot(const std::string& config_json, ConfigGeneration* generation = nullptr);
+    // Resource availability changed independently of the settings JSON.
+    bool republish_snapshot();
     ConfigGeneration generation() const;
     std::size_t subscriber_count() const;
 

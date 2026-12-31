@@ -12,7 +12,8 @@
 
 namespace cxxime {
 
-AuxConstraint make_aux_constraint(const Config& config, const CompositionState& state);
+AuxMatchMode aux_match_mode(const Config& config, const CompositionState& state, bool direct = false);
+AuxConstraint make_aux_constraint(const Config& config, const CompositionState& state, bool direct = false);
 SlotAuxConstraint slot_aux_table(const Config& config);
 SlotAuxConstraint make_slot_aux(const Config& config, const CompositionState& state);
 void drop_entries_breaking_marks(const SlotAuxConstraint& slots, std::size_t input_size, TranslationResult& result);

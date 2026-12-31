@@ -102,6 +102,7 @@ bool TextService::_ensure_ipc_session() {
         cxxime::kClientCapabilityCorrection |
         cxxime::kClientCapabilityWordEditing |  // issue #103: the sentence flag
         cxxime::kClientCapabilityMethodCommit |  // issue #115: the text typed before another method is chosen
+        cxxime::kClientCapabilityMixedShortcut |
         cxxime::kClientCapabilityLongVoiceText;  // issue #124: a voice text longer than voice_text
     if (!_client.start_session(session_id, client_capabilities) ||
         session_id == 0) {
@@ -167,7 +168,10 @@ bool TextService::_recreate_ipc_session_preserving_status() {
     }
 
     // Chinese/English, width and punctuation: the restarted server reads the saved state.
-    if (has_desired_status && synced_status.input_mode != desired_status.input_mode) {
+    // In app mode the server's restored method wins, even when a different
+    // session of this software changed it before this connection came back.
+    if (_config.input_methods.memory_scope != "app" && has_desired_status &&
+        synced_status.input_mode != desired_status.input_mode) {
         cxxime::IPCResponse mode_resp = {};
         if (_client.switch_input_mode(_sessionId, desired_status.input_mode, mode_resp) &&
             mode_resp.status == cxxime::IPCStatus::OK) {
@@ -452,6 +456,28 @@ bool TextService::_refresh_caps_lock_on_focus(const char* source) {
     }
 
     return _sync_caps_lock_state(physical_caps_lock, source);
+}
+
+void TextService::_focus_input_session(const char* source) {
+    if (_sessionId && _ensure_ipc_session()) {
+        cxxime::ImeStatus status = {};
+        bool focused = _client.focus_in(_sessionId, &status);
+        // The first request after a restart can find a new pipe but no session.
+        if (!focused && _client.is_connected() && _client.session_lost() && _ensure_ipc_session()) {
+            focused = _client.focus_in(_sessionId, &status);
+        }
+        if (focused) {
+            // Compare the server's overlay with the keyboard, even when our cached
+            // bit already matches the keyboard. Publish only the corrected status.
+            const bool physical = _is_caps_lock_on();
+            if (status.caps_lock() == physical) _sync_ime_status(status);
+            else _sync_caps_lock_state(physical, source);
+            _report_input_target();
+        }
+    } else {
+        _refresh_caps_lock_on_focus(source);
+    }
+    _schedule_caps_lock_refresh();
 }
 
 void TextService::_schedule_caps_lock_refresh() {

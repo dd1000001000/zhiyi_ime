@@ -1,4 +1,4 @@
-/* The Playground page's own styles (shared ones are in ../style.css). Linked by index.html. */
+/* The cards of the Playground and Advanced pages (../cards.js; shared styles are in ../style.css). Linked by index.html. */
 
 /* One experiment, one card: the head (icon, name, main switch) always shows, the rest opens under it. */
 .exp-head { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }

@@ -294,7 +294,7 @@ bool TextService::_select_clicked_candidate(std::string text, uint32_t index, ui
             _end_reading_ui_element("hide:select_invalid_session_reading");
             return false;
         }
-        const int found = cxxime_tsf::find_candidate(now.candidates, text);
+        const int found = text.empty() ? -1 : cxxime_tsf::find_candidate(now.candidates, text);
         if (found < 0) {
             result.response = replayed;
         } else {
@@ -346,10 +346,20 @@ bool TextService::select_global_candidate_from_ui(uint32_t global_index,
     if (!_candidatePresentation.has_candidates()) {
         return false;
     }
-    // Known here only when it is on the page: the rest of the panel is the server's.
-    const cxxime::CandidatePresentationPage& page = _candidatePresentation.page();
-    const size_t on_page = static_cast<size_t>(global_index) - static_cast<size_t>(page.page_offset);
-    const std::string text = on_page < page.items.size() ? page.items[on_page].text : std::string();
+    // The first expanded row can be shorter than the bar (#145). The same index
+    // may therefore be the original keys in the panel and a word on the bar.
+    // After a restart, replay a pick only by the cell actually shown. A server
+    // window sends just an index, so in that case show the restored page.
+    std::string text;
+    const auto& panel = _localView.expanded;
+    if (_candidatePresentation.presenter() == cxxime_tsf::CandidatePresenter::kLocal &&
+        panel.open && panel.row0_offset == _candidatePresentation.page().page_offset &&
+        candidate_revision == _candidatePresentation.candidate_revision() &&
+        panel.candidate_revision == candidate_revision &&
+        panel.first_index >= 0 && global_index >= static_cast<uint32_t>(panel.first_index)) {
+        const auto cell = global_index - static_cast<uint32_t>(panel.first_index);
+        if (cell < panel.cells.size()) text = panel.cells[cell].text;
+    }
     return _select_clicked_candidate(text, global_index, candidate_revision, true);
 }
 

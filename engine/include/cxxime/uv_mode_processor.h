@@ -24,7 +24,7 @@ public:
     static bool is_active(const Context& context);
     // A table's temporary pinyin, whose keys this processor takes too (process_key).
     static bool is_table_pinyin(const Context& context);
-    // V mode: the digits are input, not choices.
+    // V-mode numbers and codes consume digits. Shift+V words use them to choose.
     static bool digits_are_input(const Context& context);
     // `ch` is the key as ASCII (normalize_ascii_key), if it is one.
     ProcessResult process_key(const KeyEvent& event, std::optional<char> ch, Context& context) const;

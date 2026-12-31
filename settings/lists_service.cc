@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -19,6 +20,7 @@
 #include <cxxime/control_client.h>
 #include <cxxime/data_path.h>
 #include <cxxime/word_list.h>
+#include <cxxime/word_followers.h>
 
 #include "settings_service.h"
 
@@ -75,32 +77,7 @@ public:
 
     bool word_lists(const WordListControlRequest& request, WordListControlResult* result) override {
         const WordListControlClient client(kWordListTimeoutMs);
-        switch (request.operation) {
-        case WordListOperation::kList:
-            return client.list(result);
-        case WordListOperation::kPreview:
-            return client.preview(request.path, result);
-        case WordListOperation::kImport:
-            return client.import_list(request.path, result);
-        case WordListOperation::kSetEnabled:
-            return client.set_enabled(request.id, request.enabled, result);
-        case WordListOperation::kRemove:
-            return client.remove(request.id, result);
-        case WordListOperation::kGuessed:
-            return client.guessed(request.id, result);
-        case WordListOperation::kPreviewWords:
-            return client.preview_words(request.text, result);
-        case WordListOperation::kAddWords:
-            return client.add_words(request.text, result, request.more);
-        case WordListOperation::kQueryWords:
-            return client.query_words(request.query, request.offset, request.limit, result);
-        case WordListOperation::kSetReading:
-            return client.set_reading(request.word, request.pinyin, result);
-        case WordListOperation::kRemoveWords:
-            return client.remove_words(request.words, result);
-        default:
-            return false;
-        }
+        return client.execute(request, result);
     }
 
     bool system_dark() override { return apps_use_dark_mode(); }
@@ -193,27 +170,67 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         *result = {};
         result->operation = request.operation;
+        result->revision = std::to_string(version_);
+        if (!request.revision.empty() && request.revision != result->revision) {
+            result->error_code = ERROR_REVISION_MISMATCH;
+            return false;
+        }
         switch (request.operation) {
         case WordListOperation::kList:
             break;
         case WordListOperation::kPreview:
         case WordListOperation::kImport: {
             WordListInfo list;
-            if (!read_file(request.path, &list, &result->error_code)) return false;
-            result->list = list;
-            if (request.operation == WordListOperation::kImport) {
-                list.id = "wl-test-" + std::to_string(++next_id_);
-                list.imported_at = "2026-12-09 12:00";
-                lists_.push_back(list);
-                result->list = list;
+            if (!request.path.empty() && !read_file(request.path, &list, &result->error_code)) return false;
+            if (request.path.empty()) {
+                list.language = "zh";
+                list.format = "followers";
             }
+            if (!request.name.empty()) {
+                list.file_name = request.name;
+                list.name = std::filesystem::path(wide(request.name)).stem().u8string();
+            }
+            WordFollowerTable groups;
+            if (!request.followers_path.empty() && !load_word_followers(request.followers_path, &groups)) return false;
+            auto existing = std::find_if(lists_.begin(), lists_.end(), [&](const auto& l) { return l.id == request.id; });
+            if (!request.id.empty()) {
+                if (existing == lists_.end()) return false;
+                list.id = request.id;
+                list.enabled = existing->enabled;
+                list.name = existing->name;
+                const auto& old = groups_[list.id];
+                for (const auto& [key, values] : old.groups()) {
+                    if (groups.lookup(key) && old.position(key) && !groups.position(key)) groups.set_position(key, old.position(key));
+                }
+            }
+            counts(list, groups);
+            if (request.operation == WordListOperation::kImport) {
+                if (list.id.empty()) list.id = "wl-test-" + std::to_string(++next_id_);
+                list.imported_at = "2026-12-09 12:00";
+                groups_[list.id] = std::move(groups);
+                if (existing == lists_.end()) lists_.push_back(list);
+                else *existing = list;
+            }
+            result->list = list;
             break;
         }
         case WordListOperation::kSetEnabled:
         case WordListOperation::kRemove: {
+            if (request.id == "my-all") {
+                if (request.operation == WordListOperation::kSetEnabled) {
+                    for (auto& list : lists_) if (is_my_word_list_id(list.id)) list.enabled = request.enabled;
+                } else {
+                    my_words_.clear();
+                    groups_.erase(kMyChineseWordListId);
+                    groups_.erase(kMyEnglishWordListId);
+                    update_mine();
+                }
+                break;
+            }
             const auto found = std::find_if(lists_.begin(), lists_.end(),
                                             [&](const WordListInfo& list) { return list.id == request.id; });
             if (found == lists_.end()) return false;
+            if (request.operation == WordListOperation::kRemove) groups_.erase(request.id);
             if (request.operation == WordListOperation::kSetEnabled) {
                 found->enabled = request.enabled;
             } else if (is_my_word_list_id(found->id)) {
@@ -243,11 +260,47 @@ public:
                     my_words_.push_back(word);
                     ++added;
                 }
-                if (added == 0) {
+                if (!request.anchor.empty()) {
+                    auto& groups = groups_[kMyChineseWordListId];
+                    std::vector<std::string> values;
+                    if (const auto* old = groups.lookup(request.anchor)) values = *old;
+                    values.insert(values.end(), request.values.begin(), request.values.end());
+                    if (!groups.set_values(request.anchor, values) ||
+                        (request.position && !groups.set_position(request.anchor, request.position))) return false;
+                } else if (added == 0) {
                     result->error_code = kWordListErrorNothingNew;
                     return false;
                 }
                 update_mine();
+            }
+            break;
+        }
+        case WordListOperation::kSetFollowers: {
+            auto& table = groups_[request.id];
+            if (!table.set_position(request.anchor, request.position) ||
+                (!request.position_only && !table.set_values(request.anchor, request.values))) return false;
+            if (is_my_word_list_id(request.id)) update_mine();
+            for (auto& list : lists_) if (list.id == request.id) counts(list, table);
+            break;
+        }
+        case WordListOperation::kQueryFollowers: {
+            const auto& table = groups_[request.id];
+            for (const auto& [word, values] : table.groups()) {
+                if (!request.anchor.empty() && word != request.anchor) continue;
+                if (word.find(request.query) == std::string::npos &&
+                    std::none_of(values.begin(), values.end(), [&](const auto& value) {
+                        return value.find(request.query) != std::string::npos;
+                    })) continue;
+                const auto row = [&](const std::string& value) {
+                    if (result->total++ >= request.offset && result->followers.size() < request.limit)
+                        result->followers.push_back({word, value, table.position(word), values.size()});
+                };
+                if (request.position_only) {
+                    if (table.position(word)) row({});
+                    continue;
+                }
+                if (values.empty()) row({});
+                for (const auto& value : values) row(value);
             }
             break;
         }
@@ -293,6 +346,10 @@ public:
         default:
             return false;
         }
+        if (request.operation != WordListOperation::kList && request.operation != WordListOperation::kPreview &&
+            request.operation != WordListOperation::kPreviewWords && request.operation != WordListOperation::kQueryWords &&
+            request.operation != WordListOperation::kGuessed && request.operation != WordListOperation::kQueryFollowers)
+            result->revision = std::to_string(++version_);
         result->lists = lists_;
         result->succeeded = true;
         return true;
@@ -380,7 +437,7 @@ private:
             for (const MyWordInfo& word : my_words_) count += word.language == language ? 1 : 0;
             const std::string id = std::string(language)[0] == 'z' ? kMyChineseWordListId : kMyEnglishWordListId;
             auto found = std::find_if(lists_.begin(), lists_.end(), [&](const WordListInfo& list) { return list.id == id; });
-            if (count == 0) {
+            if (count == 0 && !groups_[id].word_count()) {
                 if (found != lists_.end()) lists_.erase(found);
                 continue;
             }
@@ -393,12 +450,21 @@ private:
                 lists_.push_back(list);
                 found = lists_.end() - 1;
             }
+            counts(*found, groups_[id]);
             found->added = count;
             found->imported_at = "2026-12-09 12:00";
         }
     }
 
     std::mutex mutex_;
+    static void counts(WordListInfo& list, const WordFollowerTable& table) {
+        list.groups = table.word_count();
+        list.followers = table.size();
+        list.positions = table.position_count();
+    }
+
+    std::map<std::string, WordFollowerTable> groups_;
+    std::size_t version_ = 0;
     std::vector<WordListInfo> lists_;
     std::vector<MyWordInfo> my_words_;
     int next_id_ = 1;

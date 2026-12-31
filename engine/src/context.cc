@@ -61,7 +61,8 @@ bool Context::start_composition(CompositionScheme scheme, std::string text,
     if (text.empty() || cursor > text.size() ||
         (scheme == CompositionScheme::kSymbol && (text.front() != kSymbolPrefix || cursor == 0)) ||
         (scheme == CompositionScheme::kUvMode &&
-         ((text.front() != kUModePrefix && text.front() != kVModePrefix) || cursor == 0)) ||
+         ((uv_lookup_key(text.front()) != kUModePrefix && uv_lookup_key(text.front()) != kVModePrefix) ||
+          cursor == 0)) ||
         (scheme == CompositionScheme::kTablePinyin && cursor == 0)) {
         return false;
     }
@@ -134,8 +135,8 @@ void Context::clear_preedit() {
     composition_origin_.reset();
 }
 
-bool Context::insert_preedit(char ch) {
-    return composition_.insert(ch);
+bool Context::insert_preedit(char ch, bool upper) {
+    return composition_.insert(ch, upper);
 }
 
 bool Context::erase_preedit_before_cursor() {
@@ -201,6 +202,8 @@ bool Context::edit_preedit(const KeyEvent& event) {
 }
 
 void Context::reset() {
+    committed_phrase = false;
+    committed_follower = false;
     clear_preedit();
     committed_text.clear();
     clear_translation();
@@ -224,10 +227,14 @@ bool Context::commit_entry(const CandidateEntry& entry) {
     if (!action || action->consumed_input_bytes != active_input().size()) {
         return false;
     }
-    CommitLearningPlan learning_plan = entry_learning_plan(entry, *action);
+    const bool phrase = !entry.raw_input && entry.candidate.source == CandidateSource::kPhrase && !entry.candidate.literal_letters;
+    const bool follower = entry.candidate.word_follower;
+    CommitLearningPlan learning_plan = (entry.raw_input || phrase) ? CommitLearningPlan{} : entry_learning_plan(entry, *action);
     if (!commit_selection(*action)) {
         return false;
     }
+    committed_phrase |= phrase;
+    committed_follower |= follower;
     commit_learning_plan_ = std::move(learning_plan);
     return true;
 }
@@ -355,6 +362,10 @@ CommitLearningPlan learning_plan;
             }
             if (action->consumed_input_bytes == active_input().size() &&
                 composition_.finalize_candidate(*action, text, word_spacing_)) {
+                committed_phrase |= !entry->raw_input && entry->candidate.source == CandidateSource::kPhrase &&
+                                    !entry->candidate.literal_letters;
+                committed_follower |= entry->candidate.word_follower;
+                if (entry->raw_input || committed_phrase) learning_plan = {};
                 source = CommitSource::kCandidate;
                 finalized_candidate = true;
                 finalized = true;
@@ -415,7 +426,10 @@ void Context::update_candidates(CandidatePage&& page) {
 CommitLearningPlan Context::entry_learning_plan(const CandidateEntry& entry, const TextSelectionAction& action) const {
     CommitLearningPlan plan = make_candidate_learning_plan(composition_, action);
     const std::vector<CandidateEntry>& first_page = first_page_translation().entries;
-    if (entry.candidate.source == CandidateSource::kPinyin && !entry.aux_longer && !first_page.empty() &&
+    // A gathered code is absent from active_input(). Saving the preference under
+    // that shorter key would change the order for a different, unmarked input.
+    if (!composition_.active().has_codes() && entry.candidate.source == CandidateSource::kPinyin &&
+        !entry.aux_longer && !first_page.empty() &&
         entry.aux_reading != first_page.front().aux_reading) {
         plan.aux_choice = active_input();
         plan.aux_reading_picked = entry.aux_reading;

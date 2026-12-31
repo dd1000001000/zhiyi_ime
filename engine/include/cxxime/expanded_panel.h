@@ -33,6 +33,7 @@ struct ExpandedPanelState {
     int columns = 0;             // page_size, at most kCandidateCapacity
     int row0_offset = 0;         // Context::page_offset() when opened
     int row0_count = 0;          // the window's visible count when opened
+    int first_row_limit = 0;     // #145: a short first row ends before the original input (0: normal packing)
     int grid_offset = 0;         // row0_offset + row0_count: the first candidate after the page
     int highlighted = -1;        // global index of the highlight
     // The column Down / Up aim at: the highlight's start column when Left / Right / Tab / the

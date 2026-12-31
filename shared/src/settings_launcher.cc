@@ -138,15 +138,18 @@ bool settings_window_open() {
     return FindWindowW(kSettingsWindowClass, nullptr) != nullptr;
 }
 
-void notify_settings_input_state() {
+static void notify_input_change(bool resources_changed) {
     const UINT message = RegisterWindowMessageW(kSettingsInputStateMessage);
     if (message == 0) return;
-    // Every settings window: the message carries nothing, so another install's only reads again.
+    // Every settings window re-reads its own installation.
     for (HWND window = FindWindowExW(nullptr, nullptr, kSettingsWindowClass, nullptr); window;
          window = FindWindowExW(nullptr, window, kSettingsWindowClass, nullptr)) {
-        PostMessageW(window, message, 0, 0);
+        PostMessageW(window, message, resources_changed ? 1 : 0, 0);
     }
 }
+
+void notify_settings_input_state() { notify_input_change(false); }
+void notify_settings_resources_changed() { notify_input_change(true); }
 
 bool open_settings(SettingsPanel panel) {
     InstallationExclusion exclusion;

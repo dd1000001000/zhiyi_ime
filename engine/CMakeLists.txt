@@ -19,6 +19,7 @@ add_library(cxxime-engine STATIC
     src/extension_lexicon.cc
     src/listed_words.cc
     src/import_text.cc
+    src/mixed_word_list.cc
     src/word_list_read.cc
     src/word_list_resolve.cc
     src/table_source.cc
@@ -59,6 +60,7 @@ add_library(cxxime-engine STATIC
     src/pinyin_processor.cc
     src/wubi_translator.cc
     src/wubi_processor.cc
+    src/wubi_edit.cc
     src/wubi_input_policy.cc
     src/table_keys.cc
     src/table_reverse.cc
@@ -85,6 +87,8 @@ add_library(cxxime-engine STATIC
     src/zhuyin_processor.cc
     src/yue_colloquial.cc  # issue #62 J2
     src/custom_phrases.cc
+    src/phrase_template.cc
+    src/word_followers.cc
     src/script_convert.cc
     src/hant_forms.cc
     src/aux_code.cc

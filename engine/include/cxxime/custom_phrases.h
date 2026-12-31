@@ -29,6 +29,8 @@
 #ifndef CXXIME_CUSTOM_PHRASES_H_
 #define CXXIME_CUSTOM_PHRASES_H_
 
+#include <cxxime/phrase_template.h>
+
 #include <ctime>
 #include <map>
 #include <memory>
@@ -49,7 +51,11 @@ inline constexpr int kMaxCustomPhraseDayOffset = 3650;  // "#[+N]" / "#[-N]": N 
 struct CustomPhrase {
     std::string code;  // lowercase letters, then kGatherCodeMark or nothing
     int position = 1;  // 1 .. kMaxCustomPhrasePosition
-    std::string text;  // UTF-8; lines joined by "\n"; # first: filled with the date and time
+    std::string text;  // literal / legacy # phrase, or the shared definitions of a template
+    // Only a versioned record can have outputs. Never interpret ordinary text as code.
+    std::vector<std::string> outputs;
+    CompiledPhraseTemplate program;  // cached in the table, never serialized
+    bool is_template() const { return !outputs.empty(); }
 };
 
 // The entries of a phrase file that were not read, by reason (issue #97: an import says so).
@@ -84,6 +90,9 @@ std::string serialize_rime_custom_phrases(const std::vector<CustomPhrase>& phras
 // Whether `code` can be a phrase's: letters a-z, then at most one kGatherCodeMark.
 bool is_valid_custom_phrase_code(std::string_view code);
 // Nothing but spaces and line ends: no phrase.
+// Change the preview's civil date, keeping its local time of day. Empty means today.
+bool phrase_preview_day(std::string_view iso, std::tm& local);
+
 bool is_blank_custom_phrase(std::string_view text);
 
 // `text` with the date and time filled in when it starts with # (the # dropped); else as it is.

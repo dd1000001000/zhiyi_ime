@@ -13,6 +13,12 @@
 namespace cxxime {
 namespace installer {
 
+bool lifecycle_internal::has_prepared_transaction(const std::wstring& root, const State& state) {
+    if (state.prepared.empty()) return false;
+    const auto marker = generation_path(root, state.prepared) + L"\\.zhiyi-install-transaction";
+    return GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
 bool prepare_install_lifecycle(const std::wstring& root, const std::wstring& registered_active,
                                const std::string& version, InstallLifecycleResult* result,
                                unsigned long* error_code) {
@@ -38,9 +44,7 @@ bool prepare_install_lifecycle(const std::wstring& root, const std::wstring& reg
         set_error(error_code, ERROR_SUCCESS);
     }
     if (!state.prepared.empty()) {
-        const std::wstring previous_target = generation_path(normalized_root, state.prepared);
-        const std::wstring transaction = previous_target + L"\\.zhiyi-install-transaction";
-        if (GetFileAttributesW(transaction.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (has_prepared_transaction(normalized_root, state)) {
             set_error(error_code, ERROR_BUSY);
             return false;
         }
@@ -192,9 +196,7 @@ bool validate_uninstall_lifecycle(const std::wstring& root, const std::wstring& 
         return false;
     }
     if (!state.prepared.empty()) {
-        const std::wstring prepared_target = generation_path(normalized_root, state.prepared);
-        const std::wstring transaction = prepared_target + L"\\.zhiyi-install-transaction";
-        if (GetFileAttributesW(transaction.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (has_prepared_transaction(normalized_root, state)) {
             set_error(error_code, ERROR_BUSY);
             return false;
         }

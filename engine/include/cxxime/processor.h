@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -79,9 +80,11 @@ public:
     }
     // Issue #93 (shuangpin, advanced.aux_direct): the gather key (aux_gather_key, never
     // the lead key) reads the two letters before it as the aux code (CompositionState::gather_aux).
-    void set_gather_key(bool enabled, uint32_t gather_vk) {
+    void set_gather_key(bool enabled, uint32_t gather_vk,
+                        std::function<bool(const CompositionState&)> with_direct_letter = {}) {
         gather_enabled_ = enabled;
         gather_vk_ = gather_vk;
+        gather_after_letter_ = std::move(with_direct_letter);
     }
     bool accepts_code_key(const KeyEvent& event, const Context& context) const override;
     ProcessResult process_key(const KeyEvent& event, Context& context) override;
@@ -120,6 +123,7 @@ private:
     std::string aux_scheme_ref_;  // advanced.aux_code_scheme as configured
     bool gather_enabled_ = false;
     uint32_t gather_vk_ = 0;
+    std::function<bool(const CompositionState&)> gather_after_letter_;
 };
 
 } // namespace cxxime

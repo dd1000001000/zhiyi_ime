@@ -11,7 +11,8 @@ namespace cxxime {
 namespace {
 
 bool v_mode(const Context& context) {
-    return !context.active_input().empty() && context.active_input()[0] == kVModePrefix;
+    return UvModeProcessor::is_active(context) && !context.active_input().empty() &&
+           uv_lookup_key(context.active_input().front()) == kVModePrefix;
 }
 
 ProcessResult choose(Context& context, int index) {
@@ -36,7 +37,9 @@ bool UvModeProcessor::is_table_pinyin(const Context& context) {
 }
 
 bool UvModeProcessor::digits_are_input(const Context& context) {
-    return is_active(context) && v_mode(context);
+    if (!v_mode(context)) return false;
+    const auto& typed = context.active_input();
+    return typed.front() == 'v' || !shifted_v_digits_choose(std::string_view(typed).substr(1));
 }
 
 ProcessResult UvModeProcessor::process_key(const KeyEvent& event, std::optional<char> ch,
@@ -97,10 +100,13 @@ ProcessResult UvModeProcessor::process_key(const KeyEvent& event, std::optional<
             const int index = letter - 'a';
             if (index < context.selectable_candidate_count()) return choose(context, index);
         }
-        return insert(context, letter);
+        // With Shift+U/V, keep capitals for Enter (USB). Temporary pinyin shares this processor.
+        const bool shifted = is_active(context) && !context.active_input().empty() &&
+                             (context.active_input().front() == 'U' || context.active_input().front() == 'V');
+        return insert(context, shifted && ch ? *ch : letter);
     }
     if (ch && *ch >= '0' && *ch <= '9') {
-        if (v) return insert(context, *ch);
+        if (v && digits_are_input(context)) return insert(context, *ch);
         return choose(context, *ch == '0' ? 9 : *ch - '1');
     }
     if (ch && v && is_v_mode_symbol(*ch)) return insert(context, *ch);

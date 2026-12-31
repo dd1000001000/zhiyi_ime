@@ -9,11 +9,16 @@
 
 namespace cxxime {
 
-// F1 auxiliary codes (aux_code.h, translation_result.h AuxConstraint) for a pinyin composition:
-// the aux state (the lead key, or uppercase letters right after the code: Engine::
-// translate_literal_letters). The table is the scheme's (AuxCodeTable::shared), taken once for the translation;
-// off when it is not ready. (Shuangpin direct append was dropped, user 2026-12-08.)
-AuxConstraint make_aux_constraint(const Config& config, const CompositionState& state) {
+// Issue #149: a direct letter at the end and the gather key's two letters belong to the last
+// syllable. Only a lead key or uppercase letters can ask for any character in the word.
+AuxMatchMode aux_match_mode(const Config& config, const CompositionState& state, bool direct) {
+    AuxMatchMode mode = AuxMatchMode::kLast;
+    if (!direct && !state.active().aux_gathered) parse_aux_match_mode(config.advanced.aux_code_match, &mode);
+    return mode;
+}
+
+// The table is the scheme's (AuxCodeTable::shared), taken once for the translation.
+AuxConstraint make_aux_constraint(const Config& config, const CompositionState& state, bool direct) {
     AuxConstraint aux;
     // (#97: the gather key pressed for a phrase alone is no aux code.)
     const bool active = state.active().aux_active && !state.active().phrase_gathered();
@@ -21,15 +26,13 @@ AuxConstraint make_aux_constraint(const Config& config, const CompositionState& 
         return aux;
     }
     AuxScheme scheme = AuxScheme::kComponents;
-    AuxMatchMode mode = AuxMatchMode::kLast;
     if (!parse_aux_scheme(config.advanced.aux_code_scheme, &scheme)) return aux;
-    parse_aux_match_mode(config.advanced.aux_code_match, &mode);
     std::shared_ptr<const AuxCodeTable> table = AuxCodeTable::shared(config.advanced.aux_code_scheme);
     if (!table || !table->ready_for(config.advanced.aux_code_scheme)) return aux;
     aux.active = active;
     aux.table = std::move(table);
     aux.scheme = scheme;
-    aux.mode = mode;
+    aux.mode = aux_match_mode(config, state, direct);
     if (active) aux.aux = state.active().aux;
     return aux;
 }

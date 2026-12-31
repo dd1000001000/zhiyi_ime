@@ -94,7 +94,7 @@ TSF 模块等回复的时间由 `advanced.server_reply_timeout_ms` 决定（默�
   模块看到它，就在后台线程用 `kSkinRequest` 一段一段取（`skin_control.h`），每段最多 48 KB，取完和从文件夹读一样逐项检查。
   取好之前只画颜色。服务端正忙没取到时，过一会儿再试（`style.local_skin_retries`）。以管理员身份运行的程序不接受沙盒里的程序冒充的服务端。
 
-切换语言后的提示（`style.language_notice`）在搜索框这类沉浸式程序里也由模块自己画，用的是和服务端相同的 `LanguageNotice`，不需要
+用户主动切换语言后的提示（`style.language_notice`）在搜索框这类沉浸式程序里也由模块自己画，用的是和服务端相同的 `LanguageNotice`，不需要
 服务端配合。以管理员身份运行的程序里仍由服务端画。它的窗口 `PopupWindow`（`ui/include/cxxime/popups/`）是给候选框以外的小窗口共用的：
 窗口、鼠标、计时和关闭都在那里，每种小窗口只写自己画什么、放在哪里。
 

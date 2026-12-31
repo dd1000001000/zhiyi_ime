@@ -10,3 +10,34 @@
 .ph-text { width: 100%; box-sizing: border-box; min-height: 140px; }
 .ph-text-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ph-now { max-height: 120px; overflow-y: auto; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.ph-tag { display: inline-block; margin-right: 8px; padding: 1px 6px; border-radius: 5px; font-size: 12px; color: var(--accent); background: var(--accent-soft); }
+.ph-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ph-flex > .field { flex: 1 1 155px; min-width: 0; }
+.ph-flex > .field > .native-select { width: 100%; }
+#ph-template [hidden], #ph-fixed[hidden], #ph-copy-hint[hidden] { display: none; }
+#ph-template .field, .ph-output { min-width: 0; }
+#ph-template .btn { white-space: normal; }
+#ph-template .btn.small { padding: 4px 9px; min-height: 28px; height: auto; }
+#ph-template .text-input { min-width: 0; box-sizing: border-box; }
+#ph-template [aria-invalid=true] { border-color: currentColor; }
+#ph-template .ph-soft, #ph-copy-hint { color: var(--text-2); font-size: 12px; line-height: 1.5; }
+#ph-copy-hint { margin-bottom: 10px; }
+#ph-note:not(:empty), #ph-error:not(:empty) { margin-top: 8px; overflow-wrap: anywhere; }
+#ph-today { margin-top: 9px; }
+.ph-choices { display: grid; gap: 5px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.ph-choices .btn[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+#ph-weeks, #ph-days { display: grid; gap: 6px; }
+#ph-weekday .btn.small { display: grid; min-width: 0; padding: 5px 0; gap: 2px; justify-items: center; }
+#ph-weekday small { font-variant-numeric: tabular-nums; font-size: 11px; }
+#ph-offset { width: 105px; }
+.ph-script { font-family: var(--font-mono, Consolas, monospace); width: 100%; }
+.ph-output { display: grid; gap: 7px; border-top: 1px solid var(--divider); padding: 10px 0; }
+.ph-formats { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ph-formats .native-select { width: 100%; }
+.ph-result { border-radius: var(--radius-ctl); background: var(--accent-soft); padding: 8px 10px; min-height: 35px; max-height: 135px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ph-output:has([aria-invalid=true]) .ph-result { background: transparent; color: #c42b1c; }
+html.dark .ph-output:has([aria-invalid=true]) .ph-result { color: #ff9a8f; }
+@media (forced-colors: active) {
+  .ph-choices .btn[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px; }
+}

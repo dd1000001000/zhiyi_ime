@@ -173,8 +173,6 @@ bool write_phrase_file(const std::wstring& path, const std::vector<CustomPhrase>
 // {total, more, rows: [{i, code, position, text, first}]}: the first kMaxPhraseRows; `text` the
 // whole phrase (for the editor), `first` its first line cut to 40 characters (for the list).
 nlohmann::json phrase_rows(const std::vector<CustomPhrase>& phrases, const Text& text);
-// The phrase as a row describes it (the delete confirmation): "dh  第 1 位  13901234567".
-std::string phrase_line(const CustomPhrase& phrase, const Text& text);
 
 // ---------------------------------------------------------------- word lists, My words
 inline constexpr std::size_t kShownGuessedWords = 40;
@@ -190,9 +188,8 @@ std::string word_list_change_error(const WordListControlResult& result, const st
 nlohmann::json word_lists_json(const std::vector<WordListInfo>& lists, const Text& text);
 // No word of the file to import: the dictionaries have them all, or why the others cannot be used.
 std::string word_list_nothing_new_text(const WordListInfo& list, const Text& text);
-// The question before an import (wordlists.preview with the file's numbers), then why lines were
-// left out.
-std::string word_list_preview_text(const WordListInfo& list, const Text& text);
+// One confirmation for ordinary and mixed lists. Include rows discarded before dictionary lookup.
+std::string word_list_preview_text(const WordListInfo& list, const Text& text, std::size_t skipped = 0);
 // The words whose reading was worked out, as the Win32 message box listed them.
 std::string guessed_words_text(const WordListInfo& list,
                                const std::vector<std::pair<std::string, std::string>>& words, const Text& text);

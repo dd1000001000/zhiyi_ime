@@ -39,6 +39,10 @@ const char* operation_name(WordListOperation operation) {
         return "query_words";
     case WordListOperation::kSetReading:
         return "set_reading";
+    case WordListOperation::kQueryFollowers:
+        return "query_followers";
+    case WordListOperation::kSetFollowers:
+        return "set_followers";
     case WordListOperation::kRemoveWords:
         return "remove_words";
     default:
@@ -51,7 +55,8 @@ WordListOperation parse_operation(const std::string& name) {
          {WordListOperation::kList, WordListOperation::kPreview, WordListOperation::kImport,
           WordListOperation::kSetEnabled, WordListOperation::kRemove, WordListOperation::kGuessed,
           WordListOperation::kPreviewWords, WordListOperation::kAddWords, WordListOperation::kQueryWords,
-          WordListOperation::kSetReading, WordListOperation::kRemoveWords}) {
+          WordListOperation::kSetReading, WordListOperation::kRemoveWords,
+          WordListOperation::kQueryFollowers, WordListOperation::kSetFollowers}) {
         if (name == operation_name(operation)) return operation;
     }
     return WordListOperation::kUnknown;
@@ -63,7 +68,8 @@ bool needs_path(WordListOperation operation) {
 
 bool needs_id(WordListOperation operation) {
     return operation == WordListOperation::kSetEnabled || operation == WordListOperation::kRemove ||
-           operation == WordListOperation::kGuessed;
+           operation == WordListOperation::kGuessed || operation == WordListOperation::kQueryFollowers ||
+           operation == WordListOperation::kSetFollowers;
 }
 
 bool needs_text(WordListOperation operation) {
@@ -83,13 +89,21 @@ bool valid_request(const WordListControlRequest& request) {
     if (request.operation == WordListOperation::kUnknown || request.path.size() > 32768 ||
         request.id.size() > 64 || request.text.size() > kMaxBoxTextBytes ||
         request.query.size() > kMaxWordBytes || request.pinyin.size() > kMaxWordBytes ||
-        request.words.size() > kMaxMyWordsPage) {
+        request.words.size() > kMaxMyWordsPage || request.followers_path.size() > 32768 ||
+        request.name.size() > 1024 || request.position < 0 || request.position > 10 ||
+        request.revision.size() > 128 || request.fingerprint.size() > 128 ||
+        request.anchor.size() > 1024 || request.path.find('\0') != std::string::npos ||
+        request.followers_path.find('\0') != std::string::npos) {
         return false;
     }
-    if (needs_path(request.operation) && request.path.empty()) return false;
+    if (needs_path(request.operation) && request.path.empty() && request.followers_path.empty()) return false;
+    if (request.positions_resolved && (request.id.empty() ||
+        (request.operation != WordListOperation::kPreview && request.operation != WordListOperation::kImport)))
+        return false;
+    if (request.operation == WordListOperation::kSetFollowers && request.anchor.empty()) return false;
     if (needs_id(request.operation) && request.id.empty()) return false;
-    if (needs_text(request.operation) && request.text.empty()) return false;
-    if (request.operation == WordListOperation::kQueryWords &&
+    if (needs_text(request.operation) && request.text.empty() && request.anchor.empty()) return false;
+    if ((request.operation == WordListOperation::kQueryWords || request.operation == WordListOperation::kQueryFollowers) &&
         (request.limit == 0 || request.limit > kMaxMyWordsPage)) {
         return false;
     }
@@ -162,6 +176,12 @@ json info_json(const WordListInfo& info, bool file_read) {
         {"existing", info.existing}, {"invalid", info.invalid}, {"pinyin", info.pinyin},
         {"wubi", info.wubi},      {"guessed", info.guessed},
     };
+    if (info.groups) {
+        object["groups"] = info.groups;
+        object["followers"] = info.followers;
+        object["positions"] = info.positions;
+        if (info.followers_unavailable) object["followers_unavailable"] = true;
+    }
     if (file_read) {
         object["file_name"] = info.file_name;
         json skips = json::array();
@@ -175,7 +195,29 @@ json info_json(const WordListInfo& info, bool file_read) {
     return object;
 }
 
+// A store may have 64 Chinese, 64 English and 64 private sources. With long file
+// names the object form can exceed one control response. Keep all counts and names.
+json compact_info(const WordListInfo& i) {
+    auto row = json::array({i.id, i.name, i.format, i.language, i.imported_at, i.enabled, i.read,
+                            i.added, i.existing, i.invalid, i.pinyin, i.wubi, i.guessed,
+                            i.groups, i.followers, i.positions});
+    if (i.followers_unavailable) row.push_back(true);
+    return row;
+}
+
 WordListInfo parse_info(const json& object) {
+    if (object.is_array()) {
+        WordListInfo i;
+        std::size_t n = 0;
+        for (auto* field : {&i.id, &i.name, &i.format, &i.language, &i.imported_at})
+            object.at(n++).get_to(*field);
+        object.at(n++).get_to(i.enabled);
+        for (auto* field : {&i.read, &i.added, &i.existing, &i.invalid, &i.pinyin, &i.wubi, &i.guessed,
+                            &i.groups, &i.followers, &i.positions})
+            object.at(n++).get_to(*field);
+        if (n < object.size()) object.at(n).get_to(i.followers_unavailable);
+        return i;
+    }
     WordListInfo info;
     info.id = object.value("id", std::string{});
     info.name = object.value("name", std::string{});
@@ -191,6 +233,10 @@ WordListInfo parse_info(const json& object) {
     info.pinyin = object.value("pinyin", std::uint64_t{0});
     info.wubi = object.value("wubi", std::uint64_t{0});
     info.guessed = object.value("guessed", std::uint64_t{0});
+    info.groups = object.value("groups", std::uint64_t{0});
+    info.followers = object.value("followers", std::uint64_t{0});
+    info.positions = object.value("positions", std::uint64_t{0});
+    info.followers_unavailable = object.value("followers_unavailable", false);
     for (const json& skip : object.value("skips", json::array())) {
         info.skips.push_back({skip.at(0).get<std::string>(), skip.at(1).get<std::uint64_t>(),
                               skip.at(2).get<std::string>()});
@@ -211,11 +257,29 @@ bool encode_word_list_request(const WordListControlRequest& request, std::string
     if (!valid_request(request)) return false;
     json object = {{"operation", operation_name(request.operation)}};
     if (needs_path(request.operation)) object["path"] = request.path;
-    if (needs_id(request.operation)) object["id"] = request.id;
+    if (!request.id.empty()) object["id"] = request.id;
+    if (!request.followers_path.empty()) object["followers_path"] = request.followers_path;
+    if (!request.name.empty()) object["name"] = request.name;
+    if (!request.revision.empty()) object["revision"] = request.revision;
+    if (!request.fingerprint.empty()) object["fingerprint"] = request.fingerprint;
+    if (!request.anchor.empty()) {
+        object["anchor"] = request.anchor;
+        object["values"] = request.values;
+        object["position"] = request.position;
+    }
+    if (request.position_only) object["position_only"] = true;
+    if (request.positions_resolved) object["positions_resolved"] = true;
+    // An older server must not import just half the file, or add rather than replace.
+    if (!request.followers_path.empty() || !request.anchor.empty() || !request.fingerprint.empty() ||
+        request.position_only || request.id == "my-all" ||
+        !request.revision.empty() || (!request.id.empty() && !needs_id(request.operation))) {
+        object["operation"] = std::string("source_") + operation_name(request.operation);
+    }
     if (request.operation == WordListOperation::kSetEnabled) object["enabled"] = request.enabled;
     if (needs_text(request.operation)) object["text"] = request.text;
     if (request.more) object["more"] = true;
-    if (request.operation == WordListOperation::kQueryWords) {
+    if (request.operation == WordListOperation::kQueryWords ||
+        request.operation == WordListOperation::kQueryFollowers) {
         object["query"] = request.query;
         object["offset"] = request.offset;
         object["limit"] = request.limit;
@@ -250,7 +314,17 @@ bool decode_word_list_request(const std::string& payload, WordListControlRequest
             return false;
         }
         WordListControlRequest parsed;
-        parsed.operation = parse_operation(object["operation"].get<std::string>());
+        const auto name = object["operation"].get<std::string>();
+        parsed.operation = parse_operation(name.rfind("source_", 0) == 0 ? name.substr(7) : name);
+        parsed.followers_path = object.value("followers_path", std::string{});
+        parsed.name = object.value("name", std::string{});
+        parsed.revision = object.value("revision", std::string{});
+        parsed.fingerprint = object.value("fingerprint", std::string{});
+        parsed.anchor = object.value("anchor", std::string{});
+        parsed.values = object.value("values", std::vector<std::string>{});
+        parsed.position = object.value("position", 0);
+        parsed.position_only = object.value("position_only", false);
+        parsed.positions_resolved = object.value("positions_resolved", false);
         parsed.path = object.value("path", std::string{});
         parsed.id = object.value("id", std::string{});
         parsed.enabled = object.value("enabled", true);
@@ -306,9 +380,23 @@ bool encode_word_list_result(const WordListControlResult& result, std::string* p
         object["my_words"] = std::move(words);
         object["total"] = result.total;
     }
+    if (!result.revision.empty()) object["revision"] = result.revision;
+    if (!result.fingerprint.empty()) object["fingerprint"] = result.fingerprint;
+    if (result.operation == WordListOperation::kQueryFollowers) {
+        json rows = json::array();
+        for (const auto& row : result.followers) rows.push_back({row.text, row.value, row.position, row.count});
+        object["followers"] = std::move(rows);
+        object["total"] = result.total;
+    }
     if (!result.problem.empty()) object["problem"] = result.problem;
     try {
         *payload = object.dump();
+        if (payload->size() > CONTROL_MAX_PAYLOAD && !result.lists.empty()) {
+            auto& compact = object["lists"];
+            compact.clear();
+            for (const auto& info : result.lists) compact.push_back(compact_info(info));
+            *payload = object.dump();
+        }
     } catch (const json::exception&) {  // a name that is not UTF-8
         payload->clear();
         return false;
@@ -336,7 +424,7 @@ bool decode_word_list_result(const std::string& payload, WordListControlResult* 
         parsed.error_code = object["error_code"].get<std::uint32_t>();
         if (object.contains("lists") && object["lists"].is_array()) {
             for (const json& info : object["lists"]) {
-                if (info.is_object()) parsed.lists.push_back(parse_info(info));
+                if (info.is_object() || info.is_array()) parsed.lists.push_back(parse_info(info));
             }
         }
         if (object.contains("list") && object["list"].is_object()) parsed.list = parse_info(object["list"]);
@@ -357,6 +445,12 @@ bool decode_word_list_result(const std::string& payload, WordListControlResult* 
             for (const json& word : object["my_words"]) {
                 if (word.is_object()) parsed.my_words.push_back(parse_word(word));
             }
+        }
+        parsed.revision = object.value("revision", std::string{});
+        parsed.fingerprint = object.value("fingerprint", std::string{});
+        for (const auto& row : object.value("followers", json::array())) {
+            parsed.followers.push_back({row.at(0).get<std::string>(), row.at(1).get<std::string>(),
+                                        row.at(2).get<int>(), row.at(3).get<std::uint64_t>()});
         }
         parsed.total = object.value("total", std::uint64_t{0});
         parsed.problem = object.value("problem", std::string{});

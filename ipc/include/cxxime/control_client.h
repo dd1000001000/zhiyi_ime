@@ -37,6 +37,9 @@ private:
 constexpr int CONTROL_TIMEOUT_MS = 1500;
 constexpr int CONTROL_SAVE_TIMEOUT_MS = 10000;
 
+// #134: clear just the server's local input state for applications.
+bool clear_app_languages(unsigned long* error_code = nullptr, const std::wstring& pipe_name = L"");
+
 // The server applies the configuration before it answers: `response_timeout_ms` (0: timeout_ms)
 // gives it longer than the connection. A wait that runs out reports ERROR_TIMEOUT.
 bool replace_user_config(const std::string& config_json, ConfigGeneration* generation = nullptr,

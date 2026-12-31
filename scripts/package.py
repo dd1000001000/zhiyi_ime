@@ -40,6 +40,7 @@ import zipfile
 from pathlib import Path
 
 import toolchain_info
+import hant_pack
 from dictionary_bundle_layout import HANT_NGRAM, HANT_NGRAM_SOURCE, PINYIN_SPELLING_FILES, YUE_NGRAM
 from install_payload import AUX_CODE_PACK_SUFFIXES, AUX_CODE_SCHEME_IDS, write_install_payload
 from source_date import iso_utc, source_date_epoch
@@ -504,7 +505,7 @@ def copy_laya_runtime(build_dir: str, config: str) -> None:
 
 
 def copy_hant_ngrams(dist_dir: str, source_dir: str = os.path.join(ROOT, "models", "ngram")) -> bool:
-    """The word n-grams of the Traditional Chinese data (P19 plan A: in the installer): zh-Hant's
+    """The word n-grams of the Traditional Chinese data, staged before any split: zh-Hant's
     (models/ngram/zh-Hant-free.ngram, installed as ngram/zh-Hant.ngram) and jyutping's
     (zh-yue.ngram), from scripts/fetch_deps.py, only with the lock's SHA-256 (not another local
     build). False when one is missing."""
@@ -1203,6 +1204,8 @@ def print_summary(config: str, include_x86_modules: bool, host_diagnostics: bool
     print("    wubi86.dict.bin        Wubi binary dictionary")
     print("    wubi86.dict.idx        Wubi complete-prefix candidate index")
     print("    wubi86.reverse.idx     Wubi Settings reverse index")
+    if (Path(DIST_DIR) / hant_pack.LOCK).is_file():
+        print("    hant-pack.lock.json    The following data ships in the separate Traditional ZIP")
     print("    pinyin-hant.*          Traditional pinyin dictionary + regions.tsv")
     print("    wubi86-hant.*          Traditional Wubi 86 table")
     print("    zhuyin-tones.bin       Zhuyin tone table")
@@ -1335,7 +1338,11 @@ def main():
         "--dict-workers", type=int, default=min(2, default_job_count()),
         help="Dictionary preparation workers (default: 2, capped by CPU count)",
     )
+    parser.add_argument("--split-hant", action="store_true",
+                        help="Build a separate verified Traditional input ZIP and a smaller installer")
     args = parser.parse_args()
+    if args.split_hant and (not args.strict or args.skip_dict):
+        parser.error("--split-hant requires a fresh, strict dictionary build")
 
     if args.skip_x86_tsf and not args.skip_nsis:
         parser.error("--skip-x86-tsf requires --skip-nsis because the installer requires both bitnesses")
@@ -1496,6 +1503,12 @@ def main():
     step("[7/9] Copying installer scripts...")
     stage_start = time.perf_counter()
     copy_installer_scripts(config, host_diagnostics=args.host_diag)
+    hant_archive = None
+    if args.split_hant:
+        hant_archive = hant_pack.split_hant(Path(DIST_DIR), Path(output_dir), VERSION)
+        print(f"  {hant_archive} ({hant_archive.stat().st_size:,} bytes)")
+    elif (Path(DIST_DIR) / hant_pack.LOCK).exists():
+        raise RuntimeError("Previous split bundle in dist. Rebuild without --skip-dict.")
     write_install_payload(
         DIST_DIR,
         include_x86_modules=not args.skip_x86_tsf,
@@ -1550,12 +1563,14 @@ def main():
         build_info["installer"] = {"file": os.path.basename(installer),
                                    "size": os.path.getsize(installer),
                                    "sha256": toolchain_info.sha256_file(installer)}
+        if hant_archive:
+            build_info["hant"] = json.loads((Path(DIST_DIR) / hant_pack.LOCK).read_text("utf-8"))["archive"]
         toolchain_info.write_build_info(info_path, build_info)
         print(f"  {info_path}")
         if args.archive:
             write_dist_archive(output_dir, epoch)
             write_sha256sums(output_dir, [os.path.basename(installer), dist_archive_name(),
-                                          "build-info.json"])
+                                          "build-info.json"] + ([hant_archive.name] if hant_archive else []))
 
     print_summary(
         config,

@@ -177,10 +177,26 @@ void drop_taken_correct_shortcut(Config& config) {
     if (taken) mine = {};
 }
 
+bool is_reserved_mixed_shortcut(const KeyboardShortcut& key) {
+    return key.modifiers == kKeyModifierControl && key.virtual_key >= '0' && key.virtual_key <= '9';
+}
+
+KeyboardShortcut usable_mixed_shortcut(const Config& config) {
+    const auto& key = config.mixed_shortcut;
+    if (!key.enabled() || !is_valid_input_mode_shortcut(key) || is_reserved_mixed_shortcut(key)) return {};
+    for (const auto& other : {config.ascii_toggle_shortcut, config.english_style_shortcut, config.punct_toggle_shortcut,
+                              config.shape_toggle_shortcut, config.voice_input_shortcut, config.activate_ime_shortcut,
+                              config.correct_shortcut}) {
+        if (key == other) return {};
+    }
+    return key;
+}
+
 void reset_switch_keys(Config& config) {
     const Config defaults;
     config.ascii_toggle_shortcut = {};
     config.english_style_shortcut = defaults.english_style_shortcut;
+    config.mixed_shortcut = defaults.mixed_shortcut;
     config.punct_toggle_shortcut = {};
     config.shape_toggle_shortcut = {};
     config.voice_input_shortcut = {};
@@ -1263,7 +1279,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
     // punctuation and width to what a file without them has, or to none where the file says "disabled".
     if (!switch_keys_loaded || !switch_keys_valid(config)) {
         CXXIME_LOG(L"Config: invalid or conflicting switch keys, using the defaults");
+        const auto mixed_before = config.mixed_shortcut;
         reset_switch_keys(config);
+        config.mixed_shortcut = mixed_before;
         const auto fall_back = [&](const char* key, KeyboardShortcut& value, const KeyboardShortcut& before) {
             KeyboardShortcut in_file = before;
             const bool none = j.contains("shortcuts") && j["shortcuts"].is_object() &&
@@ -1279,6 +1297,9 @@ static void apply_config_json(Config& config, nlohmann::json& j) {
         config.correct_shortcut = {};
     }
     drop_taken_correct_shortcut(config);
+    if (j.contains("shortcuts") && j["shortcuts"].is_object()) {
+        load_keyboard_shortcut(j["shortcuts"], "mixed", config.mixed_shortcut, is_valid_input_mode_shortcut);
+    }
 
     // Issue #76: the limits for importing a table (no control in the settings program).
     if (j.contains("tables") && j["tables"].is_object()) {
@@ -1731,6 +1752,7 @@ static nlohmann::json build_config_json(const Config& config, bool include_diagn
     j["shortcuts"]["shape_toggle"] = keyboard_shortcut_string(config.shape_toggle_shortcut);
     j["shortcuts"]["voice_input"] = keyboard_shortcut_string(config.voice_input_shortcut);
     j["shortcuts"]["correct"] = keyboard_shortcut_string(config.correct_shortcut);
+    j["shortcuts"]["mixed"] = keyboard_shortcut_string(config.mixed_shortcut);
     j["shortcuts"]["page_up"] = std::string(config.page_up_key ? 1 : 0, config.page_up_key);
     j["shortcuts"]["page_down"] = std::string(config.page_down_key ? 1 : 0, config.page_down_key);
     j["shortcuts"]["select_second_third"] = config.select_second_third;

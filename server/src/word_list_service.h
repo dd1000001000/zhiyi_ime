@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // The user's word lists (word_list.h) kept by the server in user_data_path("wordlists"):
-// index.json (each list's name, source, counts, enabled) and one <id>.tsv per list (the resolved
-// words, Zhiyi's own format). The enabled lists are applied to the dictionaries at start, after a
+// index.json (name, source, counts, enabled and active file generations) references resolved
+// words and optional private follower groups. Legacy <id>.tsv files are still read. The enabled lists are applied to the dictionaries at start, after a
 // dictionary reload, and after every change made from the settings program (word_list_control.h), by a
 // thread of their own (WordListApplier): a list may have half a million words, which takes seconds.
 // My words (我的词表, issue #47) are two such lists, my-zh and my-en, added to word by word; they
@@ -50,11 +50,13 @@ void apply_word_lists(const WordListTarget& target, const std::atomic<bool>& giv
 class WordListApplier {
 public:
     // `target` is asked at the start of each round: the dictionaries may have been read again.
-    explicit WordListApplier(std::function<WordListTarget()> target) : target_(std::move(target)) {}
+    explicit WordListApplier(std::function<WordListTarget()> target, std::function<void()> refresh = {})
+        : target_(std::move(target)), refresh_(std::move(refresh)) {}
     ~WordListApplier();
 
     // The lists or the dictionaries changed. A round that is under way is given up for a new one.
-    void apply();
+    // A follower-only change needs no rebuild, just a new page in the sessions showing one.
+    void apply(bool rebuild = true, bool refresh = false);
     // Until the last change is applied (tests).
     void wait();
 
@@ -62,6 +64,8 @@ private:
     void run();
 
     const std::function<WordListTarget()> target_;
+    const std::function<void()> refresh_;
+    bool refresh_wanted_ = false;
     std::mutex mutex_;
     std::condition_variable changed_;
     bool wanted_ = false;
@@ -74,6 +78,7 @@ private:
 // Backups (user_backup_service.cc): every kept list in one JSON document, empty when there is
 // none; a backup's document checked before anything is imported; and its lists merged in (the
 // ones this computer does not have, by id), applied at once.
+// Includes groups and positions. 1.9.5 sees only the ordinary word lists in the same document.
 // The document is at most `max_size` bytes; a list that does not fit or read is left out and
 // named in *problems. A backup's list that is damaged, does not fit or cannot be written likewise.
 std::string snapshot_word_lists(std::size_t max_size = cxxime::kMaxUserBackupEntrySize,

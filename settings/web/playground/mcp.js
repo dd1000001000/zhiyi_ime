@@ -1,6 +1,6 @@
-// The Playground page's MCP card: an AI app sees and changes settings through zhiyi-mcp.exe. What is sent
+// The Advanced page's MCP card: an AI app sees and changes settings through zhiyi-mcp.exe. What is sent
 // to the AI's provider, how to connect, one switch per method, and the changes AI made (read only; from
-// zhiyi-server through settings/web_api_playground.cc). The card around it: pages/playground.js.
+// zhiyi-server through settings/web_api_playground.cc). The card around it: ../cards.js.
 (function () {
   "use strict";
   var U = window.ZhiyiUI;

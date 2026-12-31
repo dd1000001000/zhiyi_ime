@@ -40,7 +40,8 @@ Linked pages whose name does not end in `.en.md` are in Chinese.
 - **Traditional Chinese**: a native Traditional dictionary with Taiwan, Hong Kong or general glyphs; pinyin, shuangpin,
   [Zhuyin](docs/zhuyin.md), [Jyutping](docs/jyutping.md), Wubi 86 (Traditional), Cangjie 5, Cangjie 3, Quick and Array 30.
 - **English**: word completion with spelling correction, or a plain English keyboard. A complete English word typed in
-  Chinese mode is offered among the candidates too.
+  Chinese mode is offered among the candidates too. In shuangpin and Wubi, Shift+U and Shift+V open U and V mode.
+  To type `U`, `V` or a word such as `Video`, press Enter to keep the letters exactly as typed.
 - **[Shape-code tables](docs/shape-tables.md)**: import your own table (Rime `.dict.yaml`, `.cin`, plain text and more); new words are made automatically.
 - A tap on Shift switches between the languages you tick, Ctrl + Space between input methods; the keys can be changed.
   Every input method has its own settings.
@@ -71,7 +72,7 @@ Linked pages whose name does not end in `.en.md` are in Chinese.
   the functions of the advanced model.
 - **[Advanced model](docs/settings-guide.md#实验室)**: turned on in the Playground page, downloaded when first needed and run on your computer. Type pinyin, English and numbers in one line and turn it
   into a sentence, correct text, and get better word choice and next words; off by default.
-- **[Let AI change settings](docs/settings-mcp.en.md)**: once turned on in the Playground page, AI apps that speak MCP can read and change settings; off by default.
+- **[Let AI change settings](docs/settings-mcp.en.md)**: once turned on in the Advanced page, AI apps that speak MCP can read and change settings; off by default.
 - **Backup and transfer**: settings, dictionaries and learning records in one file for another computer; the data can live on another drive.
 - The interface comes in Simplified Chinese, Traditional Chinese and English.
 

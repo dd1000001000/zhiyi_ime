@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
-// The Playground page (settings/web/pages/playground.js, one card per experiment). Its MCP card
+// The Playground page (settings/web/pages/playground.js, one card per experiment) and the Advanced page's MCP card
 // (settings/web/playground/mcp.js): the switches of playground.mcp, how an AI app connects to
 // zhiyi-mcp.exe, and the changes AI made, which zhiyi-server keeps. How to add messages: web_api_pages.h.
 //

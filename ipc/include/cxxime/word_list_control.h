@@ -29,6 +29,8 @@ enum class WordListOperation {
     kAddWords,      // the same, then the new words go into My words
     kQueryWords,    // `query`, `offset`, `limit`: a page of My words
     kSetReading,    // `word` (a Chinese word of My words) gets the reading `pinyin`
+    kQueryFollowers,  // one source, one row per alternative (or a position on its own)
+    kSetFollowers,    // update a group or only its position
     kRemoveWords,   // `words` leave My words (and what was learned of them)
 };
 
@@ -75,6 +77,16 @@ struct WordListControlRequest {
     MyWordInfo word;             // kSetReading: the word (language, text, syllables)
     std::string pinyin;          // kSetReading: the new reading as written
     std::vector<MyWordInfo> words;  // kRemoveWords (language, text, syllables, wubi)
+    // kPreview/kImport: a separately staged private part. id, if present, replaces that source.
+    std::string followers_path;
+    std::string name;  // the original file name (the staged paths are temporary)
+    std::string revision;     // expected index revision, from a previous read
+    std::string fingerprint;  // expected preview contents, independent of the temporary file names
+    std::string anchor;  // group to edit or exact filter on kQueryFollowers
+    std::vector<std::string> values;  // kSetFollowers replaces, kAddWords appends
+    int position = 0;   // 0 follows the word, 1..10 requests a slot
+    bool position_only = false;
+    bool positions_resolved = false;  // replacement already includes inherited positions and explicit resets
 };
 
 // Lines of a file that are not imported.
@@ -108,6 +120,13 @@ struct WordListInfo {
     // The imported file's checksum (kept by the server, not sent): the same file is not
     // imported twice.
     std::string source_hash;
+    std::uint64_t followers = 0;
+    std::uint64_t groups = 0;
+    std::uint64_t positions = 0;
+    // Storage generations are local to the server. They never travel over IPC or in a backup.
+    std::string word_file;
+    std::string follower_file;
+    bool followers_unavailable = false;  // Last load failed. Display only, never persisted.
 };
 
 inline constexpr std::size_t kMaxMissingTables = 10;
@@ -132,6 +151,14 @@ inline constexpr std::uint32_t kWordListErrorTooManyLines = 0x2000000A;
 inline constexpr std::uint32_t kWordListErrorReading = 0x2000000B;
 // kSetReading: the system dictionary has the word with this reading already, or My words does.
 inline constexpr std::uint32_t kWordListErrorReadingKnown = 0x2000000C;
+inline constexpr std::uint32_t kWordListErrorFollowerLimit = 0x2000000D;
+
+struct WordFollowerInfo {
+    std::string text;   // the original word
+    std::string value;  // empty on a position-only group
+    int position = 0;
+    std::uint64_t count = 0;  // all alternatives for this word, across pages
+};
 
 struct WordListControlResult {
     WordListOperation operation = WordListOperation::kUnknown;
@@ -144,6 +171,9 @@ struct WordListControlResult {
     std::vector<MyWordLineInfo> lines;  // kPreviewWords / kAddWords: the box's word lines
     std::vector<MyWordInfo> my_words;   // kQueryWords: the page
     std::uint64_t total = 0;            // kQueryWords: the words matching
+    std::vector<WordFollowerInfo> followers;
+    std::string revision;
+    std::string fingerprint;
     std::string problem;                // kSetReading refused: why (as MyWordLineInfo::problem)
 };
 
@@ -171,9 +201,9 @@ public:
                      WordListControlResult* result) const;
     bool remove_words(const std::vector<MyWordInfo>& words, WordListControlResult* result) const;
 
-private:
     bool execute(const WordListControlRequest& request, WordListControlResult* result) const;
 
+private:
     int timeout_ms_;
     std::wstring pipe_name_;
 };

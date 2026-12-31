@@ -15,12 +15,18 @@ Replace `<version>` with the version number, for example `1.9.2`.
 |---|---|
 | `zhiyi-v<version>-setup.exe` | the installer |
 | `dist-v<version>.zip` | every file the installer was compiled from |
+| `zhiyi-hant-<content-id>.zip` | Traditional input dictionaries and notices, only for a split build |
 | `build-info.json` | the commit, the build time and the exact tools |
-| `SHA256SUMS` | SHA-256 of the three files above |
+| `SHA256SUMS` | SHA-256 of each build artifact above |
 | `latest.json`, `latest.json.sig` | the update manifest that Settings > Updates reads, and its signature |
 
 All of them are made by one run of [release-installer.yml](.github/workflows/release-installer.yml),
 and all of them carry a build provenance attestation.
+
+The default installer includes Traditional input. To rehearse a split build, check `split_hant`
+in a manual workflow run. Tagged builds use the split layout only when the repository variable
+`ZHIYI_SPLIT_HANT` is `true`. In that layout, `build-info.json` names the companion ZIP under
+`hant`. Keep it beside the installer when checking the draft or testing offline installation.
 
 The program carries the public half of the update key (`update/src/update_public_key.inc`). It installs
 an update only when the signature of `latest.json` verifies and the installer has the SHA-256 that
@@ -57,9 +63,9 @@ and the tests passed.
 | Job | What it does |
 |---|---|
 | `build` | checks that the tag agrees with `VERSION`, downloads the dependencies pinned in [deps.lock.json](scripts/deps.lock.json), checks the tools against [toolchain.lock.json](scripts/toolchain.lock.json), builds x64 and x86, packages |
-| `attest` | checks `SHA256SUMS` and attests the four files |
+| `attest` | checks `SHA256SUMS` and attests all build artifacts and the checksums |
 | `verify` | on a clean runner, verifies the attestations and that the installer holds exactly the files of the dist archive |
-| `draft-release` | creates the draft release with the four files |
+| `draft-release` | creates the draft release with all verified files |
 | `sign` | after the approval: checks that the installer is the one `verify` checked and that the tag still points to this commit, signs `latest.json`, checks the signature with the public key |
 | `attest-manifest` | attests `latest.json` and `latest.json.sig` |
 | `add-manifest` | adds the two files to the draft; it never replaces a `latest.json` that is there |
@@ -70,7 +76,7 @@ only `draft-release` and `add-manifest` may write to the repository.
 ### What finish_release.py checks
 
 1. The tag, `VERSION` and the release notes agree, and the draft has no `latest.json` yet.
-2. It downloads the four files of the draft.
+2. It downloads the draft's build artifacts, including the Traditional ZIP when present.
 3. Their attestations and checksums are right, and the tools match `toolchain.lock.json`.
 4. It rebuilds the tag in a clean git worktree with the same lock files and build time.
 5. It compares the two builds file by file (rules under

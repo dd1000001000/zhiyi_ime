@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Zhiyi IME Contributors. GPL-3.0-only.
 //
 // The methods an AI app can call through zhiyi-mcp, each with its switch in playground.mcp.methods
-// (config.h McpConfig). zhiyi-server answers them; the Playground page lists them in this order.
+// (config.h McpConfig). zhiyi-server answers them; the Advanced page lists them in this order.
 
 #ifndef CXXIME_SETTINGS_MCP_METHODS_H_
 #define CXXIME_SETTINGS_MCP_METHODS_H_

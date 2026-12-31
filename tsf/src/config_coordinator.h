@@ -35,7 +35,7 @@ constexpr UINT WM_CXXIME_RESUME_COMPOSITION = WM_APP + 0x31A;
 // Issue #56: the taskbar theme may have changed (TaskbarThemeWatcher, on a pool thread); wParam
 // the subscription. The thread reads the theme again and redraws the taskbar icon if it changed.
 constexpr UINT WM_CXXIME_THEME_CHANGED = WM_APP + 0x31B;
-// Issue #128: the caret is looked up for the language just switched to (TextService::_place_language_notice).
+// Issue #128: look up the caret after a user language switch.
 constexpr UINT WM_CXXIME_LANGUAGE_NOTICE = WM_APP + 0x31C;
 // The skin's files are here (use_local_skin): the snapshot, of the same generation, has the package now; wParam the
 // subscription.
@@ -54,6 +54,7 @@ constexpr UINT_PTR TIMER_CXXIME_KEY_GESTURE = 0xC31A;
 constexpr UINT_PTR TIMER_CXXIME_THEME_RECHECK = 0xC31B;
 // A popup drawn here waits for something, or for a window to stand over (TextService::_on_popup_timer).
 constexpr UINT_PTR TIMER_CXXIME_POPUP_REFRESH = 0xC31C;
+constexpr UINT_PTR TIMER_CXXIME_LANGUAGE_NOTICE = 0xC31D;
 
 class ThemeChangeSource;
 

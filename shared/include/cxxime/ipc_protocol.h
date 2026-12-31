@@ -324,6 +324,7 @@ enum class LanguageCommand : uint32_t {
     kEnglish = 1,
     kTraditional = 2,
     kMixedTyping = 3,  // 混输
+    kToggleMixed = 4,  // 进入混输或恢复进入前的输入状态
     kNext = 0xFF,
 };
 
@@ -358,6 +359,14 @@ constexpr uint32_t kContextNewInputBox = 1u << 1;
 // A password or other private input box: no text before the caret, nothing kept or given to
 // model plugins.
 constexpr uint32_t kContextPrivate = 1u << 2;
+
+// On PROCESS_KEY and input state commands client_capabilities carries flags.
+// #134. Only a known private box prevents remembering a switch in a known app.
+// Older clients send no flags. No text or context permissions are inferred.
+constexpr uint64_t kAppLanguagePrivate = 1ULL << 58;
+// IMM forwards raw shortcuts via PROCESS_KEY. TSF sends SET_LANGUAGE directly.
+constexpr uint64_t kLegacyShortcut = 1ULL << 59;
+constexpr uint64_t kLegacyShortcutRepeat = 1ULL << 60;
 
 enum class IPCStatus : uint32_t {
     OK = 0,
@@ -423,6 +432,9 @@ constexpr uint64_t kClientCapabilityLocalView = 1ULL << 16;
 // programs, which no window of the server can stand over): its answers carry them (popup_wire.h), it sends POPUP and
 // asks for them on UiCommandType::kPopupsChanged.
 constexpr uint64_t kClientCapabilityLocalPopups = 1ULL << 17;
+// #150. The TSF client handles the dedicated mixed shortcut. Older DLLs
+// forward the raw key and require the server to recognize it.
+constexpr uint64_t kClientCapabilityMixedShortcut = 1ULL << 18;
 
 enum class PreeditPresentationFlag : uint32_t {
     SyllableBoundaries = 1u << 0,

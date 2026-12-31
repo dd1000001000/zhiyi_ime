@@ -5,6 +5,7 @@
 #ifndef CXXIME_INSTALLER_UI_LANGUAGE_H_
 #define CXXIME_INSTALLER_UI_LANGUAGE_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,9 @@ std::string installer_language(const std::string& ui_language, const std::string
 // ui.language of the user config: its value, "auto" when the file or the value is missing,
 // empty when the file cannot be read or is not a JSON object.
 std::string read_ui_language(const std::wstring& user_config_path);
+
+// No value means the upgrading account could not read a usable configuration.
+std::optional<bool> saved_hant_input(const std::wstring& user_config_path);
 
 // Sets ui.language to `code` ("zh-CN" / "zh-TW" / "en-US"). A config that follows the system ("auto" or
 // unset) is left alone when `code` is what the system language gives anyway (`system_code`).

@@ -313,7 +313,7 @@ TranslationResult Engine::translate_lattice(const CompositionState& state, int p
         trace_.composition_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
         trace_.composed_candidate_count += static_cast<uint32_t>(std::count_if(found.whole.begin(), found.whole.end(), is_sentence));
     }
-    const AuxConstraint aux = make_aux_constraint(config, state);
+    const AuxConstraint aux = make_aux_constraint(config, state, direct_aux_pass_);
     if (aux.on() && !found.code_error) return translate_lattice_aux(state, aux, found, page_offset, paging);
     if (paging > 0 || page_offset > 0 || found.code_error) {
         TranslationResult list;
@@ -446,7 +446,7 @@ TranslationResult Engine::translate_lattice(const CompositionState& state, int p
         if (std::optional<SlotRequest> own = own_word_request(request, result)) requests.push_back(std::move(*own));
     }
     if (!coded) {
-        if (method.emoji_followers) add_emoji_candidates(0, result);
+        if (method.emoji_followers) add_followers(0, result, piece ? nullptr : &state, 0, &requests);
         std::optional<EnglishLaneCorrection> correction;  // 中英混输 knows only the keys as typed
         if (!readings.empty() && !readings.front().corrected_keys.empty() && readings.front().consumed == input.size()) {
             correction = EnglishLaneCorrection{keys_meant(readings.front(), input, *lattice_->words->tables), readings.front().price};
@@ -612,7 +612,11 @@ std::vector<SlotRequest> Engine::fixed_requests(const std::string& input, const 
     SlotRequest english;
     english.priority = PlacementPriority::kEnglish;
     // What the user pinned stays before the word.
-    const bool pinned = !runtime_->pinyin_dict().manual_candidate_order(without_separators(input)).empty();
+    const Dict& dict = runtime_->pinyin_dict();
+    const auto order = dict.manual_candidate_order(without_separators(input));
+    const bool pinned = std::any_of(order.begin(), order.end(), [&](const ManualCandidateOrderEntry& entry) {
+        return dict.can_resolve_manual_candidate(entry, CandidateSource::kPinyin);
+    });
     if (method.english_words != EnglishWords::kNever &&
         english_candidate(input, chinese || pinned, &english.entry, &english.slot)) {
         requests.push_back(std::move(english));
@@ -629,7 +633,7 @@ TranslationResult Engine::join_aux_lists(const std::string& input, const AuxCons
     if (!coded) {
         // The emoji of the words with the code stay behind them all: a code is of no emoji.
         const MethodTraits& method = pinyin_method();
-        if (page && method.emoji_followers) add_emoji_candidates(0, result, aux.aux.empty() ? 0 : result.aux_block_size);
+        if (page && method.emoji_followers) add_followers(0, result, nullptr, aux.aux.empty() ? 0 : result.aux_block_size);
         if (aux.aux.empty()) result.aux_block_size = static_cast<int>(result.entries.size());
 
         std::vector<SlotRequest> requests = fixed_requests(input, method, chinese);

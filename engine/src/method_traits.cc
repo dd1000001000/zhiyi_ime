@@ -36,6 +36,7 @@ MethodTraits shuangpin() {
     traits.emoji_followers = true;
     traits.two_keys_spelled_first = true;
     traits.full_pinyin_bridge = true;
+    traits.mixed_aux_gather = true;
     return traits;
 }
 
@@ -88,6 +89,7 @@ MethodTraits hant_table() {
 MethodTraits wubi() {
     MethodTraits traits = hant_table();
     traits.typed_code_first = true;
+    traits.supports_sentence_groups = true;
     return traits;
 }
 

@@ -1,12 +1,12 @@
 /* The word lists page's own styles (shared ones are in ../style.css). Linked by index.html. */
 
 .wl-rows .row-title .tag { height: 20px; font-size: 11.5px; margin-left: 6px; vertical-align: 1px; }
-.wl-mine-ctl { display: inline-flex; align-items: center; gap: 8px; }
+.wl-mine-ctl { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wl-mine-ctl[hidden] { display: none; }
 .wl-rows .list-empty { padding: 18px 16px 22px; }
 
 /* Add words: the box, then a line per word as the server reads it. */
-.wl-box { width: 100%; box-sizing: border-box; min-height: 150px; }
+.wl-box { width: 100%; box-sizing: border-box; min-height: 76px; }
 .wl-preview-label { margin-top: 14px; }
 .wl-summary { margin: 6px 0 8px; font-size: 13px; }
 .wl-preview { display: grid; gap: 2px; max-height: 240px; overflow-y: auto; font-size: 12.5px; }
@@ -20,14 +20,47 @@
 html.dark .wl-line.invalid .wl-status { color: #ff9a8f; }
 .wl-line.known .wl-status { color: var(--text-2); }
 
+/* Mixed import keeps the original lines readable, including tabs and long URLs. */
+.mi-bulk { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; }
+.mi-select { width: auto; max-width: 100%; min-width: 115px; }
+.mi-rows { max-height: min(46vh, 440px); overflow-y: auto; border: 1px solid var(--divider); border-radius: var(--radius-ctl); }
+.mi-row { display: grid; grid-template-columns: 4em minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 10px; }
+.mi-row:nth-child(odd) { background: var(--seg-bg); }
+.mi-row .wl-n { font-variant-numeric: tabular-nums; }
+.mi-text { white-space: pre-wrap; tab-size: 4; overflow-wrap: anywhere; user-select: text; }
+.mi-kind { color: var(--text-2); font-size: 12.5px; }
+@media (max-width: 560px) {
+  .mi-row { grid-template-columns: 3.5em minmax(0, 1fr); gap: 4px 8px; }
+  .mi-kind { grid-column: 2; }
+}
+
 /* My words: search, the table, pages, a reading. */
 .mw-search { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
 .mw-list .list-body { max-height: 300px; }
 .mw-reading { color: var(--text-2); }
 .mw-pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin: 8px 0 12px; }
+.mw-pager[hidden] { display: none; }
 .mw-page { flex: 1; font-size: 12.5px; color: var(--text-2); }
 .mw-edit { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
 .mw-field { flex: 1; min-width: 180px; margin: 0; }
+.wg-filter { padding: 10px 16px; font-size: 13px; color: var(--text-2); }
+.wg-tabs, .wg-control, .wg-strip { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wg-tabs { margin: 6px 0 12px; }
+.wg-tabs .btn[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); opacity: 1; }
+.wg-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.wg-check input { accent-color: var(--accent); margin: 0; width: 15px; height: 15px; flex: none; }
+.wg-fields { border-top: 1px solid var(--divider); margin: 12px 0; padding-top: 12px; }
+.wg-fields textarea { box-sizing: border-box; width: 100%; }
+.wg-pos, .wg-control .native-select { width: auto; max-width: 100%; }
+.wg-control .field-label { margin-right: 5px; }
+.wg-hint { margin-top: 5px; }
+.wg-strip { margin-top: 6px; gap: 5px; }
+.wg-strip .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wg-out { margin-top: 5px; font-size: 13px; overflow-wrap: anywhere; color: var(--accent-text); white-space: pre-wrap; user-select: text; }
+.wg-dash { color: var(--text-3); font-size: 12px; padding: 0 4px; }
+#wg-warning { margin: 6px 0 0; color: var(--accent-text); }
+.wg-check[hidden], .wl-preview[hidden], #wg-problem:empty { display: none; }
+#wl-preview + .wg-check { margin-top: 6px; }
 @media (max-width: 620px) {
   .wl-line { grid-template-columns: 28px 1fr; }
   .wl-reading, .wl-status { grid-column: 2; }

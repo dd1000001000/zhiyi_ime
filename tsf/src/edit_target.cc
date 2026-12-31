@@ -552,4 +552,35 @@ bool imm_program_caret_rect(HWND focus, RECT* rect) {
     }
     return true;
 }
+
+bool qt_input_caret_rect(HWND focus, const RECT* recent_composition, RECT* rect) {
+    if (!rect || !is_qt_window(focus) || GetWindowThreadProcessId(focus, nullptr) != GetCurrentThreadId() ||
+        focus != GetFocus()) return false;
+    RECT window = {};
+    if (!GetWindowRect(focus, &window)) return false;
+
+    // Ask for the insertion point (offset zero). A Qt control can handle this itself.
+    // An unsupported request is common. Never start an empty composition to force an answer.
+    IMECHARPOSITION pos = {};
+    pos.dwSize = sizeof(pos);
+    const LRESULT answered = SendMessageW(focus, WM_IME_REQUEST, IMR_QUERYCHARPOSITION,
+                                         reinterpret_cast<LPARAM>(&pos));
+    if (focus != GetFocus()) return false;
+    if (answered && pos.cLineHeight && PtInRect(&window, pos.pt) && PtInRect(&pos.rcDocument, pos.pt) &&
+        pos.cLineHeight <= static_cast<UINT>(window.bottom - pos.pt.y)) {
+        SetRect(rect, pos.pt.x, pos.pt.y, pos.pt.x + 1, pos.pt.y + static_cast<LONG>(pos.cLineHeight));
+        return true;
+    }
+    // WeChat may have no Win32 caret even when it provided a real line for the candidates.
+    // The TSF extent starts at the bottom of that line (issue #100).
+    if (!recent_composition || !is_valid_rect(*recent_composition) ||
+        recent_composition->bottom <= recent_composition->top ||
+        !PtInRect(&window, POINT{recent_composition->left, recent_composition->top})) return false;
+    RECT line = *recent_composition;
+    normalize_rect_size(&line);
+    clear_line_of_qt_program(focus, &line);
+    if (line.top < window.top) return false;
+    *rect = line;
+    return true;
+}
 } // namespace cxxime_tsf

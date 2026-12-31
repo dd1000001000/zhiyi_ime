@@ -144,15 +144,27 @@ inline int expanded_span(int units, int columns) {
     return (std::clamp)(span, 1, (std::max)(1, columns));
 }
 
+// Number of visible candidates that fit on the first row. The caller supplies
+// the displayed units, including any method-specific hint.
+template <typename Units>
+inline int expanded_first_row_count(int visible, int columns, Units units) {
+    int used = 0;
+    for (int i = 0; i < visible; ++i) {
+        used += expanded_span(units(i), columns);
+        if (used > columns) return i;
+    }
+    return visible;
+}
+
 // Greedy rows: each row takes the candidates that fit in `columns` cells, in order; the next one
 // starts a new row. Returns each row's first candidate (an index into `spans`). Adding spans at
 // the end never moves an earlier candidate.
-inline std::vector<int> pack_expanded_rows(const std::vector<int>& spans, int columns) {
+inline std::vector<int> pack_expanded_rows(const std::vector<int>& spans, int columns, int first_row_limit = 0) {
     std::vector<int> row_first;
     int used = columns;  // a full "row before": the first candidate starts row 0
     for (int i = 0; i < static_cast<int>(spans.size()); ++i) {
         const int span = (std::clamp)(spans[static_cast<std::size_t>(i)], 1, (std::max)(1, columns));
-        if (used + span > columns) {
+        if (used + span > columns || (i == first_row_limit && row_first.size() == 1)) {
             row_first.push_back(i);
             used = 0;
         }

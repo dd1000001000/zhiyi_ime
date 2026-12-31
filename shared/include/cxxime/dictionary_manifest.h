@@ -18,17 +18,31 @@ struct DictionaryManifestFile {
     bool required = true;
 };
 
+// Bundled includes older single-directory installations and developer data.
+enum class HantPackStatus { kBundled, kMissing, kReady, kDamaged, kIncompatible };
+
 struct DictionaryManifest {
     std::string manifest_path;
     std::string directory;
     std::string generation;
     std::vector<DictionaryManifestFile> files;
+    HantPackStatus hant_pack = HantPackStatus::kBundled;
+    std::string hant_pack_root;
+    std::string hant_pack_marker;
+    std::string hant_content_id;
 
     const DictionaryManifestFile* find_role(const std::string& role) const;
 };
 
 std::string dictionary_manifest_path_for_dict(const std::string& dict_path);
 std::string dictionary_manifest_default_path();
+// Check the optional package without publishing a new resource location.
+// Includes the marker and the expected data files even before installation.
+// Can run on the monitor thread before acquiring session locks.
+std::vector<std::string> check_hant_pack(const std::string& manifest_path);
+// Resolve a built-in Hant-only file such as a word-count list or n-gram.
+// Call only for factory defaults. Custom paths and disabled models stay untouched.
+std::string hant_resource_path(const std::string& relative, const std::string& bundled);
 
 bool compute_file_sha256(const std::string& path, std::string& out, std::string* error = nullptr);
 bool load_dictionary_manifest(const std::string& manifest_path,

@@ -22,7 +22,8 @@
                                               # re-checks the files the earlier run signed, uploads them
 
 The release workflow (.github/workflows/release-installer.yml) builds the tag and creates a DRAFT
-release with the installer, the dist archive, build-info.json and SHA256SUMS. Its job sign then
+release with the installer, the dist archive, build-info.json, SHA256SUMS and an optional Traditional
+input ZIP named by build-info.hant. Its job sign then
 waits for the maintainer's approval (environment "release"). The maintainer approves only after
 steps 1-7 of this script passed: a signature can not be taken back, so nothing is signed for an
 installer that was not rebuilt, compared and tested here. The job sign signs latest.json for the
@@ -36,8 +37,8 @@ Steps (the exit code is the number of the step that stopped):
      names the ways on; --manifest-only expects them) (with --sign-local also: nothing signed yet
      for this version in the work folder, the signing key file exists and is passphrase-protected;
      only its PEM header is read)
-  2  download the draft release's four files (a trial: the workflow run's artifact)
-  3  gh attestation verify for the installer, the dist archive, build-info.json and SHA256SUMS;
+  2  download the draft release's build files (a trial: the workflow run's artifact)
+  3  gh attestation verify for every build file, including any separate Traditional input ZIP;
      SHA256SUMS, the dist archive and the files inside the installer agree; build-info matches
      scripts/toolchain.lock.json as it is in the tagged commit
   4  rebuild the tag locally in a clean git worktree with the same lock files and build time
@@ -112,6 +113,7 @@ ROOT = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import check_installer  # noqa: E402
+import hant_pack  # noqa: E402
 import toolchain_info  # noqa: E402
 
 REPO = "dd1000001000/zhiyi_ime"
@@ -359,7 +361,27 @@ def installed_differences(dist: Path, installed: Path) -> tuple[int, list[str]]:
             problems.append(f"{name}: not installed")
         elif sha256(source) != sha256(target):
             problems.append(f"{name}: the installed file is not the CI dist's")
-    return len(names), problems
+    count = len(names)
+    # A clean install can omit Traditional. When installed, check the shared
+    # files against the CI lock independently of the runtime's timestamp cache.
+    if (dist / hant_pack.LOCK).is_file():
+        try:
+            lock = json.loads((dist / hant_pack.LOCK).read_bytes())
+            hant_pack.verify_lock(lock)
+            maintenance = installed.parent / "maintenance"
+            folder = maintenance / "hant" / lock["content_id"]
+            if folder.exists():
+                marker = json.loads((folder / "hant-pack.lock.json").read_bytes())
+                if any(marker.get(k) != lock[k] for k in ("schema", "format", "content_id", "files")):
+                    problems.append("Traditional pack: installed data record differs from the CI lock")
+                count += len(lock["files"])
+                for entry in lock["files"]:
+                    path = folder / entry["path"]
+                    if not path.is_file() or sha256(path) != entry["sha256"]:
+                        problems.append(f"Traditional pack: missing or different {entry['path']}")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            problems.append(f"Traditional pack: cannot check installed data: {error}")
+    return count, problems
 
 
 def authenticode(path: Path) -> tuple[str, str, str]:
@@ -509,8 +531,19 @@ class Release:
         (self.work / "finish-report.json").write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + "\n",
                                                       encoding="utf-8")
 
+    def read_build_info(self, directory: Path, step: int) -> dict:
+        try:
+            info = json.loads((directory / "build-info.json").read_text(encoding="utf-8"))
+            hant_pack.release_archive(info, self.version)
+            return info
+        except (OSError, ValueError) as error:
+            raise Stop(step, f"{directory / 'build-info.json'}: {error}") from error
+
     def release_files(self) -> list[str]:
-        return [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
+        names = [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
+        if "hant" in self.ci_info:
+            names.append(self.ci_info["hant"]["name"])
+        return names
 
     def draft_release(self, step: int, echo: bool = True) -> dict:
         """The tag's release as the workflow made it: it must exist and still be a draft."""
@@ -534,6 +567,7 @@ class Release:
             if not a.dry_run:
                 raise Stop(2, "--ci-dir is for trials only (--dry-run)")
             source = Path(a.ci_dir)
+            self.ci_info = self.read_build_info(source, 2)
             self.ci.mkdir(parents=True)
             for name in self.release_files() + list(MANIFEST_FILES):
                 if (source / name).is_file():
@@ -543,9 +577,10 @@ class Release:
             return
         if not a.dry_run:
             cmd = ["gh", "release", "download", self.tag, "--repo", REPO, "--dir", str(self.ci)]
-            for name in self.release_files():
-                cmd += ["--pattern", name]
-            run(cmd, 2)
+            run(cmd + ["--pattern", "build-info.json"], 2)
+            self.ci_info = self.read_build_info(self.ci, 2)
+            run(cmd + [arg for name in self.release_files() if name != "build-info.json"
+                       for arg in ("--pattern", name)], 2)
             say(f"  downloaded the draft release's files to {self.ci}")
             self.choose_manifest_mode()
             return
@@ -599,7 +634,8 @@ class Release:
     def verify_provenance(self) -> None:
         say("[3] Provenance")
         a = self.args
-        subjects = [self.installer_name, self.dist_zip_name, "build-info.json", "SHA256SUMS"]
+        self.ci_info = self.read_build_info(self.ci, 3)
+        subjects = self.release_files()
         if self.ci_manifest and a.dry_run:
             # A trial on files that hold a manifest already (--ci-dir); a release gets it in step 8.
             subjects += list(MANIFEST_FILES)
@@ -614,7 +650,7 @@ class Release:
             raise Stop(3, "SHA256SUMS does not match build-info.json")
         dist = work / "dist"
         shutil.rmtree(work / "installer", ignore_errors=True)
-        info = json.loads(self.ci_file("build-info.json").read_text(encoding="utf-8"))
+        info = self.ci_info
         # A trial on artifacts built on this computer (--ci-dir) may come from a source copy without
         # git and from other tools: there these two checks only warn.
         local_trial = bool(a.ci_dir and a.dry_run)
@@ -633,7 +669,6 @@ class Release:
             if not local_trial:
                 raise Stop(3, message)
             say("  dry run (--ci-dir): " + message)
-        self.ci_info = info
         self.ci_dist = dist
         say(f"  SHA256SUMS, the dist archive, the installer's {count} files and build-info.json agree")
 
@@ -710,6 +745,8 @@ class Release:
         redist = self.ci_info.get("vc_redist", {}).get("dir_version") or ""
         batch = self.source / "package_laya.bat"
         cmd = ["cmd", "/d", "/c", str(batch), "--archive", "--vc-redist-version", redist]
+        if "hant" in self.ci_info:
+            cmd.append("--split-hant")
         if a.jobs:
             cmd += ["--jobs", str(a.jobs)]
         run(cmd, 4, cwd=str(self.source), env=env)
@@ -725,9 +762,19 @@ class Release:
             shutil.rmtree(local_dist)
         with zipfile.ZipFile(local_zip) as archive:
             archive.extractall(local_dist)
-        local_info = json.loads((self.local / "build-info.json").read_text(encoding="utf-8"))
+        local_info = self.read_build_info(self.local, 5)
         ci_info = self.ci_info
         ci_files, local_files = tree_hashes(self.ci_dist), tree_hashes(local_dist)
+        if local_info.get("hant") != ci_info.get("hant"):
+            raise Stop(5, "the local build and CI disagree on the Traditional archive")
+        if "hant" in ci_info:
+            name = ci_info["hant"]["name"]
+            # The ZIP is outside both dist trees. Include it in the byte-for-byte comparison.
+            ci_files[name] = sha256(self.ci_file(name))
+            if ci_files[name] != ci_info["hant"]["sha256"]:
+                raise Stop(5, f"the checked CI archive changed: {name}")
+            if (self.local / name).is_file():
+                local_files[name] = sha256(self.local / name)
         roots = [ci_info.get("source_root") or "", local_info.get("source_root") or ""]
         rows, failures = [], []
 
@@ -998,11 +1045,7 @@ class Release:
                           f"{' (a trial)' if report.get('dry_run') else ''}")
         if report.get("steps", {}).get("e2e") != "passed":
             raise Stop(8, f"{report_path}: the e2e tests did not pass in the earlier run")
-        recorded = report.get("ci_files") or {}
-        for name in self.release_files():
-            if recorded.get(name) != sha256(self.ci_file(name)):
-                raise Stop(8, f"{self.ci / name} is not the file the earlier run checked")
-        self.ci_info = json.loads(self.ci_file("build-info.json").read_text(encoding="utf-8"))
+        self.check_recorded_files(report)
         # The release notes and the public key as they are in the tagged commit.
         tag_files = self.work / "tag-files"
         shutil.rmtree(tag_files, ignore_errors=True)
@@ -1014,7 +1057,15 @@ class Release:
         self.report = report
         self.report.setdefault("steps", {}).pop("signed", None)
         self.ci_manifest = True
-        say(f"  {report_path}: e2e passed for the same four files")
+        say(f"  {report_path}: e2e passed for the same {len(self.release_files())} build files")
+
+    def check_recorded_files(self, report: dict) -> None:
+        self.ci_info = self.read_build_info(self.ci, 8)
+        recorded = report.get("ci_files") or {}
+        for name in self.release_files():
+            path = self.ci / name
+            if not path.is_file() or recorded.get(name) != sha256(path):
+                raise Stop(8, f"{path} is not the file the earlier run checked")
 
     def check_ci_manifest(self) -> None:
         say("[8] Check the latest.json the release workflow signed")
@@ -1094,6 +1145,10 @@ class Release:
         steps = report.get("steps", {})
         if not self.args.dry_run and steps.get("e2e") != "passed":
             raise Stop(8, f"{report_path}: the e2e tests did not pass in the earlier run")
+        if not self.args.dry_run or report.get("ci_files"):
+            self.check_recorded_files(report)
+        else:
+            self.ci_info = self.read_build_info(self.ci, 8)
         signed = steps.get("signed", {})
         if signed.get("by") == "release workflow":
             raise Stop(8, f"{report_path}: the earlier run checked the release workflow's latest.json; there is "
@@ -1117,11 +1172,24 @@ class Release:
         self.report = report
         say("  latest.json and latest.json.sig verify and name the CI installer")
 
+    def stage_release_files(self) -> list[str]:
+        """Keep the dist and the ZIP together for offline verification of a split installer."""
+        names = self.release_files()
+        if "hant" not in self.ci_info:
+            names.remove(self.dist_zip_name)  # keep the bundled release folder as before
+        self.release.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            source = self.ci_file(name)
+            if name != self.installer_name or not (self.release / name).exists():
+                shutil.copyfile(source, self.release / name)
+            if self.report.get("ci_files") and sha256(self.release / name) != self.report["ci_files"].get(name):
+                raise Stop(9, f"{name} changed after the e2e tests")
+        return names
+
     # 9
     def upload(self) -> None:
         say("[9] Add the update manifest to the draft release")
-        for name in ("build-info.json", "SHA256SUMS"):
-            shutil.copyfile(self.ci_file(name), self.release / name)
+        names = self.stage_release_files()
         for name in (self.installer_name, "latest.json", "latest.json.sig"):
             if not (self.release / name).is_file():
                 raise Stop(9, f"{name} missing in {self.release}")
@@ -1136,7 +1204,7 @@ class Release:
                 return
             # The draft must still be a draft and still hold exactly the files checked above.
             draft = self.draft_release(9)
-            for name in (self.installer_name,) + MANIFEST_FILES:
+            for name in names + list(MANIFEST_FILES):
                 self.check_draft_asset(draft, name)
             say(f"  the draft {self.tag} holds the checked installer, latest.json and latest.json.sig; "
                 "nothing uploaded")
@@ -1150,7 +1218,8 @@ class Release:
             return
         # The draft must still be a draft and still hold the very installer checked above.
         draft = self.draft_release(9)
-        self.check_draft_asset(draft, self.installer_name)
+        for name in names:
+            self.check_draft_asset(draft, name)
         if self.args.no_upload:
             say("  not uploaded (--no-upload); to add the manifest to the draft:")
             say("    " + subprocess.list2cmdline(upload))
@@ -1219,7 +1288,7 @@ def main(argv: list[str] | None = None) -> int:
                             "sign with a throwaway key; upload nothing")
     trial.add_argument("--no-e2e", action="store_true", help="skip the e2e hook")
     trial.add_argument("--skip-attestation", action="store_true", help="artifacts not from GitHub")
-    trial.add_argument("--ci-dir", help="a folder with the four release files already on disk")
+    trial.add_argument("--ci-dir", help="the release files on disk, including any ZIP named by build-info.hant")
     trial.add_argument("--source-dir", help="a source tree to rebuild in instead of a git worktree")
     trial.add_argument("--commit", help="commit the artifacts are for (default: the tag's)")
     trial.add_argument("--skip-rebuild", action="store_true", help="compare with an earlier rebuild in <work>/local")

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 CxxIME Contributors. Apache License 2.0.
 
 #include <cxxime/dictionary_manifest.h>
+#include <cxxime/hant_pack.h>
 #include <cxxime/data_path.h>
 #include <cxxime/utf8_path.h>
 
@@ -12,8 +13,10 @@
 #include <cctype>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -226,6 +229,155 @@ bool compute_file_sha256(const std::string& path, std::string& out, std::string*
     return ok;
 }
 
+namespace {
+
+// The installer verifies hashes before publishing the whole directory. A lock
+// generated with the main program names the only data this version can consume.
+// Keep a bad optional package isolated from the primary dictionary.
+constexpr const char* kPackLock = "hant-pack.lock.json";
+
+uint64_t file_time(FILETIME t) {
+    return (uint64_t{t.dwHighDateTime} << 32) | t.dwLowDateTime;
+}
+
+// Normal startup reads only attributes. If a file changed after installation,
+// check its digest against the program lock. Cache at most one result per role
+// so that the monitor's check is reused during reload under the session locks.
+bool check_changed_file(const DictionaryManifestFile& file, uint64_t created, uint64_t written) {
+    struct Check {
+        std::string path, expected;
+        uint64_t created, written;
+        bool valid;
+    };
+    static std::mutex mutex;
+    static std::unordered_map<std::string, Check> checks;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto item = checks.find(file.role);
+        if (item != checks.end()) {
+            const auto& cached = item->second;
+            if (cached.path == file.absolute_path && cached.expected == file.sha256 &&
+                cached.created == created && cached.written == written) return cached.valid;
+        }
+    }
+    std::string actual;
+    if (!compute_file_sha256(file.absolute_path, actual)) return false;
+    const bool valid = equals_ignore_case(actual, file.sha256);
+    std::lock_guard<std::mutex> lock(mutex);
+    checks[file.role] = {file.absolute_path, file.sha256, created, written, valid};
+    return valid;
+}
+
+bool installed_file_ok(const DictionaryManifestFile& file, const nlohmann::json& installed,
+                       uint64_t published) {
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!GetFileAttributesExW(utf8_to_wide_path(file.absolute_path).c_str(), GetFileExInfoStandard, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        ((uint64_t{info.nFileSizeHigh} << 32) | info.nFileSizeLow) != file.size) return false;
+    const uint64_t written = file_time(info.ftLastWriteTime);
+    const uint64_t created = file_time(info.ftCreationTime);
+    // Older helpers copied the marker last, after all data files were closed.
+    const auto times = installed.find("verified_write_times");
+    if (times == installed.end()) {
+        if (created <= published && written <= published) return true;
+    } else if (times->is_object() && times->contains(file.role) &&
+               times->at(file.role) == written && created <= published) {
+        return true;
+    }
+    return check_changed_file(file, created, written);
+}
+
+HantPackStatus merge_hant_pack(DictionaryManifest& manifest, std::vector<std::string>* watch = nullptr) {
+    const std::string lock_path = join_path(manifest.directory, kPackLock);
+    std::string bytes;
+    if (!read_text_file_utf8(lock_path, &bytes, 1 << 20)) return HantPackStatus::kBundled;
+    hant::Package package;
+    if (!hant::parse_lock(nlohmann::json::parse(bytes, nullptr, false), hant::Use::kManifest, &package))
+        return HantPackStatus::kIncompatible;
+    const auto& id = package.id;
+    const auto parent = dirname_of(dirname_of(manifest.directory));
+    const std::string root = join_path(join_path(parent, "maintenance\\hant"), id);
+    auto& pack = package.files;
+    std::unordered_set<std::string> paths;
+    for (const auto& base : manifest.files) paths.insert(lowercase_ascii(base.path));
+    for (auto& file : pack) {
+        if (manifest.find_role(file.role) || !is_safe_manifest_path(file.path)) return HantPackStatus::kIncompatible;
+        file.absolute_path = join_path(root, file.path);
+        if (file.role == "ngram_hant" || file.role == "ngram_yue" || file.role == "words_hant") {
+            if (file.path != hant::layout().at(file.role)) return HantPackStatus::kIncompatible;
+        }
+        if (file.role != "ngram_hant" && file.role != "ngram_yue") {
+            if (file.path.rfind("data/", 0) != 0) return HantPackStatus::kIncompatible;
+            file.path.erase(0, 5);  // same logical paths as the original data directory
+        }
+        if (!paths.insert(lowercase_ascii(file.path)).second) return HantPackStatus::kIncompatible;
+    }
+    manifest.hant_pack_marker = join_path(root, kPackLock);
+    manifest.hant_content_id = id;
+    if (watch) {
+        watch->push_back(manifest.hant_pack_marker);
+        for (const auto& file : pack) watch->push_back(file.absolute_path);
+    }
+    if (GetFileAttributesW(utf8_to_wide_path(root).c_str()) == INVALID_FILE_ATTRIBUTES) return HantPackStatus::kMissing;
+    WIN32_FILE_ATTRIBUTE_DATA marker{};
+    if (!GetFileAttributesExW(utf8_to_wide_path(manifest.hant_pack_marker).c_str(), GetFileExInfoStandard, &marker) ||
+        !read_text_file_utf8(manifest.hant_pack_marker, &bytes, 1 << 20)) return HantPackStatus::kDamaged;
+    const auto installed = nlohmann::json::parse(bytes, nullptr, false);
+    // The archive URL, compression and notices may change between releases.
+    if (!installed.is_object() || installed.value("schema", 0) != 1 ||
+        installed.value("format", "") != package.lock["format"] || installed.value("content_id", "") != id ||
+        !installed.contains("files") || installed["files"] != package.lock["files"]) return HantPackStatus::kDamaged;
+    for (const auto& file : pack) {
+        if (!installed_file_ok(file, installed, file_time(marker.ftCreationTime))) return HantPackStatus::kDamaged;
+    }
+    manifest.hant_pack_root = root;
+    manifest.generation += "+" + id;
+    manifest.files.insert(manifest.files.end(), pack.begin(), pack.end());
+    return HantPackStatus::kReady;
+}
+
+// The n-gram and segmentation readers do not take a manifest. Cache the root
+// when the default manifest is read or refreshed, not once per keystroke.
+struct HantLocation {
+    std::mutex mutex;
+    std::string directory;
+    std::string root;
+    HantPackStatus status = HantPackStatus::kBundled;
+};
+HantLocation& hant_location() {
+    static HantLocation value;
+    return value;
+}
+
+}  // namespace
+
+std::vector<std::string> check_hant_pack(const std::string& manifest_path) {
+    DictionaryManifest probe;
+    probe.directory = dirname_of(manifest_path);
+    std::vector<std::string> watch;
+    try {
+        merge_hant_pack(probe, &watch);
+    } catch (const nlohmann::json::exception&) {
+        // A bad optional lock must not prevent the main dictionary from loading.
+    }
+    return watch;
+}
+
+std::string hant_resource_path(const std::string& relative, const std::string& bundled) {
+    auto& cached = hant_location();
+    const auto path = dictionary_manifest_default_path();
+    {
+        std::lock_guard<std::mutex> lock(cached.mutex);
+        if (cached.directory == path) {
+            if (cached.status == HantPackStatus::kBundled) return bundled;
+            return cached.root.empty() ? std::string{} : join_path(cached.root, relative);
+        }
+    }
+    DictionaryManifest manifest;
+    if (!load_dictionary_manifest(path, manifest) || manifest.hant_pack == HantPackStatus::kBundled) return bundled;
+    return manifest.hant_pack_root.empty() ? std::string{} : join_path(manifest.hant_pack_root, relative);
+}
+
 bool load_dictionary_manifest(const std::string& manifest_path,
                               DictionaryManifest& out,
                               std::string* error) {
@@ -285,6 +437,18 @@ bool load_dictionary_manifest(const std::string& manifest_path,
         out.files.push_back(std::move(manifest_file));
     }
 
+    try {
+        out.hant_pack = merge_hant_pack(out);
+    } catch (const nlohmann::json::exception&) {
+        out.hant_pack = HantPackStatus::kIncompatible;
+    }
+    if (manifest_path == dictionary_manifest_default_path()) {
+        auto& cached = hant_location();
+        std::lock_guard<std::mutex> lock(cached.mutex);
+        cached.directory = manifest_path;
+        cached.root = out.hant_pack_root;
+        cached.status = out.hant_pack;
+    }
     return true;
 }
 

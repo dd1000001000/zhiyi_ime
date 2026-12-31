@@ -131,8 +131,7 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
     }
     if (response.converted_prefix_bytes > response.preedit_cursor ||
         focused_start < response.converted_prefix_bytes || focused_start > focused_end ||
-        focused_end > preedit.size() ||
-        !utf8_to_utf16(preedit, &presentation->display_preedit.text)) {
+        focused_end > preedit.size()) {
         return false;
     }
     std::string logical_preedit;
@@ -143,12 +142,17 @@ bool decode_engine_presentation(const cxxime::IPCResponse& response,
         if (!presentation->has_syllable_boundaries || index < response.converted_prefix_bytes ||
             index >= preedit.size() - aux_suffix_bytes || preedit[index] != '\'') {
             logical_preedit.push_back(preedit[index]);
+        } else if (response.ime_status.input_mode == cxxime::InputMode::WUBI) {
+            // #152: the wire marker is shared with pinyin. Display a space between groups
+            // without adding a key to the host's logical text or changing byte offsets.
+            preedit[index] = ' ';
         }
     }
     logical_offsets[preedit.size()] = logical_preedit.size();
     if (!is_utf8_offset(preedit, response.preedit_cursor) ||
         !is_utf8_offset(preedit, response.converted_prefix_bytes) ||
         !is_utf8_offset(preedit, focused_start) || !is_utf8_offset(preedit, focused_end) ||
+        !utf8_to_utf16(preedit, &presentation->display_preedit.text) ||
         !utf8_to_utf16(logical_preedit, &presentation->logical_preedit.text) ||
         !utf8_prefix_to_utf16(logical_preedit, logical_offsets[response.preedit_cursor],
                               &presentation->logical_preedit.cursor) ||

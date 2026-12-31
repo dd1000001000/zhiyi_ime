@@ -2,7 +2,7 @@ name: Release installer
 
 # The official Windows installer (RELEASING.md). A pushed tag v<VERSION> builds it with the public
 # packaging scripts (package_laya.bat -> scripts/package.py), attests the build provenance of the
-# installer, the dist archive it was compiled from, build-info.json and SHA256SUMS, and puts them
+# installer, its dist archive, any separate Traditional ZIP, build-info.json and SHA256SUMS, and puts them
 # into a DRAFT release. The maintainer then checks the draft on their own computer: rebuild and
 # comparison, the end-to-end tests on this very installer (scripts/finish_release.py). Only then
 # does the maintainer approve the job sign, which signs the update manifest latest.json for this
@@ -28,6 +28,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      split_hant:
+        description: Build the optional Traditional input ZIP separately
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -49,6 +54,8 @@ jobs:
       ZHIYI_VCVARS_VER: "14.44"
       ZHIYI_TOOLSET: "v143"
       ZHIYI_OUTPUT_DIR: ${{ github.workspace }}\out
+      # Rehearsals use the checkbox. Tag builds stay bundled unless explicitly enabled.
+      ZHIYI_HANT_OPTION: ${{ (inputs.split_hant || (github.event_name == 'push' && vars.ZHIYI_SPLIT_HANT == 'true')) && '--split-hant' || '' }}
 
     steps:
       - name: Check out source
@@ -97,12 +104,23 @@ jobs:
 
       - name: Build and package
         shell: cmd
-        run: call .\package_laya.bat --check-toolchain --archive --jobs 4 --dict-workers 2
+        run: call .\package_laya.bat --check-toolchain --archive --jobs 4 --dict-workers 2 %ZHIYI_HANT_OPTION%
 
       - name: Collect the release files
         shell: pwsh
         run: |
           $files = @("zhiyi-v$env:ZHIYI_VERSION-setup.exe", "dist-v$env:ZHIYI_VERSION.zip", "build-info.json", "SHA256SUMS")
+          $info = Get-Content -LiteralPath out/build-info.json -Raw | ConvertFrom-Json
+          if (($env:ZHIYI_HANT_OPTION -eq '--split-hant') -ne ($null -ne $info.hant)) {
+            throw "build-info.hant does not match the requested package layout"
+          }
+          if ($null -ne $info.hant) {
+            $pack = $info.hant.name
+            if ($pack -isnot [string] -or $pack -cnotmatch '\Azhiyi-hant-[0-9a-f]{64}\.zip\z') {
+              throw "invalid Traditional ZIP name"
+            }
+            $files += $pack
+          }
           New-Item -ItemType Directory -Force release | Out-Null
           foreach ($file in $files) {
             if (-not (Test-Path "out/$file")) { throw "missing out/$file" }

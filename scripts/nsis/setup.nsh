@@ -328,6 +328,75 @@ Function CreateEnRow
     Pop $MethodLettersCheckbox
 FunctionEnd
 
+!ifdef HANT_PACK_MB
+Var HantArchive
+Var HantBrowse
+Var HantPrevious
+Var HantPolicy
+Var HantExplicit
+Function BrowseHantArchive
+    nsDialogs::SelectFileDialog open "" "ZIP (*.zip)|*.zip"
+    Pop $0
+    StrCmp $0 "" cancelled
+    StrCmp $0 error cancelled
+    StrCpy $HantArchive $0
+    Push 1
+    Return
+    cancelled:
+    Push 0
+FunctionEnd
+
+Function PickHantArchive
+    Pop $0
+    Call BrowseHantArchive
+    Pop $0
+    StrCmp $0 "1" 0 done
+    ${NSD_Check} $LangHantCheckbox
+    ${NSD_SetText} $HantBrowse "$(L_183)"
+    Call UpdateLanguagePage
+    done:
+FunctionEnd
+
+Function PrepareHantPack
+    StrCpy $HantPrevious $PreviousInstallDir
+    StrCpy $HantPolicy "auto"
+    ${If} $FirstInstall == 1
+    ${AndIf} $UpdateMode != 1
+    ${AndIf} $LangHant == ${BST_CHECKED}
+        StrCpy $HantPolicy "required"
+    ${ElseIf} $HantExplicit == 1
+        StrCpy $HantPolicy "required"
+    ${EndIf}
+    ClearErrors
+    SetOutPath "$InstallBaseDir\maintenance"
+    File /oname=setup-hant.lock.json "data\hant-pack.lock.json"
+    IfErrors lock_failed
+    SetOutPath "$PLUGINSDIR"
+    retry:
+    DetailPrint "$(L_184)"
+    nsExec::Exec '"$PLUGINSDIR\zhiyi-installer-helper.exe" --prepare-hant "$InstallBaseDir" "$HantPolicy" "$HantArchive" "$UserConfigPath" "$EXEDIR\."'
+    Pop $0
+    StrCmp $0 "0" success
+    StrCpy $FailureMessage "$(L_185)"
+    IfSilent cancel
+    MessageBox MB_YESNOCANCEL|MB_ICONEXCLAMATION "$(L_186)" IDYES retry IDNO pick
+    Goto cancel
+    pick:
+    Call BrowseHantArchive
+    Pop $0
+    StrCmp $0 "1" retry cancel
+    lock_failed:
+    StrCpy $FailureMessage "$(L_185)"
+    cancel:
+    Delete "$InstallBaseDir\maintenance\setup-hant.lock.json"
+    Push 0
+    Return
+    success:
+    Delete "$InstallBaseDir\maintenance\setup-hant.lock.json"
+    Push 1
+FunctionEnd
+!endif
+
 Function CreateHantRow
     ${NSD_CreateCheckbox} 0u $R1u -10u 12u "$(L_137)"
     Pop $LangHantCheckbox
@@ -372,8 +441,19 @@ Function LanguagePage
         StrCpy $R1 76
         Call CreateHantRow
     ${EndIf}
-    ${NSD_CreateLabel} 0u 104u -10u 12u "$(L_133)"
-    Pop $0
+    !ifdef HANT_PACK_MB
+        ${NSD_CreateLabel} 0u 104u 205u 12u "$(L_181)"
+        Pop $0
+        ${NSD_CreateButton} 210u 102u 88u 15u "$(L_182)"
+        Pop $HantBrowse
+        ${NSD_OnClick} $HantBrowse PickHantArchive
+        ${If} $HantArchive != "-"
+            ${NSD_SetText} $HantBrowse "$(L_183)"
+        ${EndIf}
+    !else
+        ${NSD_CreateLabel} 0u 104u -10u 12u "$(L_133)"
+        Pop $0
+    !endif
     ${NSD_CreateLabel} 0u 118u -10u 12u ""
     Pop $LanguageError
     SetCtlColors $LanguageError 0xC00000 transparent
@@ -871,6 +951,21 @@ Function .onInit
     StrCpy $InstalledVersion ""
     StrCpy $AllowDowngrade 0
     ${GetParameters} $0
+    !ifdef HANT_PACK_MB
+        StrCpy $HantExplicit 0
+        ClearErrors
+        ${GetOptions} $0 "/HANTFILE=" $HantArchive
+        ${If} ${Errors}
+            StrCpy $HantArchive "-"
+        ${Else}
+            StrCpy $HantExplicit 1
+            ${If} $HantArchive == ""
+            ${OrIf} $HantArchive == "-"
+                SetErrorLevel 2
+                Abort
+            ${EndIf}
+        ${EndIf}
+    !endif
     ClearErrors
     ${GetOptions} $0 "/ALLOWDOWNGRADE" $1
     ${IfNot} ${Errors}

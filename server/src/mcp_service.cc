@@ -467,6 +467,9 @@ struct McpService::Look {
         const std::string format = view->format(config, item);
         if (allowed.empty() && !format.empty()) (*out)["format"] = format;
         else (*out)["allowed"] = allowed;
+        if (item.entry->values == CatalogValues::kLanguages && !hant_ready) {
+            (*out)["note"] = "Traditional Chinese (zh_hant) can be added after the user has installed it in Zhiyi Settings > " + page("input");
+        }
         if (item.entry->values != CatalogValues::kPlugins) return;
         for (const std::string& value : allowed) {
             if (models_page::find_plugin(models, value)) (*out)["names"][value] = plugin_name(value);
@@ -475,7 +478,7 @@ struct McpService::Look {
 
     std::string must_open(const std::string& method) const {
         const McpMethod* found = cxxime::settings::find_mcp_method(method);
-        return "the user must open \"" + text(found->title_key) + "\" in Zhiyi Settings > " + page("playground");
+        return "the user must open \"" + text(found->title_key) + "\" in Zhiyi Settings > " + page("advanced");
     }
     // `row`: where the plugin is chosen.
     Refusal not_confirmed(const std::string& name, const std::string& row) const {
@@ -734,7 +737,7 @@ Json McpService::tools(const Json& request) {
 void McpService::check_switches(const Config& config, const std::string& method, const Look& look) const {
     if (!config.mcp.enable) {
         throw Refusal("mcp_off", "The user has switched this off. Ask the user to switch it on in Zhiyi Settings > " +
-                                     look.page("playground") + "; do not try again before that.");
+                                     look.page("advanced") + "; do not try again before that.");
     }
     if (!config.mcp.method_on(method)) {
         const std::string title = look.text(cxxime::settings::find_mcp_method(method)->title_key);
@@ -1157,12 +1160,13 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
     // The keys go first and together: two can change places.
     Config start = before->config;
     keys::KeysProblem problem = keys::set_choices(start, keys_wanted);
-    // 改错 on the Playground is only the user's: its key is not given away while it is off either.
-    const cxxime::KeyboardShortcut& correct_key = before->config.correct_shortcut;
+    // Only the user can reassign a Playground shortcut, including one whose model is off.
     for (const auto& [slot, choice] : keys_wanted) {
-        if (problem.kind == keys::KeysProblem::Kind::kNone && correct_key.enabled() && choice.kind == KeyChoice::Kind::kCombo &&
-            choice.combo == correct_key) {
+        if (problem.kind != keys::KeysProblem::Kind::kNone || choice.kind != KeyChoice::Kind::kCombo) continue;
+        if (choice.combo == before->config.correct_shortcut) {
             problem = {keys::KeysProblem::Kind::kTaken, slot, keys::kCorrectSlot};
+        } else if (choice.combo == before->config.mixed_shortcut) {
+            problem = {keys::KeysProblem::Kind::kTaken, slot, keys::kMixedSlot};
         }
     }
     if (problem.kind != keys::KeysProblem::Kind::kNone) {
@@ -1319,7 +1323,7 @@ std::string McpService::edit_settings(const std::string& method, const Json& cha
         if (!after->ticked(language)) {
             note = name + " is not one of the languages the user switches between; the user can add it in Zhiyi Settings > " +
                    after->page("input") + ".";
-        } else if (language != typing) {
+        } else if (language != typing && after->config.input_methods.memory_scope != "app") {
             note = "The user is typing " + after->text("input.lang_" + typing) + " now; this applies after switching to " + name + ".";
         }
         if (!note.empty()) edit->note += (edit->note.empty() ? "" : " ") + note;

@@ -52,6 +52,7 @@
 #include <cxxime/manual_candidate_order.h>
 #include <cxxime/memory_finder.h>
 #include <cxxime/mixed_align.h>
+#include <cxxime/mixed_shortcut.h>
 #include <cxxime/ime_menu.h>
 #include <cxxime/pinyin_resource.h>
 #include <cxxime/pinyin_scheme.h>
@@ -342,7 +343,7 @@ CandidateStateToken candidate_state_token(const SessionEntry& entry) {
         token.presentation = entry.mixed->page();
     } else {
         token.mixed = zhuyin_line(entry, 0);
-        token.presentation = context.translation().presentation_page();
+        token.presentation = entry.engine->presentation_page();
     }
     return token;
 }
@@ -372,7 +373,7 @@ bool expanded_panel_client(const SessionEntry& entry) {
     return (entry.client_capabilities & cxxime::kClientCapabilityExpandedPanel) != 0;
 }
 
-// Next words: the client lets the arrow keys and Space work on the page and draws it with no
+// Next words: the client lets the arrow keys, Tab and Space work on the page and draws it with no
 // highlight (an older TSF DLL would close the page on an arrow key and always draw one).
 bool next_word_keys_client(const SessionEntry& entry) {
     return (entry.client_capabilities & cxxime::kClientCapabilityNextWordKeys) != 0;
@@ -691,13 +692,33 @@ bool arrow_key(uint32_t vk) {
     return vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT;
 }
 
-// Next words: where an arrow key moves the highlight on a page of `count` words (user 2026-12-17). The
-// first one highlights the first word; then Up / Left go back and Down / Right go on, in either layout. The
-// page is the only one, so the highlight stays at its ends (the candidate bar turns the page there).
-int next_highlight_after(uint32_t vk, int highlight, int count) {
-    if (highlight < 0) return 0;
+// The first arrow highlights the first word in either layout. Only a horizontal key
+// pressed while already at its end counts. On a one-word page the two ends coincide.
+bool move_next_highlight(SessionEntry& s, uint32_t vk) {
+    const auto count = static_cast<uint32_t>(s.next_words.size());
+    const int last = static_cast<int>(s.next_visible_count ? (std::min)(count, s.next_visible_count) : count) - 1;
+    // A delayed gloss can push the selected word out of view. Tab and Space must
+    // first show the corrected selection, never commit a word the user cannot see.
+    if (s.next_highlight > last) {
+        s.next_highlight = last;
+        s.next_edge_key = 0;
+        ++s.candidate_revision;
+        return true;
+    }
+    if (!arrow_key(vk)) return false;
     const int step = vk == VK_UP || vk == VK_LEFT ? -1 : 1;
-    return (std::max)(0, (std::min)(count - 1, highlight + step));
+    const int next = s.next_highlight < 0 ? 0 : std::clamp(s.next_highlight + step, 0, last);
+    const bool past_edge = next == s.next_highlight && (vk == VK_LEFT || vk == VK_RIGHT);
+    if (past_edge && s.next_edge_key == vk) {
+        s.next_edge_key = 0;
+        return false;  // #144: close the page and let this very key move the host caret.
+    }
+    s.next_edge_key = past_edge ? vk : 0;
+    if (next != s.next_highlight) {
+        s.next_highlight = next;
+        ++s.candidate_revision;
+    }
+    return true;
 }
 
 // A main-row digit's place on the page (1 -> 0 ... 9 -> 8, 0 -> 9); -1 for any other key (the
@@ -806,8 +827,22 @@ void fill_mixed_presentation(const SessionEntry& entry, ProcessKeyResult& result
     }
 }
 
-void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& result) {
+bool private_candidates(const cxxime::Context& context) {
+    const auto has_phrase = [](const auto& entries) {
+        return std::any_of(entries.begin(), entries.end(), [](const auto& entry) {
+            // #145 uses the no-learning phrase path for the user's own keys.
+            // Showing those same keys reveals no stored phrase or private follower.
+            return !entry.raw_input && entry.candidate.source == cxxime::CandidateSource::kPhrase;
+        });
+    };
+    const auto& panel = context.expanded_panel();
+    return has_phrase(context.translation().entries) || (panel.open && has_phrase(panel.cells));
+}
+
+void fill_session_presentation(SessionEntry& entry, ProcessKeyResult& result) {
     const cxxime::Context& context = entry.engine->context();
+    // A refresh or a mouse action may reveal a private candidate without a key.
+    if (entry.input_open && private_candidates(context)) entry.input_private = true;
     result.composing = entry.composing();
     result.candidate_revision = entry.candidate_revision;
     result.ime_status = entry.ime_status;
@@ -831,7 +866,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     bool has_focused_selection = false;
     const bool supports_segmented_preedit =
         (entry.client_capabilities & cxxime::kClientCapabilitySegmentedPreeditPresentation) != 0;
-    bool decorate_pinyin_preedit = supports_segmented_preedit &&
+    bool decorate_boundaries = supports_segmented_preedit &&
         context.composition_scheme() == cxxime::CompositionScheme::kPinyin;
     // The highlighted candidate: the expanded panel's when it is on a later one (issue #69).
     const cxxime::CandidateEntry* highlighted = context.highlighted_entry();
@@ -854,10 +889,22 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     const cxxime::AuxMark* wrong_mark = active.correction ? active.mark_at(active.correction->at) : nullptr;
     if (!wrong_mark && !active.aux_active && !active.aux_marks.empty()) wrong_mark = &active.aux_marks.back();
     const bool slot_error = context.aux_error() && wrong_mark;
-    decorate_pinyin_preedit = decorate_pinyin_preedit && !slot_error;
+    decorate_boundaries = decorate_boundaries && !slot_error;
+    // #152: the unconfirmed part keeps its four-key boundaries even when a partial candidate
+    // is highlighted, or when an unfinished/invalid group has no candidate. The same wire marks
+    // as for pinyin preserve all byte offsets and let older clients recover unspaced raw input.
+    const bool table = context.composition_scheme() == cxxime::CompositionScheme::kWubi &&
+                       entry.resources.runtime;
+    std::vector<std::size_t> wubi_groups;
+    if (table && supports_segmented_preedit && entry.resources.runtime->config().wubi_sentence_input() &&
+        !active.phrase_gathered() && active.input.size() > cxxime::kMaxWubiCodeLength) {
+        wubi_groups = cxxime::wubi_group_starts(active.input);
+        word_boundaries = &wubi_groups;
+        decorate_boundaries = true;
+    }
     const cxxime::PinyinResourceSet* pinyin_resources = entry.engine->active_pinyin_resources();
     cxxime::CompositionPresentation composition = cxxime::derive_composition_presentation(
-        context.composition(), pinyin_resources, focused_input_bytes, decorate_pinyin_preedit,
+        context.composition(), pinyin_resources, focused_input_bytes, decorate_boundaries,
         preferred_syllables,
         pinyin_resources && pinyin_resources->kind() == cxxime::PinyinSchemeKind::kShuangpin,
         !entry.resources.runtime || entry.resources.runtime->pinyin_query_policy().enable_fuzzy,
@@ -871,13 +918,17 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
                                        (active.typed_offset(wrong_mark->at) - wrong_mark->text().size());
     }
     // Issue #76: a table with key names shows its code by them (倉頡 ab as 日月).
-    if (context.composition_scheme() == cxxime::CompositionScheme::kWubi && entry.resources.runtime) {
+    const bool editing_wubi = table && entry.engine->show_wubi_edit(composition);
+    if (editing_wubi) {
+        decorate_boundaries = false;
+        has_focused_selection = true;
+    } else if (table && wubi_groups.empty()) {
         cxxime::show_table_key_names(composition, context.composition(),
                                      cxxime::table_keys(entry.resources.runtime->config()));
     }
     // Issue #62 Z4: zhuyin shows its symbols and the sentence, not the pinyin it types.
     if (entry.engine->zhuyin_input()) {
-        decorate_pinyin_preedit = false;
+        decorate_boundaries = false;
         cxxime::show_zhuyin(composition, context);
     }
     result.preedit = composition.display_preedit;
@@ -886,7 +937,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
     result.focused_preedit_start_bytes = composition.focused_preedit_start_bytes;
     result.focused_preedit_end_bytes = composition.focused_preedit_end_bytes;
     result.corrected_keys = std::move(composition.corrected_keys);
-    result.preedit_presentation_flags = decorate_pinyin_preedit
+    result.preedit_presentation_flags = decorate_boundaries
             ? cxxime::preedit_presentation_flag(
                 cxxime::PreeditPresentationFlag::SyllableBoundaries)
             : 0;
@@ -900,8 +951,8 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
         result.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::CompositionOnly);
     }
-    // Issue #103: a zhuyin sentence with a word marked, picked or listed is shown as it stands, not as a candidate.
-    if (context.composing_zhuyin() && context.zhuyin.edited() &&
+    // Keep the sentence visible when browsing one group's alternatives, even in preview mode.
+    if ((editing_wubi || (context.composing_zhuyin() && context.zhuyin.edited())) &&
         (entry.client_capabilities & cxxime::kClientCapabilityWordEditing) != 0) {
         result.preedit_presentation_flags |=
             cxxime::preedit_presentation_flag(cxxime::PreeditPresentationFlag::Sentence);
@@ -930,7 +981,7 @@ void fill_session_presentation(const SessionEntry& entry, ProcessKeyResult& resu
             : focus_end;
         result.focused_preedit_end_bytes = focus_end;
     }
-    result.presentation = context.translation().presentation_page();
+    result.presentation = entry.engine->presentation_page();
     add_glosses(entry, result.presentation);
     add_aux_code_hints(entry, result.presentation);
     add_plugin_notice(entry, result.presentation);
@@ -1492,6 +1543,7 @@ std::shared_ptr<const cxxime::LoadedTable> SharedResources::table_for(cxxime::La
         current = runtime;
         current_manifest = manifest ? manifest : std::make_shared<cxxime::DictionaryManifest>();
         if (!current) return nullptr;
+        if (chinese == cxxime::Language::kHant && !cxxime::hant_wanted(current->config())) return nullptr;
         key = cxxime::table_source_key(current->config(), *current_manifest, chinese, method);
         const auto it = tables.find(name);
         if (it != tables.end() && it->second.source_key == key) return it->second.table;
@@ -1527,6 +1579,47 @@ SharedResources::dict_for_kind_locked(cxxime::UserDictKind kind) const {
     }
     return kind == cxxime::UserDictKind::WUBI ? runtime->wubi_dict_ptr()
                                               : runtime->pinyin_dict_ptr();
+}
+
+bool SharedResources::release_disabled_hant() {
+    // Caller holds reload_mutex_. Finish any in-flight opens and keep the dictionaries
+    // reachable until the last line has committed and the user's data is on disk.
+    std::scoped_lock loaders(hant_load_mutex, table_load_mutex);
+    const auto traditional = [](const std::string& key) { return key.rfind("zh_hant/", 0) == 0; };
+    std::vector<std::shared_ptr<cxxime::Dict>> dicts;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        hant_release_pending = runtime && !cxxime::hant_wanted(runtime->config());
+        if (!hant_release_pending) return true;
+        if (hant_dict) dicts.push_back(hant_dict);
+        if (jyutping_dict) dicts.push_back(jyutping_dict);
+        for (const auto& [key, slot] : tables) {
+            if (traditional(key) && slot.table) dicts.push_back(slot.table->dict);
+        }
+    }
+    for (const auto& dict : dicts) {
+        // Only the cache and this list may own it. An open mixed line keeps its
+        // old runtime and can still teach the dictionary when committed.
+        if (dict.use_count() > 2) return true;
+        if (!save_dict_user_data(*dict)) return false;
+    }
+    hant_release_pending = false;
+
+    // The marker is still present. Windows must let the installer rename the intact
+    // directory before the dictionary monitor can see the removal and trigger a reload.
+    std::lock_guard<std::mutex> lock(mutex);
+    hant_dict.reset();
+    jyutping_dict.reset();
+    jyutping_resources.reset();
+    hant_failed = jyutping_failed = false;
+    zhuyin_tones_manifest.reset();
+    cxxime::ZhuyinTones::set_shared(nullptr);
+    cxxime::YueColloquial::set_shared(nullptr);
+    for (auto it = tables.begin(); it != tables.end();) {
+        if (traditional(it->first)) it = tables.erase(it);
+        else ++it;
+    }
+    return true;
 }
 
 bool SharedResources::reload_dictionaries() {
@@ -1637,8 +1730,45 @@ bool SessionManager::initialize(const std::string& dict_path,
     MemoryWorker::instance().configure(*config);
     update_mixed_ready();
     reset_global_state(shared_.snapshot());
+    configure_app_memory(config->input_methods.memory_scope == "app");
     return true;
 }
+
+namespace {
+
+// Global input_state and the per-application rows use the same language fields. Before
+// #150 last_chinese could itself be "mixed". Never let that put 混输 back into the round.
+void read_languages(const nlohmann::json& row, RememberedInput& state, cxxime::Language language,
+                    std::optional<cxxime::Language> last) {
+    using Lang = cxxime::Language;
+    state.language = language;
+    if (language == Lang::kHans || language == Lang::kHant) state.last_chinese = language;
+    else if (last == Lang::kHans || last == Lang::kHant) state.last_chinese = *last;
+    else if (last == Lang::kMixed) state.last_chinese = Lang::kHans;
+    state.mixed_return.reset();  // importing an older file also clears a previous return target
+    if (language != Lang::kMixed || !row.contains("mixed_return")) return;
+    const auto& back = row.at("mixed_return");
+    if (!back.is_object() || !back.contains("language") || !back.at("language").is_string() ||
+        !back.contains("full_shape") || !back.at("full_shape").is_boolean() ||
+        !back.contains("chinese_punct") || !back.at("chinese_punct").is_boolean()) return;
+    const auto to = cxxime::parse_language_id(back.at("language").get<std::string>());
+    if (to && *to != Lang::kMixed) {
+        state.mixed_return = RememberedInput::MixedReturn{
+            *to, back.at("full_shape").get<bool>(), back.at("chinese_punct").get<bool>()};
+    }
+}
+
+void write_languages(nlohmann::json& row, const RememberedInput& state) {
+    row["language"] = std::string(cxxime::language_id(state.language));
+    row["last_chinese"] = std::string(cxxime::language_id(state.last_chinese));
+    if (state.language == cxxime::Language::kMixed && state.mixed_return) {
+        const auto& back = *state.mixed_return;
+        row["mixed_return"] = {{"language", std::string(cxxime::language_id(back.language))},
+                               {"full_shape", back.full_shape}, {"chinese_punct", back.chinese_punct}};
+    }
+}
+
+}  // namespace
 
 void SessionManager::read_input_state(const nlohmann::json& j, GlobalVisibleState& state) {
     auto read = [&j](const char* key, bool& value) {
@@ -1652,22 +1782,15 @@ void SessionManager::read_input_state(const nlohmann::json& j, GlobalVisibleStat
     // Simplified then). A language no longer ticked: align_session_to_global.
     bool chinese_mode = true;
     read("chinese_mode", chinese_mode);
-    state.language = read_language("language").value_or(
-        chinese_mode ? cxxime::Language::kHans : cxxime::Language::kEnglish);
-    const auto last_chinese = read_language("last_chinese");
-    if (state.chinese()) {
-        state.last_chinese = state.language;
-    } else if (last_chinese && *last_chinese != cxxime::Language::kEnglish) {
-        state.last_chinese = *last_chinese;
-    }
+    read_languages(j, state, read_language("language").value_or(
+        chinese_mode ? cxxime::Language::kHans : cxxime::Language::kEnglish), read_language("last_chinese"));
     read("chinese_punct", state.chinese_punct);
     read("full_shape", state.full_shape);
 }
 
 std::string SessionManager::write_input_state(const GlobalVisibleState& state) {
     nlohmann::json j;
-    j["language"] = std::string(cxxime::language_id(state.language));
-    j["last_chinese"] = std::string(cxxime::language_id(state.last_chinese));
+    write_languages(j, state);
     j["chinese_mode"] = state.chinese();  // as older versions read it
     j["chinese_punct"] = state.chinese_punct;
     j["full_shape"] = state.full_shape;
@@ -1713,6 +1836,7 @@ void SessionManager::commit_global_state(GlobalVisibleState next) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (next.language != global_state_.language ||
         next.last_chinese != global_state_.last_chinese ||
+        next.mixed_return != global_state_.mixed_return ||
         next.chinese_punct != global_state_.chinese_punct ||
         next.full_shape != global_state_.full_shape) {
         input_state_dirty_ = true;
@@ -1720,20 +1844,72 @@ void SessionManager::commit_global_state(GlobalVisibleState next) {
     global_state_ = next;
 }
 
-bool SessionManager::save_input_state() {
-    // One save at a time (the timer and an open settings window): the later one writes the
-    // newest state instead of failing on the other's .tmp file.
-    std::lock_guard<std::mutex> save_lock(save_mutex_);
-    GlobalVisibleState state;
-    {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        if (!input_state_dirty_) return true;
-        input_state_dirty_ = false;
-        state = global_state_;
+namespace {
+
+using LanguageRecords = std::map<std::string, RememberedInput>;
+
+bool valid_app_key(std::string_view key) {
+    return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+}
+
+std::wstring language_file() {
+    return utf8_path_to_wide(cxxime::local_data_path("app_languages.json"));
+}
+
+// Ignore malformed entries, but don't overwrite a newer format after a downgrade.
+bool read_language_records(LanguageRecords& records) {
+    std::ifstream file(language_file(), std::ios::binary | std::ios::ate);
+    if (!file) return GetFileAttributesW(language_file().c_str()) == INVALID_FILE_ATTRIBUTES;
+    if (file.tellg() > std::streamoff(4 * 1024 * 1024)) return false;
+    file.seekg(0);
+    const auto root = nlohmann::json::parse(file, nullptr, false);
+    if (!root.is_object()) return true;
+    if (root.contains("version") && root["version"] != 1) return false;
+    if (!root.contains("apps") || !root["apps"].is_object()) return true;
+    for (const auto& [key, row] : root["apps"].items()) {
+        if (!valid_app_key(key) || !row.is_object()) continue;
+        try {
+            using Lang = cxxime::Language;
+            auto language = cxxime::parse_language_id(row.at("language").get<std::string>());
+            auto back = cxxime::parse_language_id(row.at("last_chinese").get<std::string>());
+            auto mixed = cxxime::parse_language_id(row.at("mixed_script").get<std::string>());
+            if (!language || !back || *back == Lang::kEnglish || !mixed || *mixed == Lang::kMixed) continue;
+            RememberedInput value;
+            read_languages(row, value, *language, *back);
+            value.mixed_script = *mixed;
+            value.chinese_punct = row.at("chinese_punct").get<bool>();
+            value.full_shape = row.at("full_shape").get<bool>();
+            value.english_words = row.at("english_words").get<bool>();
+            value.input_mode = row.at("table").get<bool>() ? cxxime::InputMode::WUBI : cxxime::InputMode::PINYIN;
+            value.pinyin_style = row.at("shuangpin").get<bool>() ? cxxime::PinyinStyle::kShuangpin
+                                                               : cxxime::PinyinStyle::kFull;
+            value.hans_table = row.at("hans_table").get<std::string>();
+            value.hant_method = row.at("hant_method").get<std::string>();
+            if (!cxxime::is_table_method(value.hans_table) || value.hans_table.size() > 256 ||
+                value.hant_method.size() > 256) continue;
+            records[key] = std::move(value);
+        } catch (const nlohmann::json::exception&) {
+            continue;  // a broken record must not hide other applications
+        }
     }
-    const std::wstring path = utf8_path_to_wide(input_state_path());
+    return true;
+}
+
+std::string language_records_json(const LanguageRecords& records) {
+    nlohmann::json apps = nlohmann::json::object();
+    for (const auto& [key, choice] : records) {
+        apps[key] = {{"mixed_script", std::string(cxxime::language_id(choice.mixed_script))},
+                     {"chinese_punct", choice.chinese_punct}, {"full_shape", choice.full_shape},
+                     {"english_words", choice.english_words}, {"table", choice.input_mode == cxxime::InputMode::WUBI},
+                     {"shuangpin", choice.pinyin_style == cxxime::PinyinStyle::kShuangpin},
+                     {"hans_table", choice.hans_table}, {"hant_method", choice.hant_method}};
+        write_languages(apps[key], choice);
+    }
+    return nlohmann::json{{"version", 1}, {"apps", std::move(apps)}}.dump();
+}
+
+bool save_state_file(const std::wstring& path, const std::string& contents) {
     const std::wstring temporary = path + L".tmp";
-    const std::string contents = write_input_state(state);
     bool written = false;
     HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1747,12 +1923,230 @@ bool SessionManager::save_input_state() {
                                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
         if (!written) DeleteFileW(temporary.c_str());
     }
-    if (!written) {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        input_state_dirty_ = true;  // tried again next time
-        return false;
+    return written;
+}
+
+}  // namespace
+
+void SessionManager::configure_app_memory(bool enabled) {
+    if (app_memory_ == enabled) return;
+    std::lock_guard<std::mutex> save_lock(save_mutex_);
+    LanguageRecords records;
+    const bool load = enabled && !app_languages_loaded_;
+    const bool writable = !load || read_language_records(records);
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (load) {
+        app_languages_ = std::move(records);
+        app_languages_loaded_ = true;
+        app_languages_writable_ = writable;
     }
+    ++global_state_.generation;
+    app_memory_ = enabled;
+}
+
+bool SessionManager::clear_app_languages() {
+    {
+        std::lock_guard<std::mutex> save_lock(save_mutex_);
+        if (!save_state_file(language_file(), language_records_json({}))) return false;
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        ++global_state_.generation;
+        app_languages_.clear();
+        app_languages_loaded_ = app_languages_writable_ = true;
+        app_languages_dirty_ = false;
+    }
+    tell_input_switched();
     return true;
+}
+
+void SessionManager::bind_application(uint32_t id, const std::string& key) {
+    auto entry = lookup_session(id);
+    if (!entry) return;
+    std::lock_guard<std::mutex> lock(entry->mutex);
+    if (!app_memory_ || entry->app_key == key) return;
+    entry->app_key = valid_app_key(key) ? key : std::string();
+    entry->temporary_input.reset();
+}
+
+namespace {
+
+bool remember_switch(uint64_t flags) {
+    return !(flags & cxxime::kAppLanguagePrivate);
+}
+
+}  // namespace
+
+// A user switch starts in the visible conversion mode. Never carry a
+// private field's temporary choice into a new field.
+SessionManager::GlobalVisibleState SessionManager::begin_switch(SessionEntry& entry, bool remember) {
+    if (remember && !entry.private_input && !entry.app_key.empty() &&
+        entry.temporary_input && !entry.temporary_input->before_conversion) entry.temporary_input.reset();
+    return session_state(entry);
+}
+
+// Only durable input state belongs to the application. A missing dictionary
+// changes what can be typed now, never what goes into the user's next backup.
+SessionManager::GlobalVisibleState SessionManager::session_state(const SessionEntry& entry) {
+    GlobalVisibleState state;
+    bool first = false;
+    bool app = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        state = global_state_;
+        app = app_memory_;
+        if (app) {
+            const auto found = app_languages_.find(entry.app_key);
+            if (entry.temporary_input && entry.temporary_input->generation == state.generation) {
+                static_cast<RememberedInput&>(state) = entry.temporary_input->visible;
+            } else if (found != app_languages_.end()) {
+                static_cast<RememberedInput&>(state) = found->second;
+            } else {
+                first = true;
+            }
+        }
+    }
+    using Lang = cxxime::Language;
+    // Global state is aligned in align_session_to_global. Resolve missing Traditional
+    // data only in the visible copy so the original choice can come back with the pack.
+    if (!app && (state.chinese_is_mixed() ? !mixed_ready_ || state.mixed_script != Lang::kHant
+                                          : state.language != Lang::kHant && state.last_chinese != Lang::kHant)) return state;
+    const auto runtime = shared_.snapshot().runtime;
+    apply_fallbacks(state, runtime.get(), first, app && runtime);
+    return state;
+}
+
+SessionManager::InputFallbacks SessionManager::apply_fallbacks(GlobalVisibleState& state,
+        const cxxime::EngineRuntimeState* runtime, bool first, bool align_styles) {
+    InputFallbacks result;
+    const auto languages = switch_languages(runtime);
+    result.changed = align_language(state, languages, mixed_ready_, first);
+    result.language_key = !state.chinese_is_mixed() && languages.size() > 1;
+    // Mixed input cycles scripts without replacing the ordinary Chinese methods.
+    if (state.chinese_is_mixed() && (runtime || align_styles)) {
+        const auto scripts = usable_mixed_scripts(runtime);
+        if (std::find(scripts.begin(), scripts.end(), state.mixed_script) == scripts.end()) {
+            state.mixed_script = scripts.front();
+            result.changed = true;
+        }
+        result.style_key = scripts.size() > 1;
+    } else if (align_styles) {
+        const auto methods = usable_methods(runtime, state.chinese_language());
+        if (!methods.empty() &&
+            std::find(methods.begin(), methods.end(), chinese_method(runtime, state)) == methods.end()) {
+            set_chinese_method(state, methods.front());
+            result.changed = true;
+        }
+        result.style_key = methods.size() > 1;
+    }
+    const auto* english = runtime ? &runtime->config().input_methods.en.methods : nullptr;
+    if (align_styles && english && english->size() == 1 && state.english_words != (english->front() == "words")) {
+        state.english_words = english->front() == "words";
+        result.changed = true;
+    }
+    result.english_key = !english || english->size() > 1;
+    return result;
+}
+
+// Callers hold entry.mutex. Merge only the fields changed by this action: a
+// background refresh in one program must not restore another program's old values.
+void SessionManager::commit_session_state(SessionEntry& entry, const GlobalVisibleState& before,
+                                          const GlobalVisibleState& after, bool remember, Selection selected) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    auto& global = global_state_;
+    if (before.generation != global.generation) return;
+    if (before.caps_lock != after.caps_lock) global.caps_lock = after.caps_lock;
+    const bool language = before.language != after.language || before.last_chinese != after.last_chinese ||
+                          before.mixed_return != after.mixed_return;
+    const bool marks = before.full_shape != after.full_shape || before.chinese_punct != after.chinese_punct;
+    const bool method = before.input_mode != after.input_mode || before.english_words != after.english_words ||
+                        before.pinyin_style != after.pinyin_style || before.hant_method != after.hant_method ||
+                        before.hans_table != after.hans_table || before.mixed_script != after.mixed_script;
+    if (!language && !marks && !method && selected == Selection::kNone) return;
+
+    RememberedInput* destination = &global;
+    const RememberedInput* language_source = &after;
+    if (app_memory_) {
+        auto& temporary = entry.temporary_input;
+        if (temporary && temporary->generation != global.generation) temporary.reset();
+        if (remember && !entry.private_input && !entry.app_key.empty()) {
+            const auto* baseline = temporary && temporary->before_conversion ? &*temporary->before_conversion : nullptr;
+            // Reselecting the visible fallback is a choice even when nothing on
+            // screen changes. Only replace the field the user explicitly picked.
+            if (!language && !marks && !method && !app_languages_.count(entry.app_key) &&
+                !(baseline && selected == Selection::kLanguage)) return;
+            destination = &app_languages_.try_emplace(entry.app_key, baseline ? *baseline : before).first->second;
+            if (baseline && !language && selected != Selection::kLanguage) {
+                // Keep the conversion in this box and save only the user's edit.
+                temporary->visible = after;
+                language_source = baseline;
+            } else {
+                temporary.reset();
+            }
+            app_languages_dirty_ = app_languages_writable_;
+        } else {
+            if (!language && !marks && !method) return;
+            const bool conversion = selected == Selection::kConversion && !entry.private_input && !entry.app_key.empty();
+            if (!temporary) {
+                temporary.emplace();
+                if (conversion) temporary->before_conversion = before;
+            }
+            if (!conversion) temporary->before_conversion.reset();
+            temporary->visible = after;
+            temporary->generation = global.generation;
+            return;
+        }
+    } else if (language || marks || (selected == Selection::kLanguage && global.language != after.language)) {
+        input_state_dirty_ = true;
+    }
+    auto& saved = *destination;
+    // A missing mixed model temporarily restores both return marks. Once
+    // the user edits either mark, save that exit and the pair together.
+    const bool left_mixed = marks && saved.language == cxxime::Language::kMixed &&
+                            language_source->language != cxxime::Language::kMixed;
+    if (left_mixed || language || selected == Selection::kLanguage) {
+        saved.language = language_source->language;
+        saved.last_chinese = language_source->last_chinese;
+        saved.mixed_return = language_source->mixed_return;
+    }
+    if (left_mixed || before.full_shape != after.full_shape) saved.full_shape = after.full_shape;
+    if (left_mixed || before.chinese_punct != after.chinese_punct) saved.chinese_punct = after.chinese_punct;
+    // A method can be temporarily unavailable. Choosing another style also
+    // replaces its parent mode, even if the fallback already used that mode.
+    if (selected == Selection::kMode || selected == Selection::kPinyin ||
+        before.input_mode != after.input_mode || before.pinyin_style != after.pinyin_style ||
+        before.hans_table != after.hans_table) saved.input_mode = after.input_mode;
+    if (selected == Selection::kEnglish || before.english_words != after.english_words)
+        saved.english_words = after.english_words;
+    if (selected == Selection::kPinyin || before.pinyin_style != after.pinyin_style)
+        saved.pinyin_style = after.pinyin_style;
+    if (selected == Selection::kTraditional || before.hant_method != after.hant_method)
+        saved.hant_method = after.hant_method;
+    if ((selected == Selection::kMode && after.input_mode == cxxime::InputMode::WUBI) ||
+        before.hans_table != after.hans_table) saved.hans_table = after.hans_table;
+    if (before.mixed_script != after.mixed_script) saved.mixed_script = after.mixed_script;
+}
+
+bool SessionManager::save_input_state() {
+    std::lock_guard<std::mutex> save_lock(save_mutex_);
+    GlobalVisibleState state;
+    LanguageRecords apps;
+    bool save_global, save_apps;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        save_global = input_state_dirty_;
+        save_apps = app_languages_dirty_;
+        if (save_global) state = global_state_;
+        if (save_apps) apps = app_languages_;
+        input_state_dirty_ = app_languages_dirty_ = false;
+    }
+    const bool global_ok = !save_global ||
+        save_state_file(utf8_path_to_wide(input_state_path()), write_input_state(state));
+    const bool apps_ok = !save_apps || save_state_file(language_file(), language_records_json(apps));
+    if (!global_ok || !apps_ok) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        input_state_dirty_ |= !global_ok;
+        app_languages_dirty_ |= !apps_ok;
+    }
+    return global_ok && apps_ok;
 }
 
 std::string SessionManager::input_state_json() { return write_input_state(snapshot_global_state()); }
@@ -1785,11 +2179,14 @@ void SessionManager::drop_legacy_initial_state() {
 }
 
 void SessionManager::align_session_to_global(SessionEntry& entry) {
-    GlobalVisibleState state = snapshot_global_state();
+    GlobalVisibleState state = session_state(entry);
+    GlobalVisibleState before = state;
     const cxxime::ImeStatus previous = entry.ime_status;
+    entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_READY, mixed_ready_);
     if (entry.mixed->composing()) {
         // An open line keeps its language, script, method and runtime until it ends, whatever was switched elsewhere.
         cxxime::AsciiComposer& ascii_composer = entry.engine->ascii_composer();
+        if (entry.mixed_line()) ascii_composer.set_language_switch(false);
         if (!ascii_composer.is_temporary_ascii()) ascii_composer.set_ascii_mode(false);
         ascii_composer.sync_caps_lock(state.caps_lock, entry.engine->context());
         entry.ime_status.set_chinese_mode(!state.caps_lock);
@@ -1802,56 +2199,16 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
     }
     const SharedResourceSnapshot loaded = shared_.snapshot();
 
-    // Issue #62: a language no longer ticked (or Traditional without its data) gives way to the
-    // first ticked one; one language ticked: the switch keys do nothing.
-    const std::vector<cxxime::Language> languages = switch_languages(loaded.runtime.get());
-    bool state_changed = false;
-    if (std::find(languages.begin(), languages.end(), state.language) == languages.end()) {
-        state.language = languages.front();
-        state_changed = true;
-    }
-    // English goes back to a ticked Chinese language (none ticked: Simplified, never switched to).
-    if (std::find(languages.begin(), languages.end(), state.last_chinese) == languages.end()) {
-        const auto ticked = std::find_if(languages.begin(), languages.end(),
-                                         [](cxxime::Language l) { return l != cxxime::Language::kEnglish; });
-        const cxxime::Language last = ticked != languages.end() ? *ticked : cxxime::Language::kHans;
-        state_changed = state_changed || last != state.last_chinese;
-        state.last_chinese = last;
-    }
-    if (state.chinese() && state.last_chinese != state.language) {
-        state.last_chinese = state.language;
-        state_changed = true;
-    }
-    entry.engine->ascii_composer().set_language_switch(languages.size() > 1);
-
-    // The runtime of the method typed with (its own settings). A method no longer ticked (or not
-    // usable) gives way to the first ticked one; the settings file is not changed. In 混输 its scripts are what
-    // is ticked, and the methods of 简体 and 繁體 stay as they are.
-    std::size_t style_targets = 0;
-    if (state.chinese_is_mixed()) {
-        const std::vector<cxxime::Language> scripts = usable_mixed_scripts(loaded.runtime.get());
-        if (std::find(scripts.begin(), scripts.end(), state.mixed_script) == scripts.end()) {
-            state.mixed_script = scripts.front();
-            state_changed = true;
-        }
-        style_targets = scripts.size();
-    } else {
-        const std::vector<std::string> methods = usable_methods(loaded.runtime.get(), state.chinese_language());
-        if (std::find(methods.begin(), methods.end(), chinese_method(loaded.runtime.get(), state)) == methods.end()) {
-            set_chinese_method(state, methods.front());
-            state_changed = true;
-        }
-        style_targets = methods.size();
-    }
+    // Global fallbacks are durable. An application's saved choices can return
+    // when a missing dictionary or model becomes available again.
+    const auto fallback = apply_fallbacks(state, loaded.runtime.get(), false, true);
+    entry.engine->ascii_composer().set_language_switch(fallback.language_key);
     const cxxime::Language chinese = state.chinese_language();
-    const std::vector<std::string>* english =
-        loaded.runtime ? &loaded.runtime->config().input_methods.en.methods : nullptr;
-    if (english && english->size() == 1 && state.english_words != (english->front() == "words")) {
-        state.english_words = english->front() == "words";
-        state_changed = true;
+    if (fallback.changed) {
+        if (!app_memory_) commit_session_state(entry, before, state);
+        before = state;
     }
-    if (state_changed) commit_global_state(state);
-    entry.engine->set_style_key_targets(style_targets > 1, !english || english->size() > 1);
+    entry.engine->set_style_key_targets(fallback.style_key, fallback.english_key);
 
     // The engine's mode and pinyin style of that method (Simplified's are the state's own).
     const std::string method = chinese_method(loaded.runtime.get(), state);
@@ -1897,7 +2254,6 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
     entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_TYPING,
                               !state.caps_lock && state.language == cxxime::Language::kMixed);
     entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_ENGLISH, !state.caps_lock && state.mixed_english());
-    entry.ime_status.set_flag(cxxime::ImeStatusFlag::MIXED_READY, mixed_ready_);
     entry.ime_status.set_hant_method(chinese == cxxime::Language::kHant && method == "zhuyin",
                                      chinese == cxxime::Language::kHant && method == "jyutping");
     entry.ime_status.set_table(cxxime::is_table_method(method) ? cxxime::status_table_number(method) : 0);
@@ -1912,11 +2268,11 @@ void SessionManager::align_session_to_global(SessionEntry& entry) {
     if (chinese == cxxime::Language::kHans && !state.chinese_is_mixed() &&
         entry.ime_status.input_mode != state.input_mode) {
         state.input_mode = entry.ime_status.input_mode;
-        commit_global_state(state);
+        if (!app_memory_) commit_session_state(entry, before, state);
     }
 }
 
-uint32_t SessionManager::create_session(uint64_t client_capabilities) {
+uint32_t SessionManager::create_session(uint64_t client_capabilities, std::string app_key) {
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
     auto engine = std::make_unique<cxxime::Engine>();
     auto resources = shared_.snapshot();
@@ -1930,6 +2286,7 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
     uint32_t id = next_id_++;
     auto entry = std::make_shared<SessionEntry>();
     entry->id = id;
+    if (app_memory_ && valid_app_key(app_key)) entry->app_key = std::move(app_key);
     entry->engine = std::move(engine);
     entry->last_activity = std::chrono::steady_clock::now();
     entry->resources = std::move(resources);
@@ -1952,6 +2309,7 @@ uint32_t SessionManager::create_session(uint64_t client_capabilities) {
                                cxxime::kClientCapabilityMethodCommit |
                                cxxime::kClientCapabilityLongVoiceText |
                                cxxime::kClientCapabilityLocalView |
+                               cxxime::kClientCapabilityMixedShortcut |
                                cxxime::kClientCapabilityLocalPopups);
     entry->engine->set_voice_key_from_client(
         (entry->client_capabilities & cxxime::kClientCapabilityVoiceKey) != 0);
@@ -2623,6 +2981,7 @@ cxxime::IPCStatus SharedResources::save_user_dict(cxxime::UserDictKind kind) {
 }
 
 bool SharedResources::save_candidate_preferences(bool force) {
+    bool saved = !hant_release_pending || release_disabled_hant();
     std::vector<std::shared_ptr<cxxime::Dict>> dicts;  // pinyin, Wubi 86 and the opened tables
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -2637,7 +2996,6 @@ bool SharedResources::save_candidate_preferences(bool force) {
         if (jyutping_dict) dicts.push_back(jyutping_dict);
     }
     constexpr auto kSaveDelay = std::chrono::milliseconds(1500);
-    bool saved = true;
     for (const auto& dict : dicts) {
         if (dict && !(force ? dict->save_candidate_preferences()
                             : dict->save_candidate_preferences_if_due(kSaveDelay))) {
@@ -2738,6 +3096,7 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
     predict_scorer_.follow(config);
     auto resources = shared_.snapshot();
     update_mixed_ready();
+    configure_app_memory(config->input_methods.memory_scope == "app");
 
     std::vector<std::shared_ptr<SessionEntry>> entries;
     {
@@ -2789,6 +3148,10 @@ bool SessionManager::apply_config(const std::shared_ptr<const cxxime::Config>& c
             advance_candidate_revision(*entry, candidate_state_before, true);
         }
     }
+    if (previous_resources.runtime && cxxime::hant_wanted(previous_resources.runtime->config()) &&
+        !cxxime::hant_wanted(*config) && !shared_.release_disabled_hant()) {
+        cxxime::log_problem("dictionary", "Traditional user data could not be saved; dictionaries kept open");
+    }
     CXXIME_LOG(L"SessionManager: config applied, %zu active sessions", entries.size());
     return true;
 }
@@ -2805,7 +3168,7 @@ void SessionManager::tell_input_switched() {
     if (input_switch_handler_) input_switch_handler_();
 }
 
-cxxime::IPCStatus SessionManager::reload_dictionaries() {
+cxxime::IPCStatus SessionManager::reload_dictionaries(bool defer_composition) {
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
 
     std::vector<std::shared_ptr<SessionEntry>> entries;
@@ -2821,10 +3184,14 @@ cxxime::IPCStatus SessionManager::reload_dictionaries() {
     entry_locks.reserve(entries.size());
     for (auto& entry : entries) {
         entry_locks.emplace_back(entry->mutex);
+        if (defer_composition && entry->composing()) return cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
     }
 
     if (!shared_.reload_dictionaries())
         return cxxime::IPCStatus::ERR_ENGINE_NOT_INITIALIZED;
+    // A damaged Traditional pack no longer resolves to its mapped n-gram.
+    // Release that file before the installer needs to rename the pack directory.
+    cxxime::LayaRerank::instance().configure(shared_.snapshot().runtime->config());
     apply_word_lists();
 
     for (auto& entry : entries) {
@@ -2863,19 +3230,24 @@ SessionManager::SchemeNames SessionManager::get_scheme_names(uint32_t id) {
     return names;
 }
 
-std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_chinese(uint32_t id) {
+std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_chinese(uint32_t id, uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
-    // This answer has no commit text. Clients of today send SET_LANGUAGE instead, which ends an open line of 混输.
-    if (entry->mixed_line()) return {cxxime::IPCStatus::OK, entry->ime_status};
+    // This legacy button is also an ordinary language switch. It has no text to give back.
+    if (entry->mixed_line() || session_state(*entry).chinese_is_mixed()) {
+        align_session_to_global(*entry);
+        return {cxxime::IPCStatus::OK, entry->ime_status};
+    }
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
     leave_word_editing(*entry, WordsBack::kSentence);
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    GlobalVisibleState state = original;
     const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
     const bool changed =
         switch_language(state, cxxime::next_language(languages, state.language), languages);
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember);
     align_session_to_global(*entry);
     if (changed) load_mixed_model(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
@@ -2884,20 +3256,11 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_chinese(u
 }
 
 ProcessKeyResult SessionManager::set_chinese_mode(uint32_t id, bool chinese_mode) {
-    return change_language(id, chinese_mode ? snapshot_global_state().last_chinese
-                                            : cxxime::Language::kEnglish);
+    return change_language(id, cxxime::LanguageCommand::kEnglish, std::nullopt, chinese_mode);
 }
 
-ProcessKeyResult SessionManager::set_language(uint32_t id, cxxime::LanguageCommand language) {
-    switch (language) {
-    case cxxime::LanguageCommand::kSimplified: return change_language(id, cxxime::Language::kHans);
-    case cxxime::LanguageCommand::kEnglish: return change_language(id, cxxime::Language::kEnglish);
-    case cxxime::LanguageCommand::kTraditional: return change_language(id, cxxime::Language::kHant);
-    case cxxime::LanguageCommand::kMixedTyping: return change_language(id, cxxime::Language::kMixed);
-    case cxxime::LanguageCommand::kNext: return change_language(id, std::nullopt);
-    }
-    // An unknown value (a newer client): no change.
-    return change_language(id, snapshot_global_state().language);
+ProcessKeyResult SessionManager::set_language(uint32_t id, cxxime::LanguageCommand language, uint64_t switch_flags) {
+    return change_language(id, language, switch_flags);
 }
 
 void SessionManager::commit_as_typed(SessionEntry& s, ProcessKeyResult& result) {
@@ -2917,12 +3280,24 @@ void SessionManager::commit_before_method(SessionEntry& s, const GlobalVisibleSt
     if ((s.client_capabilities & cxxime::kClientCapabilityMethodCommit) == 0 || s.mixed_line()) return;
     const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
     const std::string method = chinese_method(runtime.get(), to);
-    if (method == chinese_method(runtime.get(), snapshot_global_state())) return;
+    if (method == chinese_method(runtime.get(), session_state(s))) return;
     const std::vector<std::string> usable = usable_methods(runtime.get(), to.chinese_language());
     if (std::find(usable.begin(), usable.end(), method) != usable.end()) commit_as_typed(s, *committed);
 }
 
-ProcessKeyResult SessionManager::change_language(uint32_t id, std::optional<cxxime::Language> to) {
+std::optional<ProcessKeyResult> SessionManager::try_legacy_mixed_key(uint32_t id, const cxxime::KeyEvent& key,
+                                                                    bool repeat, uint64_t switch_flags) {
+    if (key.is_key_up) return std::nullopt;
+    const auto runtime = shared_.snapshot().runtime;
+    if (!runtime || !cxxime::active_mixed_shortcut(runtime->config()).matches(key)) return std::nullopt;
+    return change_language(id, cxxime::LanguageCommand::kToggleMixed, switch_flags, false, repeat,
+                           (switch_flags & cxxime::kLegacyShortcut) ? 0 : key.keycode);
+}
+
+ProcessKeyResult SessionManager::change_language(uint32_t id, cxxime::LanguageCommand command,
+                                                std::optional<uint64_t> switch_flags, bool restore_chinese,
+                                                bool repeat, uint32_t raw_key) {
+    const bool remember = switch_flags && remember_switch(*switch_flags);
     auto entry = lookup_session(id);
     if (!entry) {
         ProcessKeyResult error;
@@ -2936,12 +3311,64 @@ ProcessKeyResult SessionManager::change_language(uint32_t id, std::optional<cxxi
     result.result = cxxime::ProcessResult::ACCEPTED;
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
 
-    GlobalVisibleState state = snapshot_global_state();
-    const std::vector<cxxime::Language> languages = switch_languages(shared_.snapshot().runtime.get());
-    const bool line_open = entry->mixed_line();  // of 混输, whatever language was switched to elsewhere
-    const cxxime::Language target =
-        to.value_or(cxxime::next_language(languages, line_open ? cxxime::Language::kMixed : state.language));
-    const bool changed = switch_language(state, target, languages);
+    using Command = cxxime::LanguageCommand;
+    using Lang = cxxime::Language;
+    const auto runtime = shared_.snapshot().runtime;
+    const bool line_open = entry->mixed_line();  // a line may outlast a switch in another window
+    const bool toggle = command == Command::kToggleMixed;
+    const bool next = command == Command::kNext;
+    // A switch consumes the non-modifier key. Its release must not turn
+    // Ctrl or Shift into a separate tap, even if the model disappeared since key-down.
+    if (toggle || next) entry->engine->ascii_composer().end_tap();
+    auto unchanged = [&] {
+        align_session_to_global(*entry);
+        advance_candidate_revision(*entry, candidate_state_before);
+        fill_session_presentation(*entry, result);
+        if (!entry->next_words.empty()) fill_next_words_presentation(*entry, result);
+        return result;
+    };
+    if (next && (line_open || session_state(*entry).chinese_is_mixed())) return unchanged();
+    if ((toggle || command == Command::kMixedTyping) && !mixed_ready_) return unchanged();
+    if (raw_key) {
+        repeat = entry->mixed_key_held == raw_key;
+        entry->mixed_key_held = raw_key;
+    }
+    if (toggle && repeat) {
+        result.key_handled = true;
+        return unchanged();
+    }
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    GlobalVisibleState state = original;
+    const auto languages = switch_languages(runtime.get());
+    Lang target;
+    switch (command) {
+    case Command::kSimplified: target = Lang::kHans; break;
+    case Command::kEnglish:
+        target = restore_chinese ? (state.chinese() ? state.language : state.last_chinese) : Lang::kEnglish;
+        break;
+    case Command::kTraditional: target = Lang::kHant; break;
+    case Command::kMixedTyping: target = Lang::kMixed; break;
+    case Command::kToggleMixed:
+        target = state.chinese_is_mixed() ? return_language(state, languages)
+               : line_open ? state.language : Lang::kMixed;
+        break;
+    case Command::kNext:
+        if (state.chinese_is_mixed()) return unchanged();
+        target = cxxime::next_language(languages, state.language);
+        break;
+    default: return unchanged();
+    }
+    if (target == Lang::kMixed) {
+        if (state.chinese_is_mixed()) return unchanged();  // menu re-selection keeps the original return point
+        state.mixed_return = RememberedInput::MixedReturn{state.language, state.full_shape, state.chinese_punct};
+        state.language = Lang::kMixed;
+    } else {
+        switch_language(state, target, languages);
+    }
+    const bool changed = state.language != original.language;
+    // A different window may already have changed the shared state. The client
+    // cannot infer whether this shortcut ran by comparing its own cached status.
+    result.key_handled = toggle || (next && changed);
     if (line_open && target != cxxime::Language::kMixed && state.language == target) {
         result.commit_text = end_mixed_line(*entry, cxxime::OutputOptions::from(entry->ime_status));
         result.result = cxxime::ProcessResult::COMMITTED;
@@ -2951,7 +3378,9 @@ ProcessKeyResult SessionManager::change_language(uint32_t id, std::optional<cxxi
     // The answer carries no next words (the client hides the page): none may stay behind it.
     drop_next_words(*entry);
 
-    commit_global_state(state);
+    const auto selected = !switch_flags ? Selection::kConversion
+        : remember && !next && target == state.language ? Selection::kLanguage : Selection::kNone;
+    commit_session_state(*entry, original, state, remember, selected);
     align_session_to_global(*entry);
     if (changed) load_mixed_model(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
@@ -2960,51 +3389,54 @@ ProcessKeyResult SessionManager::change_language(uint32_t id, std::optional<cxxi
     return result;
 }
 
-std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_shape(uint32_t id) {
+std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_shape(uint32_t id, uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
     entry->engine->ascii_composer().note_shortcut();
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    GlobalVisibleState state = original;
     state.full_shape = !state.full_shape;
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
 
-std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_punct(uint32_t id) {
+std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::toggle_punct(uint32_t id, uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
     entry->engine->ascii_composer().note_shortcut();
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    GlobalVisibleState state = original;
     if (!state.mixed_english()) state.chinese_punct = !state.chinese_punct;
     // The next words may hold punctuation marks of the old setting (schedule_next_words), also those still being
     // computed: none stay.
     drop_next_words(*entry);
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     return {cxxime::IPCStatus::OK, entry->ime_status};
 }
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
-SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode, ProcessKeyResult* committed) {
+SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode, ProcessKeyResult* committed,
+                                     uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     // Simplified's mode: in Traditional nothing changes (its methods are set with
     // set_traditional_method, the menu's 五笔 too, issue #76 S11), nor in 混输 (an older client's menu).
-    const GlobalVisibleState now = snapshot_global_state();
-    if (now.language == cxxime::Language::kHant || now.chinese_is_mixed()) {
-        auto entry = lookup_session(id);
-        if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
-        std::lock_guard<std::mutex> lock(entry->mutex);
-        return {cxxime::IPCStatus::OK, entry->ime_status};
-    }
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
+    const GlobalVisibleState now = begin_switch(*entry, remember);
+    if (now.language == cxxime::Language::kHant || now.chinese_is_mixed()) {
+        return {cxxime::IPCStatus::OK, entry->ime_status};
+    }
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
     GlobalVisibleState to = now;
     to.input_mode = mode;
@@ -3021,11 +3453,12 @@ SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode, ProcessKe
     leave_word_editing(*entry, WordsBack::kSentence);
     align_session_to_global(*entry);
     entry->engine->switch_mode(mode);
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = session_state(*entry);
+    GlobalVisibleState state = original;
     state.input_mode = entry->engine->mode();
     state.pinyin_style = to.pinyin_style;
     state.hans_table = to.hans_table;
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember, Selection::kMode);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     if (committed) fill_session_presentation(*entry, *committed);
@@ -3035,16 +3468,19 @@ SessionManager::switch_input_mode(uint32_t id, cxxime::InputMode mode, ProcessKe
 }
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
-SessionManager::set_english_style(uint32_t id, bool value) {
+SessionManager::set_english_style(uint32_t id, bool value, uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    if (original.chinese_is_mixed()) return {cxxime::IPCStatus::OK, entry->ime_status};
+    GlobalVisibleState state = original;
     const bool before = state.english_words;
     leave_word_editing(*entry, WordsBack::kSentence);
     state.english_words = value;
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember, Selection::kEnglish);
     align_session_to_global(*entry);  // an English method not ticked gives way (issue #62)
     advance_candidate_revision(*entry, candidate_state_before);
     if (entry->ime_status.english_words() != before) {
@@ -3055,24 +3491,28 @@ SessionManager::set_english_style(uint32_t id, bool value) {
 }
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
-SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style, ProcessKeyResult* committed) {
+SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style, ProcessKeyResult* committed,
+                                     uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     // Older clients can still send the retired initials flag.
     if (style == cxxime::PinyinStyle::kInitials) style = cxxime::PinyinStyle::kFull;
     // In Traditional the menu's 全拼 / 雙拼 are Traditional's methods (issue #62 Z7).
-    if (snapshot_global_state().language == cxxime::Language::kHant) {
-        return set_traditional_method(id, style == cxxime::PinyinStyle::kShuangpin ? "shuangpin" : "full", committed);
-    }
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
-    std::lock_guard<std::mutex> lock(entry->mutex);
+    std::unique_lock<std::mutex> lock(entry->mutex);
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    if (original.language == cxxime::Language::kHant) {
+        lock.unlock();
+        return set_traditional_method(id, style == cxxime::PinyinStyle::kShuangpin ? "shuangpin" : "full", committed, switch_flags);
+    }
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
-    GlobalVisibleState state = snapshot_global_state();
+    GlobalVisibleState state = original;
     if (state.chinese_is_mixed()) return {cxxime::IPCStatus::OK, entry->ime_status};  // as switch_input_mode
     const bool changed = state.pinyin_style != style;
     state.pinyin_style = style;
     commit_before_method(*entry, state, committed);
     leave_word_editing(*entry, WordsBack::kSentence);
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember, Selection::kPinyin);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     if (committed) fill_session_presentation(*entry, *committed);
@@ -3084,22 +3524,25 @@ SessionManager::set_pinyin_style(uint32_t id, cxxime::PinyinStyle style, Process
 }
 
 std::pair<cxxime::IPCStatus, cxxime::ImeStatus>
-SessionManager::set_traditional_method(uint32_t id, const std::string& method, ProcessKeyResult* committed) {
+SessionManager::set_traditional_method(uint32_t id, const std::string& method, ProcessKeyResult* committed,
+                                     uint64_t switch_flags) {
+    const bool remember = remember_switch(switch_flags);
     auto entry = lookup_session(id);
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = begin_switch(*entry, remember);
+    GlobalVisibleState state = original;
     if (state.chinese_is_mixed()) return {cxxime::IPCStatus::OK, entry->ime_status};  // as switch_input_mode
     const std::string before = state.hant_method;
     state.hant_method = method;
     commit_before_method(*entry, state, committed);
     leave_word_editing(*entry, WordsBack::kSentence);
-    commit_global_state(state);
+    commit_session_state(*entry, original, state, remember, Selection::kTraditional);
     align_session_to_global(*entry);  // a method not ticked (or not usable) gives way
     advance_candidate_revision(*entry, candidate_state_before);
     if (committed) fill_session_presentation(*entry, *committed);
-    if (snapshot_global_state().hant_method != before) {
+    if (session_state(*entry).hant_method != before) {
         persist_hant_input_style();
         tell_input_switched();
     }
@@ -3110,7 +3553,36 @@ std::vector<cxxime::Language> SessionManager::switch_languages(
     const cxxime::EngineRuntimeState* runtime) {
     if (!runtime) return {cxxime::Language::kHans, cxxime::Language::kEnglish};
     // Traditional only when its dictionary can be used (ticked, data installed, opened).
-    return cxxime::usable_cycle(runtime->config(), shared_.hant_pinyin_dict() != nullptr, mixed_ready_);
+    return cxxime::usable_cycle(runtime->config(), shared_.hant_pinyin_dict() != nullptr);
+}
+
+cxxime::Language SessionManager::return_language(const GlobalVisibleState& state,
+                                                 const std::vector<cxxime::Language>& usable) {
+    // An older save has no return language. Its first ordinary language is always usable.
+    if (state.mixed_return && std::find(usable.begin(), usable.end(), state.mixed_return->language) != usable.end())
+        return state.mixed_return->language;
+    return usable.front();
+}
+
+bool SessionManager::align_language(GlobalVisibleState& state, const std::vector<cxxime::Language>& usable,
+                                     bool allow_mixed, bool first) {
+    using Lang = cxxime::Language;
+    const auto before = state.language;
+    const auto last = state.last_chinese;
+    if (state.chinese_is_mixed()) {
+        // An application's first use gets the ordinary defaults, never a global mixed session.
+        if (!first && allow_mixed) return false;
+        switch_language(state, first ? usable.front() : return_language(state, usable), usable);
+    } else if (first || std::find(usable.begin(), usable.end(), state.language) == usable.end()) {
+        state.language = usable.front();
+    }
+    if (state.chinese()) {
+        state.last_chinese = state.language;
+    } else if (first || std::find(usable.begin(), usable.end(), state.last_chinese) == usable.end()) {
+        const auto back = std::find_if(usable.begin(), usable.end(), [](Lang l) { return l != Lang::kEnglish; });
+        state.last_chinese = back == usable.end() ? Lang::kHans : *back;
+    }
+    return state.language != before || state.last_chinese != last;
 }
 
 std::vector<cxxime::Language> SessionManager::usable_mixed_scripts(const cxxime::EngineRuntimeState* runtime) {
@@ -3120,7 +3592,10 @@ std::vector<cxxime::Language> SessionManager::usable_mixed_scripts(const cxxime:
 
 void SessionManager::update_mixed_ready() {
     const std::shared_ptr<const cxxime::EngineRuntimeState> runtime = shared_.snapshot().runtime;
-    mixed_ready_ = runtime && mixed_model_.installed(runtime->config());
+    // This bit also controls the taskbar menu and restoring saved input state. Every
+    // entry point must have a usable way back, including after importing conflicting keys.
+    mixed_ready_ = runtime && cxxime::active_mixed_shortcut(runtime->config()).enabled() &&
+                   mixed_model_.installed(runtime->config());
     mixed_reads_code_ = !runtime || !mixed_model_.reads_code || mixed_model_.reads_code(runtime->config());
 }
 
@@ -3128,6 +3603,11 @@ bool SessionManager::switch_language(GlobalVisibleState& state, cxxime::Language
                                      const std::vector<cxxime::Language>& usable) {
     if (to == state.language || std::find(usable.begin(), usable.end(), to) == usable.end()) {
         return false;
+    }
+    if (state.mixed_return) {
+        state.chinese_punct = state.mixed_return->chinese_punct;
+        state.full_shape = state.mixed_return->full_shape;
+        state.mixed_return.reset();
     }
     state.language = to;
     if (state.chinese()) state.last_chinese = to;
@@ -3199,9 +3679,10 @@ std::pair<cxxime::IPCStatus, cxxime::ImeStatus> SessionManager::sync_caps_lock(u
     if (!entry) return {cxxime::IPCStatus::ERR_INVALID_SESSION, {}};
     std::lock_guard<std::mutex> lock(entry->mutex);
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = session_state(*entry);
+    GlobalVisibleState state = original;
     state.caps_lock = caps_lock;
-    commit_global_state(state);
+    commit_session_state(*entry, original, state);
     align_session_to_global(*entry);
     advance_candidate_revision(*entry, candidate_state_before);
     return {cxxime::IPCStatus::OK, entry->ime_status};
@@ -3288,8 +3769,11 @@ void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_compos
     }
     if (event) s.input.keys.push_back(input_key_name(*event));
     if (pick) s.input.picked = pick->index;
-    for (const auto& entry : engine.context().translation().entries) {
-        if (entry.candidate.source == cxxime::CandidateSource::kPhrase) s.input_private = true;
+    if (s.input_private || (committed && engine.last_commit_phrase()) || private_candidates(engine.context())) {
+        s.input_private = true;
+        s.input = {};
+        s.input_open = ret.composing;
+        return;
     }
     if (ret.composing) {
         s.input.code = composition_code(engine.context());
@@ -3317,11 +3801,6 @@ void track_input(SessionEntry& s, const cxxime::KeyEvent* event, bool was_compos
     if (s.input.mode.empty()) {
         s.input.mode = composition_mode(engine.context().composition().active().scheme);
     }
-    if (s.input_private) {  // custom phrases are nobody's data
-        s.input = {};
-        s.input_open = false;
-        return;
-    }
     s.input.committed = ret.commit_text;
     s.input.duration_ms = static_cast<uint32_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
@@ -3348,6 +3827,10 @@ bool SessionManager::set_context(uint32_t id, const std::string& text, uint32_t 
     if (!entry) return false;
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (!entry->engine) return false;
+    if (entry->temporary_input && !entry->temporary_input->before_conversion && (flags & cxxime::kContextNewInputBox) &&
+        !(flags & cxxime::kContextPrivate) && !entry->app_key.empty()) {
+        entry->temporary_input.reset();
+    }
     // A private box stays private until the client reports another one.
     if (flags & cxxime::kContextPrivate) {
         entry->private_input = true;
@@ -3457,7 +3940,7 @@ bool SessionManager::mixed_takes_key(const SessionEntry& s, const cxxime::KeyEve
     if (s.engine->context().is_composing() || s.engine->voice_capture()) return false;
     if (!s.resources.runtime || switch_shortcut(s, event)) return false;
     if (s.mixed->composing()) return true;
-    const GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState state = session_state(s);
     return state.language == cxxime::Language::kMixed && !state.caps_lock;
 }
 
@@ -3488,7 +3971,7 @@ bool may_write_in(const SessionEntry& s, const cxxime::Config& config, UniQueue:
 }  // namespace
 
 void SessionManager::prepare_mixed(SessionEntry& s, bool ordinary) {
-    const GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState state = session_state(s);
     const std::shared_ptr<const cxxime::EngineRuntimeState> loaded = shared_.snapshot().runtime;
     MixedSession::Setup setup;
     setup.ordinary = ordinary;
@@ -3530,7 +4013,7 @@ std::string SessionManager::commit_mixed(SessionEntry& s, const MixedSession::Ou
         outcome.as_typed ? cxxime::CommitSource::kRawCodePreserveCase : cxxime::CommitSource::kCandidate);
     if (count) {
         GlobalVisibleState typed;  // the line's own: another program may have switched the language meanwhile
-        typed.language = typed.last_chinese = cxxime::Language::kMixed;
+        typed.language = cxxime::Language::kMixed;
         typed.mixed_script = s.mixed->script();
         count_typing(s, typed, "mixed", committed);
     }
@@ -3596,11 +4079,12 @@ void SessionManager::leave_word_editing(SessionEntry& s, WordsBack how) {
     if (!s.engine->editing_words()) return;
     if (how == WordsBack::kLetters) {
         // None: all of them were deleted.
-        s.engine->end_word_editing(s.mixed->composing() ? s.mixed->take_letters().line : std::string());
+        const auto letters = s.mixed->composing() ? s.mixed->take_letters() : MixedSession::Letters{};
+        s.engine->end_word_editing(letters.line, letters.typed_bytes);
         return;
     }
     const MixedSession::Outcome shown = s.mixed->take_shown();
-    if (shown.handled) s.engine->end_word_editing(shown.line, shown.sentence, how == WordsBack::kCaretBack);
+    if (shown.handled) s.engine->end_word_editing(shown.line, shown.sentence, how == WordsBack::kCaretBack, shown.typed_bytes);
     else s.engine->end_word_editing(std::string());
 }
 
@@ -3626,7 +4110,7 @@ std::string SessionManager::commit_words(SessionEntry& s, const cxxime::OutputOp
     leave_word_editing(s, WordsBack::kSentence);
     const auto [raw, source] = s.engine->commit_composition_with_source();
     const std::string text = cxxime::OutputComposer::transform(raw, opts, source);
-    count_typing(s, snapshot_global_state(), nullptr, text);
+    count_typing(s, session_state(s), nullptr, text);
     return text;
 }
 
@@ -3731,7 +4215,7 @@ bool SessionManager::correction_session(uint32_t id, bool* may_use_model, bool* 
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (entry->closing) return false;
     *may_use_model = entry->may_use_model();
-    *traditional = snapshot_global_state().chinese_language() == cxxime::Language::kHant;
+    *traditional = session_state(*entry).chinese_language() == cxxime::Language::kHant;
     if (entry->engine) *after = entry->engine->text_after_caret((std::numeric_limits<int>::max)());  // the service cuts it
     return true;
 }
@@ -3751,7 +4235,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
                                              const cxxime::CaretText& caret,
                                              bool expand_supported,
                                              bool page_shown,
-                                             bool typed_may_be_logged) {
+                                             bool typed_may_be_logged,
+                                             bool estimated_visible_count,
+                                             uint64_t switch_flags) {
+    const bool remember_input = remember_switch(switch_flags);
     MemoryWorker::instance().key_pressed();
     // Two-phase lock: lookup session and copy shared_ptr, then lock session
     std::shared_ptr<SessionEntry> entry;
@@ -3765,6 +4252,12 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         }
         entry = it->second;
     }
+    // 1.9.5 sends the bare chord. A current TSF DLL sends SET_LANGUAGE
+    // itself and a current IMM client already got its decision in ServerApp.
+    if (!(entry->client_capabilities & cxxime::kClientCapabilityMixedShortcut) &&
+        !(switch_flags & cxxime::kLegacyShortcut) && !event.is_key_up) {
+        if (auto mixed = try_legacy_mixed_key(id, event, false, switch_flags)) return *mixed;
+    }
     std::lock_guard<std::mutex> lock(entry->mutex);
     if (entry->closing) {
         ProcessKeyResult err;
@@ -3773,6 +4266,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     }
     auto& s = *entry;
     auto& engine = *s.engine;
+    if (event.is_key_up && event.keycode == s.mixed_key_held) s.mixed_key_held = 0;
     const CandidateStateToken candidate_state_before = candidate_state_token(s);
     // The loaded settings; the session's own runtime (its method's) is set by align_session_to_global.
     auto resources = shared_.snapshot();
@@ -3811,9 +4305,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // The physical modifier bit on the first real key is still authoritative.
     bool is_caps_lock_key = event.keycode == VK_CAPITAL;
     if (!is_caps_lock_key && s.ime_status.caps_lock() != event.is_caps_lock()) {
-        GlobalVisibleState state = snapshot_global_state();
+        const GlobalVisibleState original = session_state(s);
+        GlobalVisibleState state = original;
         state.caps_lock = event.is_caps_lock();
-        commit_global_state(state);
+        commit_session_state(s, original, state);
         align_session_to_global(s);
     }
 
@@ -3821,7 +4316,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     auto opts = cxxime::OutputOptions::from(s.ime_status);
     // The language's table (issue #62; align_session_to_global set them): English's in English, else
     // the Chinese language's, which Chinese punctuation (Ctrl+.) turns on and off.
-    opts.english_punct = !s.mixed->composing() && !snapshot_global_state().chinese();
+    opts.english_punct = !s.mixed->composing() && !session_state(s).chinese();
     if (opts.english_punct) {
         opts.punct_mapping = s.resources.punct_mapping_en ? s.resources.punct_mapping_en.get()
                                                           : resources.punct_mapping_en.get();
@@ -3836,12 +4331,32 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // 3. set trace
     engine.set_trace_session_id(id);
 
+    // An ordinary switch bound to a combination (including Shift+Space) must not reach
+    // the editor as text or move selection in a mixed line when language switching is off.
+    if ((s.ime_status.mixed_typing() || s.mixed_line()) && !event.is_key_up &&
+        resources.runtime && resources.runtime->config().ascii_toggle_shortcut.matches(event)) {
+        engine.ascii_composer().end_tap();
+        ProcessKeyResult kept;
+        kept.status = cxxime::IPCStatus::OK;
+        kept.result = cxxime::ProcessResult::ACCEPTED;
+        kept.key_handled = true;
+        advance_candidate_revision(s, candidate_state_before);
+        fill_session_presentation(s, kept);
+        if (!s.next_words.empty()) fill_next_words_presentation(s, kept);
+        return kept;
+    }
+
     // Next words: a digit picks a word of the page shown (in learning mode Ctrl+digit types its
     // translation; learning.digits_type_translation swaps the two), the arrow keys move a highlight
-    // and Space then types the highlighted word (before an arrow key Space is a space), Esc closes the
-    // page, any other key (Enter too) closes it and goes on as usual. A modifier alone keeps it. Any
+    // and Space then types the highlighted word. Before an arrow key Space is a space and Tab picks
+    // the first word. Esc closes the page. Other keys close it and go on as usual. A modifier keeps it. Any
     // of these keys also drops a prediction still being computed.
     const bool shows_next_words = !s.next_words.empty() && !s.composing();
+    // A repeat can outrun the redraw. Keep the latest real measurement for this
+    // page, even when it arrives on key-up between navigation and selection.
+    if (shows_next_words && page_shown && visible_candidate_count && !estimated_visible_count) {
+        s.next_visible_count = visible_candidate_count;
+    }
     if (event.is_key_up && shows_next_words && s.next_highlight >= 0 && arrow_key(event.keycode)) {
         // The key-up of an arrow key that moved the highlight: used up like its key-down.
         ProcessKeyResult kept;
@@ -3851,16 +4366,15 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         fill_next_words_presentation(s, kept);
         return kept;
     }
+    if (!event.is_key_up && !arrow_key(event.keycode)) s.next_edge_key = 0;
     if (!event.is_key_up && !modifier_key(event.keycode)) {
         if (shows_next_words) {
             // Only on a page the client shows: one that came in just before the key, or that the
             // client could not show (UI-less mode, no caret), leaves the arrow keys to the caret.
             const bool plain = !event.is_ctrl() && !event.is_alt() && !event.is_shift() && page_shown;
-            if (plain && next_word_keys_client(s) && arrow_key(event.keycode)) {
-                // The arrow keys belong to the page (not the caret, not the expanded panel).
-                s.next_highlight = next_highlight_after(event.keycode, s.next_highlight,
-                                                        static_cast<int>(s.next_words.size()));
-                ++s.candidate_revision;
+            const bool page_key = plain && next_word_keys_client(s);
+            const bool pick = event.keycode == VK_TAB || (event.keycode == VK_SPACE && s.next_highlight >= 0);
+            if (page_key && (arrow_key(event.keycode) || pick) && move_next_highlight(s, event.keycode)) {
                 ProcessKeyResult moved;
                 moved.status = cxxime::IPCStatus::OK;
                 moved.result = cxxime::ProcessResult::ACCEPTED;
@@ -3868,9 +4382,9 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
                 fill_next_words_presentation(s, moved);
                 return moved;
             }
-            if (plain && event.keycode == VK_SPACE && s.next_highlight >= 0 &&
-                static_cast<size_t>(s.next_highlight) < s.next_words.size()) {
-                return commit_next_word(id, s, static_cast<size_t>(s.next_highlight), false, opts);
+            if (page_key && pick) {
+                const auto index = static_cast<size_t>((std::max)(0, s.next_highlight));
+                if (index < s.next_words.size()) return commit_next_word(id, s, index, false, opts);
             }
             const cxxime::Config* config = resources.runtime ? &resources.runtime->config() : nullptr;
             const bool learning = config && learning_mode_shown(*config);
@@ -3997,7 +4511,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // 5. Publish shared mode changes, the language mode among them.
     const bool temporary_ascii = engine.ascii_composer().is_temporary_ascii();
     bool new_ascii = engine.ascii_composer().is_ascii_mode();
-    GlobalVisibleState state = snapshot_global_state();
+    const GlobalVisibleState original = session_state(s);
+    GlobalVisibleState state = original;
     const GlobalVisibleState typed_state = state;  // what the key was typed in (issue #78)
     const cxxime::Language language_before = state.language;
     const cxxime::Language script_before = state.mixed_script;
@@ -4013,9 +4528,10 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
     // Shift change no language. A language not ticked is not switched to.
     const std::vector<cxxime::Language> languages = switch_languages(resources.runtime.get());
     const bool language_step = engine.ascii_composer().take_language_step();
-    if (line_open || words_open) {
-        // Seen from 混输, whatever language was switched to elsewhere.
-        const cxxime::Language from = line_open ? cxxime::Language::kMixed : state.language;
+    // An ordinary language key cannot leave 混输, even if another session switched underneath the line.
+    const bool ordinary = !line_open && !state.chinese_is_mixed();
+    if (ordinary && words_open) {
+        const cxxime::Language from = state.language;
         const cxxime::Language to = language_step ? cxxime::next_language(languages, from)
                                     : new_ascii && !state.caps_lock && !temporary_ascii ? cxxime::Language::kEnglish
                                                                                         : from;
@@ -4023,7 +4539,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
             shared_state_changed |= switch_language(state, to, languages);
             ends_line = state.language == to;
         }
-    } else if (!state.caps_lock && !temporary_ascii) {
+    } else if (ordinary && !state.caps_lock && !temporary_ascii) {
         if (language_step) {
             shared_state_changed |= switch_language(
                 state, cxxime::next_language(languages, state.language), languages);
@@ -4071,7 +4587,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
             state.input_mode = engine.mode();
             shared_state_changed = true;
         }
-    } else if (result == cxxime::ProcessResult::TOGGLE_ENGLISH_STYLE) {
+    } else if (result == cxxime::ProcessResult::TOGGLE_ENGLISH_STYLE && ordinary) {
         state.english_words = !state.english_words;
         shared_state_changed = true;
     } else if (result == cxxime::ProcessResult::CYCLE_INPUT_STYLE) {
@@ -4093,10 +4609,14 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
 
     // Taken first: the runtime of another Chinese language resets the engine.
     std::pair<std::string, cxxime::CommitSource> committed;
-    if (result == cxxime::ProcessResult::COMMITTED) committed = engine.take_commit_text_with_source();
+    const bool did_commit = result == cxxime::ProcessResult::COMMITTED;
+    if (did_commit) {
+        committed = engine.take_commit_text_with_source();
+    }
+    const bool private_commit = did_commit && engine.last_commit_phrase();
 
     if (shared_state_changed) {
-        commit_global_state(state);
+        commit_session_state(s, original, state, remember_input);
     }
     align_session_to_global(s);
     if (kept) {
@@ -4110,9 +4630,6 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         persist_mixed_script();
     } else if (line_open || state.chinese_is_mixed()) {
         // SWITCH_INPUT_MODE and the style key change nothing else in 混输.
-        if (result == cxxime::ProcessResult::TOGGLE_ENGLISH_STYLE) {
-            persist_english_word_mode(ret.ime_status.english_words());
-        }
     } else if (result == cxxime::ProcessResult::CYCLE_INPUT_STYLE &&
                state.chinese_language() == cxxime::Language::kHant) {
         persist_hant_input_style();
@@ -4140,7 +4657,7 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
         ret.composing = engine.context().is_composing();
         const bool chinese = s.ime_status.chinese_mode();
         // No next words with the caret inside a pair just typed (they would follow its closing half).
-        if (!ret.composing && ret.caret_shift == 0 && commit_brings_next_words(raw, source, chinese)) {
+        if (!private_commit && !ret.composing && ret.caret_shift == 0 && commit_brings_next_words(raw, source, chinese)) {
             next_lang = chinese ? "zh" : "en";
         }
     } else if (result == cxxime::ProcessResult::TOGGLE_PUNCT
@@ -4176,7 +4693,8 @@ ProcessKeyResult SessionManager::process_key(uint32_t id, const cxxime::KeyEvent
 
     // trace log
     if (trace_enabled && engine.last_trace().should_log()) {
-        const bool show_typed = typed_may_be_logged && !s.private_input;
+        const bool show_typed = typed_may_be_logged && !s.private_input && !private_commit &&
+                                !private_candidates(engine.context());
         (show_typed ? engine.last_trace() : engine.last_trace().without_typed()).log_unchecked();
     }
 
@@ -4251,8 +4769,8 @@ void SessionManager::count_voice_commit(uint32_t id, const std::string& text, co
                                         const std::string& name, std::optional<std::uint32_t> model_ms) {
     std::shared_ptr<SessionEntry> entry = lookup_session(id);
     if (!entry) return;
-    const GlobalVisibleState typed = snapshot_global_state();
     std::lock_guard<std::mutex> lock(entry->mutex);
+    const GlobalVisibleState typed = session_state(*entry);
     if (entry->closing) return;
     count_typing(*entry, typed, "voice", text);
     cxxime::ProfileStats* stats = entry->profile();
@@ -4313,14 +4831,20 @@ void SessionManager::count_model_pick(const SessionEntry& entry, const std::opti
         pick->query_picked, pick->query_picked && pick->query_promoted);
 }
 
-bool SessionManager::typing_english() { return !snapshot_global_state().chinese(); }
+bool SessionManager::typing_english(uint32_t id) {
+    if (auto entry = lookup_session(id)) {
+        std::lock_guard<std::mutex> lock(entry->mutex);
+        return !session_state(*entry).chinese();
+    }
+    return !snapshot_global_state().chinese();
+}
 
 cxxime::Language SessionManager::typing_language() {
     return snapshot_global_state().typed_language();
 }
 
 std::shared_ptr<const cxxime::PunctMapping> SessionManager::punctuation_table(uint32_t id) {
-    if (typing_english()) {
+    if (typing_english(id)) {
         const SharedResourceSnapshot loaded = shared_.snapshot();
         if (!loaded.runtime) return nullptr;
         return std::make_shared<cxxime::PunctMapping>(cxxime::voice_english_punctuation(loaded.runtime->config()));
@@ -4485,7 +5009,7 @@ ProcessKeyResult SessionManager::select_candidate(uint32_t id, int index,
             auto [raw, source] = s.engine->take_commit_text_with_source();
             ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
             ret.result = cxxime::ProcessResult::COMMITTED;
-            count_typing(s, snapshot_global_state(), nullptr, ret.commit_text);
+            count_typing(s, session_state(s), nullptr, ret.commit_text);
         }
     } else {
         ret.status = cxxime::IPCStatus::ERR_ENGINE_PROCESS_FAILED;
@@ -4529,7 +5053,7 @@ SessionManager::SessionManager()
           const auto runtime = shared_.snapshot().runtime;
           return runtime ? WordListTarget{runtime->pinyin_dict_ptr(), runtime->wubi_dict_ptr(), runtime->config().uni.common_word}
                          : WordListTarget{};
-      })) {}
+      }, [this] { refresh_word_lists(); })) {}
 
 void SessionManager::set_mixed_model(MixedModel model) {
     mixed_model_ = std::move(model);
@@ -4541,7 +5065,28 @@ SessionManager::~SessionManager() {
     stop_background_continuation();
 }
 
-void SessionManager::apply_word_lists() { word_lists_->apply(); }
+void SessionManager::apply_word_lists(bool rebuild, bool refresh) { word_lists_->apply(rebuild, refresh); }
+
+// A client might have sent a key for the old page already. Use the normal refresh
+// path: only when the client requests its new page may the visible slots change.
+void SessionManager::refresh_word_lists() {
+    std::vector<std::pair<uint32_t, std::shared_ptr<SessionEntry>>> entries;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& item : sessions_) entries.emplace_back(item.first, item.second);
+    }
+    for (const auto& [id, entry] : entries) {
+        std::string key;
+        {
+            std::lock_guard<std::mutex> lock(entry->mutex);
+            if (entry->closing || !entry->engine) continue;
+            entry->engine->clear_query_cache();
+            if (!entry->engine->context().is_composing() || entry->mixed->composing()) continue;
+            key = entry->engine->continuation_key();
+        }
+        continuation_done(id, key);
+    }
+}
 
 void SessionManager::wait_for_word_lists() { word_lists_->wait(); }
 
@@ -4973,6 +5518,8 @@ void SessionManager::next_words_done(uint32_t id, uint64_t generation, std::vect
         if (entry->next_words.empty()) {
             entry->next_words = std::move(words);
             entry->next_highlight = -1;  // a new page: no highlight until an arrow key
+            entry->next_visible_count = 0;
+            entry->next_edge_key = 0;
             ++entry->candidate_revision;
             if (!entry->next_provider.empty()) {
                 if (cxxime::ProfileStats* stats = entry->profile()) stats->count_next_shown(entry->next_provider);
@@ -5028,7 +5575,7 @@ ProcessKeyResult SessionManager::commit_next_word(uint32_t id, SessionEntry& s, 
     ret.commit_text = cxxime::OutputComposer::transform(text, opts, cxxime::CommitSource::kCandidate);
     ret.result = cxxime::ProcessResult::COMMITTED;
     ret.key_handled = true;
-    count_typing(s, snapshot_global_state(), translation ? "translate" : "next", ret.commit_text);
+    count_typing(s, session_state(s), translation ? "translate" : "next", ret.commit_text);
     if (cxxime::ProfileStats* stats = s.profile()) {
         if (!s.next_provider.empty()) stats->count_next_taken(s.next_provider, index == 0);
         if (translation && by_translator && config) stats->count_translation(translator_provider_key(*config));
@@ -5185,7 +5732,7 @@ ProcessKeyResult SessionManager::commit_composition(uint32_t id) {
     if (!raw.empty()) {
         ret.commit_text = cxxime::OutputComposer::transform(raw, opts, source);
         ret.result = cxxime::ProcessResult::COMMITTED;
-        count_typing(s, snapshot_global_state(), nullptr, ret.commit_text);
+        count_typing(s, session_state(s), nullptr, ret.commit_text);
     } else {
         ret.result = cxxime::ProcessResult::ACCEPTED;
     }
@@ -5244,6 +5791,10 @@ ProcessKeyResult SessionManager::focus_out(uint32_t id) {
         return result;
     }
     std::lock_guard<std::mutex> lock(entry->mutex);
+    entry->temporary_input.reset();
+    // A modifier pressed in the previous field and released here is not a tap.
+    entry->mixed_key_held = 0;
+    entry->engine->ascii_composer().end_tap();
     entry->next_words.clear();
     ++entry->next_generation;
     const CandidateStateToken candidate_state_before = candidate_state_token(*entry);
@@ -5565,6 +6116,7 @@ bool SessionManager::close_english_learning() {
 }
 
 void SessionManager::persist_english_word_mode(bool enabled) {
+    if (app_memory_) return;
     if (config_patch_handler_) {
         nlohmann::json patch;
         patch["english"]["word_mode"] = enabled;
@@ -5573,6 +6125,7 @@ void SessionManager::persist_english_word_mode(bool enabled) {
 }
 
 void SessionManager::persist_hant_input_style() {
+    if (app_memory_) return;
     if (config_patch_handler_) {
         nlohmann::json patch;
         patch["languages"]["zh_hant"]["input_style"] = snapshot_global_state().hant_method;
@@ -5581,6 +6134,7 @@ void SessionManager::persist_hant_input_style() {
 }
 
 void SessionManager::persist_mixed_script() {
+    if (app_memory_) return;
     if (config_patch_handler_) {
         nlohmann::json patch;
         patch["languages"]["mixed"]["input_style"] =
@@ -5590,6 +6144,7 @@ void SessionManager::persist_mixed_script() {
 }
 
 void SessionManager::persist_input_style() {
+    if (app_memory_) return;
     if (config_patch_handler_) {
         const GlobalVisibleState state = snapshot_global_state();
         nlohmann::json patch;

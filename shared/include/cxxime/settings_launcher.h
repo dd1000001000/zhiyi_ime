@@ -13,6 +13,7 @@ bool open_settings(SettingsPanel panel = SettingsPanel::kInput);
 // language or method switched (kSettingsInputStateMessage).
 bool settings_window_open();
 void notify_settings_input_state();
+void notify_settings_resources_changed();
 
 } // namespace cxxime
 

@@ -20,7 +20,8 @@
   var page = U.PAGES[0].id;
   var mounted = null;  // the page module whose mount() ran
   var lang = root.lang || "zh-CN";
-  var busy = false;  // a save is running
+  var busy = false;
+  var busyMessage = "";
   var systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
   var cspViolations = [];
   document.addEventListener("securitypolicyviolation", function (e) {
@@ -127,12 +128,12 @@
     var note = $("#footer-note");
     if (!note.classList.contains("error")) {
       // A live region: written only when it changes, and empty while there is nothing to say.
-      var text = dirty ? t("web.dirty") : "";
+      var text = busyMessage || (dirty ? t("web.dirty") : "");
       if (note.dataset.text !== text) {
         note.dataset.text = text;
         note.innerHTML = text ? '<span class="dot"></span>' + esc(text) : "";
       }
-      note.classList.toggle("show", dirty);
+      note.classList.toggle("show", !!text);
     }
   }
   function footerError(text) {
@@ -190,7 +191,14 @@
     });
   }
 
-  function setBusy(on) { busy = on; syncFooter(); }
+  function setBusy(on, message) {
+    busy = on;
+    busyMessage = on && message || "";
+    // During elevation the host cannot accept edits, including controls with their own actions.
+    $("#window .body").inert = !!busyMessage;
+    if (busyMessage) $("#footer-note").classList.remove("error");
+    syncFooter();
+  }
 
   function saveFailed(e) {
     if (!e || e.code === "busy") return;
@@ -619,7 +627,7 @@
     check("tables: import link under Simplified", has('[data-in-import="zh_hans"]') && !has('[data-in-import="en"]'));
     input.reveal("zh_hans/wubi");
     var p = "methods.zh_hans.wubi.";
-    ["max_code_len", "auto_commit_unique", "commit_on_overflow", "commit_before_empty_code", "empty_code", "select_keys", "short_code_first", "words", "code_hint", "pinyin_lookup"].forEach(function (f) {
+    ["max_code_len", "sentence_input", "auto_commit_unique", "commit_on_overflow", "commit_before_empty_code", "empty_code", "select_keys", "short_code_first", "words", "code_hint", "pinyin_lookup"].forEach(function (f) {
       check("tables: Wubi 86 row " + f, has('#in-panel-card [data-path="' + p + f + '"]'));
     });
     check("tables: Wubi 86 name, keys, lead key", has('#in-panel-card [data-paths="' + p + 'name"]') &&
@@ -718,12 +726,47 @@
       }).map(function (e) { return e.id; });
       check("hant: every input entry found from " + from, lost.length === 0, lost.join(" "));
     });
+    // Only a separately installed pack can be removed.
+    var separate = JSON.parse(JSON.stringify(real));
+    separate.input.hantPack = { state: "ready", version: "abc123", installedBytes: 240000000 };
+    setView(separate);
+    renderPage(false);
+    check("hant: installed pack offers uninstall", has('[data-act="in-hant-uninstall"]'));
+    check("hant: search finds uninstall", ["卸载", "解除安裝", "uninstall"].every(function (q) { return found(q, "hant-pack"); }));
+    separate.input.hantPack.state = "bundled";
+    setView(separate);
+    renderPage(false);
+    check("hant: bundled data has no uninstall", !has('[data-act="in-hant-uninstall"]'));
     // Without Traditional's data none of its entries is offered.
     var none = JSON.parse(JSON.stringify(real));
     none.input.hantReady = false;
+    none.input.hantPack = { state: "missing", canInstall: true, busy: false, wanted: true, downloadBytes: 121668043, spaceBytes: 361000000 };
+    none.values["languages.order"] = ["zh_hans", "en"];
+    none.values["languages.memory_scope"] = "app";
     setView(none);
+    renderPage(false);
     check("hant: search leaves Traditional out when it is not installed", !found("bopomofo", "zy-layout") && !found("字形", "hant-variant") &&
       !found("cangjie", "hant-tables") && !found("粤拼", "jp-data") && found("辅助码", "aux-code"));
+    check("hant: install page remains available without a switchable Traditional row",
+      found("繁体输入包", "hant-pack") && !has('[data-in-tick="zh_hant"]') && has('[data-act="in-hant-preview"]') &&
+      has('[data-act="in-hant-online"]') && has('[data-act="in-hant-file"]') && has('[data-act="in-hant-url"]') &&
+      document.getElementById("in-langs").textContent.indexOf(t("input.hant_saved")) >= 0);
+    check("memory: app mode marks defaults, including English, without a current app",
+      has('[data-path="languages.memory_scope"] button:last-child[aria-checked="true"]') && has('[data-act="in-clear-languages"]') &&
+      !has(".in-tag.now") && ["zh_hans", "en"].every(function (lang) {
+        var dot = document.querySelector('#page [data-lang="' + lang + '"] .in-dot.cur');
+        return dot && dot.title === t("input.memory_default");
+      }));
+    none.input.hantPack.busy = true;
+    setView(none);
+    renderPage(false);
+    check("hant: no duplicate install while busy", has('.in-hant-pack[aria-busy="true"]') &&
+      !has('[data-act="in-hant-online"]') && !has('[data-act="in-hant-file"]'));
+    none.input.hantPack = { state: "unavailable", canInstall: false, busy: false };
+    setView(none);
+    renderPage(false);
+    check("hant: invalid data has no install or download links", has(".in-hant-pack") &&
+      !has('[data-act="in-hant-online"]') && !has('[data-act="in-hant-file"]') && !has('[data-act="in-hant-url"]'));
     setView(real);
     // About: the three sources, each with its link, who made it and its licence's link, and the notices.
     page = "about";
@@ -802,7 +845,8 @@
     check("sub: the sidebar's own page goes back to the list", !!navInput && input.isOpen() === "" && shown("in-list"));
     input.reveal("zh_hans/");
     [["fuzzy-enable", /^zh_hans\/(full|shuangpin)$|^zh_hant\/(full|shuangpin)$/], ["zy-tone", /^zh_hant\/zhuyin$/], ["auto-space", /^en\/words$/],
-     ["punctuation-en", /^en\/$/], ["wubi-overflow", /\/(wubi|table:)/], ["switch-lang", /^$/], ["languages", /^$/]].forEach(function (c) {
+     ["punctuation-en", /^en\/$/], ["wubi-overflow", /\/(wubi|table:)/], ["wubi-sentence", /^zh_hans\/wubi$/],
+     ["switch-lang", /^$/], ["languages", /^$/]].forEach(function (c) {
       goTo("input", c[0]);
       var at = document.querySelector('#page [data-anchor="' + c[0] + '"]');
       check("sub: search jumps to " + c[0], c[1].test(input.isOpen()) && !!at && !at.closest("[hidden]"), input.isOpen());
@@ -1041,6 +1085,7 @@
     // For the pages' own controls (pages/*.js): a value through config.set as the rows do, a view
     // from the host's answer, an error under the page.
     setValue: setValue,
+    setBusy: setBusy,
     setView: setView,
     footerError: footerError,
     // Apply the edits (config.apply) -> Promise<bool>; a host answer with {view, strings, lang}

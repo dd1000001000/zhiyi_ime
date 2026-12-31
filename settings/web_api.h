@@ -28,7 +28,10 @@
 #ifndef CXXIME_SETTINGS_WEB_API_H_
 #define CXXIME_SETTINGS_WEB_API_H_
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <map>
 #include <string>
 #include <utility>
@@ -37,6 +40,7 @@
 #include <json.hpp>
 
 #include <cxxime/config.h>
+#include <cxxime/release_file.h>
 #include <cxxime/scheme_package.h>
 
 #include "scheme_choices.h"
@@ -46,6 +50,7 @@
 #include "web_bridge.h"
 
 namespace cxxime {
+struct DictionaryManifest;
 namespace settings {
 
 class WebApiHost {
@@ -64,6 +69,19 @@ public:
     virtual bool read_config(Config& config) = 0;
     // save_user_config() off the window thread; `done` runs on the window thread.
     virtual void save_async(const std::string& user_json, std::function<void(const SaveResult&)> done) = 0;
+    // #134: independent of Apply and of the draft, run off the window thread.
+    virtual void clear_app_languages_async(std::function<void(bool)> done) { done(false); }
+    // #139: the host resolves the installed manifest, helper and native file picker.
+    virtual bool input_manifest(DictionaryManifest&, nlohmann::json&) { return false; }
+    struct HantDownload {
+        update::TranslatorFile archive;
+        std::atomic<bool> cancel{false};
+        // Window thread. A zero total marks the transition to installation.
+        std::function<void(std::uint64_t, std::uint64_t)> progress;
+    };
+    enum class HantAction { kInstall, kUninstall };
+    virtual void change_hant_async(HantAction, const std::wstring&, std::shared_ptr<HantDownload>,
+                                   std::function<void(int)> done) { done(-1); }
 
     // ---- What is on disk for the General page
     virtual std::vector<schemes::Choice> scheme_choices(SchemeKind kind, const std::string& configured) = 0;
@@ -151,7 +169,13 @@ public:
     WebApiHost& host() { return host_; }
     // A message of the page (the type is "<group>.<action>", DESIGN §5.2).
     void on(const std::string& type, WebBridge::Handler handler) { bridge_.on(type, std::move(handler)); }
-    void add_table(SettingsTable table);
+    std::size_t add_table(SettingsTable table);
+    void replace_table(std::size_t index, SettingsTable table) { tables_.at(index) = std::move(table); }
+    // A shared Traditional pack can appear while the user is editing unrelated settings.
+    std::function<void()> refresh_input_manifest;
+    std::function<void(bool)> traditional_changed;
+    // Save only the language cycle before elevation, rolling it back on failure.
+    void uninstall_hant(std::function<void(int, const std::string&)> done);
     // Sets `path` in the draft through its table, as config.set does (kUnknownPath: no table has it).
     general::SetError set(const std::string& path, const nlohmann::json& value);
     // Adds to each view: view["options"][path] for list items, or a key of the group's own

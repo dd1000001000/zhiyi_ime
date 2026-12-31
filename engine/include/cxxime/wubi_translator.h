@@ -3,12 +3,16 @@
 #ifndef CXXIME_WUBI_TRANSLATOR_H_
 #define CXXIME_WUBI_TRANSLATOR_H_
 
+#include <map>
 #include <string>
 #include <vector>
 
 #include <cxxime/translator.h>
 
 namespace cxxime {
+
+// Boundaries after the first group. A run of literal capitals is one group.
+std::vector<std::size_t> wubi_group_starts(const std::string& input);
 
 class WubiTranslator : public ITranslator {
 public:
@@ -25,14 +29,30 @@ public:
     void set_candidate_learning_enabled(bool enabled) override;
     // Issue #76, a table's "words": "chars": single characters only (no words).
     void set_single_characters_only(bool on);
+    // #152: only the built-in simplified Wubi 86 table enables this, never an arbitrary table.
+    void set_sentence_input(bool on);
+    // Also used when the user opens a group's alternatives in a composed sentence.
+    std::vector<Candidate> exact_candidates(const std::string& code, int limit,
+                                            QueryTrace* trace = nullptr,
+                                            const QueryBudget* budget = nullptr);
     // Whether a code (or a longer code it begins) is in the table.
     bool has_code(const std::string& code);
 
 private:
     void reset_query_snapshot();
+    void sync_dictionary_versions();
     std::vector<Candidate> lookup_candidates(const std::string& code, int limit,
                                              QueryTrace* trace, const QueryBudget* budget,
-                                             std::size_t* found = nullptr);
+                                             std::size_t* found = nullptr, bool exact_only = false);
+    TranslationResult translate_sentence(const TranslationRequest& request, QueryTrace& trace,
+                                         const QueryBudget* budget);
+
+    struct ExactGroup {
+        std::vector<Candidate> words;
+        bool exhausted = false;
+    };
+    std::map<std::string, ExactGroup> exact_groups_;
+    bool sentence_input_ = false;
 
     Dict* dict_ = nullptr;
     std::string snapshot_code_;

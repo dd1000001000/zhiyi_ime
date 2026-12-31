@@ -14,6 +14,7 @@ namespace cxxime {
 // and the page keys of the context.
 class WubiProcessor : public IProcessor {
 public:
+    void set_sentence_input(bool enabled) { sentence_input_ = enabled; }
     void set_table_keys(TableKeys keys) { keys_ = std::move(keys); }
     // A mark that is one of the table's code keys (; , . / of some tables) is typed into the code,
     // not taken as punctuation; letters always are.
@@ -21,6 +22,7 @@ public:
     ProcessResult process_key(const KeyEvent& event, Context& context) override;
 
 private:
+    bool sentence_input_ = false;
     TableKeys keys_;  // Wubi 86's by default
 };
 

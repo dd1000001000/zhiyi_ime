@@ -58,22 +58,23 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     }
     response = {};
     auto switch_mode = [&](cxxime::InputMode mode) {
-        if (status.input_mode == mode) return true;
+        if (status.input_mode == mode &&
+            (mode != cxxime::InputMode::WUBI || _config.input_methods.memory_scope != "app")) return true;
         response = {};
         const bool sent = _ensure_ipc_session() &&
-                          _client.switch_input_mode(_sessionId, mode, response);
+                          _client.switch_input_mode(_sessionId, mode, response, _app_language_flags());
         apply_status(sent);
         return sent && response.status == cxxime::IPCStatus::OK;
     };
     auto set_style = [&](bool english_style, bool value) {
         response = {};
         apply_status(_ensure_ipc_session() &&
-                     _client.set_input_style(_sessionId, english_style, value, response));
+                     _client.set_input_style(_sessionId, english_style, value, response, _app_language_flags()));
     };
     auto set_pinyin_style = [&](cxxime::PinyinStyle style) {
         response = {};
         apply_status(_ensure_ipc_session() &&
-                     _client.set_pinyin_style(_sessionId, style, response));
+                     _client.set_pinyin_style(_sessionId, style, response, _app_language_flags()));
     };
 
     switch (command) {
@@ -83,7 +84,9 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     case cxxime::ImeMenuCommand::kMixedTyping: {
         // Closed by a program or a hotkey, shown as English: a choice opens it again.
         if (!_keyboardOpen) _open_keyboard_by_user("menu");
-        if (cxxime::ime_status_language(status) == command) break;
+        // In app mode a missing dictionary may be hiding an earlier selection.
+        // Only the server can distinguish that case from reselecting the same item.
+        if (cxxime::ime_status_language(status) == command && _config.input_methods.memory_scope != "app") break;
         cxxime::LanguageCommand language = cxxime::LanguageCommand::kSimplified;
         if (command == cxxime::ImeMenuCommand::kEnglish) {
             language = cxxime::LanguageCommand::kEnglish;
@@ -93,7 +96,7 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
             language = cxxime::LanguageCommand::kMixedTyping;
         }
         // Like a switch key: an open composition is committed as typed.
-        if (_ensure_ipc_session() && _client.set_language(_sessionId, language, response) &&
+        if (_ensure_ipc_session() && _client.set_language(_sessionId, language, response, _app_language_flags()) &&
             response.status == cxxime::IPCStatus::OK) {
             ITfContext* context = _current_edit_context_for_composition();
             BOOL eaten = FALSE;
@@ -122,7 +125,8 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
         }
         response = {};
         apply_status(_ensure_ipc_session() &&
-                     _client.set_traditional_table(_sessionId, cxxime::ime_menu_table_number(command), response));
+                     _client.set_traditional_table(_sessionId, cxxime::ime_menu_table_number(command),
+                                                   response, _app_language_flags()));
         break;
     case cxxime::ImeMenuCommand::kZhuyin:
     case cxxime::ImeMenuCommand::kJyutping:
@@ -130,7 +134,7 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
         response = {};
         apply_status(_ensure_ipc_session() &&
                      _client.set_traditional_method(_sessionId, command == cxxime::ImeMenuCommand::kZhuyin,
-                                                    response));
+                                                    response, _app_language_flags()));
         break;
     case cxxime::ImeMenuCommand::kMixed:
         switch_mode(cxxime::InputMode::MIXED);
@@ -139,20 +143,20 @@ void TextService::_handle_ime_menu_command(cxxime::ImeMenuCommand command) {
     case cxxime::ImeMenuCommand::kEnglishLetters: {
         // A choice of one, as the punctuation below.
         const bool words = command == cxxime::ImeMenuCommand::kEnglishWords;
-        if (words != status.english_words()) set_style(true, words);
+        if (words != status.english_words() || _config.input_methods.memory_scope == "app") set_style(true, words);
         break;
     }
     case cxxime::ImeMenuCommand::kChinesePunct:
     case cxxime::ImeMenuCommand::kEnglishPunct:
         // A choice of one: the chosen item only switches when it is not already set.
         if ((command == cxxime::ImeMenuCommand::kChinesePunct) != status.chinese_punct()) {
-            apply_status(_ensure_ipc_session() && _client.toggle_punct(_sessionId, response));
+            apply_status(_ensure_ipc_session() && _client.toggle_punct(_sessionId, response, _app_language_flags()));
         }
         break;
     case cxxime::ImeMenuCommand::kHalfShape:
     case cxxime::ImeMenuCommand::kFullShape:
         if ((command == cxxime::ImeMenuCommand::kFullShape) != status.full_shape()) {
-            apply_status(_ensure_ipc_session() && _client.toggle_shape(_sessionId, response));
+            apply_status(_ensure_ipc_session() && _client.toggle_shape(_sessionId, response, _app_language_flags()));
         }
         break;
     case cxxime::ImeMenuCommand::kAbout:
@@ -356,12 +360,7 @@ void TextService::_initialize_optional_activation_services() {
 
 void TextService::_synchronize_activation_focus() {
     if (_synchronize_effective_edit_target_from_thread_mgr("activate_complete")) {
-        _refresh_caps_lock_on_focus("activate_complete");
-        _schedule_caps_lock_refresh();
-        if (_sessionId && _client.ensure_connected()) {
-            _client.focus_in(_sessionId);
-            _report_input_target();
-        }
+        _focus_input_session("activate_complete");
     }
 
     cxxime_tsf::trace_activation_step("activate", "complete", S_OK, true);
@@ -542,6 +541,29 @@ std::string utf8_of(const std::wstring& text) {
 
 }  // namespace
 
+uint64_t TextService::_app_language_flags() {
+    if (_config.input_methods.memory_scope != "app") return 0;
+    com_ptr<ITfDocumentMgr> document;
+    com_ptr<ITfContext> context;
+    if (!_threadMgr || FAILED(_threadMgr->GetFocus(&document)) || !document ||
+        FAILED(document->GetTop(&context)) || !_context_matches_effective_edit_target(context.Get()) ||
+        !_context_allows_input(context.Get())) return 0;
+    // A reused document can move into a password field before the first
+    // keystroke. Ask for privacy only. No scope or a refused read is fine.
+    const auto generation = _uiTargetGeneration;
+    bool asked = false, ordinary = false;
+    const auto scope = read_text_before_caret(context.Get(), _clientId, 0, nullptr, &asked, 0, nullptr, &ordinary);
+    if (scope == TextBeforeCaret::kPrivate) return cxxime::kAppLanguagePrivate;
+    // The first switch here can precede the first letter. Lift the previous
+    // box's privacy flag exactly as a successful context read would.
+    if (_contextReportedPrivate && asked && generation == _uiTargetGeneration &&
+        _context_matches_effective_edit_target(context.Get()) &&
+        _client.set_context(_sessionId, {}, cxxime::kContextNewInputBox)) {
+        _contextReportedPrivate = false;
+    }
+    return 0;
+}
+
 void TextService::_report_input_target() {
     if (!_collects_input() || !_sessionId) {
         _reportedInputTarget.clear();
@@ -588,8 +610,10 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
     std::wstring text;
     std::wstring after;
     bool box_asked = false;
-    const TextBeforeCaret read =
-        read_text_before_caret(context, _clientId, max_units, &text, &box_asked, after_units, &after);
+    bool ordinary = false;
+    const TextBeforeCaret read = read_text_before_caret(
+        context, _clientId, max_units, &text, &box_asked, after_units, &after,
+        _config.input_methods.memory_scope == "app" ? &ordinary : nullptr);
     if (asked) *asked = box_asked;
     uint32_t flags = 0;
     const uintptr_t target = input_box_of(context);
@@ -617,7 +641,7 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
              (flags & cxxime::kContextNewInputBox) ? ", new input box" : "");
     OutputDebugStringA(line);  // lengths only, never the text
     const std::string sent = utf8_of(text);
-    if (flags != 0) {  // 0: the same box, unreadable: keep what the server remembers
+    if (flags != 0) {
         _client.set_context(_sessionId, sent, flags);
         _contextReportedPrivate = (flags & cxxime::kContextPrivate) != 0;
     }
@@ -633,12 +657,14 @@ TextBeforeCaret TextService::_send_text_before_caret(ITfContext* context, bool* 
 
 void TextService::_report_private_box(ITfContext* context) {
     bool asked = false;
-    const bool is_private =
-        read_text_before_caret(context, _clientId, 0, nullptr, &asked) == TextBeforeCaret::kPrivate;
+    bool ordinary = false;
+    const bool is_private = read_text_before_caret(
+        context, _clientId, 0, nullptr, &asked, 0, nullptr,
+        _config.input_methods.memory_scope == "app" ? &ordinary : nullptr) == TextBeforeCaret::kPrivate;
     if (!asked) return;
     const uint32_t flags = cxxime::kContextNewInputBox | (is_private ? cxxime::kContextPrivate : 0);
     if (is_private != _contextReportedPrivate) {
-        _client.set_context(_sessionId, std::string(), flags);
+        _client.set_context(_sessionId, {}, flags);
         _contextReportedPrivate = is_private;
     }
     _typedKeys.keep_context(std::string(), flags);  // for a new session, as above
@@ -665,8 +691,16 @@ void TextService::_report_box_for_voice() {
 }
 
 void TextService::_register_switch_keys() {
+    const bool mixed_held = _keyGestures.owner(_mixedShortcut.virtual_key) == kMixedKeySlot;
+    const auto previous = _mixedShortcut;
     _unregister_switch_keys();
     _configure_key_gestures();  // the shortcuts as read (also with no keystroke manager)
+    if (mixed_held && _mixedShortcut == previous) {
+        // A settings refresh during a press must not turn auto-repeat into a new toggle.
+        // Restore the tracker's down state without running the press again.
+        _keyGestures.key(previous.virtual_key, false, previous.modifiers, _composing, GetTickCount64());
+        _update_key_gesture_timer();
+    }
     _update_key_hook();
     if (!_threadMgr) return;
     ITfKeystrokeMgr* keystroke_mgr = nullptr;
@@ -685,7 +719,9 @@ void TextService::_register_switch_keys() {
         {&c_guidPreservedKeyShape, _config.shape_toggle_shortcut, L"Full/half width"},
         {&c_guidPreservedKeyVoice, _switch_key(4), L"Voice input"},  // none with voice input off
         {&c_guidPreservedKeyCorrect, _switch_key(kCorrectionKeySlot), L"Correct text"},  // none with 改错 off
+        {&c_guidPreservedKeyMixed, _switch_key(kMixedKeySlot), L"Mixed typing"},
     };
+    static_assert(std::size(keys) == kSwitchKeySlots);
     for (size_t i = 0; i < std::size(keys); ++i) {
         if (!keys[i].key.enabled()) continue;
         TF_PRESERVEDKEY preserved = {};
@@ -712,7 +748,9 @@ void TextService::_unregister_switch_keys() {
                           IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&keystroke_mgr)))) {
         const GUID* guids[] = {&c_guidPreservedKeyAsciiToggle, &c_guidPreservedKeyStyle,
                                &c_guidPreservedKeyPunct, &c_guidPreservedKeyShape,
-                               &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect};
+                               &c_guidPreservedKeyVoice, &c_guidPreservedKeyCorrect,
+                               &c_guidPreservedKeyMixed};
+        static_assert(std::size(guids) == kSwitchKeySlots);
         for (size_t i = 0; i < std::size(guids); ++i) {
             if (!_preservedSwitchKeys[i].enabled()) continue;
             TF_PRESERVEDKEY preserved = {};

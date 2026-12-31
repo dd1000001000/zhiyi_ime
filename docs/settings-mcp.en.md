@@ -10,7 +10,7 @@ This is off by default and opens no network port.
 
 ## Turn it on and connect
 
-1. In Settings > Playground, turn on "Let AI change settings (MCP)" and click "Apply".
+1. In Settings > Advanced, turn on "Let AI change settings (MCP)" and click "Apply".
 2. In the AI app, add an MCP server of type stdio. Its command is the full path of `zhiyi-mcp.exe`, without
    arguments; "Copy command" on the card copies it. With the default folder it is
    `C:\Program Files\ZhiyiIME\zhiyi-mcp.exe`. The path stays the same when Zhiyi is updated.
@@ -87,13 +87,14 @@ an AI follow this; if you are not sure, leave "Change models and plugins" off.
 
 Some things the AI cannot do; you do them in Settings:
 
-- change anything on the Playground page, which includes turning on methods for it. When a setting
+- turn on methods for it, or change anything on the Playground page. When a setting
   belongs to a method that is off, the AI tells you which one to turn on. It cannot give the shortcut of "Correct text" to
   another function either, even while "Correct text" is off;
 - change anything on the Privacy page: typing statistics, the improvement program, collecting input and the diagnostic log. It
   can see whether they are on;
 - confirm a plugin, the first time or after its files changed;
-- download, delete, import, export;
+- download, delete, import, export. While Traditional Chinese is not installed, the AI cannot add it to the languages you switch between:
+  install it on the Languages & input page first; the AI app does not have to reconnect after that;
 - see or change your notes;
 - choose a graphics card that has not been tried for translation or voice. The AI can choose a card that worked in Settings, or one
   that was in use when the AI changed it, but not after a later try in Settings failed;
@@ -116,7 +117,7 @@ on your computer can change Zhiyi's configuration file directly.
 
 | What you see | What to do |
 |---|---|
-| The AI says there is no such method, or asks you to turn one on | Check the main switch and the method's switch in Settings > Playground. After turning one on, some apps have to reconnect the server |
+| The AI says there is no such method, or asks you to turn one on | Check the main switch and the method's switch in Settings > Advanced. After turning one on, some apps have to reconnect the server |
 | The AI says Zhiyi is not running | Switch to Zhiyi and try again; `zhiyi-mcp.exe` does not start Zhiyi |
 | It still says so right after an update | Restart the computer |
 | The app cannot connect | Check the path: the quotes, or the doubled backslashes in JSON |

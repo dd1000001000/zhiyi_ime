@@ -84,7 +84,8 @@
         "page_down": "=",
         "select_second_third": "",
         "hold_ms": 400,
-        "correct": "Ctrl+Alt+G"
+        "correct": "Ctrl+Alt+G",
+        "mixed": "Ctrl+Alt+M"
     },
     "privacy": {
         "experience_program": false,

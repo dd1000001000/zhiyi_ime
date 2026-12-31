@@ -15,6 +15,7 @@
 #include <cxxime/installer_version.h>
 
 #include "installer_lifecycle_command.h"
+#include "installer_hant.h"
 
 namespace {
 
@@ -48,6 +49,19 @@ bool write_utf16_report(const std::wstring& path, const std::wstring& report) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if ((argc == 2 || argc == 3) && std::wstring(argv[1]) == L"--install-hant") {
+        return cxxime::installer::install_hant(argc == 3 ? argv[2] : L"");
+    }
+    if (argc == 2 && std::wstring(argv[1]) == L"--uninstall-hant") {
+        return cxxime::installer::uninstall_hant();
+    }
+    if (argc >= 5 && argc <= 7 && std::wstring(argv[1]) == L"--prepare-hant") {
+        return cxxime::installer::prepare_hant(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : L"",
+                                              argc == 7 ? argv[6] : L"");
+    }
+    if (argc == 3 && std::wstring(argv[1]) == L"--remove-hant") {
+        return cxxime::installer::remove_hant(argv[2]);
+    }
     if (argc == 3 && std::wstring(argv[1]) == L"get-installer-language") {
         return cxxime::installer::get_installer_language_command(argv[2]);
     }

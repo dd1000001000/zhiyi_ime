@@ -81,13 +81,18 @@ struct MethodTraits {
     // Keys typed alone are also read through the full-pinyin translator (shuangpin_bridge.cc); what the
     // model and the plugins add learns by its syllables.
     bool full_pinyin_bridge = false;
+    // The same syllable sequence can contain both inline and gathered auxiliary codes.
+    bool mixed_aux_gather = false;
     // The words with exactly the code typed stay before the longer codes, in the table's order: the models choose
     // among those words only, or among the longer codes where no word has the code (table_choice.h).
     bool typed_code_first = false;
+    // A sequence of exact four-key lookups can already form a complete sentence.
+    // Preserve its order instead of passing the concatenated codes to either model.
+    bool supports_sentence_groups = false;
     // The paging pool grows a page at a time (Wubi's snapshot); pinyin's is the whole list at once.
     bool paging_pool_grows = false;
-    // U and V start U / V mode (without Shift where keys_spell_pinyin, else with it). Zhuyin's letters
-    // are its symbols and Shift+letter types the capital letter.
+    // U/V modes use lowercase in full pinyin (including Wubi's temporary
+    // pinyin), Shift in shuangpin and other tables. Disabled in Zhuyin and Jyutping.
     bool uv_modes = true;
     // The erhua key (F8 §6.5) reads r after a syllable as 儿化. Zhuyin writes an initial ㄖ typed alone
     // as r: never erhua.

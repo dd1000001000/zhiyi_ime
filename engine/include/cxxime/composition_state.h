@@ -3,6 +3,7 @@
 #ifndef CXXIME_COMPOSITION_STATE_H_
 #define CXXIME_COMPOSITION_STATE_H_
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -11,9 +12,14 @@
 #include <vector>
 
 #include <cxxime/candidate_selection.h>
+#include <cxxime/input_limits.h>
 #include <cxxime/word_gap.h>
 
 namespace cxxime {
+
+// Issue #145. The lookup reads lowercase letters after an aux key. Keep their actual case
+// alongside the code, one bit per ASCII byte. Ordinary uppercase input needs no bit.
+using TypedCapitals = std::bitset<kMaxInputCodeLength>;
 
 // Issue #96: an aux code typed inside the input, a mark. It belongs to the syllable that ends `at` bytes
 // into the input and separates it from the next one, as an apostrophe does. Never part of the input.
@@ -22,10 +28,11 @@ struct AuxMark {
     std::string code;            // a-z, at least one letter
     char lead = '`';             // the lead key typed before the letters, or the gather key after them
     bool gathered = false;       // the letters came first, then the gather key ("js/")
-    bool closed_by_key = false;  // ended with the lead key typed again ("`j`")
+    char closed_by_key = 0;      // the actual lead or gather key that ended the code, if any
     // Set when the code corrects a character typed before (enter_aux_at): empty while any character with the
     // code may stand there, then the character that was there when the pinyin changed. It stays that one.
     std::optional<std::string> corrected;
+    TypedCapitals capitals;
 
     // The keys as typed.
     std::string text() const;
@@ -43,6 +50,8 @@ struct ConvertedSegment {
     // syllable ends at; empty when not known.
     std::vector<std::uint16_t> typed_ends;
     bool from_word_editing = false;  // CompositionState::set_converted
+    TypedCapitals capitals;  // of raw_input
+    std::vector<Candidate> wubi_picks;  // explicitly changed groups, learned only on final commit
 };
 
 // Issue #96: a character of the sentence shown.
@@ -79,9 +88,9 @@ struct ActiveSegment {
     // these letters and the key ("jmzz/", custom_phrases.h): gathered, `aux` empty.
     bool phrase_gathered() const { return aux_active && aux_gathered && aux.empty(); }
     // Issue #96: the code has ended (the lead key again, or the cursor moved away): the next letter is
-    // pinyin. aux_closed_by_key: by the lead key, which then shows and is committed as typed.
+    // pinyin. Keep the closing key when one was typed (it may differ from the lead).
     bool aux_closed = false;
-    bool aux_closed_by_key = false;
+    char aux_closed_by_key = 0;
     std::optional<std::string> aux_corrected;  // AuxMark::corrected
     // Issue #96: the codes inside the input, by rising `at`, one a position, 0 < at < input.size(): a
     // code at the end is always the aux state above.
@@ -95,6 +104,9 @@ struct ActiveSegment {
     // pinyin changes (user 2026-12-22: then only the corrected characters stay, AuxMark::corrected). Without
     // any code there are none.
     std::vector<KeptCharacter> kept;
+
+    TypedCapitals capitals;      // of input
+    TypedCapitals aux_capitals;  // of aux
 
     // Letters typed join the code at the end.
     bool aux_open() const { return aux_active && !aux_closed && !aux_gathered; }
@@ -149,7 +161,7 @@ public:
     void truncate_input(std::size_t size);
     // A mark goes with the letters before it: a letter typed right after one follows it. A letter at the
     // end after an aux code turns the code into a mark.
-    bool insert(char ch);
+    bool insert(char ch, bool upper = false);
     // Backspace: right after a code its last key goes (erase_aux; the same for a mark), else a letter.
     bool erase_before_cursor();
     // Delete: the letter at the cursor; at the end the aux state goes.
@@ -194,7 +206,7 @@ public:
     // enter_aux: from a non-empty input (the cursor goes to the end); false when it is on already or
     // there is no room. append_aux: a letter a-z while there are fewer than `max_letters`.
     bool enter_aux(char lead);
-    bool append_aux(char letter, std::size_t max_letters);
+    bool append_aux(char letter, std::size_t max_letters, bool upper = false);
     // Issue #96: the lead key with the cursor in the pinyin. The letters are the code of the character whose
     // syllable ends at the byte `at`, for the one it has (AuxMark::at, or the aux state's); at the input's end
     // they are the aux state's. append_aux, close_aux and Backspace then work on it: with `max_letters` it
@@ -207,9 +219,9 @@ public:
     // at least one key before them) become the aux code; false otherwise or when it is on already.
     // 0 letters: the key alone (ActiveSegment::phrase_gathered).
     bool gather_aux(char key, std::size_t letters);
-    // Issue #96: the code ends; the next letter is pinyin. `by_key`: with the lead key typed again. A code
+    // Issue #96: the code ends; the next letter is pinyin. `by_key`: with the lead or gather key. A code
     // without letters just goes. False when there was none to end.
-    bool close_aux(bool by_key);
+    bool close_aux(bool by_key, char closing_key = 0);
     // Backspace: the lead key that ended the code, else the last letter (which opens it again), else the
     // lead key (the aux state ends); a gathered state ends at once, its letters back in the input. False
     // when it is off.

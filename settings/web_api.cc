@@ -86,8 +86,9 @@ WebApi::WebApi(WebBridge& bridge, WebApiHost& host) : bridge_(bridge), host_(hos
     register_playground_handlers(*this);
 }
 
-void WebApi::add_table(SettingsTable table) {
+std::size_t WebApi::add_table(SettingsTable table) {
     tables_.push_back(std::move(table));
+    return tables_.size() - 1;
 }
 
 general::SetError WebApi::set(const std::string& path, const nlohmann::json& value) {

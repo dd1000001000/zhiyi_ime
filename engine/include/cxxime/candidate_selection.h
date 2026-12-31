@@ -52,6 +52,11 @@ struct CandidateCanonicalVariant {
     LearningTarget learning_target = LearningTarget::kNone;
 };
 
+struct WubiWord {
+    Candidate word;
+    bool picked = false;
+};
+
 struct TextSelectionAction {
     std::string text;
     std::size_t consumed_input_bytes = 0;
@@ -67,6 +72,9 @@ struct TextSelectionAction {
     // (english_candidate_text, make_text_candidate_entry); F2's sentences by their first and last words.
     bool english_start = false;
     bool english_end = false;
+    // A composed Wubi choice, one word per group of four keys (the last can be shorter).
+    // A group's text may have several characters. Only used in the engine, never sent over IPC.
+    std::vector<WubiWord> wubi_words;
 };
 
 struct ReplaceActiveInputAction {

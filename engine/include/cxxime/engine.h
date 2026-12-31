@@ -91,6 +91,7 @@ struct MixedPart {
 struct WordEditing {
     std::string line;
     MixedSentence sentence;
+    std::vector<std::string> typed_bytes;  // original keys per byte, empty for a line already as typed
 };
 
 class Engine {
@@ -150,6 +151,9 @@ public:
     // composition with Chinese candidates (not English completion, symbols, U/V, next words)
     // and candidates after the page shown.
     bool can_expand() const;
+    // The page reported to the window includes the optional original-keys page.
+    // Keep the translator's own extent unchanged for table auto-commit decisions.
+    CandidatePresentationPage presentation_page() const;
     // Up to `count` candidates from global index `offset` on (page offsets, issue #57 order),
     // read from the page shown and PagingState::seq (built first as the first PageDown would).
     // Changes no page state: the page history and the seen sets stay. Fewer at the end.
@@ -334,9 +338,12 @@ public:
     void cut_words(MixedSentence* sentence, const std::string& line);
     // The composition again, unless none is set aside: as it was when the sentence is, else with the sentence as
     // converted parts. `caret_back`: a composition as it was has its caret where it was, not at the end.
-    void end_word_editing(const std::string& line, const MixedSentence& sentence, bool caret_back = false);
+    void end_word_editing(const std::string& line, const MixedSentence& sentence, bool caret_back = false,
+                          const std::vector<std::string>& typed_bytes = {});
     // As letters, which are as they were or typed anew; without any it is over.
-    void end_word_editing(const std::string& letters);
+    void end_word_editing(const std::string& letters, const std::vector<std::string>& typed_bytes = {});
+    // The Wubi editor moves by actual code groups, never by the number of Han characters.
+    bool show_wubi_edit(CompositionPresentation& shown) const;
     bool editing_words() const { return kept_.has_value(); }
     void set_partial_selection_enabled(bool enabled) {
         translation_policy_.allow_partial_selection = enabled;
@@ -346,6 +353,7 @@ public:
     // The last text taken by the take/commit calls here was a custom phrase (or the built-in date
     // and time): the Profile page does not count it (issue #78).
     bool last_commit_phrase() const { return last_commit_phrase_; }
+    bool last_commit_word_follower() const { return last_commit_word_follower_; }
     std::pair<std::string, CommitSource> commit_composition_with_source();
     std::string commit_raw_composition();
     void clear();
@@ -450,6 +458,8 @@ private:
     // The style key has another method to go to in the language `opts` types.
     bool style_key_has_target(const OutputOptions& opts) const;
     TranslationResult translate_current_composition(const QueryDeadline& deadline);
+    // The first page as it can be selected, after ranking and any auxiliary reads.
+    TranslationResult translate_first_page(const CompositionState& state, const QueryDeadline& deadline);
     // Shows the composition's first page, or what show_no_list shows when the query failed.
     void list_current_composition(const QueryDeadline& deadline);
     // An empty page for a query that failed: the error state with aux codes; else, out of time, the page says so
@@ -606,6 +616,9 @@ private:
     // and Wubi PageDown come here past the deadline too: a page seq holds is shown, a pool to build is
     // counted as cut (so the next PageDown builds it without the deadline).
     TranslationResult translate_later_page(const QueryDeadline& deadline, int visible_count, int target_offset);
+    // #145: use actual keys and the number of entries the first row can display.
+    std::string original_keys(const CompositionState& state, const TranslationResult& first) const;
+    void place_original_keys(int visible_count);
     // A paging pool of `size` whole-input entries (TranslationRequest::paging); false when the deadline
     // (or a test hook) cut it, or it failed. `with_deadline` false: built without the deadline.
     bool build_paging_pool(const QueryDeadline& deadline, bool with_deadline, int size, uint32_t effort,
@@ -700,7 +713,8 @@ private:
     // commit"); any other key keeps it.
     void revoke_last_commit_learning();
     struct CommitLearningSession {
-        std::vector<std::pair<Dict*, CandidatePreferenceReceipt>> receipts;
+        // An input pack can be released before the next key. Undo must not hold it open.
+        std::vector<std::pair<std::weak_ptr<Dict>, CandidatePreferenceReceipt>> receipts;
         std::string typo_suppression;  // added by the commit (issue #64)
         std::string aux_choice;  // the keys whose first reading the commit changed (issue #126), and before it:
         bool aux_was_first = false;
@@ -819,7 +833,7 @@ private:
     // begin, for the 2nd place of `result`, the first page as ranked. Nothing when it is typed in full.
     std::optional<SlotRequest> own_word_request(const TranslationRequest& request, const TranslationResult& result) const;
     // The user's phrases with exactly this code, each taking `input_bytes` of the input.
-    std::vector<SlotRequest> user_phrase_requests(const std::string& code, std::size_t input_bytes);
+    std::vector<SlotRequest> user_phrase_requests(const std::string& code, const std::string& input);
     // Issue #97, phrases whose code ends in the gather key (kGatherCodeMark). Whether the user has one
     // for the typed letters `input`.
     bool has_gather_phrase(const std::string& input) const;
@@ -872,7 +886,7 @@ private:
     // U mode and V mode (uv_mode.h).
     std::optional<char> uv_mode_trigger(const KeyEvent& event, const OutputOptions& opts) const;
     TranslationResult translate_uv_mode(const std::string& input, int page_index, int page_offset);
-    const std::vector<CandidateEntry>& uv_mode_entries(const std::string& input);
+    const std::vector<CandidateEntry>& uv_mode_entries(const std::string& typed, const std::string& input);
     // Issue #76: a table's temporary pinyin (the lead key with nothing typed, then pinyin; each
     // candidate shows its code in the table). The trigger is the lead key in a table method.
     bool table_pinyin_trigger(const KeyEvent& event, const OutputOptions& opts) const;
@@ -883,9 +897,25 @@ private:
     // Full pinyin only (U / V mode is a shifted key in shuangpin and Wubi).
     std::vector<CandidateEntry> letter_words_spelled_in_full(const std::string& input, std::size_t limit) const;
     static constexpr std::size_t kUvLetterWords = 3;  // the letter words leading a U / V mode page
+    struct WubiEdit {
+        TranslationResult original;
+        CandidateEntry sentence;
+        std::vector<Candidate> options;
+        std::vector<int> offsets;
+        std::size_t group = 0;
+        uint64_t revision = 0;
+    };
+    std::optional<WubiEdit> wubi_edit_;
+    std::optional<ProcessResult> edit_wubi_sentence(const KeyEvent& event);
+    void refresh_wubi_edit();
+    bool pick_wubi_edit(int index);
+    void leave_wubi_edit(bool cancel);
+    void restore_wubi_choices(const std::string& input, TranslationResult& result);
+    std::vector<WubiWord> wubi_choices_;
+
     std::string phrase_time_input_;
     std::tm phrase_time_{};
-    bool phrase_committed_ = false;  // the commit is a custom phrase: not the model's context
+    bool last_commit_word_follower_ = false;
     bool last_commit_phrase_ = false;  // last_commit_phrase()
     std::string laya_context(const CompositionState& state) const;
     std::string text_before(const CompositionState& state, std::size_t max_chars) const;  // its last characters
@@ -908,19 +938,16 @@ private:
                             const std::vector<CandidateEntry>& set_aside) const;
     // The highest weight of the learned Chinese words that `input` types, whatever page they are on.
     double learned_words_recent_use(const std::string& input, const std::string& except_text) const;
-    // Issue #59 followers (config.emoji_candidates): a word's symbols and emoji (SymbolTable::emoji_for)
-    // after it on the first pinyin page, no limit per word, at most page_size / 2 a page; those the page
-    // has no room for open the next page (later_pages.h lay_out_followers; the later pages lay out theirs
-    // in seq, lay_out_paging_followers). The first `block` entries are F1's matching block (no follower
-    // inside it). `limit` candidates are kept (0: all).
-    void add_emoji_candidates(int limit, TranslationResult& result, int block = 0) const;
-    // A word's followers as entries (source kSymbol, consuming what the word does), each text once: a text
-    // in `taken` is left out, one given is added to it. Empty (no function) when the switch is off.
+    // #59 emoji follow pinyin words, #135 user entries follow whole words in any table.
+    // Only the former count towards the half-page cap. A null state is an auxiliary list.
+    void add_followers(int limit, TranslationResult& result, const CompositionState* state, int block = 0,
+                       std::vector<SlotRequest>* requests = nullptr) const;
     std::function<std::vector<CandidateEntry>(const CandidateEntry&)> followers_of(
-        std::unordered_set<std::string>& taken) const;
+        std::unordered_set<std::string>& taken, const CompositionState* state, int budget, bool* deferred,
+        std::vector<CandidateEntry>* first = nullptr, std::vector<SlotRequest>* requests = nullptr) const;
     // The followers of a pinyin paging seq just built (Context::paging_state): its own taken out and laid
     // out again over its entries, the pages from seq_base on, the followers the pages shown left first.
-    void lay_out_paging_followers(int visible_count, int page_size);
+    void lay_out_paging_followers(int visible_count, int page_size, int budget);
     // English (ASCII) mode word completion (config.english.completion_in_ascii): letters build
     // a word, candidates = the typed text + completions, two pages at least; 1-9 (0 the tenth)
     // select, Space commits the highlighted candidate plus a space, Enter commits the typed text.
@@ -989,6 +1016,7 @@ private:
     SymbolProcessor symbol_processor_;
     UvModeProcessor uv_processor_;
     // The last U / V mode query: its candidates, all pages.
+    bool uv_complete_english_ = false;
     std::string uv_input_;
     std::vector<CandidateEntry> uv_entries_;
     // Temporary pinyin (issue #76): full pinyin on the pinyin dictionary, no sentences, nothing

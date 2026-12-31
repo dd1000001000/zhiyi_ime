@@ -12,8 +12,8 @@
 //   (English's), punctuation.zh_hant.keys and punctuation.zh_hant.preset (Traditional's table and
 //   which of its two presets it is on, "corner" | "curly" | "custom"; setting a preset applies it;
 //   only when Traditional's data is installed),
-//   punctuation.auto_pair, plugins.in_private_boxes, and the five switch keys shortcuts.ascii_toggle / english_style /
-//   punct_toggle / shape_toggle / voice_input (a tapped modifier goes to ascii_composer.switch_key),
+//   punctuation.auto_pair, plugins.in_private_boxes, and the seven switch keys shortcuts.ascii_toggle / english_style /
+//   punct_toggle / shape_toggle / voice_input / correct / mixed (a tapped modifier goes to ascii_composer.switch_key),
 //   ascii_composer.shift_action / caps_action (what a tapped switch key and Caps Lock do, #62).
 // Messages:
 //   keys.captureStart {slot} -> {hooked}   a box waits for a key; hooked: the program reads the keys
@@ -24,9 +24,10 @@
 //       -> capture {outcome: "set"|"reject"|"cancel"|"taken"|"ignore", message?, other?, view?}
 //   keys.set {slot, choice}                -> capture (the side menu, clearing)
 //   keys.restore {slots?} -> {view, cleared}  default keys (only the draft): slots 0-3 without `slots`
-//                                          (the Keys page), [4] from the Voice page; cleared: [{slot, label,
-//                                          page}] boxes of the other page that had a restored key
-//   keys.notes -> [note|null x 6]          hotkeys of other programs / Windows (checked each time)
+//                                          (the Keys page), [4] from the Voice page, [6] from 混输; cleared: [{slot, label,
+//                                          page}] boxes of the other page that had a restored key.
+//       -> {blocked} instead if a restore would clear an exit key or an existing binding for the mixed default.
+//   keys.notes -> [note|null x 7]          hotkeys of other programs / Windows (checked each time)
 //   punct.table {lang?, keys?} -> {keys, table}   the drawer's copy (default: the draft's); lang:
 //       zh_hans (default) | zh_hant | en, each language its own table (#62)
 //   punct.edit {lang?, keys, key, column, text} / punct.toggleJoin {lang?, keys, key} / punct.reset
@@ -162,7 +163,7 @@ struct Basic : std::enable_shared_from_this<Basic> {
 
     // Advanced: data/punctuation.json, read once.
     std::optional<PunctMapping> punct_defaults;
-    // Traditional's data is installed (read once): its punctuation table is shown.
+    // Traditional's data is installed: its punctuation table is shown.
     bool hant = false;
 
     // Update (the Win32 page's update_busy_ / have_update_ / update_status_ ...).
@@ -445,7 +446,12 @@ void register_basic_handlers(WebApi& api) {
     SettingsFacts facts;
     facts.hant_ready = self->hant;
     facts.punctuation_defaults = [self]() -> const PunctMapping& { return self->defaults(); };
-    api.add_table(punctuation_table(facts));
+    const auto punctuation_index = api.add_table(punctuation_table(facts));
+    api.traditional_changed = [self, facts, punctuation_index](bool ready) mutable {
+        if (ready == self->hant) return;
+        self->hant = facts.hant_ready = ready;
+        self->api->replace_table(punctuation_index, punctuation_table(facts));
+    };
 
     api.add_view_part([self](nlohmann::json& view) {
         self->start_up();
@@ -556,7 +562,14 @@ void register_basic_handlers(WebApi& api) {
                 slots.push_back(slot.get<int>());
             }
         }
-        const std::vector<int> cleared = keys::restore_defaults(self->draft(), slots);
+        keys::KeysProblem blocked;
+        const std::vector<int> cleared = keys::restore_defaults(self->draft(), slots, &blocked);
+        if (blocked.kind == keys::KeysProblem::Kind::kTaken) {
+            reply.ok({{"blocked", {{"slot", blocked.slot}, {"other", blocked.other},
+                                   {"otherLabel", keys::slot_label_key(blocked.other)},
+                                   {"otherPage", keys::slot_page(blocked.other)}}}});
+            return;
+        }
         if (std::find(slots.begin(), slots.end(), keys::kVoiceSlot) != slots.end()) {
             self->draft().voice_key_mode = Config().voice_key_mode;
         }

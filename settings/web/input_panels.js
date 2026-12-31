@@ -64,12 +64,19 @@
     if (!boxes[prefix]) boxes[prefix] = window.ZhiyiFuzzy.create(prefix, FUZZY_ANCHORS);
     return boxes[prefix];
   }
-  function keyboardFor(path, ask) {
-    if (!keyboards[path]) keyboards[path] = window.ZhiyiSpKeyboard.create(path, ask);
+  function keyboardFor(path, ask, titleKey) {
+    if (!keyboards[path]) keyboards[path] = window.ZhiyiSpKeyboard.create(path, ask, titleKey);
     return keyboards[path];
   }
   function zhuyinKeyboard(p) {
-    return keyboardFor(p + ".layout", function (layout) { return B.call("input.zhuyinKeys", { layout: layout }); });
+    return keyboardFor(p + ".layout", function (layout) { return B.call("input.zhuyinKeys", { layout: layout }); }, "zhuyin.layout");
+  }
+  // A read-only preview needs only the compiled layout, not the Traditional dictionaries.
+  function previewZhuyin(box, layout) {
+    var keyboard = zhuyinKeyboard("hant-preview");
+    keyboard.reset();
+    box.innerHTML = '<div class="in-lang-sum">' + esc(layoutName(layout)) + '</div>' + keyboard.html();
+    keyboard.update({ values: { "hant-preview.layout": layout } }, true);
   }
   function schemeBlockFor(kindName, path) {
     if (!schemeBlocks[path]) schemeBlocks[path] = window.ZhiyiSchemeBlock.create(kindName, path);
@@ -337,6 +344,6 @@
   // A zhuyin layout's name ("dachen" -> 大千).
   function layoutName(id) { return t(ZHUYIN_LAYOUTS[id] || ZHUYIN_LAYOUTS.dachen); }
 
-  window.ZhiyiInputPanels = { kind: kind, layoutName: layoutName, html: html, update: update, fuzzy: fuzzy, options: options, schemeText: schemeText, reset: reset,
+  window.ZhiyiInputPanels = { kind: kind, layoutName: layoutName, previewZhuyin: previewZhuyin, html: html, update: update, fuzzy: fuzzy, options: options, schemeText: schemeText, reset: reset,
     onClick: onClick };
 })();

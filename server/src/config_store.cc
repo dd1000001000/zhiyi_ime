@@ -378,6 +378,9 @@ bool ConfigStore::build_effective_config(const std::string& user_config_json,
     }
     // The user's file keeps the choice: the plugin serves again once it is imported and confirmed.
     take_out_missing_plugins(candidate.get());
+    // Resolve collisions before filtering unavailable actions, including an older 改错 binding.
+    // Leave the original setting in the user file for the conflict warning and future reactivation.
+    candidate->mixed_shortcut = cxxime::usable_mixed_shortcut(*candidate);
     // The text services take this key from the program in front: not while 改错 cannot work. Settings has the
     // configuration built again when a model comes or goes.
     if (!cxxime::uni::correct_ready(*candidate)) candidate->correct_shortcut = {};
